@@ -313,11 +313,14 @@ pub struct Permalinks {
     pub date_base: Option<Segment>,
     /// How many items each numbered page holds.
     pub per_page: PerPage,
+    /// The segment that is the address of the search page; `None` when the site has no search
+    /// (specs/030-site-search data-model.md). It is written as `[search]`.
+    pub search: Option<Segment>,
 }
 
 impl Default for Permalinks {
     /// WordPress's defaults: `/{year}/{month}/{day}/{slug}/`, `category`, `tag`, `author`, no
-    /// date base, `page`, and 10 items a page.
+    /// date base, `page`, and 10 items a page; and a search at `search`.
     fn default() -> Self {
         let segment = |text: &str| Segment(text.to_owned());
         Self {
@@ -328,6 +331,7 @@ impl Default for Permalinks {
             page_base: segment("page"),
             date_base: None,
             per_page: PerPage::default(),
+            search: Some(segment("search")),
         }
     }
 }
@@ -377,6 +381,7 @@ impl Permalinks {
             ("permalinks.author_base", Some(&self.author_base)),
             ("permalinks.page_base", Some(&self.page_base)),
             ("permalinks.date_base", self.date_base.as_ref()),
+            ("search.base", self.search.as_ref()),
         ]
         .into_iter()
         .filter_map(|(name, base)| base.map(|base| (name.to_owned(), base.as_str().to_owned())));

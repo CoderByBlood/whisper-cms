@@ -9,11 +9,17 @@ use serde::Deserialize;
 
 use crate::reader::{Piece, pieces};
 
+/// The published examples: those of `CommonMark`, and those of GitHub's additions.
+pub const EXAMPLES: [&str; 2] = [
+    include_str!("../data/commonmark-0.31.2.json"),
+    include_str!("../data/gfm-0.29-extensions.json"),
+];
+
 #[derive(Deserialize)]
-struct Example {
+pub struct Example {
     #[serde(rename = "example")]
-    number: u32,
-    markdown: String,
+    pub number: u32,
+    pub markdown: String,
     html: String,
 }
 
@@ -44,7 +50,7 @@ fn comparable(html: &str) -> Vec<Piece> {
 }
 
 /// Answers a relative address as one on the site, as the examples' addresses name no file.
-fn below_the_site(written: &str, used: AddressUse) -> LinkAnswer {
+pub fn below_the_site(written: &str, used: AddressUse) -> LinkAnswer {
     let scheme = written.split_once(':').is_some_and(|(scheme, _)| {
         scheme
             .chars()
@@ -129,10 +135,7 @@ fn every_commonmark_example_gives_the_published_html_or_is_listed() {
             &[148, 149, 160, 190, 191],
         ),
     ];
-    assert_eq!(
-        differing(include_str!("../data/commonmark-0.31.2.json")),
-        listed(differences)
-    );
+    assert_eq!(differing(EXAMPLES[0]), listed(differences));
 }
 
 #[test]
@@ -144,8 +147,5 @@ fn every_github_example_gives_the_published_html_or_is_listed() {
             &[652],
         ),
     ];
-    assert_eq!(
-        differing(include_str!("../data/gfm-0.29-extensions.json")),
-        listed(differences)
-    );
+    assert_eq!(differing(EXAMPLES[1]), listed(differences));
 }

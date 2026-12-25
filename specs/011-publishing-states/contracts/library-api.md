@@ -1,7 +1,7 @@
 # Library API: Publishing States and Scheduling
 
 Public contracts this feature adds or changes. The port methods are added to `FakeIndexStore` and
-to the `index_store` conformance suite in `testkit`; `RedbIndex` passes the same suite. Types are
+to the `index_store` conformance suite in `testkit`; `SiteIndex` passes the same suite. Types are
 those of [data-model.md](../data-model.md).
 
 ## domain::content::visibility

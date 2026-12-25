@@ -2,7 +2,6 @@
 
 use std::fmt;
 
-use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 /// The identifier of a heading's element, which a link's `#` part names.
@@ -20,7 +19,7 @@ impl Anchor {
     /// ```
     #[must_use]
     pub fn of(heading: &str) -> Self {
-        let text: String = heading.chars().flat_map(char::to_lowercase).nfc().collect();
+        let text = crate::composed::lowercase(heading);
         let words: Vec<&str> = text
             .split(|c: char| !c.is_alphanumeric() && !is_combining_mark(c))
             .filter(|word| !word.is_empty())

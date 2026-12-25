@@ -21,7 +21,7 @@ use crate::served::{Served, ask};
 use crate::themed::{now, post, rendered, says, site, theme_module, themed};
 
 /// A request for each kind of page, the template that shows it, and its status.
-const KINDS: [(&str, &str, u16); 9] = [
+const KINDS: [(&str, &str, u16); 10] = [
     ("/", "listing", 200),
     ("/2026/01/02/a/", "item", 200),
     ("/about/", "item", 200),
@@ -30,6 +30,7 @@ const KINDS: [(&str, &str, u16); 9] = [
     ("/tag/new/", "listing", 200),
     ("/author/ana/", "listing", 200),
     ("/2026/", "listing", 200),
+    ("/search/", "search", 200),
     ("/nothing/", "not-found", 404),
 ];
 
@@ -78,7 +79,14 @@ fn a_theme_that_gives_no_page_is_replaced_by_the_built_in_pages() {
         // Beyond the fifth failure, it is in quarantine.
         shows_built_in(&served, ending.as_str());
         let calls = served.themes.sandbox.calls().len();
-        assert_eq!(calls, if ending == Ending::Busy { 9 } else { 5 });
+        assert_eq!(
+            calls,
+            if ending == Ending::Busy {
+                KINDS.len()
+            } else {
+                5
+            }
+        );
     }
 }
 
@@ -102,7 +110,12 @@ fn a_built_in_page_that_cannot_be_made_is_a_failure() {
     let mut served = content();
     let name = TemplateName::new("item").unwrap();
     let engine = FakeTemplates::default().failing(&name, RenderReason::TooMuchWork);
-    let sources = [("item", ""), ("listing", ""), ("not-found", "")];
+    let sources = [
+        ("item", ""),
+        ("listing", ""),
+        ("search", ""),
+        ("not-found", ""),
+    ];
     served.themes.built_in = BuiltInPages::compile(&engine, &sources);
     let answer = ask(&served, "/about/", now()).unwrap();
     assert!(
@@ -115,16 +128,17 @@ fn a_built_in_page_that_cannot_be_made_is_a_failure() {
 }
 
 #[test]
-fn built_in_pages_need_their_three_templates() {
+fn built_in_pages_need_their_four_templates() {
     let engine = FakeTemplates::default();
     let all = [
         ("item", ""),
         ("listing", ""),
+        ("search", ""),
         ("not-found", ""),
         ("layout", ""),
     ];
     assert!(BuiltInPages::compile(&engine, &all).is_some());
-    for missing in 0..3 {
+    for missing in 0..4 {
         let mut some = all.to_vec();
         some.remove(missing);
         assert!(BuiltInPages::compile(&engine, &some).is_none());

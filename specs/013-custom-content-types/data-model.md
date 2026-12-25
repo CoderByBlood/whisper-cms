@@ -158,6 +158,9 @@ Slugs, parents, cycles, and depth per kind. New conflicts: `UnknownReference { f
 
 ## `adapter-index` tables
 
+Until 2026-12-24. Since then these are records and lists of the index, whose fields and keys are in
+specs/030-site-search/data-model.md (AD-118); what is found is the same.
+
 | Table | Key | Value |
 | ----- | --- | ----- |
 | `items` (changed) | kind folder, NUL, path | record (version 4) |

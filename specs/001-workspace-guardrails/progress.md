@@ -38,3 +38,4 @@ Branch: `001-workspace-guardrails`
   untested public function in `domain` fails coverage, naming `domain/src/lib.rs: 9-11`; with
   `cargo-deny` hidden, deny fails with `cargo install --locked cargo-deny`.
 - §3: coverage is 100 % for every crate.
+- 2026-12-24: feature 30 replaced the engine of the content index by `tantivy` (AD-118, specs/030-site-search); one mention of the engine in `research.md` updated.

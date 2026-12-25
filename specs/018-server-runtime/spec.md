@@ -177,7 +177,8 @@ item it links to become visible and see it made anew, once.
 
 - `whisper pull` runs while the server runs: the server goes on answering from its served commit, media included;
   a restart takes the new one (live updates are feature 39).
-- `whisper rebuild-index` or another server on the same site directory: refused as "in use", as today.
+- Another server on the same site directory: refused as "in use". `whisper rebuild-index` works beside a server, which
+  takes the new index at its next start (changed on 2026-12-24 by feature 30, AD-118; it was refused before).
 - The index is missing, of another version, or of another commit: the server builds it; one that already matches is
   used as it is, so a restart is quick.
 - The site has several environments and none was named, or an unknown one was: refused, naming them, as by

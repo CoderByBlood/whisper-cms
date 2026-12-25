@@ -1,5 +1,5 @@
 /**
- * The functions of host interface 0.3.6 that a plugin or a theme imports (docs/guide/extensions.md,
+ * The functions of host interface 0.3.7 that a plugin or a theme imports (docs/guide/extensions.md,
  * *Functions*). Only the SDK calls them.
  */
 
@@ -126,7 +126,8 @@ export declare function themeAnswer(address: usize, length: i32): i32;
 
 /**
  * `whispercms:content.find`: asks the lookup of `length` bytes at `address`, and returns the length of
- * what it gives; -2 when the site does not grant `read-content`, and -3 after too many.
+ * what it gives; -2 when the site does not grant `read-content`, -3 after too many, and for a lookup by words -4 when the site has no
+ * search, and -5 when too many others are searching.
  */
 // @ts-ignore: decorator
 @external("whispercms:content", "find")

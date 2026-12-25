@@ -69,7 +69,6 @@ JSON follows `docs/schemas/content-types.schema.json`:
 | 2 | Bad options. |
 | 65 | No index, or one that is stale, damaged, or built from another commit or configuration. |
 | 66 | No repository. |
-| 75 | Another process is using the index. |
 | 78 | Invalid settings or `site.toml`. |
 
 A refusal prints `{outcome, reason, message}` in JSON, as `taxonomy list` does.

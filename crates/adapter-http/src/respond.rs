@@ -12,12 +12,12 @@ use std::time::Instant;
 
 use application::extensions::{AnswerFacts, Applied, RequestFacts, RequestPhases, TraceHeaders};
 use application::proposals::Made;
-use application::serving::{Answer, Answers};
+use application::serving::{Answer, Answers, Place};
 use application::telemetry::catalogue::{
     HTTP_CONNECTIONS_REFUSED, HTTP_REQUEST_DURATION, HTTP_REQUESTS, TLS_HANDSHAKES,
 };
 use application::telemetry::{Label, Metrics};
-use domain::address::HEALTH_ADDRESS;
+use domain::address::{HEALTH_ADDRESS, Target};
 use domain::ingress::VisitorAddress;
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{CONNECTION, HeaderMap, HeaderName, HeaderValue};
@@ -54,6 +54,9 @@ pub(crate) struct Site<A, P, C, M> {
     /// The places of requests that are being finalized. The others wait, without a thread.
     finalizing: Arc<Semaphore>,
 }
+
+/// Tells search engines what to do with a page.
+const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 
 /// More requests than can be unfinished at the same moment.
 const REQUESTS: u32 = u32::MAX >> 3;
@@ -134,6 +137,7 @@ pub(crate) enum Outcome {
     BuiltIn,
     ThemeFailed,
     ThemeUnavailable,
+    SearchBusy,
     Redirect,
     Media,
     NotModified,
@@ -178,6 +182,7 @@ impl Outcome {
             Self::BuiltIn => "built_in",
             Self::ThemeFailed => "theme_failed",
             Self::ThemeUnavailable => "theme_unavailable",
+            Self::SearchBusy => "search_busy",
             Self::Redirect => "redirect",
             Self::Media => "media",
             Self::NotModified => "not_modified",
@@ -440,7 +445,10 @@ where
 {
     let (answers, phases) = (&*site.answers, &site.phases);
     let asked = || asked(wanted, headers);
-    let finding = answers.find(wanted.path(), moment);
+    let finding = answers.find(wanted.path(), wanted.query(), moment);
+    let searching = finding.as_ref().is_ok_and(|found| {
+        matches!(&found.place, Place::Shown { target, .. } if target.target == Target::Search)
+    });
     let item = || finding.as_ref().ok().and_then(|found| found.item.clone());
     let observed = phases.observe(|| (asked(), item()));
     let (proposed, detour) = phases.propose(observed);
@@ -471,6 +479,11 @@ where
         Prepared::Other(reply) => (phases.apply(answered, Made::Other), reply),
     };
     show(trace, answer.headers_mut());
+    if searching {
+        // Beside what the theme says: of several, search engines follow each.
+        let never = HeaderValue::from_static("noindex");
+        answer.headers_mut().append(X_ROBOTS_TAG, never);
+    }
     ((outcome, answer), Some(applied))
 }
 
@@ -556,6 +569,9 @@ fn prepare<A: Answers>(
         }
         Answer::ThemeFailed { reason } => {
             return ready(Outcome::ThemeFailed, failed(references, &reason));
+        }
+        Answer::SearchBusy { retry } => {
+            return ready(Outcome::SearchBusy, pages::search_busy(retry));
         }
         Answer::ThemeUnavailable { retry } => {
             return ready(Outcome::ThemeUnavailable, pages::unavailable(retry));

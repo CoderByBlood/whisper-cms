@@ -24,6 +24,8 @@ fn index() -> FakeIndex {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
@@ -218,12 +220,29 @@ fn ancestors_stop_at_a_loop_or_a_parent_the_index_lacks() {
 struct PostsForPages(FakeIndex);
 
 impl ContentIndex for PostsForPages {
+    fn search(
+        &self,
+        moment: jiff::Timestamp,
+        search: &application::index::Search<'_>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<application::index::Matches, application::index::IndexError> {
+        self.0.search(moment, search, offset, limit)
+    }
+
     fn build(&self) -> &IndexBuild {
         self.0.build()
     }
 
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, application::index::IndexError> {
         self.0.get(&post(id.path().as_str()))
+    }
+
+    fn content(
+        &self,
+        id: &domain::content::ContentId,
+    ) -> Result<Option<application::index::StoredContent>, application::index::IndexError> {
+        self.0.content(id)
     }
 
     fn by_slug(

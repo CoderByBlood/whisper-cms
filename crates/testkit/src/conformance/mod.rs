@@ -17,6 +17,7 @@ pub mod extension_states;
 pub mod folder;
 pub mod front_matter;
 pub mod handler_place;
+pub mod index_search;
 pub mod index_store;
 pub mod insertion_markup;
 pub mod kept_snippets;

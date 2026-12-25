@@ -9,12 +9,14 @@ use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, Slug, Sticky, Taxonomies,
     TaxonomySlug, Term, TermId, TypeSlug, VisibleFrom,
 };
+use domain::html::RenderedContent;
 use domain::policy::IdentityName;
 use domain::redirect::StoredRedirect;
 use domain::repository::CommitId;
+use domain::search::{ItemWords, Language};
 use jiff::Timestamp;
 
-use super::FieldQuery;
+use super::{FieldQuery, Matches, Search};
 
 /// The version of the index's layout and item encoding. An index of another version is rebuilt,
 /// never migrated (research R9). Version 2 adds each item's `visible_from` and the tables of
@@ -23,8 +25,20 @@ use super::FieldQuery;
 /// (specs/013-custom-content-types research R8, R11); version 5 adds addresses
 /// (specs/014-permalinks-url-resolution research R4, R8); version 6 keeps many items of a term's
 /// archive in one row (docs/arc42 AD-053); version 7 adds redirects (specs/015-redirects research
-/// R7); version 8 adds the digest of what the index holds (specs/018-server-runtime research R5).
-pub const INDEX_SCHEMA_VERSION: u32 = 9;
+/// R7); version 8 adds the digest of what the index holds (specs/018-server-runtime research R5);
+/// version 10 is an index of `tantivy` (specs/030-site-search research R15).
+pub const INDEX_SCHEMA_VERSION: u32 = 10;
+
+/// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
+/// moment (specs/030-site-search research R17).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredContent {
+    /// The HTML, which has been through the sanitizer, and the outline.
+    pub content: RenderedContent,
+    /// The moment from which it is right: the latest at which an item that it links to appears.
+    /// `None`: always. Before it, the item's body has to be rendered.
+    pub from: Option<Timestamp>,
+}
 
 /// A post or page as the index holds it: the item, its Markdown body, byte for byte, and from when
 /// visitors see it (specs/011-publishing-states data-model.md `IndexedItem`).
@@ -136,13 +150,19 @@ pub struct IndexBuild {
     /// taxonomies are in `types` and `taxonomies` (specs/014-permalinks-url-resolution research
     /// R8).
     pub permalinks: Permalinks,
+    /// The language whose rules the words of the items were read with, if the site names one
+    /// (specs/030-site-search data-model.md).
+    pub language: Option<Language>,
     /// The digest of the site's redirect settings and the path of its base address
     /// (`Redirects::digest`; specs/015-redirects research R7).
     pub redirects: Fingerprint,
+    /// The digest of the HTML that the site permits (`PermittedHtml::digest`), with which the stored
+    /// content was made (specs/030-site-search research R17).
+    pub html: Fingerprint,
     /// The words before the number of a page that earlier commits used, the last one first,
     /// without the present one (specs/015-redirects research R3).
     pub former_page_bases: Vec<Segment>,
-    /// The digest of every item, term, address, and redirect stored, in the order they were put,
+    /// The digest of every item, its content, term, address, and redirect stored, in the order they were put,
     /// and of `former_page_bases`: equal builds of one commit on any platform have the same
     /// (specs/018-server-runtime research R5).
     pub digest: Fingerprint,
@@ -177,9 +197,9 @@ pub enum IndexError {
         /// What is wrong.
         reason: String,
     },
-    /// Another process has the index open.
+    /// Another rebuild of the index is running, in this process or another.
     #[error(
-        "the content index is in use by another WhisperCMS process; wait for it to finish, or stop it if it is a server"
+        "the content index is being rebuilt by another WhisperCMS process; wait for it to finish"
     )]
     InUse,
     /// The index's folder or file cannot be created or written.
@@ -199,34 +219,44 @@ pub trait IndexStore {
     /// One rebuild in progress.
     type Rebuild: IndexRebuild;
 
-    /// Opens the index for reading. A reader keeps the snapshot it opened while a rebuild in the
-    /// same process runs, and sees the new index once it is opened again after the commit.
+    /// Opens the index for reading: the last committed state, whole, also while another process has
+    /// it open or rebuilds it. A reader keeps the state it opened, through any number of rebuilds; the
+    /// new one is seen once the index is opened again after the commit.
     ///
     /// # Errors
     ///
-    /// [`IndexError::Missing`], [`IndexError::Stale`], [`IndexError::Damaged`], and
-    /// [`IndexError::InUse`].
+    /// [`IndexError::Missing`], [`IndexError::Stale`], and [`IndexError::Damaged`].
     fn open(&self) -> Result<Self::Index, IndexError>;
 
-    /// Starts replacing the whole index. Until [`IndexRebuild::commit`], the previous index is
+    /// Starts replacing the whole index with items of kinds in `types`, which are those of the build
+    /// that is committed. Readers never prevent it. Until [`IndexRebuild::commit`], the previous index is
     /// unchanged and readable; dropping the rebuild without committing leaves it unchanged. A
     /// damaged or stale index, or none, is replaced as well.
     ///
     /// # Errors
     ///
-    /// [`IndexError::InUse`] when another process has the index open or another rebuild is
-    /// running, and [`IndexError::Unwritable`] when its folder or file cannot be created.
-    fn rebuild(&self) -> Result<Self::Rebuild, IndexError>;
+    /// [`IndexError::InUse`] while another rebuild is running, in this process or another, and
+    /// [`IndexError::Unwritable`] when its folder or file cannot be created.
+    fn rebuild(&self, types: &ContentTypes) -> Result<Self::Rebuild, IndexError>;
 }
 
 /// A rebuild in progress: everything put becomes the index at [`Self::commit`], and nothing else.
 pub trait IndexRebuild {
-    /// Adds `item`, replacing an item with the same identity. Order does not matter.
+    /// Adds `item`, replacing an item with the same identity, with the `words` by which it is found;
+    /// `None` on a site that has no search. Order does not matter.
     ///
     /// # Errors
     ///
     /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
-    fn put(&mut self, item: &IndexedItem) -> Result<(), IndexError>;
+    fn put(&mut self, item: &IndexedItem, words: Option<&ItemWords>) -> Result<(), IndexError>;
+
+    /// Adds the final HTML of the item `id`, replacing what was added for it. Order does not matter,
+    /// before or after the item (specs/030-site-search research R17).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
+    fn put_content(&mut self, id: &ContentId, content: &StoredContent) -> Result<(), IndexError>;
 
     /// Adds `term`, replacing a term with the same identity. Order does not matter, before or
     /// after the items that hold it.
@@ -272,6 +302,15 @@ pub trait ContentIndex {
     ///
     /// [`IndexError::Damaged`].
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError>;
+
+    /// The final HTML of the item `id`, also of one that visitors do not see: whoever shows it asks
+    /// for that first. `None` for an item that the index does not have, and for one that was added
+    /// without it.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn content(&self, id: &ContentId) -> Result<Option<StoredContent>, IndexError>;
 
     /// The item of `kind` whose slug is `slug`: for a hierarchical kind, among the items under
     /// `parent` (`None`: the top ones); a dated kind's items have no parent, and `parent` must be
@@ -447,6 +486,31 @@ pub trait ContentIndex {
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError>;
+
+    /// At most `limit` of the items visible at `moment` that `search` finds, from position `offset`,
+    /// and how many it finds in all (specs/030-site-search research R8, R9). An item is found if it
+    /// has everything that is sought and nothing that is left out:
+    ///
+    /// - a word is found as it is, and as every word of one of its stems. Its stems are those of the
+    ///   search, and those that it has in visible items, where it may be written with accents;
+    /// - a phrase is found where its words follow each other in one place of an item.
+    ///
+    /// `domain::search::Scale` says how well an item matches, with the numbers of all items visible at
+    /// `moment`, whatever their kind; `domain::search::Standing` says their order, by the item's own
+    /// date, then its address, those without one first, then its identity. Items that are not visible
+    /// at `moment` never change anything. A search that seeks nothing finds nothing, as does one of an
+    /// index without words.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn search(
+        &self,
+        moment: Timestamp,
+        search: &Search<'_>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Matches, IndexError>;
 
     /// The redirects from the address of key `key`, as [`IndexRebuild::put_redirect`] stored them
     /// (specs/015-redirects research R7).

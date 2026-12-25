@@ -7,13 +7,14 @@ use application::content::SiteRules;
 use application::index::IndexError;
 use application::serving::{AnswerError, Validity};
 use application::visibility::Visitors;
-use domain::content::{ContentKind, VisibleFrom};
+use domain::content::{ContentKind, TypeSlug, VisibleFrom};
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use testkit::fakes::FakeMarkup;
 use testkit::resolution::moments;
 
 use crate::served::{BLOG, Sample, Served, id};
+use crate::themed::{post, site};
 
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(second).unwrap_or_default()
@@ -61,17 +62,19 @@ proptest! {
     }
 }
 
+/// How often content was answered with `outcome`.
+fn told(served: &Served, outcome: &str) -> usize {
+    let recorded = served.metrics.recorded();
+    recorded
+        .iter()
+        .filter(|metric| metric.name == "whisper.content.renders")
+        .filter(|metric| metric.labels == [("outcome", outcome)])
+        .count()
+}
+
 /// How often content was made, and reused.
 fn counted(served: &Served) -> (usize, usize) {
-    let counted = |outcome| {
-        let recorded = served.metrics.recorded();
-        recorded
-            .iter()
-            .filter(|metric| metric.name == "whisper.content.renders")
-            .filter(|metric| metric.labels == [("outcome", outcome)])
-            .count()
-    };
-    (counted("made"), counted("reused"))
+    (told(served, "made"), told(served, "reused"))
 }
 
 /// The address of the post that the page `about` links to, and the moment it appears.
@@ -131,6 +134,36 @@ fn a_linked_post_that_appears_changes_the_content_at_once() {
     assert_eq!(counted(&served), (3, 0));
     assert_eq!(html(Timestamp::MIN), "<p>it</p>\n");
     assert_eq!(counted(&served), (3, 1));
+}
+
+/// FR-021 and AD-123: what the index stores is read once its moment has come, and rendered before.
+#[test]
+fn stored_content_is_read_once_and_rendered_only_before_its_moment() {
+    let served = site(&[
+        ("content/recipes/a.md", &post("A", 2, "", "[b](b.md)\n")),
+        ("content/recipes/b.md", &post("B", 4, "", "Hi\n")),
+    ]);
+    let recipes = ContentKind::Custom(TypeSlug::new("recipes").unwrap());
+    let recipe = id(recipes, "a");
+    let counts = || ["stored", "made", "reused"].map(|outcome| told(&served, outcome));
+    let html = |moment: &str| {
+        let content = served.view(moment.parse().unwrap()).rendered(&recipe);
+        content.unwrap().map(|content| content.html.clone())
+    };
+    let (hidden, before) = ("2026-01-01T00:00:00Z", "2026-01-03T00:00:00Z");
+    let (appears, after) = ("2026-01-04T00:00:00Z", "2026-02-01T00:00:00Z");
+    let linked = html(appears).unwrap();
+    assert!(linked.contains("href=\"/recipes/b/\""), "{linked}");
+    assert_eq!(counts(), [1, 0, 0]);
+    assert_eq!(html(after).as_ref(), Some(&linked));
+    assert_eq!(counts(), [1, 0, 1]);
+    // The clock goes back: neither what is stored nor what is kept is right there.
+    assert_eq!(html(before).as_deref(), Some("<p>b</p>\n"));
+    assert_eq!(counts(), [1, 1, 1]);
+    assert_eq!(html(hidden), None);
+    assert_eq!(counts(), [1, 1, 1]);
+    assert_eq!(html(after), Some(linked));
+    assert_eq!(counts(), [2, 1, 1]);
 }
 
 #[test]

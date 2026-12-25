@@ -322,7 +322,8 @@ pub const CERTIFICATE_ATTEMPTS: Counter = Counter::new(
     &["outcome"],
 );
 
-/// Asks for an item's rendered content while serving, by whether it had to be made.
+/// Asks for an item's rendered content while serving, by whether it was kept in memory, stored in the
+/// index, or had to be made.
 pub const CONTENT_RENDERS: Counter = Counter::new(
     "whisper.content.renders",
     Unit::Count,
@@ -370,6 +371,23 @@ pub const THEME_LOOKUPS: Counter = Counter::new(
     "whisper.theme.lookups",
     Unit::Count,
     "What handlers of themes asked of the site.",
+    &["outcome"],
+);
+
+/// Searches of the site; `outcome` is `found`, `nothing`, `busy` (too many others searched), or `failed`
+/// (the index could not be read). What was searched for is never recorded.
+pub const SEARCHES: Counter = Counter::new(
+    "whisper.search.searches",
+    Unit::Count,
+    "Searches of the site.",
+    &["outcome"],
+);
+
+/// Time that a search took, its wait for a place included.
+pub const SEARCH_DURATION: Histogram = Histogram::new(
+    "whisper.search.duration",
+    Unit::Seconds,
+    "Time that a search took, its wait for a place included.",
     &["outcome"],
 );
 
@@ -450,6 +468,8 @@ pub const CATALOGUE: &[Metric] = &[
     THEME_ANSWERS.metric(),
     THEME_ANSWER_DURATION.metric(),
     THEME_LOOKUPS.metric(),
+    SEARCHES.metric(),
+    SEARCH_DURATION.metric(),
     ENDPOINT_REQUESTS.metric(),
     ENDPOINT_DURATION.metric(),
     ENDPOINT_UNPROVEN.metric(),

@@ -141,6 +141,7 @@ fn every_permalink_setting_is_read() {
             page_base: segment("p"),
             date_base: Some(segment("archive")),
             per_page: PerPage::new(25).unwrap(),
+            search: Some(segment("search")),
         }
     );
     let recipes = ContentKind::Custom(TypeSlug::new("recipes").unwrap());

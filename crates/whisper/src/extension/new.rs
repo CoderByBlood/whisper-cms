@@ -160,7 +160,7 @@ const TEMPLATES: [(ExtensionKind, Language, &str, &str); 22] = [
 ];
 
 /// The templates that a theme has in every language: each path and text.
-const THEME: [(&str, &str); 17] = [
+const THEME: [(&str, &str); 18] = [
     (
         "templates/layout.html",
         include_str!("../../starters/theme/templates/layout.html"),
@@ -172,6 +172,10 @@ const THEME: [(&str, &str); 17] = [
     (
         "templates/archive.html",
         include_str!("../../starters/theme/templates/archive.html"),
+    ),
+    (
+        "templates/search.html",
+        include_str!("../../starters/theme/templates/search.html"),
     ),
     (
         "templates/post.html",

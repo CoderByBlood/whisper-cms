@@ -42,3 +42,4 @@ Branch: `016-content-rendering`
   (some in feature 15's code), and one test of `TestCollector` could end before the collector had read
   what it sent. Each has a fixed test now, and `adapter-markup`'s property of attributes counts names
   written twice, as the limit does.
+- 2026-12-24: feature 30 stores the final HTML of each item in the index (AD-123, specs/030-site-search); research R9 and contracts/library-api.md updated.

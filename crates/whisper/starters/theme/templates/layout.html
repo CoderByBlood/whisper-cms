@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ site.language or "en" }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,6 +11,13 @@
 <body>
 <header>
 <p><a href="{{ site.home }}">{{ site.title }}</a></p>
+{%- if site.search %}
+<form role="search" action="{{ site.search }}">
+<label for="search">Search</label>
+<input type="search" id="search" name="q" value="{{ list.search }}" maxlength="200">
+<button type="submit">Search</button>
+</form>
+{%- endif %}
 <button type="button" id="mode" aria-pressed="false" hidden>Dark mode</button>
 </header>
 <main>

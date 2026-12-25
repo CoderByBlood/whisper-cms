@@ -13,6 +13,7 @@ pub mod markup;
 pub mod policy;
 pub mod proposals;
 pub mod repository;
+pub mod search;
 pub mod secrets;
 pub mod serving;
 pub mod telemetry;

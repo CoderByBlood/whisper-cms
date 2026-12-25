@@ -94,16 +94,16 @@ Span `whisper.index.rebuild`, field `outcome` = `built`, `refused`, or `failed` 
 
 ## adapter-index (new crate)
 
-### `RedbIndex`
+### `SiteIndex`
 
-Implements `IndexStore` for one index folder. `RedbIndex::new(folder: PathBuf)` does no I/O; the
-file is `folder/content.redb`. Tables and keys: research R7. One `redb::Database` per `RedbIndex`,
-opened on first use and shared by its readers and its rebuild.
+Implements `IndexStore` for one index folder. `SiteIndex::new(folder: PathBuf)` does no I/O. Fields and
+keys: specs/030-site-search/data-model.md (since 2026-12-24, AD-118). Each opening checks the files and
+gives a reader that keeps its state; a rebuild holds a lock for as long as it runs.
 
 ## Relationships
 
 ```text
-SiteDirectory ──index()──▶ RedbIndex (IndexStore)
+SiteDirectory ──index()──▶ SiteIndex (IndexStore)
      │                         ├── open() ──▶ ContentIndex (queries) ──snapshot()──▶ IndexSnapshot
      └─repository()─▶ SiteRepository ─▶ CommitContent (ContentFiles) ─check_content─▶ ContentSet
                                                      └─ pass 2: IndexedItem ─put()─▶ IndexRebuild ─commit(IndexBuild)

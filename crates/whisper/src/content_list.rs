@@ -5,10 +5,11 @@ use std::io::{self, Write};
 
 use adapter_config::TomlFiles;
 use adapter_git::GixRepositories;
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use application::configuration::load;
 use application::content::SiteRules;
 use application::repository::{GitError, SiteRepositories, SiteRepository};
+use application::search::SiteSearchError;
 use application::telemetry::Metrics;
 use application::visibility::{ContentListing, ListError, ListedItem, RenderError, list_content};
 use domain::configuration::{BaseAddress, InvalidValue, SiteConfiguration, TimeZoneName};
@@ -44,6 +45,8 @@ pub(crate) enum Refusal {
     List(#[from] ListError),
     #[error(transparent)]
     Render(#[from] RenderError),
+    #[error(transparent)]
+    Search(#[from] SiteSearchError),
     #[error("`--type {kind}` names no kind of this site; use {expected}")]
     UnknownKind { kind: String, expected: String },
 }
@@ -57,6 +60,7 @@ impl Refusal {
             Self::Git(error) => error.kind(),
             Self::List(error) => error.kind(),
             Self::Render(error) => error.kind(),
+            Self::Search(error) => error.kind(),
             Self::UnknownKind { .. } => "unknown_kind",
         }
     }
@@ -75,10 +79,9 @@ impl Refusal {
 }
 
 /// The exit status of each refusal that is not 65 (contracts/whisper-cli.md).
-const STATUSES: [(&str, ExitStatus); 4] = [
+const STATUSES: [(&str, ExitStatus); 3] = [
     ("no_repository", ExitStatus::NoInput),
     ("unknown_kind", ExitStatus::Usage),
-    ("in_use", ExitStatus::TemporaryFailure),
     ("io", ExitStatus::Failure),
 ];
 
@@ -110,7 +113,7 @@ fn written(item: &ListedItem, base: &BaseAddress) -> Option<String> {
 }
 
 /// The kind of `types` whose folder is `text`.
-fn kind_named(text: &str, types: &ContentTypes) -> Result<ContentKind, Refusal> {
+pub(crate) fn kind_named(text: &str, types: &ContentTypes) -> Result<ContentKind, Refusal> {
     types.kind_of(text).ok_or_else(|| {
         let names: Vec<String> = types
             .kinds()
@@ -132,7 +135,7 @@ pub(crate) fn listed<T>(
     format: ReportFormat,
     metrics: &impl Metrics,
     list: impl FnOnce(
-        &RedbIndex,
+        &SiteIndex,
         &domain::repository::CommitId,
         &SiteConfiguration,
         Timestamp,
@@ -157,7 +160,7 @@ pub(crate) fn listed<T>(
     };
     let directory = loaded.settings.site_directory();
     let listed = checked_out(&directory.repository()).and_then(|commit| {
-        let store = RedbIndex::new(directory.index());
+        let store = SiteIndex::new(directory.index());
         list(&store, &commit, &loaded.site, moment)
     });
     match listed {

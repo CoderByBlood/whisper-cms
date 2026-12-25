@@ -189,6 +189,9 @@ type need no mapping. `taxonomies` is reserved as a type slug so the folders nev
 
 ## R8. Queryable fields are indexed in one table, keyed by value, then in the kind's order
 
+**The layout changed on 2026-12-24** (specs/030-site-search/data-model.md, AD-118): each field has a list upwards and one
+downwards. A sort or one condition reads one list; several conditions read every match (TD-57).
+
 **Decision**: The index gains two tables (schema version 4, research R11):
 
 - `FIELD_VALUES`: for each item visible at some moment and each of its queryable fields' values

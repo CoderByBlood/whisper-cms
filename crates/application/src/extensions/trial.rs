@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use domain::address::{RequestPath, Resolution};
+use domain::address::{RequestPath, Resolution, Target};
 use domain::configuration::SiteConfiguration;
 use domain::extension::trial::{
     Answered, Difference, Get, Inputs, Level, Line, Outcome, RefusedSetting, Sent, Step,
@@ -47,10 +47,11 @@ use super::{
 };
 use crate::configuration::load::read_problems;
 use crate::configuration::{ConfigurationFiles, Invalid, ReadError};
-use crate::index::ContentIndex;
+use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
 use crate::proposals::{Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing};
-use crate::serving::{AnswerError, RenderedItems, SiteView, without_content};
+use crate::search::SearchPlaces;
+use crate::serving::{AnswerError, RenderedItems, Searching, SiteView, without_content};
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
 use crate::themes::{self, ActiveTheme, Shown, Themes, answer_watched};
@@ -330,6 +331,34 @@ where
     })
 }
 
+/// What a visitor who asks with `query` finds, if `resolution` is the search page.
+fn searched<I: ContentIndex, K: RenderedItems, P: ContentMarkup, M: Metrics>(
+    view: &SiteView<'_, I, K, P, M>,
+    resolution: &Resolution,
+    query: Option<&str>,
+) -> Result<Option<Searching>, IndexError> {
+    match resolution {
+        Resolution::Found { target, .. } if target.target == Target::Search => {
+            view.searched(query, target.page).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// What a theme is told of `get`.
+fn facts(get: &Get) -> RequestFacts {
+    let (path, query) = get.parts();
+    let headers = get.headers.iter();
+    RequestFacts {
+        method: RouteMethod::Get.as_str().to_owned(),
+        path: path.to_owned(),
+        query: query.map(str::to_owned),
+        headers: headers
+            .map(|(name, value)| (name.clone(), value.as_bytes().to_vec()))
+            .collect(),
+    }
+}
+
 /// What the theme in `package` answers to a request at a moment, or a plugin instead of it, with those
 /// of `collected` that are accepted; `None` where the host answers itself.
 fn ask<S, T, M, X, N, E, I, K, P>(
@@ -355,11 +384,10 @@ where
     let base = site.site.base_address();
     let (path, query) = get.parts();
     let runs = (package.module.clone(), run.access.clone());
-    let templates = package.templates.clone();
     let theme = ActiveTheme::of_parts(
         &package.manifest,
         runs,
-        templates,
+        package.templates.clone(),
         package.assets.clone(),
         base,
     );
@@ -380,8 +408,24 @@ where
         began: run.began,
     };
     let resolution = Visitors::new(site.index, moment).resolve(&request)?;
+    // One request after the other: no search ever waits.
+    let places = SearchPlaces::with(1, 0, Duration::ZERO);
+    let view = SiteView {
+        index: site.index,
+        site: site.site,
+        rendered: site.rendered,
+        markup: site.markup,
+        metrics: ports.metrics,
+        searches: &places,
+        moment,
+    };
+    let searched = searched(&view, &resolution, query)?;
     let wanted = match &resolution {
-        Resolution::Found { target, .. } => themes::Wanted::Page(Some(target)),
+        Resolution::Found { target, .. } => match &searched {
+            None => themes::Wanted::Page(Some(target)),
+            Some(Searching::Page(page)) => themes::Wanted::Search(page),
+            Some(_) => themes::Wanted::Page(None),
+        },
         Resolution::Redirect { .. } => return Ok(None),
         Resolution::NotFound => {
             let routes = themes.active.as_ref().map(ActiveTheme::routes);
@@ -402,24 +446,7 @@ where
         Some(Detour::Status(status)) => Some(status),
         None => None,
     };
-    let headers = get.headers.iter();
-    let asked = RequestFacts {
-        method: RouteMethod::Get.as_str().to_owned(),
-        path: path.to_owned(),
-        query: query.map(str::to_owned),
-        headers: headers
-            .map(|(name, value)| (name.clone(), value.as_bytes().to_vec()))
-            .collect(),
-    };
-    let view = SiteView {
-        index: site.index,
-        site: site.site,
-        rendered: site.rendered,
-        markup: site.markup,
-        metrics: ports.metrics,
-        moment,
-    };
-    let watched = answer_watched(&themes, &view, &wanted, &asked, instead)?;
+    let watched = answer_watched(&themes, &view, &wanted, &facts(get), instead)?;
     let route = watched.route.map_or_default(ToString::to_string);
     let mut settle = |mut made: Made<'_>| collected.settle(ports.proposing, path, &mut made);
     let answer = match watched.shown {

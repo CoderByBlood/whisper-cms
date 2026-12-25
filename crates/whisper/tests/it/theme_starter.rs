@@ -14,7 +14,7 @@ use crate::starter::{build, project};
 use crate::theme_parity::site_of;
 
 /// An address of each kind of page of the starter's site, its status, and what its page has.
-const PAGES: [(&str, u16, &str); 12] = [
+const PAGES: [(&str, u16, &str); 15] = [
     ("/", 200, "<h1>Sea &amp; Salt</h1>"),
     ("/page/2/", 200, "Page 2 of 2"),
     ("/2026/12/17/first/", 200, "<h1>First</h1>"),
@@ -26,6 +26,13 @@ const PAGES: [(&str, u16, &str); 12] = [
     ("/2026/12/", 200, "<h1>2026-12</h1>"),
     ("/recipes/", 200, "<h1>recipes</h1>"),
     ("/recipes/soup/", 200, "<h1>Soup</h1>"),
+    (
+        "/search/",
+        200,
+        "<form role=\"search\" action=\"/search/\">",
+    ),
+    ("/search/?q=one", 200, "3 results for “one”"),
+    ("/search/page/2/?q=one", 200, "Page 2 of 2"),
     ("/nothing/", 404, "<h1>Not found</h1>"),
 ];
 
@@ -58,6 +65,7 @@ fn starts_and_shows_every_page(language: &str) {
         let page = reply.text();
         assert!(page.contains(part), "{language} {address}: {page}");
         assert!(page.contains("id=\"mode\""), "{language} {address}: {page}");
+        assert!(page.contains("name=\"q\""), "{language} {address}: {page}");
         assert_eq!(reply.header("set-cookie"), None, "{language} {address}");
     }
     // The script of the modes is before the body, and is not put off.

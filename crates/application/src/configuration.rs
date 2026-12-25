@@ -17,6 +17,7 @@ mod ports;
 mod problem;
 pub(crate) mod redirects;
 mod schema;
+mod search;
 mod serving;
 mod types;
 pub(crate) mod validate;

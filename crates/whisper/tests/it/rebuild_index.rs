@@ -10,7 +10,7 @@ use crate::site_repository;
 use std::fs;
 use std::process::Output;
 
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use application::index::{ContentIndex, IndexStore, ancestors};
 use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, TermId, TermPath};
 use process::{command, text};
@@ -64,7 +64,7 @@ fn a_verified_site_is_indexed_and_reported() {
     );
     assert!(report.starts_with(&expected), "{report}");
     assert!(report.ends_with(" s\n"), "{report}");
-    assert!(site.work.join("site/index/content.redb").is_file());
+    assert!(site.work.join("site/index/meta.json").is_file());
     let output = rebuild(&site, &["--format", "json"]);
     assert_status(&output, 0);
     let report = json(&output);
@@ -190,14 +190,14 @@ fn custom_items_are_indexed_counted_and_reported_by_kind() {
         ),
         "{report}"
     );
-    assert!(report.contains("(schema 9)"), "{report}");
+    assert!(report.contains("(schema 10)"), "{report}");
     let report = json(&rebuild(&site, &["--format", "json"]));
-    assert_eq!(report["schema_version"], 9);
+    assert_eq!(report["schema_version"], 10);
     assert_eq!(
         report["custom"],
         serde_json::json!({ "docs": 2, "recipes": 2 })
     );
-    let index = RedbIndex::new(site.work.join("site/index")).open().unwrap();
+    let index = SiteIndex::new(site.work.join("site/index")).open().unwrap();
     let recipes = index.build().types.kind_of("recipes").unwrap();
     let docs = index.build().types.kind_of("docs").unwrap();
     let soup = index
@@ -272,7 +272,7 @@ fn uncommitted_changes_are_listed_and_refused_with_65() {
     assert_eq!(report["reason"], "uncommitted");
     assert_eq!(report["changes"][0]["kind"], "added");
     assert_eq!(report["changes"][1]["path"], "content/posts/second.md");
-    assert!(!site.work.join("site/index/content.redb").exists());
+    assert!(!site.work.join("site/index/meta.json").exists());
 }
 
 #[test]
@@ -370,10 +370,12 @@ fn a_damaged_repository_is_refused_with_65() {
 }
 
 #[test]
-fn an_index_in_use_is_refused_with_75() {
+fn a_second_rebuild_is_refused_with_75() {
     let site = pulled();
-    let held = RedbIndex::new(site.work.join("site/index"));
-    let _rebuild = held.rebuild().unwrap();
+    let held = SiteIndex::new(site.work.join("site/index"));
+    let _rebuild = held
+        .rebuild(&domain::content::ContentTypes::default())
+        .unwrap();
     let output = rebuild(&site, &[]);
     assert_status(&output, 75);
     assert!(text(&output.stderr).contains("wait for it to finish"));
@@ -397,7 +399,7 @@ fn an_index_folder_that_cannot_be_made_is_refused_with_73() {
 fn the_built_index_answers_queries() {
     let site = pulled();
     assert_status(&rebuild(&site, &[]), 0);
-    let index = RedbIndex::new(site.work.join("site/index")).open().unwrap();
+    let index = SiteIndex::new(site.work.join("site/index")).open().unwrap();
     let id = |kind, text: &str| ContentId::new(kind, ContentPath::new(text).unwrap());
     let hello = index
         .by_slug(ContentKind::Post, None, &Slug::new("hello").unwrap())

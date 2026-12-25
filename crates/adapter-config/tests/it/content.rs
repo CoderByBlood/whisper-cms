@@ -223,6 +223,7 @@ fn a_name_that_is_not_unicode_is_refused_by_the_content_check() {
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     );

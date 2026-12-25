@@ -14,7 +14,7 @@ use crate::type_list::conforms;
 use std::fs;
 use std::process::Output;
 
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use application::index::IndexStore;
 use process::text;
 use serde_json::Value;
@@ -142,16 +142,18 @@ fn every_refusal_has_its_status() {
     assert!(text(&output.stderr).contains("no such item"));
     assert_status(&render(&site, &["pages/about", "--at", "soon"]), 2);
     assert_status(&render(&site, &[]), 2);
-    // An index of another commit, held, damaged, and missing.
+    // An index of another commit, read while it is rebuilt, damaged, and missing.
     site.commit("main", &[("content/pages/more.md", ABOUT.as_bytes())]);
     assert_status(&site.pull(&[]), 0);
     refused(&json("pages/about"), 65, "other_commit");
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
-    let file = site.work.join("site/index/content.redb");
+    let file = site.work.join("site/index/meta.json");
     {
-        let held = RedbIndex::new(site.work.join("site/index"));
-        let _rebuild = held.rebuild().unwrap();
-        refused(&json("pages/about"), 75, "in_use");
+        let held = SiteIndex::new(site.work.join("site/index"));
+        let _rebuild = held
+            .rebuild(&domain::content::ContentTypes::default())
+            .unwrap();
+        assert_status(&json("pages/about"), 0);
     }
     fs::write(&file, "not an index").unwrap();
     refused(&json("pages/about"), 65, "damaged_index");

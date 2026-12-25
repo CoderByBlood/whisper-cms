@@ -13,22 +13,27 @@ mod ports;
 mod query;
 mod rebuild;
 mod redirects;
+pub(crate) mod rendered;
+mod searching;
 mod snapshot;
+mod words;
 
 pub use codec::{
-    decode_build, decode_fields, decode_item, decode_redirect, decode_target, decode_term,
-    encode_build, encode_fields, encode_item, encode_redirect, encode_target, encode_term,
+    decode_build, decode_content, decode_fields, decode_item, decode_redirect, decode_target,
+    decode_term, encode_build, encode_content, encode_fields, encode_item, encode_redirect,
+    encode_target, encode_term,
 };
 pub use commit_content::CommitContent;
 pub use history::{FormerAddresses, former_addresses};
 pub use ports::{
     ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
-    IndexedItem, IndexedTerm,
+    IndexedItem, IndexedTerm, StoredContent,
 };
 pub use query::{
     Condition, Direction, FieldQuery, MAX_CONDITIONS, QueryError, Test, order, sort_bytes,
 };
 pub use rebuild::{RebuildError, Rebuilt, index_commit, index_files, rebuild_index};
+pub use searching::{Among, Matches, Search};
 pub use snapshot::{
     Archive, AtMoment, AuthorsAtMoment, Children, Filtered, IndexSnapshot, Queried,
     QueriesAtMoment, TermsAtMoment, ancestors, snapshot,

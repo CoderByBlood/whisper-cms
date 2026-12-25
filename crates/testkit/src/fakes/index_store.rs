@@ -5,16 +5,19 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use application::index::{
     ContentIndex, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild,
-    IndexStore, IndexedItem, IndexedTerm,
+    IndexStore, IndexedItem, IndexedTerm, Matches, Search, StoredContent,
 };
 use domain::address::{Address, AddressKey, Target};
 use domain::content::{
-    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, Slug, Sticky, TaxonomySlug,
-    TermId,
+    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, Slug, Sticky,
+    TaxonomySlug, TermId,
 };
 use domain::policy::IdentityName;
 use domain::redirect::StoredRedirect;
+use domain::search::ItemWords;
 use jiff::Timestamp;
+
+use crate::plain_search::plain_search;
 
 /// A committed index: its build record, its items, and its terms, by identity, and what each
 /// stored address names, by key.
@@ -25,8 +28,12 @@ struct Committed {
     terms: BTreeMap<TermId, IndexedTerm>,
     addresses: BTreeMap<AddressKey, Target>,
     redirects: BTreeMap<AddressKey, StoredRedirect>,
+    contents: BTreeMap<ContentId, StoredContent>,
+    words: BTreeMap<ContentId, ItemWords>,
     /// The item that cannot be read, if any.
     unreadable: Option<ContentId>,
+    /// The item whose stored content cannot be read, if any.
+    unreadable_content: Option<ContentId>,
 }
 
 /// The state every handle on one fake store shares.
@@ -34,7 +41,6 @@ struct Committed {
 struct Shared {
     committed: Option<Committed>,
     damaged: bool,
-    other_process: bool,
     rebuilding: bool,
     failure: Option<Failure>,
     commits: usize,
@@ -51,13 +57,15 @@ enum Failure {
     PutAddress,
     /// Every `put_redirect` fails.
     PutRedirect,
+    /// Every `put_content` fails.
+    PutContent,
     /// Every commit fails.
     Commit,
 }
 
 /// An index in memory with the semantics of the port: readers keep the index they opened, a
 /// rebuild replaces it whole at its commit, and a second rebuild while one runs is refused with
-/// `InUse`. Switches make it damaged, held by another process, or failing part-way through a
+/// `InUse`. Switches make it damaged, being rebuilt by another process, or failing part-way through a
 /// rebuild, for the tests of what uses it.
 #[derive(Clone, Debug, Default)]
 pub struct FakeIndexStore {
@@ -100,7 +108,10 @@ impl FakeIndexStore {
             terms,
             addresses,
             redirects: BTreeMap::new(),
+            contents: BTreeMap::new(),
+            words: BTreeMap::new(),
             unreadable: None,
+            unreadable_content: None,
         });
         self
     }
@@ -114,6 +125,16 @@ impl FakeIndexStore {
                     .iter()
                     .map(|redirect| (redirect.address().key(), redirect.clone())),
             );
+        }
+        self
+    }
+
+    /// The same store, in whose index the final HTML of the item `id` cannot be read, though the item
+    /// can. Without an index it changes nothing.
+    #[must_use]
+    pub fn failing_content(self, id: ContentId) -> Self {
+        if let Some(committed) = &mut self.lock().committed {
+            committed.unreadable_content = Some(id);
         }
         self
     }
@@ -134,10 +155,10 @@ impl FakeIndexStore {
         self
     }
 
-    /// A store that another process holds open, so every open and rebuild is `InUse`.
+    /// A store that another process is rebuilding, so every rebuild is `InUse`. It can be opened.
     #[must_use]
-    pub fn held_by_another_process(self) -> Self {
-        self.lock().other_process = true;
+    pub fn being_rebuilt(self) -> Self {
+        self.lock().rebuilding = true;
         self
     }
 
@@ -159,6 +180,13 @@ impl FakeIndexStore {
     #[must_use]
     pub fn failing_put_redirect(self) -> Self {
         self.lock().failure = Some(Failure::PutRedirect);
+        self
+    }
+
+    /// The same store, whose rebuilds fail at the first `put_content`.
+    #[must_use]
+    pub fn failing_put_content(self) -> Self {
+        self.lock().failure = Some(Failure::PutContent);
         self
     }
 
@@ -198,9 +226,6 @@ impl IndexStore for FakeIndexStore {
 
     fn open(&self) -> Result<FakeIndex, IndexError> {
         let shared = self.lock();
-        if shared.other_process {
-            return Err(IndexError::InUse);
-        }
         if shared.damaged {
             return Err(IndexError::Damaged {
                 reason: "the fake was told it is damaged".to_owned(),
@@ -216,9 +241,9 @@ impl IndexStore for FakeIndexStore {
         }
     }
 
-    fn rebuild(&self) -> Result<FakeRebuild, IndexError> {
+    fn rebuild(&self, _types: &ContentTypes) -> Result<FakeRebuild, IndexError> {
         let mut shared = self.lock();
-        if shared.other_process || shared.rebuilding {
+        if shared.rebuilding {
             return Err(IndexError::InUse);
         }
         shared.rebuilding = true;
@@ -228,13 +253,9 @@ impl IndexStore for FakeIndexStore {
             terms: BTreeMap::new(),
             addresses: BTreeMap::new(),
             redirects: BTreeMap::new(),
-            fail_after: match shared.failure {
-                Some(Failure::PutAfter(count)) => Some(count),
-                _ => None,
-            },
-            fail_terms: matches!(shared.failure, Some(Failure::PutTerm)),
-            fail_addresses: matches!(shared.failure, Some(Failure::PutAddress)),
-            fail_redirects: matches!(shared.failure, Some(Failure::PutRedirect)),
+            contents: BTreeMap::new(),
+            words: BTreeMap::new(),
+            failure: shared.failure,
         })
     }
 }
@@ -247,29 +268,41 @@ pub struct FakeRebuild {
     terms: BTreeMap<TermId, IndexedTerm>,
     addresses: BTreeMap<AddressKey, Target>,
     redirects: BTreeMap<AddressKey, StoredRedirect>,
-    fail_after: Option<usize>,
-    fail_terms: bool,
-    fail_addresses: bool,
-    fail_redirects: bool,
+    contents: BTreeMap<ContentId, StoredContent>,
+    words: BTreeMap<ContentId, ItemWords>,
+    /// What was to fail when the rebuild began.
+    failure: Option<Failure>,
 }
 
 impl IndexRebuild for FakeRebuild {
-    fn put(&mut self, item: &IndexedItem) -> Result<(), IndexError> {
-        if self
-            .fail_after
-            .is_some_and(|count| self.items.len() >= count)
-        {
+    fn put(&mut self, item: &IndexedItem, words: Option<&ItemWords>) -> Result<(), IndexError> {
+        if matches!(self.failure, Some(Failure::PutAfter(count)) if self.items.len() >= count) {
             return Err(IndexError::Unwritable {
                 path: "fake".into(),
                 reason: "the fake was told to fail".to_owned(),
             });
         }
-        self.items.insert(item.item.id(), item.clone());
+        let id = item.item.id();
+        self.words.remove(&id);
+        self.words
+            .extend(words.map(|words| (id.clone(), words.clone())));
+        self.items.insert(id, item.clone());
+        Ok(())
+    }
+
+    fn put_content(&mut self, id: &ContentId, content: &StoredContent) -> Result<(), IndexError> {
+        if matches!(self.failure, Some(Failure::PutContent)) {
+            return Err(IndexError::Unwritable {
+                path: "fake".into(),
+                reason: "the fake was told its contents fail".to_owned(),
+            });
+        }
+        self.contents.insert(id.clone(), content.clone());
         Ok(())
     }
 
     fn put_term(&mut self, term: &IndexedTerm) -> Result<(), IndexError> {
-        if self.fail_terms {
+        if matches!(self.failure, Some(Failure::PutTerm)) {
             return Err(IndexError::Unwritable {
                 path: "fake".into(),
                 reason: "the fake was told its terms fail".to_owned(),
@@ -280,7 +313,7 @@ impl IndexRebuild for FakeRebuild {
     }
 
     fn put_address(&mut self, address: &Address, target: &Target) -> Result<(), IndexError> {
-        if self.fail_addresses {
+        if matches!(self.failure, Some(Failure::PutAddress)) {
             return Err(IndexError::Unwritable {
                 path: "fake".into(),
                 reason: "the fake was told its addresses fail".to_owned(),
@@ -291,7 +324,7 @@ impl IndexRebuild for FakeRebuild {
     }
 
     fn put_redirect(&mut self, redirect: &StoredRedirect) -> Result<(), IndexError> {
-        if self.fail_redirects {
+        if matches!(self.failure, Some(Failure::PutRedirect)) {
             return Err(IndexError::Unwritable {
                 path: "fake".into(),
                 reason: "the fake was told its redirects fail".to_owned(),
@@ -307,6 +340,8 @@ impl IndexRebuild for FakeRebuild {
         let terms = std::mem::take(&mut self.terms);
         let addresses = std::mem::take(&mut self.addresses);
         let redirects = std::mem::take(&mut self.redirects);
+        let contents = std::mem::take(&mut self.contents);
+        let words = std::mem::take(&mut self.words);
         let mut shared = self.store.lock();
         if matches!(shared.failure, Some(Failure::Commit)) {
             return Err(IndexError::Damaged {
@@ -319,7 +354,10 @@ impl IndexRebuild for FakeRebuild {
             terms,
             addresses,
             redirects,
+            contents,
+            words,
             unreadable: None,
+            unreadable_content: None,
         });
         shared.damaged = false;
         shared.commits += 1;
@@ -437,6 +475,15 @@ impl ContentIndex for FakeIndex {
             });
         }
         Ok(self.0.items.get(id).cloned())
+    }
+
+    fn content(&self, id: &ContentId) -> Result<Option<StoredContent>, IndexError> {
+        if self.0.unreadable_content.as_ref() == Some(id) {
+            return Err(IndexError::Damaged {
+                reason: "the fake was told this content cannot be read".to_owned(),
+            });
+        }
+        Ok(self.0.contents.get(id).cloned())
     }
 
     fn by_slug(
@@ -658,6 +705,20 @@ impl ContentIndex for FakeIndex {
             (offset, limit),
         ))
     }
+    fn search(
+        &self,
+        moment: Timestamp,
+        search: &Search<'_>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Matches, IndexError> {
+        let worded = self
+            .items()
+            .filter_map(|item| self.0.words.get(&item.item.id()).map(|words| (item, words)));
+        let types = &self.0.build.types;
+        Ok(plain_search(types, worded, moment, search, (offset, limit)))
+    }
+
     fn redirect(&self, key: &AddressKey) -> Result<Option<StoredRedirect>, IndexError> {
         Ok(self.0.redirects.get(key).cloned())
     }

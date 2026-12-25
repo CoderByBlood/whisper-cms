@@ -1,20 +1,18 @@
 //! An item's safe HTML as visitors see it at a moment, with every link leading to the present
 //! address of what it names (specs/016-content-rendering research R6, R9, R12).
 
-use std::path::PathBuf;
-
-use domain::content::{ContentId, LinkTarget};
-use domain::html::{AddressUse, RenderedContent};
-use domain::repository::{CommitId, RepositoryPath};
+use domain::content::ContentId;
+use domain::html::RenderedContent;
+use domain::repository::CommitId;
 use jiff::Timestamp;
 use tracing::Span;
 
 use super::Visitors;
 use super::list::{ListError, same_site};
-use crate::configuration::redirects::site_path;
-use crate::content::{SiteFile, SiteRules, kind_label, site_file};
+use crate::content::{SiteRules, kind_label};
+use crate::index::rendered::lead;
 use crate::index::{ContentIndex, IndexError, IndexStore, IndexedItem};
-use crate::markup::{ContentMarkup, Excess, LinkAnswer};
+use crate::markup::{ContentMarkup, Excess};
 use crate::serving::Validity;
 
 /// What `render_content` gives for one item.
@@ -101,11 +99,16 @@ impl<I: ContentIndex> Visitors<'_, I> {
         let mut failed = None;
         let content = markup.render(&item.body, rules.html, |written, used| {
             links += 1;
-            self.answer(&id, written, used, rules, &mut validity)
-                .unwrap_or_else(|error| {
+            lead(&id, written, used, rules, |linked| {
+                let linked = self.index.get(linked).unwrap_or_else(|error| {
                     failed = Some(error);
-                    LinkAnswer::Nowhere
-                })
+                    None
+                });
+                if let Some(linked) = &linked {
+                    validity = validity.and(Validity::of(linked.visible_from, self.moment()));
+                }
+                self.visible(linked).and_then(|linked| linked.address)
+            })
         });
         failed.map_or(
             Ok(Rendering {
@@ -115,53 +118,6 @@ impl<I: ContentIndex> Visitors<'_, I> {
             }),
             Err,
         )
-    }
-
-    /// Where `written`, in the item `from`, leads. `validity` is narrowed to the moments at which it
-    /// leads there.
-    fn answer(
-        &self,
-        from: &ContentId,
-        written: &str,
-        used: AddressUse,
-        rules: SiteRules<'_>,
-        validity: &mut Validity,
-    ) -> Result<LinkAnswer, IndexError> {
-        let address = match LinkTarget::of(from, written, used) {
-            Err(_) => None,
-            Ok(
-                LinkTarget::Anchor(address)
-                | LinkTarget::Site(address)
-                | LinkTarget::Elsewhere(address),
-            ) => Some(address),
-            Ok(LinkTarget::Media { path, suffix }) => {
-                Some(LinkTarget::media_address(&path, &suffix, rules.base))
-            }
-            Ok(LinkTarget::ContentFile { path, suffix }) => match item_at(&path, rules) {
-                // Its own anchor needs no address, which a draft may not have.
-                Some(id) if id == *from && suffix.starts_with('#') => Some(suffix),
-                Some(id) => {
-                    let linked = self.index.get(&id)?;
-                    if let Some(linked) = &linked {
-                        *validity = validity.and(Validity::of(linked.visible_from, self.moment()));
-                    }
-                    self.visible(linked)
-                        .and_then(|linked| linked.address)
-                        .map(|address| site_path(&address, rules.base) + &suffix)
-                }
-                None => None,
-            },
-        };
-        Ok(address.map_or(LinkAnswer::Nowhere, LinkAnswer::Leads))
-    }
-}
-
-/// The item whose file is at `path` on a site with `rules`.
-fn item_at(path: &RepositoryPath, rules: SiteRules<'_>) -> Option<ContentId> {
-    let below = path.components().skip(1).collect::<PathBuf>();
-    match site_file(&below, rules) {
-        Some(SiteFile::Item(id)) => Some(id),
-        Some(SiteFile::Terms(_)) | None => None,
     }
 }
 

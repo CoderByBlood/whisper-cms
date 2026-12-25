@@ -413,3 +413,17 @@ fn an_item_takes_its_fields_and_keeps_everything_else() -> TestResult {
     assert_eq!(page.with_fields(fields.clone()).details().fields, fields);
     Ok(())
 }
+
+#[test]
+fn only_texts_choices_and_lists_of_them_have_words() -> TestResult {
+    let text = |text: &str| FieldText::new(text);
+    let two = FieldValue::List(vec![
+        FieldValue::Choice("sweet".to_owned()),
+        FieldValue::Integer(4),
+        FieldValue::LongText(text("two\nlines")?),
+    ]);
+    assert_eq!(two.words(), ["sweet", "two\nlines"]);
+    assert_eq!(FieldValue::Text(text("one")?).words(), ["one"]);
+    assert_eq!(FieldValue::Boolean(true).words(), [""; 0]);
+    Ok(())
+}

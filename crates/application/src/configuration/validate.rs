@@ -21,6 +21,7 @@ use super::ingress::{site_cors, site_rate_limit, trusted_proxies};
 use super::outbound::outbound;
 use super::permalinks::{base_of, same_base, site_permalinks};
 use super::redirects::site_redirects;
+use super::search::{left_out, site_language};
 use super::serving;
 use super::types::{keys_of, site_types, type_names};
 use super::walk::{Layer, Leaf, Walk, shown, suggestion, take};
@@ -95,6 +96,8 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
     if let (Some(permalinks), Some(types), Some(taxonomies)) = (&permalinks, &types, &taxonomies) {
         problems.extend(same_base(&walk, permalinks, types, taxonomies));
     }
+    let language = site_language(&walk, &mut problems);
+    let left_out = left_out(&walk, types.as_ref(), &mut problems);
     // The types are checked against the taxonomies above, so the configuration takes them.
     let site = match (
         problems.is_empty(),
@@ -120,6 +123,8 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .with_cors(cors)
             .with_theme(theme)
             .with_plugin_order(plugin_order.unwrap_or_default())
+            .with_language(language)
+            .with_search_leaving_out(left_out)
             .with_permalinks(permalinks)
             .and_then(|site| site.with_taxonomies(taxonomies).with_content_types(types))
             .ok(),

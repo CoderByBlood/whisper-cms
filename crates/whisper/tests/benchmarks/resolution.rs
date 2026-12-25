@@ -68,7 +68,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
     },
     Benchmark {
         name: "resolution/not-found",
-        rounds: 1_000,
+        rounds: 2_000,
         tolerance: None,
         at_most: None,
         site: Some(Which::Full),

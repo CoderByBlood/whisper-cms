@@ -68,6 +68,7 @@ impl Sample {
             redirects: testkit::content::default_redirects(),
             base: &self.base,
             html: testkit::content::default_html(),
+            language: None,
         }
     }
 
@@ -379,7 +380,6 @@ fn an_index_that_is_not_of_the_site_is_refused() {
         (FakeIndexStore::default(), "no_index"),
         (sample.store().damaged(), "damaged_index"),
         (sample.store().failing_get(about.clone()), "damaged_index"),
-        (sample.store().held_by_another_process(), "in_use"),
     ] {
         assert_eq!(render(&sample, &store, &about).unwrap_err().kind(), kind);
     }

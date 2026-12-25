@@ -16,6 +16,10 @@ use crate::packages::modules;
 
 /// A lookup that [`check`] asks, and [`here`] has an answer to.
 pub const LOOKUP: &str = r#"{"item":"/a/"}"#;
+/// A lookup that [`here`] refuses, as on a site without a search.
+const OFF: &str = r#"{"words":"a"}"#;
+/// A lookup that [`here`] refuses, as while too many others are searching.
+const BUSY: &str = r#"{"words":"b"}"#;
 /// The asset that the surroundings under test must have.
 pub const ASSET: &str = "site.css";
 
@@ -30,6 +34,8 @@ pub fn here() -> FakeSurroundings {
     FakeSurroundings::default()
         .finding(LOOKUP, FOUND)
         .asset_at(ASSET, ADDRESS)
+        .refusing_lookup(OFF, LookupRefusal::NoSearch)
+        .refusing_lookup(BUSY, LookupRefusal::Busy)
 }
 
 /// Checks `surroundings`, which nothing was asked yet, and which have the asset [`ASSET`].
@@ -172,15 +178,19 @@ pub fn content_access(granted: bool) -> Access {
 }
 
 /// A module whose `entry` runs `body`. Its memory of `pages` has [`LOOKUP`] at 0, [`ASSET`] at 100,
-/// and a byte that is no UTF-8 at 200.
+/// a byte that is no UTF-8 at 200, [`OFF`] at 300, and [`BUSY`] at 400.
 fn module(entry: EntryPoint, pages: u32, body: &str) -> Vec<u8> {
+    let quoted = |text: &str| text.replace('"', "\\\"");
     let memory = if pages == 0 {
         String::new()
     } else {
         format!(
             r#"(memory (export "memory") {pages}) (data (i32.const 0) "{}")
-               (data (i32.const 100) "{ASSET}") (data (i32.const 200) "\ff")"#,
-            LOOKUP.replace('"', "\\\"")
+               (data (i32.const 100) "{ASSET}") (data (i32.const 200) "\ff")
+               (data (i32.const 300) "{}") (data (i32.const 400) "{}")"#,
+            quoted(LOOKUP),
+            quoted(OFF),
+            quoted(BUSY)
         )
     };
     let parameters = if entry == EntryPoint::Route {
@@ -222,7 +232,7 @@ fn gives(name: &str, arguments: &[i32], result: i32) -> String {
 /// (specs/025-theme-runtime contracts/host-interface.md).
 #[must_use]
 pub fn route_samples() -> Vec<RouteSample> {
-    [answering(), refused(), faulty()].concat()
+    [answering(), vec![unsearched()], refused(), faulty()].concat()
 }
 
 /// A sample in a route, with a memory of one page.
@@ -243,6 +253,25 @@ fn answered(answer: &[u8], work: u64) -> Invocation {
         answer: Some(answer.to_vec()),
         ..Invocation::ended(Ending::Completed)
     }
+}
+
+/// A handler that searches where it cannot.
+fn unsearched() -> RouteSample {
+    let size = |text: &str| i32::try_from(text.len()).unwrap_or_default();
+    sample(
+        "searches where it cannot",
+        &[
+            gives("find", &[300, size(OFF)], -4),
+            gives("find", &[400, size(BUSY)], -5),
+            // It has what the last answer gave.
+            gives("read", &[0, 0], 0),
+        ]
+        .concat(),
+        Invocation {
+            work: 20_000,
+            ..Invocation::ended(Ending::Completed)
+        },
+    )
 }
 
 /// Handlers that get what they ask for.

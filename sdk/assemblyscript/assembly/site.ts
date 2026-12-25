@@ -34,6 +34,29 @@ export class Items {
     return items;
   }
 
+  /**
+   * The items of every kind that the site's search page finds. It needs `words`, and cannot ask for
+   * fields.
+   */
+  static all(): Items {
+    return new Items();
+  }
+
+  /**
+   * Those with all of these `words`, or forms of them, as the search page finds them: the best matches first,
+   * unless they are asked for as `newest`. Only the first 200 characters and 10 words count.
+   */
+  words(words: string): Items {
+    this.asked.set("words", words);
+    return this;
+  }
+
+  /** The newest first, and not the best matches; only with `words`. */
+  newest(): Items {
+    this.asked.set("order", "date");
+    return this;
+  }
+
   /** Those that hold `term` of `taxonomy`, such as `guides/rust` of `categories`, or one below it. */
   term(taxonomy: string, term: string): Items {
     this.asked.set("term", taxonomy + ":" + term);
@@ -127,6 +150,8 @@ function lookUp(lookup: string): Json | null {
   site.lastError = null;
   if (length == -2) site.lastError = "the site does not grant `read-content`";
   else if (length == -3) site.lastError = "the handler looked up as much as it may";
+  else if (length == -4) site.lastError = "the site has no search";
+  else if (length == -5) site.lastError = "too many searches run at the same time";
   else if (length < 0) site.lastError = "content can be looked up only while a route is answered";
   if (length < 0) return null;
   const data = bytes(length, (address, capacity) => contentRead(address, capacity));

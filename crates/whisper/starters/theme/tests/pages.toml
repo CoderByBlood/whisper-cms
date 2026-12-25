@@ -70,6 +70,27 @@ route = "fallback"
 template = "archive"
 page = ["<h1>recipes</h1>", ">Soup</a>"]
 
+# A search, and its second page; what was typed is only text.
+[[test.step]]
+get = "/search/?q=one"
+[test.step.expect]
+route = "search"
+template = "search"
+context = { "list.search" = "one" }
+page = ["<h1>Search</h1>", "3 results for “one”", "value=\"one\"", "Page 1 of 2", "/search/page/2/?q=one"]
+
+[[test.step]]
+get = "/search/?q=%3Cb%3E"
+[test.step.expect]
+page = ["Nothing was found for “&lt;b&gt;”."]
+page-without = ["<b>"]
+
+[[test.step]]
+get = "/search/"
+[test.step.expect]
+page = ["<form role=\"search\" action=\"/search/\">"]
+page-without = ["Nothing was found"]
+
 [[test.step]]
 get = "/nothing/"
 [test.step.expect]

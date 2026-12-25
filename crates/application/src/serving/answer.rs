@@ -1,22 +1,26 @@
 //! The site as a server answers from it (specs/018-server-runtime research R2 and R3): one commit's
 //! index, files, and settings, which do not change while the server runs.
 
+use std::time::Duration;
+
 use domain::address::{Malformed, RequestPath, Resolution, Target};
 use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::media::MediaPath;
 use domain::proposal::Detour;
 use domain::redirect::Destination;
+use domain::search::Typed;
 use domain::theme::Routes;
 use jiff::Timestamp;
 
 use super::ports::{
     Answer, AnswerError, Answers, Finding, FoundItem, MediaFile, Place, RenderedItems, SiteFiles,
 };
-use super::view::SiteView;
+use super::view::{SEARCH_FIELD, Searching, SiteView};
 use crate::configuration::redirects::site_path;
 use crate::extensions::{ExtensionStates, RequestFacts, Sandbox};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
+use crate::search::SearchPlaces;
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
 use crate::themes::{self, ActiveTheme, Shown, Themes, Wanted};
@@ -38,6 +42,8 @@ pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> {
     pub markup: P,
     /// Where renderings are counted.
     pub metrics: M,
+    /// The places for searches.
+    pub searches: SearchPlaces,
     /// What shows it.
     pub themes: Themes<S, T, E>,
 }
@@ -52,6 +58,7 @@ impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> ServedSite<I, F, K, P, M, 
             rendered: &self.rendered,
             markup: &self.markup,
             metrics: &self.metrics,
+            searches: &self.searches,
             moment,
         }
     }
@@ -72,14 +79,28 @@ where
     type File = F::File;
 
     /// A file of `media/` or an asset of the theme when there is one, and otherwise what [`Visitors::resolve`] says, as
-    /// `whisper address resolve` does. An address outside the site's base address has nothing.
-    fn find(&self, path: &str, moment: Timestamp) -> Result<Finding, AnswerError> {
+    /// `whisper address resolve` does. An address outside the site's base address has nothing. A search
+    /// that `query` has as WordPress writes it, `s` at the home address, leads to the search page.
+    fn find(
+        &self,
+        path: &str,
+        query: Option<&str>,
+        moment: Timestamp,
+    ) -> Result<Finding, AnswerError> {
         let place = |place| Finding { item: None, place };
         let request = match RequestPath::parse(path, self.site.base_address()) {
             Ok(request) => request,
             Err(Malformed::OutsideBase) => return Ok(place(Place::Outside)),
             Err(_) => return Ok(place(Place::Malformed)),
         };
+        if request.segments().is_empty()
+            && let Some(to) = query.and_then(|query| self.search_page(query))
+        {
+            return Ok(place(Place::Redirect {
+                to,
+                permanent: false,
+            }));
+        }
         if let Some(wanted) = MediaPath::of(&request)
             && let media_type = wanted.media_type()
             && let Some(file) = self.files.find(&wanted.into())?
@@ -132,6 +153,17 @@ where
             permanent,
         };
         Ok(match finding.place {
+            Place::Shown { target, .. } if target.target == Target::Search => {
+                let asked = asked();
+                let view = self.view(moment);
+                return match view.searched(asked.query.as_deref(), target.page)? {
+                    Searching::Page(searched) => page(&Wanted::Search(&searched), &asked),
+                    Searching::NoPage => page(&Wanted::Page(None), &asked),
+                    Searching::Busy => Ok(Answer::SearchBusy {
+                        retry: SEARCH_AGAIN,
+                    }),
+                };
+            }
             Place::Shown { target, .. } => page(&Wanted::Page(Some(&target)), &asked())?,
             Place::Nothing { path } => {
                 let routes = self.themes.active.as_ref().map(ActiveTheme::routes);
@@ -159,6 +191,26 @@ where
 
     fn open(&self, file: &MediaFile) -> Result<Self::File, AnswerError> {
         self.files.open(file).map_err(AnswerError::from)
+    }
+}
+
+/// How long a visitor is asked to wait when too many others are searching.
+const SEARCH_AGAIN: Duration = Duration::from_secs(1);
+
+/// The field of the form of a WordPress theme that holds what is searched for, at the home address.
+const WORDPRESS_FIELD: &str = "s";
+
+impl<I: ContentIndex, F, K, P, M, S: Sandbox, T, E: TemplateEngine>
+    ServedSite<I, F, K, P, M, S, T, E>
+{
+    /// The search page with what `query` searches for as a WordPress theme writes it, if it does and the
+    /// site has such a page.
+    fn search_page(&self, query: &str) -> Option<Destination> {
+        let typed = Typed::of_form(query, WORDPRESS_FIELD)?;
+        let address = self.index.build().addresses().search()?;
+        let path = site_path(&address, self.site.base_address());
+        let searched = typed.as_form(SEARCH_FIELD);
+        (!typed.text().is_empty()).then(|| Destination::Elsewhere(format!("{path}?{searched}")))
     }
 }
 

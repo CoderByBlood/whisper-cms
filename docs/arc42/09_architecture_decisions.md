@@ -63,12 +63,12 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-048 | Read Git through `gix` with our own working-copy writer; pulls only fast-forward | Damage and rewritten history are caught, and no repository code or Git configuration runs |
 | AD-049 | Verify SSH-signed commits by the parent commit's policy, from a pinned trusted commit | Nobody can authorize themselves, and trust never comes from the remote |
 | AD-050 | Content is Markdown with TOML or strict YAML front matter, checked by one schema | Authors use the format they know, and both mean exactly the same |
-| AD-051 | The content index is a `redb` database rebuilt atomically from the checked-out commit | An index is always complete, matches one verified commit, and is never migrated |
+| AD-051 | The content index is rebuilt atomically from the checked-out commit | An index is always complete, matches one verified commit, and is never migrated |
 | AD-052 | Visibility is stored as a visible-from moment and compared with a moment the caller supplies | What visitors see depends only on the commit and the moment, and needs no rebuild when time passes |
-| AD-053 | Terms are identified by path and expanded to their ancestors in the index | Archives of a term include the terms below it, and every query is a range scan |
+| AD-053 | Terms are identified by path and expanded to their ancestors in the index | Archives of a term include the terms below it, and every query reads one list or meets a few |
 | AD-054 | Content kinds are named by slug, and custom items share the post and page shapes | A declared type is checked, indexed, and listed exactly as posts or pages are, by the same code |
-| AD-055 | Queryable fields are indexed by value in the kind's order | Filters and sorts by field answer the first page with one bounded range scan |
-| AD-056 | Fixed addresses are stored by folded key; archives and numbered pages are recognized by shape | Any request resolves with one point read and at most one range scan, and a hidden item is answered as a missing one |
+| AD-055 | Queryable fields are indexed by value in the kind's order | A sort or one condition reads one list up to the end of its page; several conditions read their matches |
+| AD-056 | Fixed addresses are stored by folded key; archives and numbered pages are recognized by shape | Any request resolves with one lookup and at most the start of one list, and a hidden item is answered as a missing one |
 | AD-057 | Address collisions and reserved shapes are content problems | Two things never share an address, and a site sees every collision before publishing |
 | AD-058 | Automatic redirects are derived from Git history at each rebuild | Any index of one commit redirects alike, and nothing is written for it |
 | AD-059 | Content wins over declared redirects, which win over automatic ones | Publishing at an address always works, and an owner can overrule every automatic redirect |
@@ -78,7 +78,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-063 | Performance is gated on instructions, compared with the commit a change starts from | A slower hot path fails the pull request that causes it, on any machine |
 | AD-064 | The server answers from one verified commit | Nothing changes under a visitor, and two servers can prove they serve the same; changes need a restart until feature 39 |
 | AD-065 | HTTP on `hyper`, without a framework | Few dependencies and exact limits; more of the protocol is ours to configure |
-| AD-066 | Rendered content is kept in memory for an interval | An item is rendered once for as long as the result is right; kept content is lost at a restart |
+| AD-066 | Content is kept in memory for an interval | What is popular is not read or made again for as long as it is right; kept content is lost at a restart |
 | AD-067 | The build refuses a way from a request to a model | The invariant is checked before code runs, for code not written yet |
 | AD-068 | Only the ingress controller makes a request that can be answered | The compiler refuses a route around the checks |
 | AD-069 | Visitors are limited by address, in memory, and named only by trusted proxies | No store or account is needed; each server counts for itself |
@@ -130,6 +130,12 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-115 | A site gives settings in files of their own, one for all environments and one for each that differs | A merge never takes a value to where it is not meant, and policy can say who changes what |
 | AD-116 | Code reads one checked setting at a time, by its name, and only its own | It costs what is used, and there is nothing to break out of |
 | AD-117 | Values reach a style only through the filter `css` | A site can choose colours and sizes, and no value can change what a style does |
+| AD-118 | The content index is a `tantivy` index, for lookups and lists as well as for search | One derived store and one rebuild; other processes read it at any time; its files are mapped into memory |
+| AD-119 | A search counts only what visitors see, and scores in whole numbers of our own | What is hidden can never show, not even in an order; every machine gives the same results |
+| AD-120 | A site has one language, and its words follow that language's published rules | Forms of a word are found in 18 languages; irregular ones are not |
+| AD-121 | A word is stored without accents, with the stems of both spellings | Whoever leaves accents out finds the same; an index has up to two stems for each word |
+| AD-122 | Searches have places of their own, at most half of the processors | Costly searches never slow those who read pages; when too many search, some are told to try again |
+| AD-123 | The index stores the final HTML of each item, with the moment from which it is right | A request reads HTML and does not make it; a rebuild takes longer, and the index is larger |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -975,23 +981,22 @@ A content item is a Markdown file under `content/posts/` or `content/pages/`, wh
 - `whisper validate` checks content after the configuration and the policy, and reports policy and content problems in one run.  
 - Later features (taxonomies, media) extend the schemas; a change of the content model is made by a migration. The statuses `scheduled` and `private` arrived with AD-052.
 
-## 9.52 AD-051 — The Content Index Is a `redb` Database Rebuilt Atomically From the Checked-Out Commit
+## 9.52 AD-051 — The Content Index Is Rebuilt Atomically From the Checked-Out Commit
 **Context:**  
 Posts and pages must be read from a derived store, not from files, so that requests stay fast (Principle IV, AD-012). The index must be rebuildable from Git at any time, must never show a half-built state, and must describe exactly the content that was verified and checked (Principles I, IV, X). The engine has to be pure Rust, embedded, and build for every desktop and mobile target.
 
 **Decision:**  
-`adapter-index` keeps the content index in one `redb` file, `index/content.redb` in the site directory, behind the `IndexStore` port of `application`. `rebuild_index` refuses unless the repository's checked-out commit is verified, with no unfinished update and no uncommitted change under `content/`, `policy/`, or in `site.toml`; it then checks the content of that commit, read from Git objects, and writes every item, with its body, into one write transaction that deletes and recreates every table. Lookup tables (post slugs, page slugs under their parent, posts newest first) are written at commit, with a build record naming the commit, the schema version, the number of posts and pages, and the time zone. An index of another schema version is reported as stale, and an unreadable one as damaged; both are replaced whole by the next rebuild. Specification: `specs/010-content-index/`.
+`adapter-index` keeps the content index in the folder `index/` of the site directory, behind the `IndexStore` port of `application`. Its engine is the subject of AD-118; until 2026-12-24 it was `redb`. `rebuild_index` refuses unless the repository's checked-out commit is verified, with no unfinished update and no uncommitted change under `content/`, `policy/`, or in `site.toml`; it then checks the content of that commit, read from Git objects, and writes every item, with its body and its places in every list, in one commit that takes away all that was there before. The commit also holds a build record naming the commit, the schema version, the number of posts and pages, and the time zone. An index of another schema version is reported as stale, and an unreadable one as damaged; both are replaced whole by the next rebuild. Specification: `specs/010-content-index/`.
 
 **Rationale:**  
-- One write transaction makes a rebuild atomic: until it commits, readers see the previous index, and an interrupted process leaves it untouched (SC-004).  
+- One commit makes a rebuild atomic: until it is done, readers see the previous index, and an interrupted process leaves it untouched (SC-004).  
 - Reading the commit's objects, not the working copy, means the index describes exactly what was verified, and refusing uncommitted changes means nothing an author is still editing is half-indexed.  
 - Rebuilding instead of migrating keeps a derived store simple: a new schema version is one rebuild away.  
 - Defining equivalence by the answers of every query lets the merge gate test the contract, not the file layout.  
-- Rejected: SQLite (a C library built for every mobile target, and SQL where no relational query is needed); LMDB (C, and `unsafe` memory maps across the FFI boundary); `sled` (no stable release in years); `fjall` (an LSM store suits write-heavy loads, and the index is written in bulk and read often); `tantivy` (a search engine, heavy for lookups, which full-text search may add beside `redb` later); building a second file and renaming it over the first (that fails on Windows while the file is open).
+- Rejected: building a second index and renaming it over the first (that fails on Windows while a file is open); deleting first and building then (no index during a rebuild). Rejected engines are in AD-118.  
 
 **Consequences:**  
-- `redb` has one principal maintainer (TD-23).  
-- Only one process can open the index at a time; another gets exit status 75 (R-25).  
+- One process writes the index at a time; a second rebuild gets exit status 75. Any number of readers, in any process, keep the state they opened.  
 - A rebuild reads and writes every item, so its time grows with the site; 10,000 posts of 10 KB are rebuilt well within 60 seconds (SC-001).  
 - Incremental updates of a running index arrive with live content updates (feature 39), and search with its own feature.
 
@@ -1018,19 +1023,18 @@ Posts and pages are `draft`, `published`, `scheduled`, or `private`, and a publi
 Posts are filed under hierarchical categories and flat tags, and sites declare taxonomies of their own (Principle IV, X). A category's archive must list the posts of the categories below it, each once, and archives and filters must be as quick as one lookup on a site of 10,000 posts and 500 terms (specs/012-taxonomies SC-002). WordPress identifies a term by a number and a slug unique in its taxonomy, which a Git repository cannot keep stable across branches.
 
 **Decision:**  
-A term is identified by its taxonomy and its path, its slugs from the top, such as `guides/rust`; front matter names it by its path or, when unambiguous, by its last slug. Terms are defined in one TOML file a taxonomy under `content/taxonomies/`, and `domain::content::TermSet` checks every definition and reference and resolves each reference to a path. `rebuild_index` stores every term with how many posts and pages hold it, and each item's terms expanded to their ancestors in tables keyed by term and then by descending instant for posts or by path for pages (schema version 3). Since schema version 6, a term's entries are stored up to 64 to a row, keyed by the row's last item. An archive is a range scan of one term's entries, and a filter scans the smallest of its terms by stored count and checks the others for each item. Visible counts are found at the moment, as every other visitor answer is (AD-052). Specification: `specs/012-taxonomies/`.
+A term is identified by its taxonomy and its path, its slugs from the top, such as `guides/rust`; front matter names it by its path or, when unambiguous, by its last slug. Terms are defined in one TOML file a taxonomy under `content/taxonomies/`, and `domain::content::TermSet` checks every definition and reference and resolves each reference to a path. `rebuild_index` stores every term with how many posts and pages hold it, and each item's terms expanded to their ancestors, as entries of a list for each term, in order of descending instant for posts or of path for pages. An archive reads one term's list from the moment on, and a filter by several terms takes the items that are in all of their sets and puts them in order (AD-118). Visible counts are found at the moment, as every other visitor answer is (AD-052). Specification: `specs/012-taxonomies/`.
 
 **Rationale:**  
 - A path is readable, stable across branches and merges, and needs no counter; two terms with one slug under different parents stay distinct.  
-- Expanding to ancestors once, at rebuild, keeps archives a single range scan with no walk of the hierarchy per request, at the cost of a few entries more per item.  
-- With one row an entry, the timing test's 10,000 posts took some 84,000 archive rows, about a quarter of what taxonomies added to a rebuild (SC-003); up to 64 entries to a row make them some 1,600, and the first page of an archive still reads few rows.  
-- Scanning the smallest term first bounds a filter by the rarest term's posts.  
+- Expanding to ancestors once, at rebuild, keeps archives a read of one list with no walk of the hierarchy per request, at the cost of a few entries more per item.  
+- The engine meets the sets of several terms beginning with the smallest, so the rarest term bounds the work.  
 - Rejected: numeric term identifiers (not stable in Git, unreadable in front matter); slugs unique in a taxonomy, as WordPress has (forbids `news/rust` beside `guides/rust`); walking the hierarchy at query time (cost grows with depth on every request); an index entry for every pair of terms (grows with the square of an item's terms).
 
 **Consequences:**  
 - An index of schema version 2 is reported stale and rebuilt.  
 - Moving or removing a term changes the identity of the terms below it, so every reference to them must change in the same commit; `whisper validate` reports each one left behind.  
-- Live updates (feature 39) must rewrite the expanded entries of the items under a moved or removed term, each in a row it shares with other items (TD-25).  
+- Live updates (feature 39) must rewrite the expanded entries of the items under a moved or removed term, (TD-25).  
 - Routing, themes, feeds, menus, and widgets build archives on `Visitors::archive` and `Visitors::filtered`.
 
 ## 9.55 AD-054 — Content Kinds Are Named by Slug, and Custom Items Share the Post and Page Shapes
@@ -1057,37 +1061,37 @@ Sites declare kinds of content of their own, as WordPress's custom post types, w
 Sites list the items of a type whose fields meet conditions, such as recipes of one cuisine, sorted by a field, such as servings; the first 20 visible items of any type, under up to 3 conditions or sorted by any queryable field, must be answered as quickly as one lookup on a site of 10,000 items (specs/013-custom-content-types SC-002), and custom fields may add at most a quarter to a rebuild (SC-003).
 
 **Decision:**  
-A field declared `queryable = true`, at most 8 a kind and never `long_text`, `address`, or `media`, is indexed. For each visible item, the index holds a row per value of each of its queryable fields, defaults included, and a list's row per element, keyed by kind, field, an order-preserving encoding of the value (`application::index::sort_bytes`), and the item's place in its kind's order; an item without a value has a row after every value, and each item has one row of its kind in its order. A `FieldQuery` holds up to 8 conditions (equal to a value, a list containing a value, or an inclusive range) and an optional sort; `Visitors::query` checks it against the type's fields and refuses with a `QueryError` naming the field. A sort scans the sort field's rows, forward or in reverse with ties kept in kind order; otherwise one equality's rows are scanned, or the kind's; each row is checked for visibility at the moment and against every condition (`FieldQuery::matches`), and the scan stops at the page's last item. Specification: `specs/013-custom-content-types/`.
+A field declared `queryable = true`, at most 8 a kind and never `long_text`, `address`, or `media`, is indexed. For each visible item, the index holds an entry per value of each of its queryable fields, defaults included, and a list's entry per element, ordered by kind, field, an order-preserving encoding of the value (`application::index::sort_bytes`), and the item's place in its kind's order; an item without a value has an entry after every value. Each field has one list upwards and one downwards, so that ties keep the kind's order both ways, and each kind has a list of its order. A `FieldQuery` holds up to 8 conditions (equal to a value, a list containing a value, or an inclusive range) and an optional sort; `Visitors::query` checks it against the type's fields and refuses with a `QueryError` naming the field. A sort alone, or one equality alone, reads one list from the moment on and stops at the page's last item; several conditions find all their matches first and put them in order. Specification: `specs/013-custom-content-types/`.
 
 **Rationale:**  
-- An order-preserving encoding makes a sort or an equality one range scan, whatever the type.  
-- Storing defaults and list elements as rows makes a query see each item as visitors do, with no rule special to the index.  
-- Checking conditions with the same `FieldQuery::matches` the reference and the fake use keeps the answers of every index equal, which the conformance suite and the equivalence gate check.  
+- An order-preserving encoding makes a sort or an equality the reading of one list, whatever the type.  
+- Storing defaults and list elements as entries makes a query see each item as visitors do, with no rule special to the index.  
+- The reference and the fake decide with `FieldQuery::matches`, and the conformance suite and the equivalence gate check that every index answers as they do.  
 - Rejected: a secondary index per pair of fields (grows with the square of the fields); scanning every item of a kind per query (bounded by the kind's size, not the page's); a separate query language (the conditions needed are few and typed).
 
 **Consequences:**  
-- Rebuilds write a row per queryable value; the rebuild timing test holds them within SC-003.  
-- A rare condition on a non-sorted query may scan many rows before the page fills; at most 8 queryable fields a kind keeps the rows bounded.  
-- Live updates (feature 39) must rewrite an item's rows when its values or visibility change, as for its archive entries (TD-25).  
-- Search (feature 41) and themes build on `Visitors::query`.
+- Rebuilds write two entries per queryable value; the rebuild timing test holds them within SC-003.  
+- Several conditions read every match, however small the page (TD-57); at most 8 queryable fields a kind keep the lists bounded.  
+- Live updates (feature 39) must rewrite an item's entries when its values or visibility change, as for its archive entries (TD-25).  
+- Search (feature 30) and themes build on `Visitors::query`.
 
 ## 9.57 AD-056 — Fixed Addresses Are Stored by Folded Key; Archives and Numbered Pages Are Recognized by Shape
 **Context:**  
 Sites move from WordPress and must keep their addresses: posts under a structure such as `/{year}/{month}/{day}/{slug}/` or `/{category}/{slug}/`, pages at their parents' slugs, term, date, and author archives, listings, and numbered pages of each. Resolving any of them must take under 10 ms on a site of 10,000 items with 500 terms (specs/014-permalinks-url-resolution SC-001), with no repository scan per request, and must answer a hidden item exactly as a missing one (FR-008). Computing the addresses may add at most 10 % to a rebuild (SC-004).
 
 **Decision:**  
-`domain::address` computes every address from `site.toml` (`Permalinks`, and each type's and taxonomy's `base` and `permalink`) and an item's slug, date, author, first category, and parents, through one view, `Addresses`, used by the content check, the rebuild, and the reference model alike. Addresses are written percent-encoded in Unicode composed form, and compared by an `AddressKey`, each segment folded to lowercase composed form. At rebuild, the index stores the key of every item's, term archive's, and listing's address with its `Target`, and the build records the permalinks. A request is parsed into a `RequestPath` (at most 2,048 bytes, refused before decoding, with no encoded `/`, control character, empty, or dot segment); a trailing `<page_base>/<n>/` is split off; the rest is looked up by key, or else read as the shape of a date or author archive. `Visitors::resolve` then finds the target at the moment: an item while visible and only on page 1, a term archive while the term is defined or holds a visible item, and a listing, a date or author archive, or a numbered page while it holds a visible item at its offset; date and author archives read the new `between` and `by_author` range queries. A request written otherwise than its target's canonical address is a `Redirect` there. Specification: `specs/014-permalinks-url-resolution/`.
+`domain::address` computes every address from `site.toml` (`Permalinks`, and each type's and taxonomy's `base` and `permalink`) and an item's slug, date, author, first category, and parents, through one view, `Addresses`, used by the content check, the rebuild, and the reference model alike. Addresses are written percent-encoded in Unicode composed form, and compared by an `AddressKey`, each segment folded to lowercase composed form. At rebuild, the index stores the key of every item's, term archive's, and listing's address with its `Target`, and the build records the permalinks. A request is parsed into a `RequestPath` (at most 2,048 bytes, refused before decoding, with no encoded `/`, control character, empty, or dot segment); a trailing `<page_base>/<n>/` is split off; the rest is looked up by key, or else read as the shape of a date or author archive. `Visitors::resolve` then finds the target at the moment: an item while visible and only on page 1, a term archive while the term is defined or holds a visible item, and a listing, a date or author archive, or a numbered page while it holds a visible item at its offset; date and author archives read the queries `between` and `by_author`. A request written otherwise than its target's canonical address is a `Redirect` there. Specification: `specs/014-permalinks-url-resolution/`.
 
 **Rationale:**  
-- One point read and at most one range scan per request keep resolution as quick as a lookup, whatever the site's size.  
-- Storing only fixed addresses keeps the table to one row per item, term, and kind; archives of dates and authors are unbounded in shape and recognized instead.  
+- One lookup and the start of at most one list per request keep resolution as quick as a lookup, whatever the site's size.  
+- Storing only fixed addresses keeps them to one per item, term, and kind; archives of dates and authors are unbounded in shape and recognized instead.  
 - Folding keys makes `/About/` and `/about/` one address, as visitors expect, while the canonical form stays the one written.  
 - Deciding visibility after the lookup, at a supplied moment, answers hidden and missing alike and needs no rebuild when time passes (AD-052).  
 - Rejected: matching every request against every structure at request time (grows with the settings and is ambiguous); storing every archive page (unbounded); routes declared by themes for content (feature 31 builds themes on resolution instead).
 
 **Consequences:**  
 - The index schema becomes 5; an index built with other permalinks is refused as built with another configuration until rebuilt.  
-- The reference model in `testkit::resolution` and the index conformance suite check every resolution and the new range queries on the fake and on `redb`; the equivalence gate's snapshot covers addresses and authors.  
+- The reference model in `testkit::resolution` and the index conformance suite check every resolution and these queries on the fake and on the index; the equivalence gate's snapshot covers addresses and authors.  
 - Live updates (feature 39) must rewrite the addresses of an item, and of the pages below it, when its slug, date, category, or parent changes.  
 - An empty kind's listing, the home address included, is not found until site settings can name a front page (TD-28).
 
@@ -1251,21 +1255,21 @@ The server needs routing of its own, since every address is resolved by the inde
 - What a framework brings, such as limits for HTTP/2, is configured or written here.  
 - Limits for each visitor's address are the ingress controller's (AD-069).
 
-## 9.67 AD-066 — Rendered Content Is Kept in Memory for an Interval
+## 9.67 AD-066 — Content Is Kept in Memory for an Interval
 **Context:**  
-An item's HTML is the same for every visitor until the commit changes or an item it depends on appears. Rendering it for each request would waste most of the latency budget.
+An item's HTML is the same for every visitor until the commit changes or an item it depends on appears. Making it for each request would waste most of the latency budget. Since 2026-12-24 the index holds it (AD-123), and what is kept in memory saves reading it, and making it before its moment.
 
 **Decision:**  
-Rendering also gives the *validity* of its result: the interval between the latest change of visibility, of the item or of one it links to, at or before the moment, and the earliest after it. The port `RenderedItems` keeps results with their validity; `adapter-cache` implements it in memory, at most 4 MiB, dropping what was not used for longest. Those who ask for the same item at once wait for the one that makes it.
+An item's HTML comes with its *validity*: the interval between the latest change of visibility, of the item or of one it links to, at or before the moment, and the earliest after it. The port `RenderedItems` keeps results with their validity; `adapter-cache` implements it in memory, at most 4 MiB, dropping what was not used for longest. Those who ask for the same item at once wait for the one that reads or makes it.
 
 **Rationale:**  
 - A scheduled post appears in the links of others at its very moment, with no timer and no clearing.  
 - The interval is compared with the request's moment and not with a clock, so a test or a preview at another moment is right as well.  
-- Rejected: keeping results in the index (a write for each change, though the index is only read while serving); a caching library (they expire by their own clock).
+- Rejected: writing to the index when an item appears (it is only read while serving; what AD-123 stores needs no such write); a caching library (they expire by their own clock).
 
 **Consequences:**  
-- The content of a restarted server is rendered again as it is asked for.  
-- The limit was 32 MiB until themes began to ask for rendered content (feature 25). An idle server then took more than its 50 MB (P-03), so the limit is 4 MiB, and an item whose HTML is over 512 KiB is rendered for each request.  
+- The content of a restarted server is read again as it is asked for.  
+- The limit was 32 MiB until themes began to ask for rendered content (feature 25). An idle server then took more than its 50 MB (P-03), so the limit is 4 MiB, and an item whose HTML is over 512 KiB is read for each request, or rendered before its moment.  
 - Mutable state stays in an adapter: the core has none (Principle XV).
 
 ## 9.68 AD-067 — The Build Refuses a Way from a Request to a Model
@@ -2126,3 +2130,106 @@ An output in `<style>` or in `style="…"` is accepted when `css` is its last fi
 
 **Consequences:**  
 - Names of fonts and addresses cannot be in a style from a setting (TD-48).
+
+## 9.119 AD-118 — The Content Index Is a `tantivy` Index, for Lookups and Lists as Well as for Search
+**Context:**  
+The content index was a `redb` database (AD-051), and full-text search was to come beside it. `redb` lets one process open a file, so commands could not read the index while a server ran, and it has one principal maintainer. `tantivy` had been set aside for lookups and ordered lists as heavy, which nobody had measured.
+
+**Decision (2026-12-24):**  
+`tantivy` 0.27 is the engine of the content index, with only the features `mmap` and `lz4-compression`. Each item, term, address, and redirect is a document that is found by its key. Every ordered list is a field whose keys sort as the list does: a list that begins at a moment is read from a key on, and one that is read in both directions is there twice. Several conditions are met as sets. The rules of AD-051 stay: one commit makes a rebuild whole, and nothing is migrated. `tantivy`'s own merging is off; after the commit the index is merged into one segment and old files are removed. Every checksum is checked when the index is opened. One process rebuilds, under a lock that ends with it; any process may read at any time. Specification: `specs/030-site-search/`, research R1, R7, and R15.
+
+**Rationale:**  
+- There is one derived store, one rebuild, and one commit for pages and searches, so they never show different states.  
+- With 10,000 items, the first page of a list takes 8 to 22 µs and an address 0.9 µs, against 6 to 13 µs and 0.6 µs with `redb`: far within the 10 ms of P-08. A rebuild takes as long, and the index a quarter of the space.  
+- A prototype was killed 60 times while it rebuilt, and opened 4,356 times during rebuilds of another process: no state was broken. Of 1,200 damaged files, the checksums found every one that mattered.  
+- It is widely used, has two maintainers, is pure Rust, and builds for every desktop and mobile target.  
+- Rejected: `redb` with word lists of our own (about 500 lines that a maintained crate has); `redb` and `tantivy` side by side (two stores to keep equal); SQLite with FTS5 (C on every mobile target, and counts that include hidden items); LMDB (C, and `unsafe` across the FFI boundary); `sled` (no stable release in years); `fjall` (made for many writes, and the index is written at once and read often).
+
+**Consequences:**  
+- Commands that read the index work while a server runs. A second server on one site directory is still refused, by a lock of the server's own, `serve.lock`.  
+- The files of the index are mapped into memory (R-37).  
+- Several conditions read every match, so their cost grows with the site (TD-57).  
+- The lock file has 41 more crates, and the program is about 5 MB larger.  
+- An index of schema version 9 is not read; the next start or `whisper rebuild-index` builds it again.
+
+## 9.120 AD-119 — A Search Counts Only What Visitors See, and Scores in Whole Numbers
+**Context:**  
+How well an item matches depends on how rare its words are and on how long the items are on average. Counted over every item of the index, those numbers tell of drafts, private items, and scheduled ones: an order that changes when somebody writes a draft says what the draft has. And floating-point sums may differ between processors, so that two servers of one site would order results differently.
+
+**Decision (2026-12-24):**  
+A search first finds which items are visible at its moment. Every count is over these alone: how many there are, how many have a word, and their average length. The scores of `tantivy` are never asked for. `domain::search::rank` computes the published formula BM25 in whole numbers, its logarithm included. A word counts 8 times in the title and 4 times in the excerpt or the name of a term; another form of it counts half. Equal scores go by date, the newest first, then by address, then by the item's folder and path. Specification: `specs/030-site-search/`, research R8 and R9.
+
+**Rationale:**  
+- A test adds hidden items to random sites and expects the same bytes for 10,000 searches.  
+- The index says which items have a word and how often; the domain says what that is worth, without I/O and without the engine.  
+- Rejected: the scores of the engine (they count hidden items); filtering its results afterwards (the counts stay wrong, and so do the pages); an index for each moment.
+
+**Consequences:**  
+- A search reads every match, so its cost grows with the site: with 10,000 posts of 10 KB, the costliest takes about 20 ms on the development machine.  
+- The weights are few and in one place. A collection of 46 searches in three languages guards them.
+
+## 9.121 AD-120 — A Site Has One Language, and Its Words Follow That Language's Published Rules
+**Context:**  
+Visitors write `boat` and mean `boats`. Which forms belong together depends on the language, and so do the letters that are letters of their own and the words that are too common to look for.
+
+**Decision (2026-12-24):**  
+`language` under `[site]` names the site's language by its standard code. For 18 languages, `domain` applies the rules of the Snowball project through the crate `frostem`, which is pinned to one exact version and used in one private module. The lists of very common words are text files in `domain`: 13 of Snowball, and five of our own for Arabic, Greek, Romanian, Tamil, and Turkish. In any other language, or without one, a word is found only as it is, whatever its case and accents, and `whisper validate` says so. In writing without spaces, each two characters that follow each other are a word. Specification: `specs/030-site-search/`, research R2, R4, and R5.
+
+**Rationale:**  
+- The index and every search must use the same rules, so they are a pure function in the domain, as Unicode normalization is, and not a port that could have two implementations.  
+- Published rules can be tested: 20 pairs of words for each language, and a checksum that says when an update changes them.  
+- Rejected: guessing the language of each text (wrong for short ones); dictionaries (megabytes, and an index would depend on their version); rules of our own beside the published ones.
+
+**Consequences:**  
+- Irregular forms are not found: `child` does not find `children` (TD-56).  
+- An update of `frostem` that changes a stem needs a new schema version of the index.  
+- `frostem` has one publisher (TD-55).
+
+## 9.122 AD-121 — A Word Is Stored Without Accents, With the Stems of Both Spellings
+**Context:**  
+Visitors leave accents out, and accents should make no difference. But the published rules need them: `songèrent` and `songera` have one stem, `songerent` has another. Removing accents first would lose 20 % of the pairs that the rules find in French, and 12 % in Spanish.
+
+**Decision (2026-12-24):**  
+A word is stored without accents, except on the letters that the site's language counts as its own, such as `ñ` in Spanish. Its stems are those of the word as written and of the word without accents. The index also keeps, for each word without accents, the stem that visible items give it as they write it. A search for a word uses all three: so `songerent` finds what `songèrent` finds. Specification: `specs/030-site-search/`, research R3.
+
+**Rationale:**  
+- Nothing is lost for those who type accents, nor for those who do not.  
+- Only what visible items write counts, so this tells nothing of hidden ones (AD-119).  
+- Rejected: removing accents first (the losses above); keeping them (many leave them out).
+
+**Consequences:**  
+- An index has up to two stems for each word. How often an item has another form is the larger number of the two, so no occurrence counts twice.
+
+## 9.123 AD-122 — Searches Have Places of Their Own
+**Context:**  
+A search costs up to a hundred times as much as a page. Ten visitors with costly ones could take ten processors, and everybody else would wait.
+
+**Decision (2026-12-24):**  
+At most half of the processors search at the same moment, at least one and at most eight. At most 48 more searches wait, up to one second; then the search page answers 503 with `Retry-After: 1`. A theme's lookup by words waits at most 20 ms and is then told `busy`, as its handler has a tenth of a second and holds a place that readers need. A search has at most 200 characters and 10 words. Specification: `specs/030-site-search/`, research R10.
+
+**Rationale:**  
+- Of the 64 threads that answer requests, eight or more are always free for pages.  
+- Fifty visitors who search at the same moment all get an answer: 95 % within 6 ms on the development machine.  
+- Rejected: no limit (pages would wait); a limit for each visitor alone (many visitors together do the same); sixteen that wait, as first planned (some of fifty visitors were refused).
+
+**Consequences:**  
+- On a machine with few processors, many costly searches at once make some visitors try again; pages stay fast.
+
+## 9.124 AD-123 — The Index Stores the Final HTML of Each Item
+**Context:**  
+Content was rendered when it was first asked for, and kept only in memory (AD-066). A site with more content than fits there rendered it again and again, and every restart began from nothing. The HTML depends on the moment: a link to a scheduled item is plain text until that item appears.
+
+**Decision (2026-12-24):**  
+A rebuild renders each item once and stores the *final* HTML and outline: the one with links to all items that visitors see at some moment. Beside it is the moment from which it is right, the latest at which one of the linked items appears, or none. A request first asks whether visitors see the item, then reads what is kept in memory, else what the index stores if its moment has come, and else renders the Markdown, which stays in the index. The build record has a digest of the HTML that the site permits, so other settings build the index again. Specification: `specs/030-site-search/`, research R17.
+
+**Rationale:**  
+- Reading takes about a twentieth of the time of rendering, for the first request as for the last.  
+- The final HTML does not depend on when the index is built, so equal commits give equal indexes.  
+- Nothing is written when a scheduled item appears.  
+- Rejected: marks in the place of links to scheduled items, filled in at each request (a second way to write HTML after the sanitizer); the HTML of the moment of the rebuild (two builds of one commit would differ); a larger memory cache (over the 50 MB of an idle server, and lost at a restart).
+
+**Consequences:**  
+- A rebuild takes longer and the index is about half as large again.  
+- The sanitizer runs before the HTML is stored, so whoever can write to the folder of the index can change pages (R-38).  
+- A change of how WhisperCMS renders needs a new schema version of the index; a test with a checksum over the HTML of the published Markdown examples says so.  
+- `whisper content render` renders afresh, also items that visitors do not see.

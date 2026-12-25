@@ -64,8 +64,9 @@ What to serve and where are settings ([Configuration](configuration.md#local-ins
 
 The server answers from the commit it started on. To serve newer commits, and after a change of the
 settings, restart it. An environment that a new commit adds to `site.toml` can be served once
-`whisper pull` has fetched its branch. While the server runs, commands that read the index, such as
-`whisper content list`, exit 75; `whisper pull` works.
+`whisper pull` has fetched its branch. While the server runs, `whisper pull`, commands that
+read the index, such as `whisper content list`, and `whisper rebuild-index` work. Another server on the
+same site directory is refused with 75: stop the first, or give each a site directory of its own.
 
 The *fingerprint* identifies everything the answers come from: servers that report the same one, on any
 platform, give the same answers at the same moment.
@@ -332,7 +333,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 9) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 10) in 0.2 s
 ```
 
 Each content type `site.toml` declares that has items is counted after posts and pages, by slug.
@@ -352,7 +353,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":9,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":10,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -364,7 +365,7 @@ and the `whisper validate` fields `format`, `valid`, and `files` for invalid con
 | 65 | Nothing checked out, an unfinished update, an unverified commit, uncommitted changes, or a damaged repository. |
 | 66 | The site directory holds no repository. |
 | 73 | The index folder cannot be created. |
-| 75 | Another WhisperCMS process is using the index; wait for it to finish, or stop it if it is a server, and run the command again. |
+| 75 | Another WhisperCMS process is rebuilding the index; wait for it to finish, and run the command again. |
 | 78 | Invalid settings, `site.toml`, policy, or content. |
 
 ### `whisper content list [--at MOMENT] [--type KIND] [--format human|json]`
@@ -413,7 +414,7 @@ when the item has none, each page the same without
 is waiting. A refusal prints `{"outcome":"refused","reason":…,"message":…}`, where `reason` is
 `no_repository`, `nothing_checked_out`, `no_index`, `stale_index`, `damaged_index`,
 `other_commit`, `other_time_zone`, `other_configuration` (an index built with other taxonomies,
-content types, fields, or permalinks than `site.toml` declares), `unknown_kind`, or `in_use`.
+content types, fields, or permalinks than `site.toml` declares), or `unknown_kind`.
 
 | Status | `whisper content list` |
 | ------ | ---------------------- |
@@ -422,8 +423,49 @@ content types, fields, or permalinks than `site.toml` declares), `unknown_kind`,
 | 2 | Bad options, including a moment that cannot be read or a kind the site does not have. |
 | 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
-| 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |
+
+### `whisper search <WORDS>... [--at MOMENT] [--type KIND]... [--limit NUMBER] [--format human|json]`
+
+Shows what visitors find on the [search page](configuration.md#search) for these words at a moment, the best matches first, with
+their addresses. `--at` takes a moment as `whisper content list` does, so an owner can see what a search will find once a
+scheduled post appears. `--type` names a kind, also one that the site leaves out of its search page, and may be given several
+times. `--limit` is the most results to show, from 1 to 100, and 20 without it.
+
+<!-- example: search -->
+```text
+$ whisper search --at 2026-12-21T08:00:00Z the boats
+at 2026-12-21T08:00:00+00:00 [UTC], commit 5b6c7d8e9f0a
+
+2 results
+    1  Wooden boats
+       https://example.com/2026/12/17/wooden-boats/
+    2  In the harbour
+       https://example.com/2026/12/09/harbour/
+
+not looked for, as they are very common or too many: the
+```
+
+Options come before the words. Quotes that belong to the search need quotes of the shell, and a search with a word to leave out
+comes after `--`:
+
+```sh
+whisper search '"wooden boats"'
+whisper search -- boats -harbour
+```
+
+It reads the index only, and refuses as `whisper content list` does. `--format json` prints
+`{"outcome":"searched","commit","moment","total","items","ignored"}`, as the JSON Schema
+[`docs/schemas/search.schema.json`](../schemas/search.schema.json) describes, each item
+`{"kind","path","title","address","date","score"}`. Only the order of scores means something. A refusal has the reasons of
+`whisper content list`, and `search_off` when the site turned searching off.
+
+| Status | `whisper search` |
+| ------ | ---------------- |
+| 0 | The site was searched, also when nothing was found. |
+| 2 | Bad options, including a moment that cannot be read or a kind the site does not have. |
+| 65 | The site has no search, or as for `whisper content list`. |
+| others | As for `whisper content list`. |
 
 ### `whisper content render <ITEM> [--at MOMENT] [--format human|json]`
 
@@ -452,7 +494,6 @@ such item, and `too_complex`, when its body is over a limit, which `whisper vali
 | 2 | Bad options, including a moment that cannot be read. |
 | 65 | No such item, or one over a limit; nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
-| 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |
 
 ### `whisper taxonomy list [--at MOMENT] [--format human|json]`
@@ -501,7 +542,6 @@ the taxonomy classifies, such as `{"recipes":{"total":3,"visible":3}}`. A refusa
 | 2 | Bad options, including a moment that cannot be read. |
 | 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
-| 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |
 
 ### `whisper type list [--format human|json]`
@@ -509,7 +549,7 @@ the taxonomy classifies, such as `{"recipes":{"total":3,"visible":3}}`. A refusa
 Lists posts, pages, then each content type `site.toml` declares, by slug: its name, whether its
 items are dated, as posts are, or hierarchical, as pages are, how many items of it the index holds,
 of any status, and its custom fields in the order `site.toml` declares them (docs/guide/configuration.md,
-Custom fields). Each field shows its type, then `list`, `required`, and `queryable` when they
+Custom fields). Each field shows its type, then `list`, `required`, `queryable`, and `searchable` when they
 apply, its label and default when it has them, and its rules. It finds the instance as `whisper
 validate` does, and has no `--at`: types do not change with the moment.
 
@@ -524,7 +564,7 @@ pages  Pages  hierarchical  3 items
 recipes  Recipes  dated  4 items
   servings     integer  required  queryable  min 1  max 50
   cuisine      choice   queryable  default thai  values thai, french, mexican
-  ingredients  text     list  queryable  max_count 100
+  ingredients  text     list  queryable  searchable  max_count 100
 ```
 
 It reads the index only, and refuses as `whisper content list` does.
@@ -532,7 +572,7 @@ It reads the index only, and refuses as `whisper content list` does.
 `--format json` prints `{"outcome":"listed","commit":…,"types":[…]}`, as the JSON Schema
 [`docs/schemas/content-types.schema.json`](../schemas/content-types.schema.json) describes: each type
 `{"kind","name","hierarchical","items","fields"}` and each field
-`{"name","label","type","list","required","queryable","default","rules"}`, with `default` `null`
+`{"name","label","type","list","required","queryable","searchable","default","rules"}`, with `default` `null`
 when it has none and `rules` holding only the rules it declares. A refusal is that of
 `whisper content list`.
 
@@ -543,7 +583,6 @@ when it has none and `rules` holding only the rules it declares. A refusal is th
 | 2 | Bad options. |
 | 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
-| 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |
 
 ## Extensions
@@ -590,7 +629,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.6
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.7
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -856,7 +895,7 @@ not found
 
 The targets are an item (`post 2026/hello`, `page about/team`, or a type's slug and the item's
 path), a term archive (`category guides`, `tag release`, or a taxonomy's slug and the term's
-path), a listing (`listing of posts`), a date archive (`posts of 17 December 2026`), and an author
+path), a listing (`listing of posts`), the search page (`search`), a date archive (`posts of 17 December 2026`), and an author
 archive (`posts by ana`); a numbered page adds `, page 2`. It reads the index only, and refuses as
 `whisper content list` does, except that a malformed address is answered `not found` without the
 index being read.
@@ -867,7 +906,7 @@ describes, with `outcome` `found`, `redirect`, or `not_found`, without `target`,
 `address` when it is `not_found`, and without `target` and `page` when a declared redirect leads
 to an address that names nothing the site knows. `target` is `{"type":"item","kind","path"}`,
 `{"type":"term","taxonomy","path"}`, `{"type":"listing","kind"}`,
-`{"type":"date","kind","year"}` with `month` and `day` when the archive has them, or
+`{"type":"search"}`, `{"type":"date","kind","year"}` with `month` and `day` when the archive has them, or
 `{"type":"author","kind","name"}`. A refusal is that of `whisper content list`.
 
 | Status | `whisper address resolve` |
@@ -877,7 +916,6 @@ to an address that names nothing the site knows. `target` is `{"type":"item","ki
 | 2 | Bad options, including a moment that cannot be read. |
 | 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
-| 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |
 
 ### `whisper redirect list [--at MOMENT] [--format human|json]`

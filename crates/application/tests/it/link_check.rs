@@ -107,6 +107,7 @@ impl Site {
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
                 html: &self.html,
+                language: None,
             },
             None,
         )

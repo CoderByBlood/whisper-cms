@@ -53,6 +53,11 @@ function written(period: Period): string {
   return text;
 }
 
+/** The page of a search. The host found the results, and `list.search` is what was typed. */
+export function search(request: Request): Answer {
+  return Answer.page("search").with("heading", "Search").value("list", "found");
+}
+
 /** What is not found. Its status is 404 unless the answer sets another. */
 export function notFound(request: Request): Answer {
   return Answer.page("not-found").with("heading", "Not found");

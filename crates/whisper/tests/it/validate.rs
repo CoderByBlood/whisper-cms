@@ -68,7 +68,14 @@ fn a_valid_site_reports_the_files_checked_and_its_fingerprint() {
     assert_eq!(policy_fingerprint.len(), 64);
     assert_ne!(policy_fingerprint, fingerprint);
     assert_eq!(lines.len(), 9);
-    assert_eq!(text(&output.stderr), "");
+    // A new site does not name its language yet.
+    let notice = format!(
+        "notice[search-without-rules]: the site names no language, so a search finds words only as \
+         they are written\n  --> {}\n  = help: write its code as `language` under `[site]`, such as \
+         `language = \"en\"`\n",
+        site_toml.display()
+    );
+    assert_eq!(text(&output.stderr), notice);
 }
 
 /// Each defect, the file it is written to (`None` for `site.toml`), and the code expected.
@@ -181,7 +188,7 @@ fn positions_expectations_and_help_are_shown() {
     let stderr = text(&sandbox.run(&["validate"], &[]).unwrap().stderr);
     assert!(
         stderr.contains(&format!(
-            "error[unknown-setting]: unknown setting `site.titel`\n  --> {}:4:1\n  = expected: one of `title`, `description`, `base_address`, `time_zone`, `default_category`, `theme`, `plugin_order`\n  = help: did you mean `site.title`?\n",
+            "error[unknown-setting]: unknown setting `site.titel`\n  --> {}:4:1\n  = expected: one of `title`, `description`, `base_address`, `time_zone`, `language`, `default_category`, `theme`, `plugin_order`\n  = help: did you mean `site.title`?\n",
             site_toml.display()
         )),
         "{stderr}"

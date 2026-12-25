@@ -8,13 +8,14 @@ use crate::process;
 
 use crate::site_repository;
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use adapter_index::{INDEX_FILE, RedbIndex};
+use adapter_index::SiteIndex;
 use application::index::{IndexSnapshot, IndexStore, snapshot};
 use process::command;
 use site_repository::{KEY, ONE, Site, assert_status};
@@ -52,12 +53,32 @@ fn commit(site: &Site, posts: usize) {
     assert_status(&site.pull(&[]), 0);
 }
 
-fn file(site: &Site) -> PathBuf {
-    site.work.join("site").join("index").join(INDEX_FILE)
+fn folder(site: &Site) -> PathBuf {
+    site.work.join("site").join("index")
+}
+
+/// Every file of the index, by name.
+fn files(site: &Site) -> Vec<(OsString, Vec<u8>)> {
+    fs::read_dir(folder(site))
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (entry.file_name(), fs::read(entry.path()).unwrap())
+        })
+        .collect()
+}
+
+/// Puts `files` back as the whole index.
+fn restore(site: &Site, files: &[(OsString, Vec<u8>)]) {
+    fs::remove_dir_all(folder(site)).unwrap();
+    fs::create_dir(folder(site)).unwrap();
+    for (name, bytes) in files {
+        fs::write(folder(site).join(name), bytes).unwrap();
+    }
 }
 
 fn snapshot_of(site: &Site) -> IndexSnapshot {
-    let index = RedbIndex::new(site.work.join("site").join("index"));
+    let index = SiteIndex::new(folder(site));
     snapshot(&index.open().unwrap()).unwrap()
 }
 
@@ -85,7 +106,7 @@ fn a_rebuild_killed_at_any_point_leaves_the_old_index_or_the_new() {
     commit(&site, 10);
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
     let old = snapshot_of(&site);
-    let old_file = fs::read(file(&site)).unwrap();
+    let old_files = files(&site);
     commit(&site, POSTS);
     let started = Instant::now();
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
@@ -94,7 +115,7 @@ fn a_rebuild_killed_at_any_point_leaves_the_old_index_or_the_new() {
     assert_ne!(old, new);
     let mut seen = (0, 0);
     for point in 0..=POINTS {
-        fs::write(file(&site), &old_file).unwrap();
+        restore(&site, &old_files);
         let mut child = start(&site);
         thread::sleep(whole * point / POINTS);
         let _ = child.kill();

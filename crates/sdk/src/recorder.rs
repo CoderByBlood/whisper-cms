@@ -49,6 +49,8 @@ pub struct Recorder {
     at: BTreeMap<String, Item>,
     kinds: BTreeMap<String, Vec<Item>>,
     refusing: Option<i32>,
+    /// What it says to lookups by words, if it refuses them.
+    unsearched: Option<i32>,
     /// What it says to every proposal, if it takes none.
     unproposed: Option<ProposeError>,
     /// The proposals that it took.
@@ -130,7 +132,8 @@ impl Recorder {
     }
 
     /// The same host, where a lookup of items of `kind` finds `items`. It gives the page that is asked
-    /// for, 10 items when no number is, and heeds neither terms, authors, dates, fields, nor an order.
+    /// for, 10 items when no number is, and heeds neither words, terms, authors, dates, fields, nor an
+    /// order. A lookup of [every kind](crate::theme::Items::all) finds all items that it was given.
     #[must_use]
     pub fn with_items(mut self, kind: &str, items: Vec<Item>) -> Self {
         self.kinds.insert(kind.to_owned(), items);
@@ -155,6 +158,20 @@ impl Recorder {
     #[must_use]
     pub fn over_lookups(mut self) -> Self {
         self.refusing = Some(-3);
+        self
+    }
+
+    /// The same host, as on a site without a search: a lookup by words is refused.
+    #[must_use]
+    pub fn without_search(mut self) -> Self {
+        self.unsearched = Some(-4);
+        self
+    }
+
+    /// The same host, while too many others are searching: a lookup by words is refused.
+    #[must_use]
+    pub fn with_busy_search(mut self) -> Self {
+        self.unsearched = Some(-5);
         self
     }
 
@@ -406,7 +423,8 @@ impl Host for Recorder {
 #[serde(default)]
 struct Asked {
     item: Option<String>,
-    items: String,
+    items: Option<String>,
+    words: Option<String>,
     page: Option<u32>,
     per_page: Option<u8>,
 }
@@ -445,10 +463,16 @@ impl Site for Recorder {
             return refused;
         }
         let asked: Asked = serde_json::from_slice(lookup).unwrap_or_default();
+        if let Some(refused) = self.unsearched.filter(|_| asked.words.is_some()) {
+            return refused;
+        }
         let found = asked.item.as_ref().map_or_else(
             || {
-                let items = self.kinds.get(&asked.items);
-                let listing = items.map(|items| Self::listing(items, &asked));
+                let items = asked.items.as_ref().map_or_else(
+                    || Some(self.kinds.values().flatten().cloned().collect()),
+                    |kind| self.kinds.get(kind).cloned(),
+                );
+                let listing = items.map(|items: Vec<_>| Self::listing(&items, &asked));
                 serde_json::to_vec(&listing)
             },
             |address| serde_json::to_vec(&self.at.get(address)),

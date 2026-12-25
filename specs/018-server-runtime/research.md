@@ -88,6 +88,9 @@ runs.
 
 ## R6. Keeping rendered content: in memory
 
+**Feature 30 decided on 2026-12-24** that `tantivy` is the engine of the whole index, also for lookups (AD-118), and that the
+index stores the final HTML, which needs no write when an item appears (AD-123). What is kept in memory is in front of it.
+
 **Decision**: a port `RenderedItems` in `application`, implemented by a new crate `adapter-cache`, at most
 32 MiB, least recently used first out. An entry holds the result and the *interval* in which it is valid:
 from the latest change of visibility of the item or a linked item at or before the moment, until the
@@ -169,6 +172,9 @@ rest, and their number is reported. Status 0. Windows itself allows about 5 s af
 
 ## R12. Memory
 
+**No longer holds.** Since 2026-12-24 the index has no memory of its own with a fixed size: its files are mapped, and the
+system keeps of them what is used and what it has room for (AD-118). The 50 MB of SC-005 stay.
+
 The index's database keeps up to 1 GiB in memory by default, and the trial grew to 202 MB with 10,000
 posts. With 8 MiB it stayed at 25 MB and with 32 MiB at 58 MB, at the same speed; a rebuild of 10,000 posts with
 16 MiB took the same 26.5 s with half the memory. **Decision**: 8 MiB, for
@@ -196,7 +202,7 @@ FR-026: the acceptance tests use local repositories. On Linux, one also reads th
 
 Span `whisper.http.request`, an `info` event `request answered`, the counter `whisper.http.requests` (`method`,
 `outcome`), the histogram `whisper.http.request.duration` (`outcome`), and the counter `whisper.content.renders`
-(`outcome`: `made`, `reused`). `method` is `get`, `head`, or `other`; `outcome` is
+(`outcome`: `made`, `reused`, and since 2026-12-24 `stored`, AD-123). `method` is `get`, `head`, or `other`; `outcome` is
 `health`, `no_theme`, `redirect`, `media`, `not_modified`, `partial`, `bad_range`, `not_found`, `malformed`,
 `bad_method`, `failed`, or `unreadable`, for a head that `hyper` refuses before there is a request: it is counted and
 logged, with no span. No path is recorded, following the rule for addresses in

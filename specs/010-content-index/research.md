@@ -4,6 +4,9 @@ All decisions below resolve the plan's open points; none is left as NEEDS CLARIF
 
 ## R1. Index engine: `redb` 5
 
+**No longer holds.** Since 2026-12-24 the engine is `tantivy`, for lookups and lists as well as for search (AD-118, specs/030-site-search research R1 and R15).
+That it is "heavy for lookups" had not been measured. What follows is how `redb` was chosen.
+
 **Decision**: `adapter-index` stores the content index in one `redb` 5.0 database file,
 `<site directory>/index/content.redb`.
 
@@ -33,6 +36,9 @@ All decisions below resolve the plan's open points; none is left as NEEDS CLARIF
 
 ## R2. Concurrency: one process owns the index at a time
 
+**No longer holds.** Since 2026-12-24 any process may open and read the index at any time, also during a rebuild; only a second
+rebuild gets `InUse` and exits 75 (AD-118, specs/030-site-search research R1 and R15).
+
 **Decision**: open the database in `redb`'s `ExclusiveWriter` mode (its default). A second
 process, whether it rebuilds or reads, gets `IndexError::InUse` and exits 75 with "the index is in
 use by another WhisperCMS process; wait for it to finish". Within a process, any number of readers
@@ -48,6 +54,9 @@ switch desktop servers to `SingleWriter` without a port change.
 `SingleWriter` everywhere (fails on Android).
 
 ## R3. Atomic rebuild in one write transaction
+
+**Changed on 2026-12-24** (AD-118, specs/030-site-search research R1 and R15): a rebuild is one commit of `tantivy` that takes away all
+documents and adds the new ones; a damaged index is removed under the lock. What it promises is the same.
 
 **Decision**: a rebuild is one `redb` write transaction that deletes every table, writes every
 table again, writes the build record last, and commits with immediate durability. Dropping the
@@ -106,6 +115,9 @@ blobs cannot change between passes, so both passes see the same bytes.
 
 ## R7. Storage layout (inside `adapter-index`)
 
+**The layout changed on 2026-12-24**: lists of sorted keys in place of tables (specs/030-site-search research R7 and
+data-model.md, AD-118). What is stored and found is the same.
+
 **Decision**: tables, all keyed by bytes that sort as the queries need:
 
 | Table | Key | Value |
@@ -159,7 +171,7 @@ ingestion as another starting state.
 ## R11. Interruption tests (SC-004)
 
 **Decision**: two tests. (1) A rebuild whose `put` fails part-way, and one dropped before `commit`,
-leave the previous snapshot unchanged (conformance suite, so it holds for the fake and for `redb`).
+leave the previous snapshot unchanged (conformance suite, so it holds for the fake and for the index).
 (2) `whisper rebuild-index` is started on a large site and killed after a range of delays; after
 each kill the index opens and its snapshot equals either the old or the new build. Either outcome
 passes, so the timing cannot make the test flaky.
@@ -183,5 +195,5 @@ content, reported exactly as `whisper validate` reports them.
 
 **Decision**: SC-001 is tested with 10,000 posts of 10 KB in `crates/whisper/tests/index_timing.rs`,
 with ten times the bound in debug builds, as earlier features do. Pass 2 writes every item in one
-transaction; `redb` writes about 100 MB here, well within 60 s. SC-002 is tested on the same index
+transaction, about 100 MB here, well within 60 s. SC-002 is tested on the same index
 with 1,000 random lookups.

@@ -192,6 +192,7 @@ pub struct Listing {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
     kind: String,
+    search: Option<String>,
     item: Option<Item>,
     listing: Option<Listing>,
 }
@@ -202,6 +203,8 @@ pub struct Found {
 struct Head {
     kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    search: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<Item>,
 }
 
@@ -211,6 +214,7 @@ impl Found {
     pub fn of_item(kind: &str, item: Item) -> Self {
         Self {
             kind: kind.to_owned(),
+            search: None,
             item: Some(item),
             listing: None,
         }
@@ -222,16 +226,40 @@ impl Found {
     pub fn of_listing(kind: &str, listing: Listing) -> Self {
         Self {
             kind: kind.to_owned(),
+            search: None,
             item: None,
             listing: Some(listing),
         }
     }
 
+    /// What was found for `words`, what a visitor typed; `None` on a search page without a search.
+    ///
+    /// ```
+    /// use whispercms::theme::{Found, Listing};
+    ///
+    /// let found = Found::of_search(Some("boats"), Listing::default());
+    /// assert_eq!((found.kind(), found.search()), ("search", Some("boats")));
+    /// ```
+    #[must_use]
+    pub fn of_search(words: Option<&str>, listing: Listing) -> Self {
+        Self {
+            search: words.map(str::to_owned),
+            ..Self::of_listing("search", listing)
+        }
+    }
+
     /// The kind of page: `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`,
-    /// `date-archive`, `not-found`, or `address` for an address of the theme's own.
+    /// `date-archive`, `search`, `not-found`, or `address` for an address of the theme's own.
     #[must_use]
     pub fn kind(&self) -> &str {
         &self.kind
+    }
+
+    /// What the visitor searches for, as it was typed, on the page of a search. Templates escape it, as
+    /// every value.
+    #[must_use]
+    pub fn search(&self) -> Option<&str> {
+        self.search.as_deref()
     }
 
     /// The item, on a page of one.
@@ -248,7 +276,7 @@ impl Found {
 
     /// Reads what the host found.
     pub(super) fn from_json(data: &[u8]) -> Result<Self, serde_json::Error> {
-        let Head { kind, item } = serde_json::from_slice(data)?;
+        let Head { kind, search, item } = serde_json::from_slice(data)?;
         let single = item.is_some() || ["", "not-found", "address"].contains(&kind.as_str());
         let listing = if single {
             None
@@ -257,6 +285,7 @@ impl Found {
         };
         Ok(Self {
             kind,
+            search,
             item,
             listing,
         })
@@ -267,6 +296,7 @@ impl Found {
     pub(crate) fn to_json(&self) -> Vec<u8> {
         let head = Head {
             kind: self.kind.clone(),
+            search: self.search.clone(),
             item: self.item.clone(),
         };
         let parts = [

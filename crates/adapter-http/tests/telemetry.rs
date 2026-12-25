@@ -17,13 +17,14 @@ use testkit::telemetry::capture_process;
 use tracing::Level;
 
 /// Requests, and how each is recorded.
-const REQUESTS: [(&str, &str, &[&str], &str); 17] = [
+const REQUESTS: [(&str, &str, &[&str], &str); 18] = [
     ("GET", "/_whisper/health", &[], "health"),
     ("GET", "/secret-post?secret=2", &[], "page"),
     ("GET", "/secret-post", &["If-None-Match: *"], "not_modified"),
     ("GET", "/secret-built-in", &[], "built_in"),
     ("GET", "/secret-own", &[], "theme_failed"),
     ("GET", "/secret-later", &[], "theme_unavailable"),
+    ("GET", "/secret-busy?q=secret", &[], "search_busy"),
     ("HEAD", "/secret-old", &[], "redirect"),
     ("GET", "/secret-file", &[], "media"),
     ("GET", "/secret-file", &["If-None-Match: *"], "not_modified"),
@@ -51,6 +52,12 @@ fn answers() -> FakeAnswers {
             "/secret-later",
             Answer::ThemeUnavailable {
                 retry: Duration::from_secs(9),
+            },
+        )
+        .searching(
+            "/secret-busy",
+            Answer::SearchBusy {
+                retry: Duration::from_secs(1),
             },
         )
         .with(

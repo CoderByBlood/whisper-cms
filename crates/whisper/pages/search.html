@@ -1,0 +1,16 @@
+{% extends "listing" %}
+
+{% block title %}{% if found.search %}{{ found.search }} – {% endif %}Search – {% if found.page > 1 %}Page {{ found.page }} – {% endif %}{{ site.title }}{% endblock %}
+
+{% block heading %}
+<h1>Search</h1>
+{%- if found.total %}
+<p role="status">{{ found.total }} {% if found.total == 1 %}result{% else %}results{% endif %} for “{{ found.search }}”</p>
+{%- endif %}
+{%- endblock %}
+
+{% block empty %}
+{%- if found.search %}
+<p role="status">Nothing was found for “{{ found.search }}”.</p>
+{%- endif %}
+{%- endblock %}

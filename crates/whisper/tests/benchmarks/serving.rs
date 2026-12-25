@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use adapter_cache::MemoryItems;
 use adapter_git::{CommitFiles, GixRepositories};
 use adapter_http::{IngressRules, Limits, Listening, Server};
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use adapter_markup::Markdown;
 use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_templates::Templates;
@@ -23,6 +23,7 @@ use application::extensions::{
 use application::index::IndexStore;
 use application::proposals::Made;
 use application::repository::{SiteRepositories, SiteRepository};
+use application::search::SearchPlaces;
 use application::serving::{Answer, Answers, FoundItem, ServedSite};
 use application::themes::{BuiltInPages, Themes};
 use domain::content::{ContentId, ContentKind, ContentPath};
@@ -106,7 +107,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
 ];
 
 pub type Served = ServedSite<
-    <RedbIndex as IndexStore>::Index,
+    <SiteIndex as IndexStore>::Index,
     CommitFiles,
     MemoryItems,
     Markdown,
@@ -121,10 +122,11 @@ pub type Served = ServedSite<
 const RENDERED_BYTES: usize = 4 * 1024 * 1024;
 
 /// The built-in pages, as `whisper serve` has them.
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     ("layout", include_str!("../../pages/layout.html")),
     ("item", include_str!("../../pages/item.html")),
     ("listing", include_str!("../../pages/listing.html")),
+    ("search", include_str!("../../pages/search.html")),
     ("not-found", include_str!("../../pages/not-found.html")),
 ];
 
@@ -147,6 +149,7 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: &Discarded,
+        searches: SearchPlaces::with(1, 0, Duration::ZERO),
         themes: Themes {
             sandbox: WasmSandbox::default(),
             states: MemoryStates::default(),
@@ -174,7 +177,7 @@ fn unmoved(place: usize) -> String {
 fn warm(served: &Served, moment: Timestamp, count: u32) -> Result<(), String> {
     (0..count).try_for_each(|place| {
         let path = unmoved(usize::try_from(place).map_err(text)?);
-        let finding = served.find(&path, moment).map_err(text)?;
+        let finding = served.find(&path, None, moment).map_err(text)?;
         let answer = served
             .answer(finding, None, || asked(&path), moment)
             .map_err(text)?;
@@ -218,7 +221,7 @@ fn answer(folder: &Path, rounds: u32) -> Result<Duration, String> {
                 |answer| matches!(answer, Answer::BuiltIn(page) if page.status == 404),
             ),
         };
-        let finding = served.find(&request, moment).map_err(text)?;
+        let finding = served.find(&request, None, moment).map_err(text)?;
         let answer = served
             .answer(finding, None, || asked(&request), moment)
             .map_err(text)?;

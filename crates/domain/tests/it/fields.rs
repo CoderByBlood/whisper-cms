@@ -110,6 +110,36 @@ fn every_type_reads_back_from_its_setting() {
         queryable,
         [FieldType::LongText, FieldType::Address, FieldType::Media]
     );
+    let searchable = FieldType::ALL.into_iter().filter(|t| t.is_searchable());
+    assert_eq!(
+        searchable.collect::<Vec<_>>(),
+        [FieldType::Text, FieldType::LongText, FieldType::Choice]
+    );
+}
+
+#[test]
+fn only_a_field_that_holds_words_is_searchable() {
+    let options = |list| FieldOptions {
+        searchable: true,
+        list,
+        ..FieldOptions::default()
+    };
+    for (field_type, list) in [(FieldType::Text, true), (FieldType::LongText, false)] {
+        let declared = declare(field_type, options(list));
+        assert!(declared.is_ok_and(|field| field.options().searchable));
+    }
+    // A reference needs kinds before anything else.
+    let others = FieldType::ALL.into_iter();
+    let others = others.filter(|t| !t.is_searchable() && *t != FieldType::Reference);
+    for field_type in others {
+        let refused = declare(field_type, options(false)).err();
+        assert_eq!(
+            refused,
+            Some(InvalidValue::NotSearchable {
+                field_type: field_type.as_str()
+            })
+        );
+    }
 }
 
 #[test]

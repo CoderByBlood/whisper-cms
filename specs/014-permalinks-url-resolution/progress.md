@@ -60,4 +60,4 @@ Branch: `014-permalinks-url-resolution`
 - The index timing tests take a shared lock while they measure, as three now run in one process.
 - `ListError` refuses an index built with other permalinks as `other_configuration`, the reason
   feature 13 gave for other types.
-
+- 2026-12-24: feature 30 replaced the engine of the content index by `tantivy` (AD-118, specs/030-site-search); research R4 and R6 and the documents that describe the index updated.

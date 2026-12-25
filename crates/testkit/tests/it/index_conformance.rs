@@ -4,17 +4,20 @@
 use std::cell::{Cell, RefCell};
 
 use application::index::{
-    ContentIndex, FieldQuery, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
-    IndexedTerm, Test, order,
+    Among, ContentIndex, FieldQuery, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
+    IndexedTerm, Matches, Search, StoredContent, Test, order,
 };
 use domain::address::{Address, AddressKey, Target};
 use domain::configuration::TimeZoneName;
-use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, TermId};
+use domain::content::{
+    ContentId, ContentKind, ContentPath, ContentTypes, Slug, TaxonomySlug, TermId,
+};
 use domain::policy::IdentityName;
 use domain::redirect::StoredRedirect;
+use domain::search::ItemWords;
 use proptest::prelude::{ProptestConfig, Strategy};
 use proptest::test_runner::TestCaseError;
-use testkit::conformance::index_store;
+use testkit::conformance::{index_search, index_store};
 use testkit::content::{
     SAMPLE_INDEXED_ITEMS, SAMPLE_INDEXED_TERMS, SAMPLE_ZONE, generated_indexed_items,
     indexed_terms, sample_custom_items, sample_indexed_items, sample_indexed_terms,
@@ -40,6 +43,7 @@ fn the_fake_index_store_conforms() {
     let items = all_samples();
     let terms = indexed_terms(&items);
     index_store::check(FakeIndexStore::default, &items, &terms, &zone()).unwrap();
+    index_store::check_longest(FakeIndexStore::default, &items, &terms, &zone()).unwrap();
 }
 
 /// Up to 23 generated posts, as `generated_indexed_items` reads them.
@@ -95,6 +99,18 @@ const PAGES: usize = 9;
 /// Which rule a [`Broken`] store breaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
+    /// `search` finds and counts items visible at any moment.
+    SearchSeesHidden,
+    /// `search` gives the best matches first when asked for the newest.
+    SearchByMatchOnly,
+    /// `search` gives the first page whatever was asked.
+    SearchPageRepeated,
+    /// `search` finds items that are not among those asked for.
+    SearchAmongAll,
+    /// `search` counts only the page.
+    SearchCountsPage,
+    /// `search` says that it found something when it did not.
+    SearchGuesses,
     /// `open` on a new store gives an empty index instead of `Missing`.
     NoMissing,
     /// `get` finds nothing.
@@ -165,6 +181,16 @@ enum Fault {
     RedirectRepeated,
     /// A later redirect from the same address is ignored.
     FirstRedirectWins,
+    /// `content` loses the moment from which it is right.
+    ContentWithoutMoment,
+    /// `content` answers an item without it with an empty one.
+    ContentGuessed,
+    /// A later content of the same item is ignored.
+    FirstContentWins,
+    /// `open` is refused while a rebuild runs.
+    ReadersWait,
+    /// An item with a long path is dropped without an error.
+    LongPathsLost,
 }
 
 /// A fake store with one fault.
@@ -172,6 +198,7 @@ struct Broken {
     fault: Fault,
     inner: FakeIndexStore,
     last: RefCell<Option<IndexBuild>>,
+    rebuilding: Cell<bool>,
 }
 
 impl Broken {
@@ -180,6 +207,7 @@ impl Broken {
             fault,
             inner: FakeIndexStore::default(),
             last: RefCell::new(None),
+            rebuilding: Cell::new(false),
         }
     }
 }
@@ -208,6 +236,51 @@ impl BrokenIndex<'_> {
 impl ContentIndex for BrokenIndex<'_> {
     fn build(&self) -> &IndexBuild {
         self.index.build()
+    }
+
+    fn content(&self, id: &ContentId) -> Result<Option<StoredContent>, IndexError> {
+        let found = self.current().content(id)?;
+        Ok(match self.store.fault {
+            Fault::ContentWithoutMoment => found.map(|stored| StoredContent {
+                from: None,
+                ..stored
+            }),
+            Fault::ContentGuessed => found.or_else(|| {
+                Some(StoredContent {
+                    content: domain::html::RenderedContent::default(),
+                    from: None,
+                })
+            }),
+            _ => found,
+        })
+    }
+
+    fn search(
+        &self,
+        moment: jiff::Timestamp,
+        search: &Search<'_>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Matches, IndexError> {
+        let index = self.current();
+        let (mut asked, mut moment, mut offset) = (*search, moment, offset);
+        match self.store.fault {
+            Fault::SearchSeesHidden => moment = jiff::Timestamp::MAX,
+            Fault::SearchByMatchOnly => asked.by_date = false,
+            Fault::SearchPageRepeated => offset = 0,
+            Fault::SearchAmongAll => asked.among = Among::All,
+            _ => {}
+        }
+        let found = index.search(moment, &asked, offset, limit)?;
+        let on_page = u64::try_from(found.items.len()).unwrap_or(u64::MAX);
+        Ok(match self.store.fault {
+            Fault::SearchCountsPage => Matches {
+                total: on_page,
+                ..found
+            },
+            Fault::SearchGuesses if found.total == 0 => Matches { total: 1, ..found },
+            _ => found,
+        })
     }
 
     fn redirect(&self, key: &AddressKey) -> Result<Option<StoredRedirect>, IndexError> {
@@ -515,29 +588,46 @@ struct BrokenRebuild<'a> {
     inner: Option<FakeRebuild>,
     put: Vec<ContentId>,
     redirected: Vec<AddressKey>,
-    held: Option<IndexedItem>,
+    contents: Vec<ContentId>,
+    held: Option<(IndexedItem, Option<ItemWords>)>,
     committed: Cell<bool>,
 }
 
 impl IndexRebuild for BrokenRebuild<'_> {
-    fn put(&mut self, item: &IndexedItem) -> Result<(), IndexError> {
+    fn put(&mut self, item: &IndexedItem, words: Option<&ItemWords>) -> Result<(), IndexError> {
         let id = item.item.id();
         if self.store.fault == Fault::NoPut {
             return Err(IndexError::Damaged {
                 reason: "told to fail".to_owned(),
             });
         }
-        if self.store.fault == Fault::FirstPutWins && self.put.contains(&id) {
+        if self.store.fault == Fault::FirstPutWins && self.put.contains(&id)
+            || self.store.fault == Fault::LongPathsLost && id.path().as_str().len() > 1000
+        {
             return Ok(());
         }
         self.put.push(id);
         if self.store.fault == Fault::LosesLast {
-            if let Some(held) = self.held.replace(item.clone()) {
-                return self.inner.as_mut().map_or(Ok(()), |inner| inner.put(&held));
+            let given = (item.clone(), words.cloned());
+            if let Some((item, words)) = self.held.replace(given) {
+                let inner = self.inner.as_mut();
+                return inner.map_or(Ok(()), |inner| inner.put(&item, words.as_ref()));
             }
             return Ok(());
         }
-        self.inner.as_mut().map_or(Ok(()), |inner| inner.put(item))
+        self.inner
+            .as_mut()
+            .map_or(Ok(()), |inner| inner.put(item, words))
+    }
+
+    fn put_content(&mut self, id: &ContentId, content: &StoredContent) -> Result<(), IndexError> {
+        if self.store.fault == Fault::FirstContentWins && self.contents.contains(id) {
+            return Ok(());
+        }
+        self.contents.push(id.clone());
+        self.inner
+            .as_mut()
+            .map_or(Ok(()), |inner| inner.put_content(id, content))
     }
 
     fn put_term(&mut self, term: &IndexedTerm) -> Result<(), IndexError> {
@@ -574,6 +664,7 @@ impl IndexRebuild for BrokenRebuild<'_> {
 
 impl Drop for BrokenRebuild<'_> {
     fn drop(&mut self) {
+        self.store.rebuilding.set(false);
         if self.store.fault == Fault::CommitsOnDrop && !self.committed.get() {
             let last = self.store.last.borrow().clone();
             if let (Some(inner), Some(build)) = (self.inner.take(), last) {
@@ -588,11 +679,14 @@ impl<'a> IndexStore for &'a Broken {
     type Rebuild = BrokenRebuild<'a>;
 
     fn open(&self) -> Result<BrokenIndex<'a>, IndexError> {
+        if self.fault == Fault::ReadersWait && self.rebuilding.get() {
+            return Err(IndexError::InUse);
+        }
         let opened = match self.inner.open() {
             Err(IndexError::Missing) if self.fault == Fault::NoMissing => {
                 let empty = FakeIndexStore::default();
                 let build = sample_build();
-                empty.rebuild()?.commit(&build)?;
+                empty.rebuild(&build.types)?.commit(&build)?;
                 empty.open()
             }
             other => other,
@@ -600,21 +694,23 @@ impl<'a> IndexStore for &'a Broken {
         opened.map(|index| BrokenIndex { store: self, index })
     }
 
-    fn rebuild(&self) -> Result<BrokenRebuild<'a>, IndexError> {
-        let inner = match self.inner.rebuild() {
+    fn rebuild(&self, types: &ContentTypes) -> Result<BrokenRebuild<'a>, IndexError> {
+        let inner = match self.inner.rebuild(types) {
             Err(IndexError::InUse) if self.fault == Fault::NoInUse => {
-                FakeIndexStore::default().rebuild()
+                FakeIndexStore::default().rebuild(types)
             }
             _ if self.fault == Fault::NoRebuild => Err(IndexError::Damaged {
                 reason: "told to fail".to_owned(),
             }),
             other => other,
         }?;
+        self.rebuilding.set(true);
         Ok(BrokenRebuild {
             store: self,
             inner: Some(inner),
             put: Vec::new(),
             redirected: Vec::new(),
+            contents: Vec::new(),
             held: None,
             committed: Cell::new(false),
         })
@@ -638,10 +734,15 @@ fn sample_build() -> IndexBuild {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     }
 }
+
+/// The rule every fault of what an index holds breaks.
+const ANSWER_RULE: &str = "answer every query as the contract says";
 
 /// The rule every fault of `query` breaks.
 const QUERY_RULE: &str =
@@ -653,11 +754,8 @@ fn the_suite_catches_every_broken_rule() {
     let terms = indexed_terms(&items);
     for (fault, rule) in [
         (Fault::NoMissing, "open must fail with Missing"),
-        (Fault::Forgets, "answer every query as the contract says"),
-        (
-            Fault::ChildrenReversed,
-            "answer every query as the contract says",
-        ),
+        (Fault::Forgets, ANSWER_RULE),
+        (Fault::ChildrenReversed, ANSWER_RULE),
         (
             Fault::ReadersFollow,
             "a reader must keep the index it opened",
@@ -722,7 +820,7 @@ fn the_suite_catches_every_broken_rule() {
             Fault::FilterAny,
             "filtered must list the items of a dated kind visible at the moment holding every term",
         ),
-        (Fault::KindsMixed, "answer every query as the contract says"),
+        (Fault::KindsMixed, ANSWER_RULE),
         (
             Fault::WrongShapeAnswered,
             "visible must list the items of a dated kind visible at the moment",
@@ -744,6 +842,7 @@ fn the_suite_catches_every_broken_rule() {
         (Fault::RedirectsReversed, "redirects must list"),
         (Fault::RedirectRepeated, "redirects must list"),
         (Fault::FirstRedirectWins, "a later put_redirect"),
+        (Fault::ReadersWait, "opening while a rebuild runs"),
     ] {
         // Each store lives for the rest of the test, as the suite holds them by reference.
         let leaked = || -> &'static Broken { Box::leak(Box::new(Broken::new(fault))) };
@@ -753,7 +852,55 @@ fn the_suite_catches_every_broken_rule() {
 }
 
 #[test]
-fn the_fake_reports_a_damaged_stale_or_held_index() {
+fn the_suite_catches_every_broken_rule_of_stored_content() {
+    let items = all_samples();
+    let terms = indexed_terms(&items);
+    for (fault, rule) in [
+        (Fault::ContentWithoutMoment, "content must give what"),
+        (Fault::FirstContentWins, "content must give what"),
+        (Fault::ContentGuessed, "content must give nothing"),
+    ] {
+        let leaked = || -> &'static Broken { Box::leak(Box::new(Broken::new(fault))) };
+        let found = index_store::check(leaked, &items, &terms, &zone()).unwrap_err();
+        assert!(found.contains(rule), "{fault:?}: {found}");
+    }
+}
+
+#[test]
+fn the_fake_conforms_for_searches() {
+    for seed in 1..=8 {
+        index_search::check_search(FakeIndexStore::default, &all_samples(), &zone(), seed).unwrap();
+    }
+}
+
+#[test]
+fn the_suite_catches_a_store_that_searches_wrongly() {
+    for (fault, rule) in [
+        (Fault::SearchSeesHidden, "search must find what"),
+        (Fault::SearchByMatchOnly, "search must find what"),
+        (Fault::SearchPageRepeated, "search must find what"),
+        (Fault::SearchAmongAll, "search must find what"),
+        (Fault::SearchCountsPage, "search must find what"),
+        (Fault::SearchGuesses, "search must find nothing"),
+        (Fault::NoPut, "search must find nothing"),
+    ] {
+        let leaked = || -> &'static Broken { Box::leak(Box::new(Broken::new(fault))) };
+        let found = index_search::check_search(leaked, &all_samples(), &zone(), 1).unwrap_err();
+        assert!(found.contains(rule), "{fault:?}: {found}");
+    }
+}
+
+#[test]
+fn the_suite_catches_a_store_that_loses_long_paths() {
+    let items = all_samples();
+    let terms = indexed_terms(&items);
+    let leaked = || -> &'static Broken { Box::leak(Box::new(Broken::new(Fault::LongPathsLost))) };
+    let found = index_store::check_longest(leaked, &items, &terms, &zone()).unwrap_err();
+    assert!(found.contains("the longest paths and values"), "{found}");
+}
+
+#[test]
+fn the_fake_reports_a_damaged_or_stale_index_and_a_running_rebuild() {
     let items = sample_indexed_items();
     let damaged = FakeIndexStore::default()
         .with_index(sample_build(), &items)
@@ -772,8 +919,10 @@ fn the_fake_reports_a_damaged_stale_or_held_index() {
     );
     let held = FakeIndexStore::default()
         .with_index(sample_build(), &items)
-        .held_by_another_process();
-    assert_eq!(held.open().unwrap_err(), IndexError::InUse);
+        .being_rebuilt();
+    assert!(held.open().is_ok());
+    let types = ContentTypes::default();
+    assert_eq!(held.rebuild(&types).unwrap_err(), IndexError::InUse);
 }
 
 #[test]
@@ -789,4 +938,53 @@ fn the_fake_fails_reading_one_item_of_an_index_it_has() {
     assert!(index.get(&other).unwrap().is_some());
     let empty = FakeIndexStore::default().failing_get(id);
     assert!(matches!(empty.open(), Err(IndexError::Missing)));
+}
+
+#[test]
+fn the_fake_fails_reading_and_writing_stored_content_when_told_to() {
+    let items = sample_indexed_items();
+    let id = items[0].item.id();
+    let store = FakeIndexStore::default()
+        .with_index(sample_build(), &items)
+        .failing_content(id.clone());
+    let index = store.open().unwrap();
+    assert!(matches!(
+        index.content(&id),
+        Err(IndexError::Damaged { .. })
+    ));
+    assert!(index.get(&id).unwrap().is_some());
+    let empty = FakeIndexStore::default().failing_content(id.clone());
+    assert!(matches!(empty.open(), Err(IndexError::Missing)));
+    let failing = empty.failing_put_content();
+    let mut rebuild = failing.rebuild(&ContentTypes::default()).unwrap();
+    let content = StoredContent {
+        content: domain::html::RenderedContent::default(),
+        from: None,
+    };
+    assert!(matches!(
+        rebuild.put_content(&id, &content),
+        Err(IndexError::Unwritable { .. })
+    ));
+}
+
+/// A search that sees hidden items, and one that counts wrongly, are told (specs/030-site-search SC-007).
+#[test]
+fn random_sites_catch_a_search_that_tells_of_hidden_items() {
+    let check = |fault| {
+        let leaked = || -> &'static Broken { Box::leak(Box::new(Broken::new(fault))) };
+        (0..20).try_fold(0, |sum, seed| {
+            index_search::check_hidden(leaked, &all_samples(), &zone(), (seed, 5))
+                .map(|found| sum + found)
+        })
+    };
+    for fault in [Fault::SearchSeesHidden, Fault::SearchCountsPage] {
+        let told = check(fault).unwrap_err();
+        assert!(told.contains("without and with hidden items"), "{told}");
+    }
+    let told = check(Fault::NoRebuild).unwrap_err();
+    assert!(!told.contains("hidden"), "{told}");
+    let sound = |seed| {
+        index_search::check_hidden(FakeIndexStore::default, &all_samples(), &zone(), (seed, 5))
+    };
+    assert!((0..20).map(|seed| sound(seed).unwrap()).sum::<usize>() > 10);
 }

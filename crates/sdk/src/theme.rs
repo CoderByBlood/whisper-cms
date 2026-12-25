@@ -72,6 +72,7 @@ pub struct Named<S> {
     pub page: Option<RouteHandler<S>>,
     pub author_archive: Option<RouteHandler<S>>,
     pub date_archive: Option<RouteHandler<S>>,
+    pub search: Option<RouteHandler<S>>,
     pub not_found: Option<RouteHandler<S>>,
 }
 
@@ -84,6 +85,7 @@ impl<S> Named<S> {
         page: None,
         author_archive: None,
         date_archive: None,
+        search: None,
         not_found: None,
     };
 }
@@ -159,6 +161,7 @@ pub fn route<S: Site>(
 /// | `item("recipes")`, `listing("recipes")` | an item, and the listing, of a type that the site declares |
 /// | `archive("categories")` | the archive of a term of a taxonomy |
 /// | `author_archive`, `date_archive` | the archive of an author, and of a year, a month, or a day |
+/// | `search` | the page of a search |
 /// | `not_found` | addresses with nothing at them |
 /// | `address("/projects/{name}/")` | an address of the theme's own, with named segments |
 ///

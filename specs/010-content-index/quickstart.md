@@ -19,13 +19,13 @@ site created and pulled as in `docs/guide/usage.md`.
 2. Add an untracked file under `content/`. **Expect**: exit 65, "added: …".
 3. Commit a post with an unknown field and pull it. **Expect**: exit 78 with the report of
    `whisper validate`; the previous index still answers queries (scenario 4 shows it).
-4. Run a rebuild while another is running. **Expect**: exit 75, "in use".
+4. Run a rebuild while another is running. **Expect**: exit 75, "being rebuilt".
 
 ## 3. Queries (US2)
 
 Run `cargo test -p application --test it index_queries::` and
 `cargo test -p adapter-index --test it conformance::`: every FR-007 query is checked against the fake
-and against `redb`.
+and against the index.
 
 ## 4. Equivalence and interruption (US3, merge gate)
 

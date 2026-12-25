@@ -246,6 +246,11 @@ pub enum Answer {
         /// Why, for the log and never for a visitor.
         reason: String,
     },
+    /// The search page, while too many others are searching.
+    SearchBusy {
+        /// How long to wait before asking again.
+        retry: Duration,
+    },
     /// An address of the theme's own, while the theme cannot run.
     ThemeUnavailable {
         /// How long to wait before asking again.
@@ -302,12 +307,17 @@ pub trait Answers: Send + Sync + 'static {
     /// An open media file.
     type File: Read + Seek + Send + 'static;
 
-    /// What is at `path`, as the request wrote it, at `moment`.
+    /// What is at `path` with `query`, as the request wrote them, at `moment`.
     ///
     /// # Errors
     ///
     /// [`AnswerError`].
-    fn find(&self, path: &str, moment: Timestamp) -> Result<Finding, AnswerError>;
+    fn find(
+        &self,
+        path: &str,
+        query: Option<&str>,
+        moment: Timestamp,
+    ) -> Result<Finding, AnswerError>;
 
     /// What visitors get who found `finding` at `moment`, which is that of [`Self::find`]. `asked`
     /// gives the request, if it is needed. A `detour` is what plugins proposed instead of the page,

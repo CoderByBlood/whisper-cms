@@ -234,7 +234,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `rand_core` 0.9 and `getrandom` 0.3, which `opentelemetry_sdk` uses next to the 0.10 and 0.4
   generation of `gix` and `proptest`; `hashbrown` 0.14, under `gix`'s temporary-file registry;
   `windows-link` 0.100, under `rustls-platform-verifier`'s Android path; `base64` 0.22, under
-  `instant-acme`; `synstructure` 0.13, under `x509-parser`; and `untrusted` 0.7, under `aws-lc-rs`.
+  `instant-acme`; `synstructure` 0.13, under `x509-parser`; `untrusted` 0.7, under `aws-lc-rs`; and `itertools` 0.14
+  and `windows-sys` 0.59, under `tantivy`.
 - **Crate placement:** the `dependency-graph` guardrail fails if `domain` or `application`
   depends, directly or transitively, through normal or build dependencies, on an I/O,
   async-runtime, framework, storage-engine, Git, WebAssembly-runtime, or telemetry-backend crate,
@@ -302,11 +303,16 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `arraydeque` dependency is an approved exception to the maintenance rule (TD-22). `domain` uses
   `unicode-normalization` to keep slugs and content paths in composed form. The content format is in
   [content.md](../guide/content.md).
-- **Content index:** only `adapter-index` uses a storage engine (`redb`, a pure-Rust embedded
-  transactional store), so the engine stays replaceable behind the `IndexStore` port; `redb` is
-  already on the `storage-engine` list of `banned-core-crates.toml`. Its single principal
-  maintainer is an approved exception to the maintenance rule (TD-23). The index is derived: a
-  rebuild replaces it in one transaction.
+- **Content index:** only `adapter-index` uses its engine (`tantivy`, a pure-Rust search
+  library, with only the features `mmap` and `lz4-compression`; AD-118), so the engine stays
+  replaceable behind the `IndexStore` port; it is on the `storage-engine` list of
+  `banned-core-crates.toml`. The index is derived: a rebuild replaces it in one commit. Its version
+  comes with the format of its files, so raise `INDEX_SCHEMA_VERSION` when an update changes that.
+- **Words of a search:** only the module `search::rules` of `domain` uses `frostem`, the published Snowball rules for the
+  forms of words (AD-120). It is pinned to one exact version (`=`), because an index and a search must have the same stems: when
+  the checksum in the tests of `domain` differs after an update, raise `INDEX_SCHEMA_VERSION`. Its one publisher is an approved
+  exception to the maintenance rule (TD-55). `icu_locale_core` checks the codes of languages. The lists of very common words
+  in `crates/domain/src/search/common/` have their origin and licence beside them.
 - **Web server:** only `adapter-http` serves with `hyper` (features `http1`, `http2`, and `server`) and `hyper-util`
   (`tokio`), which stay banned from the core with `tokio` (AD-065). `gix` is built with its `parallel` feature, so that
   requests on several threads can read one repository.

@@ -1,6 +1,6 @@
 [package]
 name = "adapter-index"
-description = "WhisperCMS content index adapter: the derived content index in a redb database"
+description = "WhisperCMS content index adapter: the derived content index in a tantivy index"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ repository.workspace = true
 application = { path = "../application" }
 domain = { path = "../domain" }
 jiff.workspace = true
-redb.workspace = true
+tantivy.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

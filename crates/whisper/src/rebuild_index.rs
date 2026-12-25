@@ -6,7 +6,7 @@ use std::io::{self, Write};
 
 use adapter_config::{DocumentFrontMatter, TomlFiles};
 use adapter_git::GixRepositories;
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
 use application::configuration::{Invalid, load};
@@ -49,7 +49,7 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
         Ok(policy) => policy,
         Err(invalid) => return refuse_invalid(args.format, &invalid, "policy"),
     };
-    let store = RedbIndex::new(directory.index());
+    let store = SiteIndex::new(directory.index());
     let rebuilt = rebuild_index(
         &repository,
         &TomlFiles,

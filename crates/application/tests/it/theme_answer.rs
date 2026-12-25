@@ -58,6 +58,7 @@ fn each_kind_of_page_has_its_route_and_the_rest_the_fallback() {
         "GET archive:categories",
         "GET author-archive",
         "GET date-archive",
+        "GET search",
         "GET not-found",
         "GET fallback",
     ];
@@ -70,6 +71,7 @@ fn each_kind_of_page_has_its_route_and_the_rest_the_fallback() {
         "/category/news/",
         "/author/ana/",
         "/2026/",
+        "/search/?q=soup",
         "/nothing/",
     ];
     let served = answering(&routes, POST);

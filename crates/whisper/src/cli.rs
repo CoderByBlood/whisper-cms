@@ -82,6 +82,8 @@ pub enum Command {
     /// Works with the addresses of the site's content.
     #[command(subcommand)]
     Address(AddressCommand),
+    /// Searches the site as its search page does, and shows what visitors find at a moment.
+    Search(SearchArgs),
     /// Works with the site's redirects.
     #[command(subcommand)]
     Redirect(RedirectCommand),
@@ -120,6 +122,7 @@ impl Command {
             Self::Taxonomy(TaxonomyCommand::List(_)) => "taxonomy-list",
             Self::Type(TypeCommand::List(_)) => "type-list",
             Self::Address(AddressCommand::Resolve(_)) => "address-resolve",
+            Self::Search(_) => "search",
             Self::Redirect(RedirectCommand::List(_)) => "redirect-list",
             Self::Extension(ExtensionCommand::Validate(_)) => "extension-validate",
             Self::Extension(ExtensionCommand::Seal(_)) => "extension-seal",
@@ -232,6 +235,28 @@ pub struct AddressResolveArgs {
     /// How to write the answer.
     #[arg(long, value_name = "FORMAT", default_value = "human")]
     pub format: ReportFormat,
+}
+
+/// Options of `search` (specs/030-site-search/contracts/whisper-cli.md).
+#[derive(Args)]
+pub struct SearchArgs {
+    /// Which site to search, at which moment, and how to write what is found.
+    #[command(flatten)]
+    pub list: ContentListArgs,
+
+    /// What to look for, as a visitor types it. After `--`, words may begin with `-`.
+    #[arg(required = true, value_name = "WORDS")]
+    pub words: Vec<String>,
+
+    /// Finds only items of this kind, also one that the site leaves out: `posts`, `pages`, or the slug
+    /// of a type `site.toml` declares. May be given more than once.
+    #[arg(long = "type", value_name = "KIND")]
+    pub kinds: Vec<String>,
+
+    /// The most results to show, from 1 to 100.
+    #[arg(long, value_name = "NUMBER", default_value = "20",
+        value_parser = clap::value_parser!(u8).range(1..=100))]
+    pub limit: u8,
 }
 
 /// Options of `type list`.

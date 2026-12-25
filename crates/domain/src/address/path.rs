@@ -3,8 +3,6 @@
 
 use std::fmt::{self, Write as _};
 
-use unicode_normalization::UnicodeNormalization;
-
 use crate::configuration::{BaseAddress, InvalidValue};
 
 /// The most bytes a request address may have; a longer one names nothing.
@@ -175,7 +173,7 @@ impl AddressKey {
 
 /// A segment lowercased, then composed.
 pub(crate) fn fold(segment: &str) -> String {
-    segment.chars().flat_map(char::to_lowercase).nfc().collect()
+    crate::composed::lowercase(segment)
 }
 
 /// One segment, checked and composed.
@@ -189,7 +187,7 @@ pub(crate) fn checked(segment: &str) -> Result<String, InvalidValue> {
             reason: "must not hold `/` or be `.` or `..`",
         })
     } else {
-        Ok(segment.nfc().collect())
+        Ok(crate::composed::composed(segment))
     }
 }
 

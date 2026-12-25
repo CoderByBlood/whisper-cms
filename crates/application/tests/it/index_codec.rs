@@ -197,6 +197,8 @@ fn build() -> IndexBuild {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     }
@@ -727,7 +729,11 @@ fn permalinks_length(permalinks: &domain::address::Permalinks) -> usize {
         .date_base
         .as_ref()
         .map_or(0, |base| 4 + base.to_string().len());
-    texts.iter().map(|text| 4 + text.len()).sum::<usize>() + 1 + date + 1 + 32 + 4
+    let search = permalinks.search.as_ref();
+    let search = search.map_or(0, |base| 4 + base.as_str().len());
+    let texts = texts.iter().map(|text| 4 + text.len()).sum::<usize>();
+    // After them, that there is no language, and the digest of the permitted HTML.
+    texts + 1 + date + 1 + 1 + search + 1 + 32 + 4
 }
 
 #[test]
@@ -1317,7 +1323,9 @@ fn addressed_build() -> IndexBuild {
             page_base: segment("p"),
             date_base: Some(segment("archive")),
             per_page: PerPage::new(100).unwrap(),
+            search: Some(segment("find")),
         },
+        language: domain::search::Language::new("pt-BR").ok(),
         ..base
     }
 }
@@ -1346,10 +1354,10 @@ fn a_build_record_keeps_its_permalinks_and_bases() {
     ] {
         assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
     }
-    // The number of items a page lists, before the redirects' digest and the empty list of
+    // The number of items a page lists, before the digests of redirects and HTML, the empty list of
     // former page bases and the digest, out of range.
     let mut none = record.clone();
-    let at = none.len() - 32 - 4 - 32 - 1;
+    let at = none.len() - 32 - 4 - 32 - 32 - 1;
     *none.get_mut(at).unwrap() = 0;
     assert!(damaged(&none));
 }
@@ -1427,6 +1435,8 @@ fn a_build_record_keeps_its_redirects_and_former_page_bases() {
     let declared = domain::redirect::Redirects::new(false, Vec::new()).unwrap();
     let build = IndexBuild {
         redirects: declared.digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: vec![segment("seite"), segment("blatt")],
         digest: domain::configuration::Fingerprint::of(b"another"),
         ..addressed_build()
@@ -1532,4 +1542,61 @@ proptest! {
             prop_assert_eq!(application::index::encode_redirect(&redirect), bytes);
         }
     }
+}
+
+#[test]
+fn stored_content_cut_short_followed_by_bytes_or_changed_is_damaged() {
+    use application::index::{StoredContent, decode_content, encode_content};
+    use domain::html::{Anchor, OutlineEntry, RenderedContent};
+    let heading = |level, text: &str| OutlineEntry {
+        level,
+        text: text.to_owned(),
+        anchor: Anchor::of(text),
+    };
+    let content = RenderedContent {
+        html: "<p>Größe</p>".to_owned(),
+        outline: vec![heading(1, "Größe"), heading(6, "")],
+    };
+    for from in [None, Some(Timestamp::MIN), Some(Timestamp::MAX)] {
+        let stored = StoredContent {
+            content: content.clone(),
+            from,
+        };
+        let record = encode_content(&stored);
+        assert_eq!(decode_content(&record), Ok(stored));
+        let cut = (0..record.len()).map(|end| record.get(..end).unwrap().to_vec());
+        let longer = [record.as_slice(), &[0]].concat();
+        // Another version, and another mark of the moment.
+        let changed = [0, 1].map(|at| {
+            let mut changed = record.clone();
+            *changed.get_mut(at).unwrap() = 9;
+            changed
+        });
+        for wrong in cut.chain([longer]).chain(changed) {
+            let found = decode_content(&wrong);
+            assert!(
+                matches!(found, Err(IndexError::Damaged { .. })),
+                "{wrong:?}: {found:?}"
+            );
+        }
+    }
+}
+
+/// No page of a listing has no items.
+#[test]
+fn a_build_record_without_items_on_a_page_is_damaged() {
+    let mut build = addressed_build();
+    let record = encode_build(&build);
+    build.permalinks.per_page = domain::address::PerPage::new(99).unwrap();
+    let other = encode_build(&build);
+    let differing: Vec<usize> = (0..record.len())
+        .filter(|at| record.get(*at) != other.get(*at))
+        .collect();
+    assert_eq!(differing.len(), 1);
+    let mut changed = record;
+    *changed.get_mut(differing[0]).unwrap() = 0;
+    assert!(matches!(
+        decode_build(&changed),
+        Err(IndexError::Damaged { .. })
+    ));
 }

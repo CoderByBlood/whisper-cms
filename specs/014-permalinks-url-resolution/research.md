@@ -77,6 +77,9 @@ that decodes to the same key but is written otherwise is answered with a redirec
 
 ## R4. Every fixed address is stored in one `addresses` table, keyed by `AddressKey`
 
+**The layout changed on 2026-12-24** (specs/030-site-search/data-model.md, AD-118): each address is a record that is found by
+its key. The decision, to store every fixed address and no other, stays.
+
 **Decision**: The rebuild computes the address of every item, every term archive, and every
 listing (posts at the home address, each custom type at `/<base>/`) and stores
 `AddressKey → Target` in a new `addresses` table, plus the canonical `Address` in each item and
@@ -120,6 +123,9 @@ page (R7), so on a valid site at most one step can match, and the order only mak
 check first. Every step reads at most one point and one range (SC-001).
 
 ## R6. The index answers date and author archives with range scans
+
+**The layout changed on 2026-12-24** (specs/030-site-search/data-model.md, AD-118): the items of an author are a sorted list
+in place of a table. The queries stay.
 
 **Decision**: `ContentIndex` gains:
 

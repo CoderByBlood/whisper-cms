@@ -45,7 +45,7 @@ machines can reach, as the server does not encrypt. After a stop, for people onl
 | 65 | Damaged repository, a changed working copy, or a missing branch |
 | 69 | The address cannot be listened on, or the remote cannot be reached for a clone |
 | 73 | The index or the media folder cannot be written |
-| 75 | Another process uses the index |
+| 75 | Another server runs on the site directory (`serve.lock`), or another process rebuilds the index that has to be built |
 | 77 | The remote refuses the credentials for a clone |
 | 78 | Invalid settings, configuration, policy, or content; no `trusted_commit`; or no repository and no `repository` setting to clone it from |
 
@@ -58,4 +58,4 @@ own status.
 - `whisper validate` and `whisper rebuild-index` report `reserved-address` for a redirect from below
   `/_whisper/`, and `invalid-value` for such a base address.
 - An index of schema version 7 is stale: run `whisper rebuild-index`, or start the server, which rebuilds it.
-- While a server runs, commands that read the index exit with 75, as today.
+- While a server runs, commands that read the index work, and `whisper rebuild-index` too (since 2026-12-24, AD-118).

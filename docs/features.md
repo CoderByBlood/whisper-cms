@@ -381,7 +381,7 @@ a granted capability. This is the equivalent of the WordPress Settings API and p
 
 ### 30. Site search
 
-**Status:** Planned
+**Status:** Implemented — specs/030-site-search/
 
 Provide full-text search over published content, using the index. A search route and query API
 are available to themes. Ranking is basic: advanced recommendation is out of core scope and is

@@ -91,6 +91,9 @@ skip = [
     { crate = "base64@0.22", reason = "instant-acme 0.8 uses base64 0.22; remove when it moves on" },
     { crate = "synstructure@0.13", reason = "asn1-rs-derive, under x509-parser (build-time), uses synstructure 0.13 with syn 2; remove when it moves on" },
     { crate = "untrusted@0.7", reason = "aws-lc-rs uses untrusted 0.7, and rustls-webpki 0.9; remove when aws-lc-rs moves on" },
+    # The content index (specs/030-site-search/plan.md, Dependency Register).
+    { crate = "itertools@0.14", reason = "tantivy 0.27 uses itertools 0.14, and cedar-policy 0.15; remove when tantivy moves on" },
+    { crate = "windows-sys@0.59", reason = "fs4, the file locks of tantivy 0.27, uses windows-sys 0.59; remove when it moves on" },
 ]
 
 [sources]

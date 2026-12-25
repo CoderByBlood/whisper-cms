@@ -127,6 +127,7 @@ impl Site {
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
                 html: testkit::content::default_html(),
+                language: None,
             },
             None,
         )
@@ -147,6 +148,8 @@ fn earlier() -> (FakeIndexStore, Vec<IndexedItem>) {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
@@ -182,6 +185,8 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
             permalinks: domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects()
                 .digest(testkit::content::sample_base()),
+            html: domain::html::PermittedHtml::built_in().digest(),
+            language: None,
             former_page_bases: Vec::new(),
             digest: rebuilt.build.digest,
         }
@@ -290,6 +295,7 @@ fn a_post_s_address_takes_its_first_category_or_the_default() {
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     )
@@ -328,9 +334,21 @@ struct RecordingRebuild {
 }
 
 impl IndexRebuild for RecordingRebuild {
-    fn put(&mut self, item: &IndexedItem) -> Result<(), IndexError> {
+    fn put(
+        &mut self,
+        item: &IndexedItem,
+        words: Option<&domain::search::ItemWords>,
+    ) -> Result<(), IndexError> {
         self.put.borrow_mut().push(item.item.id());
-        self.inner.put(item)
+        self.inner.put(item, words)
+    }
+
+    fn put_content(
+        &mut self,
+        id: &ContentId,
+        content: &application::index::StoredContent,
+    ) -> Result<(), IndexError> {
+        self.inner.put_content(id, content)
     }
 
     fn put_term(&mut self, term: &application::index::IndexedTerm) -> Result<(), IndexError> {
@@ -365,9 +383,12 @@ impl IndexStore for Recording {
         self.inner.open()
     }
 
-    fn rebuild(&self) -> Result<RecordingRebuild, IndexError> {
+    fn rebuild(
+        &self,
+        types: &domain::content::ContentTypes,
+    ) -> Result<RecordingRebuild, IndexError> {
         Ok(RecordingRebuild {
-            inner: self.inner.rebuild()?,
+            inner: self.inner.rebuild(types)?,
             put: self.put.clone(),
         })
     }
@@ -438,6 +459,7 @@ fn a_site_without_content_builds_an_empty_index() {
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     )
@@ -468,6 +490,7 @@ fn a_missing_repository_is_refused_first() {
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     );
@@ -654,9 +677,9 @@ fn a_failing_address_put_leaves_the_previous_index() {
 }
 
 #[test]
-fn an_index_in_use_is_refused() {
+fn a_second_rebuild_is_refused() {
     let site = Site::new(&[]);
-    let store = FakeIndexStore::default().held_by_another_process();
+    let store = FakeIndexStore::default().being_rebuilt();
     assert_eq!(
         site.rebuild(&store),
         Err(RebuildError::Index(IndexError::InUse))
@@ -919,6 +942,7 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     )

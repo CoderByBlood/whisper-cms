@@ -45,8 +45,7 @@ guard does the following:
 - **Escaping the output after rendering.** Rejected: rendered HTML can no longer tell a template's markup from a value's.
 
 **Maintenance**: `minijinja` has one principal maintainer, Armin Ronacher, with many contributors and frequent releases. Principle
-III.3 asks for more than one maintainer or the backing of an organisation, so it is an approved exception, recorded as TD-50, as
-`redb`'s is (TD-23).
+III.3 asks for more than one maintainer or the backing of an organisation, so it is an approved exception, recorded as TD-50.
 
 The version is pinned to one minor release in the workspace. A release can change how a template renders, so the conformance suite
 and the checked-in bytes of the documentation's examples must pass before an update merges (XI). That rule goes in

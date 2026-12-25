@@ -87,6 +87,10 @@ export class SiteFacts {
   home: string = "";
   /** Its time zone, such as `Europe/Lisbon`. */
   timeZone: string = "";
+  /** Its language, such as `en` or `pt-BR`, if it names one. */
+  language: string | null = null;
+  /** The address of its search page, such as `/search/`, if it has one. */
+  search: string | null = null;
 
   /** The facts as JSON. */
   json(): string {
@@ -96,6 +100,8 @@ export class SiteFacts {
       .set("address", this.address)
       .set("home", this.home)
       .set("time_zone", this.timeZone)
+      .set("language", this.language)
+      .set("search", this.search)
       .json();
   }
 }
@@ -183,6 +189,8 @@ export function readRequest(length: i32): Request | null {
     request.site.address = text(site, "address");
     request.site.home = text(site, "home");
     request.site.timeZone = text(site, "time_zone");
+    request.site.language = optional(site, "language");
+    request.site.search = optional(site, "search");
   }
   return request;
 }
@@ -540,9 +548,14 @@ export function listing(object: Json): Listing {
 export class Found {
   /**
    * The kind of page: `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`,
-   * `date-archive`, `not-found`, or `address` for an address of the theme's own.
+   * `date-archive`, `search`, `not-found`, or `address` for an address of the theme's own.
    */
   kind: string = "";
+  /**
+   * What the visitor searches for, as it was typed, on the page of a search. Templates escape it, as every
+   * value.
+   */
+  search: string | null = null;
   /** The item, on a page of one. */
   item: Item | null = null;
   /** The listing, on a page of one. */
@@ -553,6 +566,7 @@ export class Found {
 export function found(object: Json): Found {
   const found = new Found();
   found.kind = text(object, "kind");
+  found.search = optional(object, "search");
   const one = inner(object, "item");
   if (one != null) found.item = item(one);
   if (object.get("items") != null) found.listing = listing(object);

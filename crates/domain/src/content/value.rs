@@ -144,6 +144,18 @@ pub enum FieldValue {
 }
 
 impl FieldValue {
+    /// The texts that a search can look into: those of a text, a choice, and a list of them; none of
+    /// any other value.
+    #[must_use]
+    pub fn words(&self) -> Vec<&str> {
+        match self {
+            Self::Text(text) | Self::LongText(text) => vec![text.as_str()],
+            Self::Choice(text) => vec![text],
+            Self::List(values) => values.iter().flat_map(Self::words).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The address `value`: an `https` address without a user name or password.
     ///
     /// # Errors

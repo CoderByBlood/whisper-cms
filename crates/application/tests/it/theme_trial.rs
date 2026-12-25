@@ -294,6 +294,32 @@ fn a_site_that_cannot_be_read_is_told() {
     }
 }
 
+/// The search page of a test is that of a server: with its results, and without a page that is not there.
+#[test]
+fn a_search_is_made_as_for_a_visitor() {
+    let found = r#"{"template":"post","context":{"title":{"$value":"found.kind"}}}"#;
+    let made = |served: &Served, address: &str| {
+        let sandbox = FakeSandbox::default().running(&theme_module(), started([says(found)]));
+        let package = package(&["GET search", "GET not-found", "GET fallback"]);
+        let report = run(&package, &sandbox, served, vec![plain(address)]);
+        results(&report)[0].clone()
+    };
+    let served = example();
+    for (address, route) in [
+        ("/search/?q=a", "search"),
+        ("/search/", "search"),
+        ("/search/page/9/?q=a", "not-found"),
+    ] {
+        let answer = made(&served, address).answer;
+        assert_eq!(answer.unwrap().route, route, "{address}");
+    }
+    // What is at the address is read first, and then the search.
+    let mut served = example();
+    served.index.left = 1.into();
+    let fault = made(&served, "/search/?q=a").fault.unwrap();
+    assert!(fault.starts_with("the site cannot be read: "), "{fault}");
+}
+
 #[test]
 fn events_are_sent_to_a_theme_as_to_a_plugin_and_addresses_need_a_site() {
     let sandbox = FakeSandbox::default();

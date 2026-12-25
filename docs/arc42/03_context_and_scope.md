@@ -31,7 +31,7 @@ While the architecture supports drafting, publishing, and versioning, it does no
 ### 3.  Media Asset Management
 WhisperCMS provides typed media references in content and the extension points for media providers, but media storage, delivery, and transformation (for example image derivatives, transcoding, resizing, tagging, or metadata enrichment) are provided by extensions, typically backed by external media services. It does not include Digital Asset Management (DAM) capabilities.
 ### 4. Advanced Recommendation Engines
-The architecture provides structured content and queryable metadata. While this enables implementations to add full-text search engines, semantic ranking, and basic personalization, it does not define or include advanced personalization or AI-assisted content recommendation. Implementations may add these capabilities through external search backends or specialized extensions.
+The architecture provides structured content and queryable metadata. It includes a basic full-text search of the site (AD-119 to AD-122). While its data enables implementations to add semantic ranking and basic personalization, it does not define or include advanced personalization or AI-assisted content recommendation. Implementations may add these capabilities through external search backends or specialized extensions.
 ### 5. Analytics, Reporting, and Dashboards
 Observability and metrics are supported at the operational level including site traffic reports, but not the business intelligence level. WhisperCMS does not produce editorial analytics or engagement metrics. These are integration surfaces for external tools, not core platform functions.
 ### 6.  Localization, Internationalization, and Multilingual Workflows

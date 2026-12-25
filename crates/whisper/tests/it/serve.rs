@@ -81,9 +81,11 @@ fn the_first_start_clones_and_indexes_and_the_next_reuses() {
     assert_eq!(first.report["index"], "built");
     assert_eq!(first.get(HEALTH).status, 200);
     let fingerprint = first.report["fingerprint"].clone();
-    // While it runs, its index is in use.
-    let output = serve(&site, &["--listen", "127.0.0.1:0"], &[]);
-    assert_status(&output, 75);
+    // While it runs, no other server starts on its site directory, but the index can be built again.
+    let again = ["--listen", "127.0.0.1:0"];
+    refused(&site, &again, 75, "in_use", "another server");
+    assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
+    assert_eq!(first.get("/").status, 200);
     first.kill();
 
     let second = Serving::start(&site, &[]);
@@ -317,6 +319,9 @@ fn folders_that_cannot_be_written_are_named() {
     fs::remove_dir_all(folder.join("index")).unwrap();
     fs::write(folder.join("index"), "a file").unwrap();
     refused(&site, &[], 73, "unwritable", "index");
+    fs::remove_file(folder.join("serve.lock")).unwrap();
+    fs::create_dir(folder.join("serve.lock")).unwrap();
+    refused(&site, &[], 73, "unwritable", "cannot write to");
 }
 
 #[test]
@@ -373,7 +378,7 @@ fn a_start_after_one_that_was_killed_while_it_moved_a_branch_is_a_normal_start()
 /// The fingerprint of the fixed site below, which every platform must give. It changes with the
 /// program's index schema and with what is indexed; then start the test, see that only that changed,
 /// and write the new one here.
-const FIXED: &str = "sha256:a5ae9a4a4872900aef158adee09faf50b22c4436c2a2bd589f50b5ea5e8190f2";
+const FIXED: &str = "sha256:372afdaa636cafb53435b81ce1354137784107c6dcd74728f9562017e2e84d5a";
 
 /// A commit of the `git fast-import` stream of the fixed site.
 fn fixed_commit(time: u32, from: &str, files: &[(&str, &str)]) -> String {

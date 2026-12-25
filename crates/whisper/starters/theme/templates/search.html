@@ -1,0 +1,15 @@
+{% extends "archive" %}
+
+{% block title %}{% if list.search %}{{ list.search }} – {% endif %}Search – {{ site.title }}{% endblock %}
+
+{% block about %}
+{%- if list.total %}
+<p role="status">{{ list.total }} {% if list.total == 1 %}result{% else %}results{% endif %} for “{{ list.search }}”</p>
+{%- endif %}
+{%- endblock %}
+
+{% block empty %}
+{%- if list.search %}
+<p role="status">Nothing was found for “{{ list.search }}”.</p>
+{%- endif %}
+{%- endblock %}

@@ -37,7 +37,7 @@ A built `whisper` (`cargo build -p whisper`), and a site made with `whisper init
 ## 4. Filters (US4)
 
 `cargo test -p application --test it visibility` covers filters over the fake; the conformance
-suite checks them on `RedbIndex`. `cargo test -p whisper --release --test it index_timing`
+suite checks them on `SiteIndex`. `cargo test -p whisper --release --test it index_timing`
 times archives and filters on 10,000 posts with 500 terms (SC-002, SC-003).
 
 ## 5. Listing (US5)

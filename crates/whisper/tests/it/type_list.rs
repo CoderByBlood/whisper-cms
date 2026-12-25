@@ -8,7 +8,7 @@ use crate::site_repository;
 
 use std::process::Output;
 
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexRebuild, IndexStore};
 use domain::configuration::TimeZoneName;
 use domain::repository::CommitId;
@@ -116,7 +116,7 @@ fn the_json_listing_follows_its_schema() {
     assert_eq!(
         fields[0],
         serde_json::json!({"name": "servings", "label": "servings", "type": "integer",
-            "list": false, "required": true, "queryable": true, "default": null,
+            "list": false, "required": true, "queryable": true, "searchable": false, "default": null,
             "rules": {"min": 1, "max": 50}})
     );
     let field = |name: &str| fields.iter().find(|field| field["name"] == name).unwrap();
@@ -165,11 +165,12 @@ fn refused(output: &Output, status: i32, reason: &str) {
 #[test]
 fn an_index_that_does_not_match_the_site_is_refused_with_65() {
     let site = typed();
-    // An index of this commit and time zone built without the declared types. The handle is
-    // dropped before the command runs, which would otherwise find it in use.
+    // An index of this commit and time zone built without the declared types.
     {
-        let index = RedbIndex::new(site.work.join("site/index"));
-        let rebuild = index.rebuild().unwrap();
+        let index = SiteIndex::new(site.work.join("site/index"));
+        let rebuild = index
+            .rebuild(&domain::content::ContentTypes::default())
+            .unwrap();
         rebuild
             .commit(&IndexBuild {
                 schema_version: INDEX_SCHEMA_VERSION,
@@ -183,6 +184,8 @@ fn an_index_that_does_not_match_the_site_is_refused_with_65() {
                 permalinks: domain::address::Permalinks::default(),
                 redirects: testkit::content::default_redirects()
                     .digest(testkit::content::sample_base()),
+                html: domain::html::PermittedHtml::built_in().digest(),
+                language: None,
                 former_page_bases: Vec::new(),
                 digest: domain::configuration::Fingerprint::of(b"index"),
             })
@@ -211,14 +214,16 @@ fn an_index_that_does_not_match_the_site_is_refused_with_65() {
 }
 
 #[test]
-fn a_missing_or_held_index_is_refused() {
+fn an_index_is_read_while_it_is_rebuilt_and_a_missing_one_is_refused() {
     let site = typed();
     {
-        let held = RedbIndex::new(site.work.join("site/index"));
-        let _rebuild = held.rebuild().unwrap();
-        refused(&list(&site, &["--format", "json"]), 75, "in_use");
+        let held = SiteIndex::new(site.work.join("site/index"));
+        let _rebuild = held
+            .rebuild(&domain::content::ContentTypes::default())
+            .unwrap();
+        assert_status(&list(&site, &["--format", "json"]), 0);
     }
-    std::fs::remove_file(site.work.join("site/index/content.redb")).unwrap();
+    std::fs::remove_file(site.work.join("site/index/meta.json")).unwrap();
     refused(&list(&site, &["--format", "json"]), 65, "no_index");
 }
 

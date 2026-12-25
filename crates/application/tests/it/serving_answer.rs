@@ -6,7 +6,7 @@ use application::content::SiteRules;
 use application::index::IndexError;
 use application::serving::{Answer, AnswerError, Answers as _, FoundItem, MediaError};
 use application::visibility::resolve_address;
-use domain::address::{Address, Paged, RequestPath, Resolution, Target};
+use domain::address::{Address, PageNumber, Paged, RequestPath, Resolution, Target};
 use domain::configuration::BaseAddress;
 use domain::content::ContentKind;
 use domain::redirect::{Declared, Destination, StoredRedirect};
@@ -108,7 +108,7 @@ fn is_page(served: &Served, request: &str, address: &str) -> bool {
         kind: ContentKind::Page,
         address: address.to_owned(),
     };
-    served.find(request, LATE).unwrap().item == Some(item)
+    served.find(request, None, LATE).unwrap().item == Some(item)
         && shows_item(&ask(served, request, LATE).unwrap())
 }
 
@@ -135,11 +135,11 @@ fn an_item_is_seen_from_its_moment_on_and_before_it_as_if_there_were_none() {
             address: address.clone(),
         };
         for moment in [from, LATE] {
-            let finding = site.find(&address, moment).unwrap();
+            let finding = site.find(&address, None, moment).unwrap();
             assert_eq!(finding.item.as_ref(), Some(&found), "{address}");
             assert!(shows_item(&ask(&site, &address, moment).unwrap()));
         }
-        assert_eq!(site.find(&address, before).unwrap().item, None);
+        assert_eq!(site.find(&address, None, before).unwrap().item, None);
         assert_eq!(
             ask(&site, &address, before),
             ask(&site, "/no/such/", before)
@@ -261,7 +261,7 @@ proptest! {
                 let commit = &sample.build.commit;
                 let report =
                     resolve_address(&store, commit, SiteRules::of(&served.site), path, moment).unwrap();
-                let item = served.find(path, moment).unwrap().item;
+                let item = served.find(path, None, moment).unwrap().item;
                 let answer = ask(&served, path, moment).unwrap();
                 let agrees = match (&report.resolution, &answer) {
                     (Resolution::Found { target, address }, Answer::BuiltIn(page)) if page.status == 200 => {
@@ -276,6 +276,12 @@ proptest! {
                             _ => None,
                         };
                         item == found
+                    }
+                    // Which pages a search has depends on what is searched for: here, nothing.
+                    (Resolution::Found { target, .. }, Answer::BuiltIn(page))
+                        if target.target == Target::Search =>
+                    {
+                        page.status == 404 && target.page != PageNumber::FIRST
                     }
                     (Resolution::NotFound, Answer::BuiltIn(page)) => page.status == 404,
                     (Resolution::NotFound, Answer::NotFound) => !path.starts_with(base.path()),

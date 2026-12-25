@@ -12,7 +12,7 @@ use domain::content::{
 };
 use jiff::{SignedDuration, Timestamp};
 
-use super::ports::{ContentIndex, IndexBuild, IndexError, IndexedItem, IndexedTerm};
+use super::ports::{ContentIndex, IndexBuild, IndexError, IndexedItem, IndexedTerm, StoredContent};
 use super::query::{Condition, Direction, FieldQuery, Test};
 
 /// An item of a hierarchical kind (`None`: the top) and its children, in order.
@@ -54,6 +54,8 @@ pub struct IndexSnapshot {
     /// Every item found above, in identity order, with what looking it up gives, its custom
     /// fields included.
     pub items: Vec<(ContentId, Option<IndexedItem>)>,
+    /// The stored content of each of those items (specs/030-site-search research R17).
+    pub contents: Vec<Option<StoredContent>>,
     /// For every item found, what looking up its slug gives (under its parent, for an item of a
     /// hierarchical kind).
     pub slugs: Vec<(ContentId, Option<ContentId>)>,
@@ -122,6 +124,10 @@ pub fn snapshot(index: &impl ContentIndex) -> Result<IndexSnapshot, IndexError> 
         .iter()
         .map(|id| index.get(id).map(|item| (id.clone(), item)))
         .collect::<Result<Vec<_>, _>>()?;
+    let contents = ids
+        .iter()
+        .map(|id| index.content(id))
+        .collect::<Result<Vec<_>, _>>()?;
     let slugs = items
         .iter()
         .filter_map(|(id, item)| item.as_ref().map(|item| (id, item)))
@@ -173,6 +179,7 @@ pub fn snapshot(index: &impl ContentIndex) -> Result<IndexSnapshot, IndexError> 
         dated,
         trees,
         items,
+        contents,
         slugs,
         visibility,
         terms,

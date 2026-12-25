@@ -24,7 +24,7 @@ use crate::extensions::{
     subscriptions_left_out,
 };
 use crate::index::{
-    CommitContent, ContentIndex, IndexBuild, IndexError, IndexStore, RebuildError, index_commit,
+    CommitContent, ContentIndex, IndexBuild, IndexStore, RebuildError, index_commit,
 };
 use crate::markup::ContentMarkup;
 use crate::policy::{LoadedPolicy, PolicyEngine, load_policy_at};
@@ -608,8 +608,10 @@ where
     M: Metrics,
 {
     let rules = SiteRules::of(site);
-    let opened = ports.store.open();
-    if let Some(index) = current(opened, commit, rules)? {
+    // One that is missing, damaged, of another version, or of something else is replaced.
+    let opened = ports.store.open().ok();
+    let current = opened.filter(|index| same_site(index.build(), commit, rules).is_ok());
+    if let Some(index) = current {
         return Ok((index, IndexUse::Reused));
     }
     index_commit(
@@ -626,21 +628,4 @@ where
         .open()
         .map(|index| (index, IndexUse::Built))
         .map_err(RebuildError::from)
-}
-
-/// The index that was `opened`, if it is of `commit` and `rules`; `None` for one to be replaced.
-fn current<I: ContentIndex>(
-    opened: Result<I, IndexError>,
-    commit: &CommitId,
-    rules: SiteRules<'_>,
-) -> Result<Option<I>, IndexError> {
-    match opened {
-        Ok(index) => {
-            Ok(Some(index).filter(|index| same_site(index.build(), commit, rules).is_ok()))
-        }
-        Err(IndexError::Missing | IndexError::Stale { .. } | IndexError::Damaged { .. }) => {
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
 }

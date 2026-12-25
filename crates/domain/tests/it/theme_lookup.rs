@@ -4,6 +4,7 @@
 use domain::address::{ArchiveDate, PageNumber};
 use domain::content::{ContentKind, FieldName, TaxonomySlug, TypeSlug};
 use domain::policy::IdentityName;
+use domain::search::Typed;
 use domain::template::Decimal;
 use domain::theme::{
     Lookup, LookupCondition, LookupItems, LookupLimits, LookupProblem, LookupTest, LookupValue,
@@ -63,7 +64,9 @@ fn items_are_asked_for_by_kind_and_page() {
     assert_eq!(
         least,
         LookupItems {
-            kind: ContentKind::Post,
+            kind: Some(ContentKind::Post),
+            words: None,
+            by_date: false,
             selection: Selection::All,
             page: PageNumber::FIRST,
             per_page: None,
@@ -74,7 +77,7 @@ fn items_are_asked_for_by_kind_and_page() {
         items(&json!({"items": "recipes", "page": 3, "per_page": 7, "bodies": true})).unwrap();
     assert_eq!(
         most.kind,
-        ContentKind::Custom(TypeSlug::new("recipes").unwrap())
+        Some(ContentKind::Custom(TypeSlug::new("recipes").unwrap()))
     );
     assert_eq!(
         (most.page.get(), most.per_page, most.bodies),
@@ -82,7 +85,7 @@ fn items_are_asked_for_by_kind_and_page() {
     );
     assert_eq!(
         items(&json!({"items": "page"})).unwrap().kind,
-        ContentKind::Page
+        Some(ContentKind::Page)
     );
     for bad in [json!("Posts!"), json!(1), json!("")] {
         assert_eq!(wrong(&json!({"items": bad})), "items");
@@ -271,13 +274,84 @@ fn items_are_chosen_and_sorted_by_their_fields() {
 }
 
 #[test]
+fn items_are_searched_for_by_words() {
+    let all = items(&json!({"words": "wooden boats"})).unwrap();
+    assert_eq!(
+        all,
+        LookupItems {
+            kind: None,
+            words: Some(Typed::new("wooden boats")),
+            by_date: false,
+            selection: Selection::All,
+            page: PageNumber::FIRST,
+            per_page: None,
+            bodies: false,
+        }
+    );
+    // As on the search page, more than 200 characters do not count.
+    let long = items(&json!({"items": "post", "words": "a".repeat(300)})).unwrap();
+    assert_eq!(long.words, Some(Typed::new(&"a".repeat(200))));
+    assert_eq!(long.kind, Some(ContentKind::Post));
+    for (order, by_date) in [
+        (json!("match"), false),
+        (json!("date"), true),
+        (json!(null), false),
+    ] {
+        let lookup = json!({"items": "post", "words": "a", "order": order});
+        assert_eq!(items(&lookup).unwrap().by_date, by_date, "{order}");
+    }
+    for bad in [json!("newest"), json!(["price", "ascending"]), json!(1)] {
+        assert_eq!(
+            wrong(&json!({"items": "post", "words": "a", "order": bad})),
+            "order",
+            "{bad}"
+        );
+    }
+    assert_eq!(wrong(&json!({"items": "post", "order": "date"})), "order");
+    for bad in [json!(1), json!(["a"])] {
+        assert_eq!(wrong(&json!({"words": bad})), "words", "{bad}");
+    }
+    // Each selection can be of every kind but that of fields, which a type declares.
+    for (name, value) in [
+        ("term", json!("tags:a")),
+        ("author", json!("ana")),
+        ("date", json!("2026")),
+    ] {
+        let lookup = json!({"words": "a", name: value});
+        assert_ne!(selection(&lookup), Some(Selection::All), "{lookup}");
+        assert!(selection(&lookup).is_some(), "{lookup}");
+    }
+    let fields = json!([["price", "=", 1]]);
+    assert_eq!(wrong(&json!({"words": "a", "fields": fields})), "items");
+    let chosen = selection(&json!({"items": "recipes", "words": "a", "fields": fields}));
+    assert!(
+        matches!(chosen, Some(Selection::Fields { order: None, .. })),
+        "{chosen:?}"
+    );
+    let both = json!({"words": "a", "author": "ana", "date": "2026"});
+    assert_eq!(parse(&both), Err(LookupProblem::Combined));
+    // What people search for is not for logs.
+    let shown = format!("{:?}", parse(&json!({"words": "secret"})));
+    assert!(!shown.contains("secret"), "{shown}");
+}
+
+#[test]
 fn a_lookup_of_another_shape_is_refused() {
     let long = format!("{{\"item\":\"/{}\"}}", "a".repeat(LookupLimits::BYTES));
     for bytes in [&b""[..], b"[]", b"{\"item\":\"\xff\"}", long.as_bytes()] {
         assert_eq!(Lookup::parse(bytes), Err(LookupProblem::NotJson));
     }
-    for unknown in [
+    for wordless in [
         json!({}),
+        json!({"items": null}),
+        json!({"items": null, "words": null, "term": "tags:a"}),
+        json!({"order": "date"}),
+    ] {
+        assert_eq!(parse(&wordless), Err(LookupProblem::NoWords), "{wordless}");
+    }
+    for unknown in [
+        json!({"item": "/a/", "words": "a"}),
+        json!({"words": "a", "search": "b"}),
         json!({"item": "/a/", "items": "post"}),
         json!({"item": "/a/", "page": 1}),
         json!({"items": "post", "drafts": true}),
@@ -291,6 +365,7 @@ fn a_lookup_of_another_shape_is_refused() {
     for problem in [
         LookupProblem::NotJson,
         LookupProblem::UnknownField,
+        LookupProblem::NoWords,
         LookupProblem::Combined,
     ] {
         assert!(problem.to_string().contains("lookup"));

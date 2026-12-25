@@ -216,6 +216,12 @@ fn a_route_that_could_match_an_address_of_the_site_is_a_problem() {
             "/author/{name}/",
             "is reserved for author archives (`permalinks.author_base`)",
         ),
+        ("/search/", "/search/", "is the search page (`search.base`)"),
+        (
+            "/search/{name}/",
+            "/search/{name}/",
+            "is reserved for the search page (`search.base`)",
+        ),
         (
             "/projects/page/{n}/",
             "/projects/page/2/",

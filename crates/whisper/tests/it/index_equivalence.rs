@@ -9,10 +9,10 @@ use crate::site_repository;
 use std::fs;
 use std::path::PathBuf;
 
-use adapter_index::{INDEX_FILE, RedbIndex};
+use adapter_index::SiteIndex;
 use application::index::{
     ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexSnapshot, IndexStore, IndexedItem,
-    IndexedTerm, snapshot,
+    IndexedTerm, StoredContent, snapshot,
 };
 use domain::redirect::StoredRedirect;
 use site_repository::{ONE, Site, assert_status, site_toml};
@@ -179,18 +179,25 @@ fn rebuild(site: &Site) {
 
 /// The snapshot of the site's index, with the file closed again afterwards.
 fn snapshot_of(site: &Site) -> IndexSnapshot {
-    let index = RedbIndex::new(folder(site)).open().unwrap();
+    let index = SiteIndex::new(folder(site)).open().unwrap();
     snapshot(&index).unwrap()
 }
 
 /// The index's items, in identity order, and its terms, in order.
-fn items(site: &Site) -> (IndexBuild, Vec<IndexedItem>, Vec<IndexedTerm>) {
-    let index = RedbIndex::new(folder(site)).open().unwrap();
+fn items(
+    site: &Site,
+) -> (
+    IndexBuild,
+    Vec<(IndexedItem, StoredContent)>,
+    Vec<IndexedTerm>,
+) {
+    let index = SiteIndex::new(folder(site)).open().unwrap();
     let taken = snapshot(&index).unwrap();
     let items = taken
         .items
         .into_iter()
-        .filter_map(|(_, item)| item)
+        .zip(taken.contents)
+        .map(|((_, item), content)| (item.unwrap(), content.unwrap()))
         .collect();
     let terms = taken.terms.into_iter().map(|(term, _)| term).collect();
     (index.build().clone(), items, terms)
@@ -217,15 +224,16 @@ fn redirects(taken: &IndexSnapshot) -> Vec<StoredRedirect> {
 fn written(
     folder: PathBuf,
     build: &IndexBuild,
-    items: &[IndexedItem],
+    items: &[(IndexedItem, StoredContent)],
     terms: &[IndexedTerm],
     redirects: &[StoredRedirect],
 ) -> IndexSnapshot {
     use domain::address::Target;
-    let index = RedbIndex::new(folder);
-    let mut rebuild = index.rebuild().unwrap();
-    for item in items {
-        rebuild.put(item).unwrap();
+    let index = SiteIndex::new(folder);
+    let mut rebuild = index.rebuild(&build.types).unwrap();
+    for (item, content) in items {
+        rebuild.put(item, None).unwrap();
+        rebuild.put_content(&item.item.id(), content).unwrap();
     }
     for term in terms {
         rebuild.put_term(term).unwrap();
@@ -233,7 +241,7 @@ fn written(
     let addresses = build.addresses();
     let named = items
         .iter()
-        .filter_map(|item| {
+        .filter_map(|(item, _)| {
             item.address
                 .clone()
                 .map(|address| (address, Target::Item(item.item.id())))
@@ -310,9 +318,9 @@ fn every_starting_state_rebuilds_to_the_same_index() {
     rebuild(&site);
     assert_eq!(snapshot_of(&site), expected);
     // Over a damaged file.
-    fs::write(folder(&site).join(INDEX_FILE), b"damaged beyond repair").unwrap();
+    fs::write(folder(&site).join("meta.json"), b"damaged beyond repair").unwrap();
     assert!(matches!(
-        RedbIndex::new(folder(&site)).open(),
+        SiteIndex::new(folder(&site)).open(),
         Err(IndexError::Damaged { .. })
     ));
     rebuild(&site);
@@ -324,10 +332,10 @@ fn every_starting_state_rebuilds_to_the_same_index() {
         ..build.clone()
     };
     {
-        let index = RedbIndex::new(folder(&site));
-        let mut rebuild = index.rebuild().unwrap();
-        for item in &items {
-            rebuild.put(item).unwrap();
+        let index = SiteIndex::new(folder(&site));
+        let mut rebuild = index.rebuild(&other.types).unwrap();
+        for (item, _) in &items {
+            rebuild.put(item, None).unwrap();
         }
         rebuild.commit(&other).unwrap();
         let stale = index.open().unwrap_err();

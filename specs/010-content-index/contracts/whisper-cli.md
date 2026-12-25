@@ -36,7 +36,7 @@ commit or discard them, then run `whisper rebuild-index` again
 ```
 
 ```text
-the index is in use by another WhisperCMS process; wait for it to finish
+the content index is being rebuilt by another WhisperCMS process; wait for it to finish
 ```
 
 ## JSON output
@@ -71,5 +71,5 @@ as `whisper pull --format json` names it.
 | 65 | Nothing checked out, an unfinished update, an unverified commit, uncommitted changes, or a damaged repository. |
 | 66 | The site directory holds no repository. |
 | 73 | The index folder cannot be created. |
-| 75 | The index is in use by another process. |
+| 75 | Another process is rebuilding the index. |
 | 78 | Invalid settings, `site.toml`, policy, or content. |

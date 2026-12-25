@@ -19,6 +19,10 @@ const CONTENT: &str = "whispercms:content";
 /// The answers of the functions here besides those of [`refusal`].
 const DONE: i32 = 0;
 const NONE: i32 = -3;
+/// The site has no search.
+const NO_SEARCH: i32 = -4;
+/// Too many others are searching.
+const BUSY: i32 = -5;
 
 /// The work of a lookup, besides that of any call, in bytes as [`charge`] counts them.
 const LOOKUP: usize = 10_000 * 32;
@@ -151,6 +155,8 @@ fn find<S: Surroundings>(
             i32::try_from(given.len()).unwrap_or(i32::MAX)
         }
         Err(LookupRefusal::Enough) => NONE,
+        Err(LookupRefusal::NoSearch) => NO_SEARCH,
+        Err(LookupRefusal::Busy) => BUSY,
         Err(LookupRefusal::Bad(problem)) => {
             return Err(Error::new(format!(
                 "it asked what cannot be asked: {problem}"

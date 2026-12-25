@@ -297,6 +297,76 @@ In Rust, `whispercms-test` has the same: `Plugin::build(…).test(…).site(…)
 `Expect::route`, `status`, `template`, `header`, `context`, `page`, `page_without`, `redirect`, and `decision`, and
 `Step::proposal`.
 
+### Add a search
+
+Every site has a [search](configuration.md#search) unless its owner turned it off, and WhisperCMS finds the results. A theme gives
+it a box and a page. A new theme has both; to add them to another, take these three steps.
+
+1. **The box.** `site.search` is the address of the search page, and is missing if the site has none. Put this where the box
+   should be, best in the layout. It works without a script, and the name `q` is what the search page reads:
+
+<!-- part: theme/templates/layout.html -->
+```html
+{%- if site.search %}
+<form role="search" action="{{ site.search }}">
+<label for="search">Search</label>
+<input type="search" id="search" name="q" value="{{ list.search }}" maxlength="200">
+<button type="submit">Search</button>
+</form>
+{%- endif %}
+```
+
+   `list.search` is what was typed, so that the box still has it on the page of results. It is empty where `list` is not
+   what a search found.
+
+2. **The page.** `templates/search.html` shows what was found. This one builds on the starter's `archive.html`, which shows the
+   items of any list and the links to other pages of it:
+
+<!-- part: theme/templates/search.html -->
+```html
+{% extends "archive" %}
+
+{% block title %}{% if list.search %}{{ list.search }} – {% endif %}Search – {{ site.title }}{% endblock %}
+
+{% block about %}
+{%- if list.total %}
+<p role="status">{{ list.total }} {% if list.total == 1 %}result{% else %}results{% endif %} for “{{ list.search }}”</p>
+{%- endif %}
+{%- endblock %}
+
+{% block empty %}
+{%- if list.search %}
+<p role="status">Nothing was found for “{{ list.search }}”.</p>
+{%- endif %}
+{%- endblock %}
+```
+
+3. **The route.** A handler for `search` names the template. In Rust, beside `search: search,` in `theme!`:
+
+<!-- part: rust-theme/src/lib.rs -->
+```rust
+/// The page of a search. The host found the results, and `list.search` is what was typed.
+fn search(_: &Request, _: &impl Site) -> Answer {
+    Answer::page("search")
+        .with("heading", "Search")
+        .value("list", "found")
+}
+```
+
+   In AssemblyScript, the name of the function is enough:
+
+<!-- part: assemblyscript-theme/assembly/index.ts -->
+```ts
+/** The page of a search. The host found the results, and `list.search` is what was typed. */
+export function search(request: Request): Answer {
+  return Answer.page("search").with("heading", "Search").value("list", "found");
+}
+```
+
+Without the route, `fallback` gets the searches, with `found.kind` `search`. A test asks for the page as for any other:
+`get = "/search/?q=boats"`. The words are a stranger's text: templates escape them, so never give them to a script. To show items
+by words elsewhere, such as posts like this one, see [lookups](#lookups).
+
 ## Routes
 
 A **route** says which addresses a handler answers. The build writes them into the [manifest](extensions.md#the-manifest),
@@ -312,6 +382,7 @@ as `GET` and one of these:
 | `archive:categories` | the archive of a term of a taxonomy: `categories`, `tags`, or a declared one | `archive("categories")` | `routes` |
 | `author-archive` | the archive of an author | `author_archive` | `authorArchive` |
 | `date-archive` | the archive of a year, a month, or a day | `date_archive` | `dateArchive` |
+| `search` | the page of a [search](configuration.md#search), each page of it | `search` | `search` |
 | `not-found` | an address with nothing that visitors see | `not_found` | `notFound` |
 | `/topics/{name}/` | addresses of the theme's own | `address("/topics/{name}/")` | `routes` |
 | `fallback` | every page that no other route answers | `fallback` | `fallback` |
@@ -349,8 +420,8 @@ address without it is redirected.
 | `site` | `site` | the site |
 | `found` | `found` | the kind of what was found |
 
-`site` has `title`, `description` if there is one, `address`, `home` (the path of the front page), and `time_zone`
-(`timeZone` in AssemblyScript). A handler never gets the visitor's address, a cookie, or a password. All of an answer is for
+`site` has `title`, `description` if there is one, `address`, `home` (the path of the front page), `time_zone`
+(`timeZone` in AssemblyScript), `language` if the site names one, such as `en`, and `search` (the address of the search page) if it has one. A handler never gets the visitor's address, a cookie, or a password. All of an answer is for
 `moment`: a post scheduled for later is not there yet, whatever else is asked.
 
 ### What was found
@@ -360,7 +431,7 @@ template has `found.item.title`. These are the names in templates and in the pat
 `type` is `type_name`; in AssemblyScript they are written `perPage` instead of `per_page`. A value that is not set is not there: a template
 shows nothing for it, Rust has `None`, and AssemblyScript `null`.
 
-`found.kind` is `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`, `date-archive`, or `not-found`. An item is in
+`found.kind` is `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`, `date-archive`, `search`, or `not-found`. An item is in
 `found.item`:
 
 | Of an item | What it is |
@@ -395,6 +466,7 @@ The kinds of listings and archives have their values in `found` itself:
 | `term` | the term of an `archive`: `taxonomy`, `name`, `slug`, `path`, `description` if there is one, `address`, and `parents`, the highest first |
 | `author` | the author, of an `author-archive` |
 | `date` | the `year`, `month`, and `day` of a `date-archive`, as far as it has them |
+| `search` | what the visitor typed, of a `search`, if anything: text of a stranger, which templates show as text |
 
 ### Lookups
 
@@ -410,13 +482,17 @@ writes into the manifest when the module uses it, and which a site grants or not
 | `.date("2026-12")` | the same | only those of a year, a month, or a day |
 | `.field("servings", Test::AtLeast, 4)` | `.field("servings", ">=", 4)` | only those with such a value; also `Is` `=`, `AtMost` `<=`, and `Contains` `contains`; at most 8 |
 | `.ascending("price")`, `.descending("price")` | the same | in the order of a field |
+| `.words("boats")` | the same | only those that a [search](configuration.md#search) for these words finds, the best matches first |
+| `site.items(&Items::all().words("boats"))` | `site.items(Items.all().words("boats"))` | the same in every type, but for those that the site leaves out of its search |
+| `.newest()` | the same | with words: the newest first |
 | `.page(2)`, `.per_page(10)` | `.page(2)`, `.perPage(10)` | another page, and its size: the site's own without it |
 | `.with_bodies()` | `.withBodies()` | with the bodies |
 
-One lookup uses one of `term`, `author`, `date`, and fields. The site must declare the fields
+One lookup uses one of `term`, `author`, `date`, and fields, with words or without; `all` needs words, and has no fields. The site must declare the fields
 [`queryable`](configuration.md). What visitors do not see is not found, as if it did not exist.
 What the first lookup gave is in the answer's paths as `lookup.1`, such as `lookup.1.items`, that of the second as `lookup.2`, and so
-on. When a lookup is not granted, or was one too many, Rust gives a `LookupError`, and AssemblyScript `null` with the
+on. When a lookup is not granted, or was one too many, asks for words on a site without a search, or is
+for words while too many others are searching, Rust gives a `LookupError`, and AssemblyScript `null` with the
 reason in `site.lastError`.
 
 ## Answers

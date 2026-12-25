@@ -26,12 +26,13 @@ const ASSEMBLYSCRIPT: [&str; 6] = [
 ];
 
 /// The files of a theme in Rust, in the order they are written.
-const RUST_THEME: [&str; 22] = [
+const RUST_THEME: [&str; 23] = [
     "Cargo.toml",
     "src/lib.rs",
     "templates/layout.html",
     "templates/home.html",
     "templates/archive.html",
+    "templates/search.html",
     "templates/post.html",
     "templates/page.html",
     "templates/not-found.html",
@@ -52,13 +53,14 @@ const RUST_THEME: [&str; 22] = [
 ];
 
 /// The files of a theme in `AssemblyScript`, in the order they are written.
-const ASSEMBLYSCRIPT_THEME: [&str; 22] = [
+const ASSEMBLYSCRIPT_THEME: [&str; 23] = [
     "package.json",
     "assembly/index.ts",
     "assembly/tsconfig.json",
     "templates/layout.html",
     "templates/home.html",
     "templates/archive.html",
+    "templates/search.html",
     "templates/post.html",
     "templates/page.html",
     "templates/not-found.html",

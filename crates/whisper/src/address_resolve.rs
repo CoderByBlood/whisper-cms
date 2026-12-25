@@ -66,6 +66,7 @@ fn described(target: &Paged) -> String {
             };
             format!("{taxonomy} {}", term.path().as_str())
         }
+        Target::Search => "search".to_owned(),
         Target::Listing(kind) => format!("listing of {}", kind.folder()),
         Target::Date { kind, date } => {
             let month = date
@@ -123,6 +124,7 @@ fn target_json(target: &Target) -> serde_json::Value {
         Target::Term(term) => serde_json::json!({
             "type": "term", "taxonomy": term.taxonomy().as_str(), "path": term.path().as_str(),
         }),
+        Target::Search => serde_json::json!({ "type": "search" }),
         Target::Listing(kind) => serde_json::json!({ "type": "listing", "kind": kind.folder() }),
         Target::Date { kind, date } => serde_json::Value::Object(
             [

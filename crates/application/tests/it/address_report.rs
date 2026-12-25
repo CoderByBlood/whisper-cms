@@ -41,6 +41,8 @@ fn build(schema_version: u32) -> IndexBuild {
         custom: std::collections::BTreeMap::new(),
         permalinks: Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     }
@@ -68,6 +70,7 @@ fn rules<'a>(zone: &'a TimeZoneName, permalinks: &'a Permalinks) -> SiteRules<'a
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
         html: testkit::content::default_html(),
+        language: None,
     }
 }
 
@@ -195,13 +198,12 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
 }
 
 #[test]
-fn a_missing_stale_damaged_or_held_index_is_refused() {
+fn a_missing_stale_or_damaged_index_is_refused() {
     let stale = FakeIndexStore::default().with_index(build(1), &items());
     for (store, kind) in [
         (FakeIndexStore::default(), "no_index"),
         (stale, "stale_index"),
         (store().damaged(), "damaged_index"),
-        (store().held_by_another_process(), "in_use"),
     ] {
         let refused = resolve(&store, "/").unwrap_err();
         assert_eq!(refused.kind(), kind);

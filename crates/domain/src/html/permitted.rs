@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::{AddressUse, AttributeName, ElementName, names};
-use crate::configuration::InvalidValue;
+use crate::configuration::{Fingerprint, InvalidValue};
 
 /// The most elements a site may add, and the most attributes it may add to each, or to all.
 pub const MAX_ADDITIONS: usize = 100;
@@ -295,6 +295,22 @@ impl PermittedHtml {
                 .filter(move |(of, _, _)| *of == element)
                 .map(|(_, name, _)| *name),
         )
+    }
+
+    /// The digest of what the site adds to the built-in list: rendered content is right only for the
+    /// list it was made with (specs/030-site-search research R17).
+    ///
+    /// ```
+    /// # use std::collections::{BTreeMap, BTreeSet};
+    /// # use domain::html::{AttributeName, PermittedHtml};
+    /// let built_in = PermittedHtml::built_in();
+    /// let more = BTreeSet::from([AttributeName::parse("data-id").unwrap()]);
+    /// let with_more = built_in.clone().with(more, BTreeMap::new()).unwrap();
+    /// assert_ne!(built_in.digest(), with_more.digest());
+    /// ```
+    #[must_use]
+    pub fn digest(&self) -> Fingerprint {
+        Fingerprint::of_lines(b"whispercms-html\n", self.additions().into_iter())
     }
 
     /// What the site added, as settings and their values in a fixed order, for its fingerprint.

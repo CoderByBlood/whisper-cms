@@ -45,11 +45,13 @@ pub enum NoticeCode {
     NeedlessService,
     /// Settings files for an extension that is not installed.
     SettingsNotInstalled,
+    /// The site has a search, and names no language whose rules there are.
+    SearchWithoutRules,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -63,6 +65,7 @@ impl NoticeCode {
         Self::ServiceNotGranted,
         Self::NeedlessService,
         Self::SettingsNotInstalled,
+        Self::SearchWithoutRules,
     ];
 
     /// The stable name in reports.
@@ -82,6 +85,7 @@ impl NoticeCode {
             Self::ServiceNotGranted => "service-not-granted",
             Self::NeedlessService => "needless-service",
             Self::SettingsNotInstalled => "settings-not-installed",
+            Self::SearchWithoutRules => "search-without-rules",
         }
     }
 }

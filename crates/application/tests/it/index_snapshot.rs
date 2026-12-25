@@ -34,6 +34,8 @@ fn build() -> IndexBuild {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     }
@@ -612,6 +614,8 @@ pub(crate) enum Fails {
     Filtered,
     /// `query` fails.
     Query,
+    /// `content` fails.
+    Content,
     /// `by_address` fails.
     Address,
     /// `by_author` fails.
@@ -620,6 +624,8 @@ pub(crate) enum Fails {
     Redirect,
     /// `redirects` fails.
     Redirects,
+    /// `search` fails.
+    Search,
 }
 
 /// An index whose lookups fail as `fails` says.
@@ -635,6 +641,19 @@ pub(crate) fn failure() -> application::index::IndexError {
 }
 
 impl ContentIndex for Failing {
+    fn search(
+        &self,
+        moment: jiff::Timestamp,
+        search: &application::index::Search<'_>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<application::index::Matches, application::index::IndexError> {
+        if self.fails == Fails::Search {
+            return Err(failure());
+        }
+        self.index.search(moment, search, offset, limit)
+    }
+
     fn build(&self) -> &IndexBuild {
         self.index.build()
     }
@@ -652,6 +671,16 @@ impl ContentIndex for Failing {
             return self.index.get(&post);
         }
         self.index.get(id)
+    }
+
+    fn content(
+        &self,
+        id: &domain::content::ContentId,
+    ) -> Result<Option<application::index::StoredContent>, application::index::IndexError> {
+        if self.fails == Fails::Content {
+            return Err(failure());
+        }
+        self.index.content(id)
     }
 
     fn by_slug(
@@ -873,6 +902,7 @@ fn a_failed_lookup_fails_the_snapshot() {
     );
     for fails in [
         Fails::Get,
+        Fails::Content,
         Fails::Slugs,
         Fails::PageSlugs,
         Fails::Posts,

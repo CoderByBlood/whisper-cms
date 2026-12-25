@@ -258,7 +258,7 @@ fn a_request_has_nothing_that_tells_who_asked() {
             ("accept-language".to_owned(), b"en".to_vec()),
         ],
     };
-    let finding = served.find("/blog/x/", now()).unwrap();
+    let finding = served.find("/blog/x/", None, now()).unwrap();
     served.answer(finding, None, asked, now()).unwrap();
     assert_eq!(
         called(&served).1,
@@ -266,7 +266,7 @@ fn a_request_has_nothing_that_tells_who_asked() {
             r#"{"cut":[],"found":"not-found","headers":{"accept-language":"en"},"method":"GET","#,
             r#""moment":"2026-06-01T00:00:00Z","path":"/blog/x/","query":{"q":["boats","2"]},"#,
             r#""route":"fallback","segments":{},"site":{"address":"https://example.com/blog/","#,
-            r#""home":"/blog/","time_zone":"UTC","title":"Example"}}"#
+            r#""home":"/blog/","search":"/blog/search/","time_zone":"UTC","title":"Example"}}"#
         )
     );
 }

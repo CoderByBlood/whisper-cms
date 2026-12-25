@@ -30,13 +30,14 @@ pub fn run(args: &TypeListArgs, metrics: &impl Metrics) -> ExitStatus {
 }
 
 /// The settings of `field` after its name and type, as `site.toml` writes them: `list`,
-/// `required`, `queryable`, its label and default, then its rules.
+/// `required`, `queryable`, `searchable`, its label and default, then its rules.
 fn traits(field: &FieldDeclaration) -> Vec<String> {
     let options = field.options();
     let flags = [
         ("list", options.list),
         ("required", options.required),
         ("queryable", options.queryable),
+        ("searchable", options.searchable),
     ];
     let mut traits: Vec<String> = flags
         .into_iter()
@@ -182,6 +183,7 @@ fn field_json(field: &FieldDeclaration) -> Value {
         "list": options.list,
         "required": options.required,
         "queryable": options.queryable,
+        "searchable": options.searchable,
         "default": options.default.as_ref().map(value),
         "rules": rules,
     })

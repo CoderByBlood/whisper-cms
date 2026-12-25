@@ -32,7 +32,7 @@ fn detoured(
         query: query.map(str::to_owned),
         headers: Vec::new(),
     };
-    answers.answer(answers.find(path, NOW)?, detour, asked, NOW)
+    answers.answer(answers.find(path, None, NOW)?, detour, asked, NOW)
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn each_path_gets_what_was_set_and_is_remembered() {
         .failing("/fail/")
         .panicking("/panic/");
     assert_eq!(ask(&answers, "/a/", Some("q=1")), Ok(Answer::Malformed));
-    let found = |path| answers.find(path, NOW).unwrap().item;
+    let found = |path| answers.find(path, None, NOW).unwrap().item;
     assert_eq!((found("/a/"), found("/b/")), (Some(item), None));
     assert_eq!(ask(&answers, "/b/", None), Ok(Answer::NotFound));
     assert!(matches!(

@@ -19,8 +19,8 @@ in the site's time zone. Without `--at`, the moment is now.
    skips or repeats, is a usage error (2) that names the accepted forms.
 3. Open the repository (66 when there is none) and find the checked-out commit (65 when nothing is
    checked out).
-4. Open the index and check that it was built from that commit with the site's time zone (65, or
-   75 when another process holds it).
+4. Open the index and check that it was built from that commit with the site's time zone (65).
+   Another process may use or rebuild it meanwhile (since 2026-12-24, AD-118).
 5. Print every post, newest first as administration lists them, then every page, depth first by
    slug, and the next change.
 
@@ -74,7 +74,7 @@ error: the content index was built from commit 1a2b3c4d5e6f, but 5b6c7d8e9f0a is
 `moment` and `next_change` are UTC instants in RFC 3339; `next_change` is `null` when nothing is
 waiting. On refusal: `{"outcome": "refused", "reason": "<kind>", "message": "…"}` where `reason` is
 `no_repository`, `nothing_checked_out`, `no_index`, `stale_index`, `damaged_index`, `other_commit`,
-`other_time_zone`, or `in_use`; settings problems are reported as `whisper validate` reports them.
+or `other_time_zone`; settings problems are reported as `whisper validate` reports them.
 
 ## Exit statuses
 
@@ -85,5 +85,4 @@ waiting. On refusal: `{"outcome": "refused", "reason": "<kind>", "message": "…
 | 2 | Bad options, including a moment that cannot be read. |
 | 65 | Nothing checked out, or no index, or an index that is stale, damaged, or built from another commit or time zone. |
 | 66 | The site directory holds no repository. |
-| 75 | The index is in use by another process. |
 | 78 | Invalid settings or `site.toml`. |

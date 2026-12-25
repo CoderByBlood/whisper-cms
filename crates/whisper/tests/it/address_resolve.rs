@@ -15,7 +15,7 @@ use crate::type_list::conforms;
 use std::fs;
 use std::process::Output;
 
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use application::index::IndexStore;
 use process::text;
 use serde_json::Value;
@@ -132,6 +132,10 @@ fn every_kind_of_target_is_reported_in_words_with_its_full_address() {
             "http://localhost:8080/about/?x=1#top",
             "found  page about  http://localhost:8080/about/\n",
         ),
+        (
+            "/search/?q=x",
+            "found  search  http://localhost:8080/search/\n",
+        ),
         ("/page/3/", "not found\n"),
         ("/2027/", "not found\n"),
         ("/a//b/", "not found\n"),
@@ -173,6 +177,7 @@ fn the_json_answer_follows_its_schema_for_every_target_and_outcome() {
         target("/author/ana/"),
         serde_json::json!({"type": "author", "kind": "posts", "name": "ana"})
     );
+    assert_eq!(target("/search/"), serde_json::json!({"type": "search"}));
     assert_eq!(
         target("/"),
         serde_json::json!({"type": "listing", "kind": "posts"})
@@ -236,12 +241,14 @@ fn every_refusal_has_its_status() {
     refused(&asked(&[]), 65, "other_commit");
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
     assert_status(&asked(&[]), 0);
-    // Held, damaged, and missing.
-    let file = site.work.join("site/index/content.redb");
+    // Read while it is rebuilt, damaged, and missing.
+    let file = site.work.join("site/index/meta.json");
     {
-        let held = RedbIndex::new(site.work.join("site/index"));
-        let _rebuild = held.rebuild().unwrap();
-        refused(&asked(&[]), 75, "in_use");
+        let held = SiteIndex::new(site.work.join("site/index"));
+        let _rebuild = held
+            .rebuild(&domain::content::ContentTypes::default())
+            .unwrap();
+        assert_status(&asked(&[]), 0);
     }
     fs::write(&file, "not an index").unwrap();
     refused(&asked(&[]), 65, "damaged_index");

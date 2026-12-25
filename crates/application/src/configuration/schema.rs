@@ -116,6 +116,13 @@ pub const SITE_SCHEMA: &[Field] = &[
         summary: "The IANA time zone dates are shown in.",
     },
     Field {
+        name: "site.language",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The language of the site, by whose rules a search finds other forms of a word.",
+    },
+    Field {
         name: "environments",
         kind: FieldKind::StringTable,
         required: true,
@@ -219,6 +226,27 @@ pub const SITE_SCHEMA: &[Field] = &[
         required: false,
         default: Some("true"),
         summary: "Whether an address that changed redirects to the present one.",
+    },
+    Field {
+        name: "search.enabled",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether visitors can search the site.",
+    },
+    Field {
+        name: "search.base",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"search\""),
+        summary: "The segment that is the address of the search page.",
+    },
+    Field {
+        name: "search.leave_out",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The kinds whose items the search page does not show.",
     },
     Field {
         name: "redirects",
@@ -360,6 +388,13 @@ pub const FIELD_SCHEMA: &[Field] = &[
         required: false,
         default: Some("false"),
         summary: "Whether items may be found and sorted by it.",
+    },
+    Field {
+        name: "searchable",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether a search finds items by the words in it.",
     },
     Field {
         name: "label",

@@ -141,6 +141,9 @@ New `InvalidValue` variants: `ReservedTaxonomy { slug }`, `UnknownKind`, `TooDee
 
 ## Index tables (`adapter-index`)
 
+Until 2026-12-24. Since then these are records and lists of the index, whose fields and keys are in
+specs/030-site-search/data-model.md (AD-118); what is found is the same.
+
 | Table | Key | Value |
 |-------|-----|-------|
 | `TERMS` | taxonomy, path | encoded `IndexedTerm` |

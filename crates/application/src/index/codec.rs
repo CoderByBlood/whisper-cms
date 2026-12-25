@@ -26,12 +26,16 @@ use domain::content::{
     Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName,
     TermPath, TypeSlug, VisibleFrom,
 };
+use domain::html::{Anchor, OutlineEntry, RenderedContent};
 use domain::policy::IdentityName;
 use domain::redirect::{Declared, Destination, Holder, StoredRedirect};
 use domain::repository::CommitId;
+use domain::search::Language;
 use jiff::Timestamp;
 
-use super::ports::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm};
+use super::ports::{
+    INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm, StoredContent,
+};
 use crate::configuration::{Node, Position, Value};
 use crate::content::fields::field_value;
 
@@ -111,9 +115,7 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
         VisibleFrom::Always => record.byte(ALWAYS),
         VisibleFrom::From(instant) => {
             record.byte(FROM);
-            record
-                .0
-                .extend_from_slice(&instant.as_nanosecond().to_le_bytes());
+            record.instant(instant);
         }
         VisibleFrom::Never => record.byte(NEVER),
     }
@@ -194,11 +196,7 @@ pub fn decode_item(bytes: &[u8], types: &ContentTypes) -> Result<IndexedItem, In
     };
     let visible_from = match reader.byte()? {
         ALWAYS => VisibleFrom::Always,
-        FROM => reader
-            .array()
-            .map(i128::from_le_bytes)
-            .and_then(|nanoseconds| Timestamp::from_nanosecond(nanoseconds).map_err(invalid))
-            .map(VisibleFrom::From)?,
+        FROM => reader.instant().map(VisibleFrom::From)?,
         NEVER => VisibleFrom::Never,
         _ => return Err(damaged("unknown visibility")),
     };
@@ -295,6 +293,8 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 ///     permalinks: domain::address::Permalinks::default(),
 ///     redirects: domain::redirect::Redirects::default()
 ///         .digest(&domain::configuration::BaseAddress::parse("https://example.com/").unwrap()),
+///     html: domain::html::PermittedHtml::built_in().digest(),
+///     language: None,
 ///     former_page_bases: Vec::new(),
 ///     digest: domain::configuration::Fingerprint::of(b"items"),
 /// };
@@ -356,7 +356,10 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     record.text(permalinks.page_base.as_str());
     record.optional(permalinks.date_base.as_ref().map(Segment::as_str));
     record.byte(permalinks.per_page.get());
+    record.optional(permalinks.search.as_ref().map(Segment::as_str));
+    record.optional(build.language.as_ref().map(Language::as_str));
     record.0.extend_from_slice(build.redirects.as_bytes());
+    record.0.extend_from_slice(build.html.as_bytes());
     record.length(build.former_page_bases.len());
     for base in &build.former_page_bases {
         record.text(base.as_str());
@@ -449,7 +452,10 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     let taxonomies = Taxonomies::new(declared, default_category).map_err(invalid)?;
     let permalinks = reader.permalinks()?;
     permalinks.check(&types, &taxonomies).map_err(invalid)?;
+    let language = reader.optional()?;
+    let language = language.map(Language::new).transpose().map_err(invalid)?;
     let redirects = Fingerprint::from_bytes(reader.array()?);
+    let html = Fingerprint::from_bytes(reader.array()?);
     let former_page_bases = reader.former_page_bases(&permalinks.page_base)?;
     let digest = Fingerprint::from_bytes(reader.array()?);
     reader.end()?;
@@ -463,9 +469,76 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
         types,
         custom,
         permalinks,
+        language,
         redirects,
+        html,
         former_page_bases,
         digest,
+    })
+}
+
+/// `stored` as one record: the version byte, whether there is a moment from which it is right and
+/// that moment, its HTML, then its outline, each entry its level, its text, and its anchor
+/// (specs/030-site-search research R17).
+///
+/// ```
+/// use application::index::{StoredContent, decode_content, encode_content};
+/// use domain::html::{Anchor, OutlineEntry, RenderedContent};
+///
+/// let heading = OutlineEntry { level: 2, text: "Tea".to_owned(), anchor: Anchor::of("Tea") };
+/// let html = "<h2 id=\"tea\">Tea</h2>".to_owned();
+/// let content = RenderedContent { html, outline: vec![heading] };
+/// let stored = StoredContent { content, from: Some(jiff::Timestamp::UNIX_EPOCH) };
+/// assert_eq!(decode_content(&encode_content(&stored)), Ok(stored));
+/// ```
+#[must_use]
+pub fn encode_content(stored: &StoredContent) -> Vec<u8> {
+    let mut record = Record(vec![RECORD_VERSION]);
+    record.byte(u8::from(stored.from.is_some()));
+    if let Some(from) = stored.from {
+        record.instant(from);
+    }
+    record.text(&stored.content.html);
+    record.length(stored.content.outline.len());
+    for entry in &stored.content.outline {
+        record.byte(entry.level);
+        record.text(&entry.text);
+        record.text(entry.anchor.as_str());
+    }
+    record.0
+}
+
+/// The content [`encode_content`] wrote.
+///
+/// # Errors
+///
+/// [`IndexError::Damaged`] for bytes it did not write.
+pub fn decode_content(bytes: &[u8]) -> Result<StoredContent, IndexError> {
+    let mut reader = Reader(bytes);
+    if reader.byte()? != RECORD_VERSION {
+        return Err(damaged("unknown record version"));
+    }
+    let from = if reader.flag()? {
+        Some(reader.instant()?)
+    } else {
+        None
+    };
+    let html = reader.text()?.to_owned();
+    let outline = (0..reader.length()?)
+        .map(|_| {
+            let level = reader.byte()?;
+            let text = reader.text()?.to_owned();
+            let anchor = Anchor::written(reader.text()?);
+            Ok(OutlineEntry {
+                level,
+                text,
+                anchor,
+            })
+        })
+        .collect::<Result<Vec<_>, IndexError>>()?;
+    reader.end().map(|()| StoredContent {
+        content: RenderedContent { html, outline },
+        from,
     })
 }
 
@@ -744,6 +817,12 @@ impl Record {
         self.0.push(byte);
     }
 
+    /// `instant`, as a count of nanoseconds.
+    fn instant(&mut self, instant: Timestamp) {
+        self.0
+            .extend_from_slice(&instant.as_nanosecond().to_le_bytes());
+    }
+
     fn text(&mut self, text: &str) {
         // Every text is shorter than 4 GiB: content files are at most 16 MiB (feature 09).
         let length = u32::try_from(text.len()).unwrap_or(u32::MAX);
@@ -788,7 +867,7 @@ impl Record {
                 self.byte(LISTING);
                 self.text(kind.folder());
             }
-            Target::Date { .. } | Target::Author { .. } => self.byte(SHAPED),
+            Target::Date { .. } | Target::Author { .. } | Target::Search => self.byte(SHAPED),
         }
     }
 
@@ -860,7 +939,12 @@ impl Record {
         let rules = &options.rules;
         self.text(field.name().as_str());
         self.text(field.field_type().as_str());
-        for flag in [options.list, options.required, options.queryable] {
+        for flag in [
+            options.list,
+            options.required,
+            options.queryable,
+            options.searchable,
+        ] {
             self.byte(u8::from(flag));
         }
         self.optional(options.label.as_ref().map(TermName::as_str));
@@ -925,6 +1009,13 @@ impl<'a> Reader<'a> {
         std::str::from_utf8(self.take(length)?).map_err(|_| damaged("a text is not UTF-8"))
     }
 
+    /// An instant [`Record::instant`] wrote.
+    fn instant(&mut self) -> Result<Timestamp, IndexError> {
+        self.array()
+            .map(i128::from_le_bytes)
+            .and_then(|nanoseconds| Timestamp::from_nanosecond(nanoseconds).map_err(invalid))
+    }
+
     fn length(&mut self) -> Result<u32, IndexError> {
         self.array().map(u32::from_le_bytes)
     }
@@ -955,6 +1046,7 @@ impl<'a> Reader<'a> {
         let page_base = self.base()?;
         let date_base = self.segment()?;
         let per_page = PerPage::new(u64::from(self.byte()?)).map_err(invalid)?;
+        let search = self.segment()?;
         Ok(Permalinks {
             posts,
             category_base,
@@ -963,6 +1055,7 @@ impl<'a> Reader<'a> {
             page_base,
             date_base,
             per_page,
+            search,
         })
     }
 
@@ -1166,7 +1259,8 @@ impl<'a> Reader<'a> {
         let name = FieldName::new(self.text()?).map_err(invalid)?;
         let field_type =
             FieldType::parse(self.text()?).ok_or_else(|| damaged("an unknown field type"))?;
-        let (list, required, queryable) = (self.flag()?, self.flag()?, self.flag()?);
+        let (list, required) = (self.flag()?, self.flag()?);
+        let (queryable, searchable) = (self.flag()?, self.flag()?);
         let label = self
             .optional()?
             .map(TermName::new)
@@ -1207,6 +1301,7 @@ impl<'a> Reader<'a> {
             default,
             rules,
             queryable,
+            searchable,
             label,
         };
         FieldDeclaration::new(name, field_type, options).map_err(invalid)

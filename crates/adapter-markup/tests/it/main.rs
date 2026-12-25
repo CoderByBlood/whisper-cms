@@ -11,4 +11,5 @@ mod markdown;
 mod proposals_timing;
 mod random_proposals;
 mod reader;
+mod schema_version;
 mod tree;

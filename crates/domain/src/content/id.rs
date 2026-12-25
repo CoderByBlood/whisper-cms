@@ -2,8 +2,6 @@
 
 use std::fmt;
 
-use unicode_normalization::UnicodeNormalization;
-
 use super::TypeSlug;
 use crate::configuration::InvalidValue;
 use crate::repository::RepositoryPath;
@@ -62,7 +60,7 @@ impl ContentPath {
     ///
     /// The errors of [`RepositoryPath::new`].
     pub fn new(value: &str) -> Result<Self, InvalidValue> {
-        let composed: String = value.nfc().collect();
+        let composed = crate::composed::composed(value);
         RepositoryPath::new(composed).map(|path| Self(path.as_str().to_owned()))
     }
 
@@ -80,7 +78,7 @@ impl ContentPath {
 
     /// The path as a case-insensitive file system sees it: lowercase, in composed form.
     pub(crate) fn folded(&self) -> String {
-        self.0.chars().flat_map(char::to_lowercase).nfc().collect()
+        crate::composed::lowercase(&self.0)
     }
 }
 

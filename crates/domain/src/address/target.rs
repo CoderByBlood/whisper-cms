@@ -105,11 +105,21 @@ pub enum Target {
         /// The author's name.
         name: IdentityName,
     },
+    /// The search page (specs/030-site-search). What was searched for is in the query of the
+    /// request.
+    Search,
 }
 
 /// A page number of a listing or archive: 1–999,999.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PageNumber(u32);
+
+impl Default for PageNumber {
+    /// The first page.
+    fn default() -> Self {
+        Self::FIRST
+    }
+}
 
 impl PageNumber {
     /// The first page.
@@ -215,6 +225,8 @@ pub enum Reserved {
         /// The setting that gives the base, such as `permalinks.category_base`.
         setting: String,
     },
+    /// The address of the search page, or below it.
+    SearchBase,
     /// Below `/media/`, where the files of the site's `media/` folder are
     /// (specs/016-content-rendering research R6).
     Media,

@@ -154,6 +154,7 @@ impl SiteConfiguration {
             (!names.is_empty()).then(|| ("site.plugin_order".to_owned(), Some(names.join(","))));
         let owned: Vec<(String, Option<String>)> = default_category
             .into_iter()
+            .chain(self.search_lines())
             .chain(theme)
             .chain(order)
             .chain(declared)
@@ -190,6 +191,19 @@ impl SiteConfiguration {
         Fingerprint(digest.finalize().into())
     }
 
+    /// The lines of the language and of what a search leaves out, only when they are set
+    /// (specs/030-site-search data-model.md).
+    fn search_lines(&self) -> impl Iterator<Item = (String, Option<String>)> {
+        let language = self.language().map(ToString::to_string);
+        let kinds = self.search_leaves_out().iter();
+        let kinds: Vec<&str> = kinds.map(crate::content::ContentKind::folder).collect();
+        let left_out = (!kinds.is_empty()).then(|| kinds.join(","));
+        [("site.language", language), ("search.leave_out", left_out)]
+            .into_iter()
+            .filter(|(_, value)| value.is_some())
+            .map(|(key, value)| (key.to_owned(), value))
+    }
+
     /// The line of the rate limit, only when it is not the default one
     /// (specs/019-ingress-controller contracts/configuration.md).
     fn rate_limit_line(&self) -> Option<(String, String)> {
@@ -207,7 +221,17 @@ impl SiteConfiguration {
     /// research R1): a site with WordPress's defaults keeps its fingerprint.
     fn address_lines(&self) -> Vec<(String, Option<String>)> {
         let permalinks = self.permalinks();
-        let settings = (*permalinks != Permalinks::default())
+        let defaults = Permalinks::default();
+        // Told apart from the others, so that a site that only has another search keeps their lines.
+        let search = (permalinks.search != defaults.search).then(|| {
+            let base = permalinks.search.as_ref().map(ToString::to_string);
+            ("search.base".to_owned(), base)
+        });
+        let others = Permalinks {
+            search: defaults.search.clone(),
+            ..permalinks.clone()
+        };
+        let settings = (others != defaults)
             .then(|| {
                 [
                     ("posts", permalinks.posts.to_string()),
@@ -250,6 +274,7 @@ impl SiteConfiguration {
             })
         });
         settings
+            .chain(search)
             .chain(type_addresses)
             .chain(taxonomy_bases)
             .collect()
@@ -289,7 +314,13 @@ fn field_line(field: &crate::content::FieldDeclaration) -> String {
         ("min_count", number(rules.min_count)),
         ("max_count", number(rules.max_count)),
     ]
-    .iter()
+    .into_iter()
+    // Only when it is, so that a field from before there was a search keeps its line.
+    .chain(
+        options
+            .searchable
+            .then(|| ("searchable", "true".to_owned())),
+    )
     .map(|(name, value)| format!("{name}={}:{value}", value.len()))
     .collect::<Vec<_>>()
     .join(";")

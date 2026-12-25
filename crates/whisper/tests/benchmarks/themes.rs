@@ -18,7 +18,7 @@ use crate::{Benchmark, expect, text, timed};
 pub const BENCHMARKS: &[Benchmark] = &[
     Benchmark {
         name: "themes/route",
-        rounds: 1_000,
+        rounds: 2_000,
         tolerance: None,
         at_most: None,
         site: None,
@@ -73,7 +73,7 @@ fn listing(folder: &Path, rounds: u32) -> Result<Duration, String> {
         headers: Vec::new(),
     };
     timed(rounds, |_| {
-        let finding = served.find("/", moment).map_err(text)?;
+        let finding = served.find("/", None, moment).map_err(text)?;
         let answer = served.answer(finding, None, asked, moment).map_err(text)?;
         let right = matches!(&answer, Answer::BuiltIn(page) if page.status == 200);
         expect(right, &answer)

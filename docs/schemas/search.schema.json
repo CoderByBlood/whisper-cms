@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper search --format json",
+  "description": "What visitors find on the search page at a moment, as `whisper search --format json` writes it (specs/030-site-search contracts/whisper-cli.md). A refusal is written as every listing command writes one: `outcome` `refused`, with `reason` and `message`.",
+  "type": "object",
+  "required": ["outcome", "commit", "moment", "total", "items", "ignored"],
+  "additionalProperties": false,
+  "properties": {
+    "outcome": { "const": "searched" },
+    "commit": {
+      "description": "The commit the content index was built from, which is the one checked out.",
+      "type": "string"
+    },
+    "moment": {
+      "description": "The moment the answer is for, in UTC.",
+      "type": "string"
+    },
+    "total": {
+      "description": "How many items visitors find, also those over the limit.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "items": {
+      "description": "The first of them, the best matches first.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/item" }
+    },
+    "ignored": {
+      "description": "The words that were not looked for, because they are very common or over the limit of ten, as they are compared: without case and accents.",
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": ["kind", "path", "title", "address", "date", "score"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "description": "`posts`, `pages`, or the slug of a declared type.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The item's path under its kind's folder, without `.md`.",
+          "type": "string"
+        },
+        "title": { "type": "string" },
+        "address": {
+          "description": "The item's address, written under the site's base address; `null` when it has none.",
+          "type": ["string", "null"]
+        },
+        "date": {
+          "description": "The item's date in UTC; `null` when it has none.",
+          "type": ["string", "null"]
+        },
+        "score": {
+          "description": "How well the item matches. More is better; only the order means something, and it may change between versions.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

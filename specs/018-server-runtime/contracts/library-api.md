@@ -71,7 +71,7 @@ once for each request. HTTP behaviour: [http.md](http.md).
 
 - `MemoryItems::new(limit: usize)` implements `RenderedItems`.
 - `CommitMedia::open(repository: &Path, commit, cache: &Path)` implements `MediaFiles`; it empties `cache`.
-- `RedbIndex` keeps at most 8 MiB of its file in memory (4 MiB since feature 25).
+- `SiteIndex` maps its files into memory (since 2026-12-24, AD-118).
 
 ## `xtask`
 

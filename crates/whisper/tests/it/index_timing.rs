@@ -19,13 +19,21 @@ use crate::site_repository;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use adapter_index::RedbIndex;
+use adapter_cache::MemoryItems;
+use adapter_config::TomlFiles;
+use adapter_index::SiteIndex;
+use application::configuration::load_site;
 use application::index::{Condition, ContentIndex, Direction, FieldQuery, IndexStore, Test};
+use application::search::SearchPlaces;
+use application::serving::SiteView;
 use application::visibility::Visitors;
+use domain::configuration::SiteConfiguration;
 use domain::content::{
     ContentId, ContentKind, ContentPath, FieldName, FieldValue, Slug, TaxonomySlug, TermId,
     TermPath, TypeSlug,
 };
+use testkit::fakes::FakeMetrics;
+
 use site_repository::{ONE, Site, assert_status, site_toml};
 
 /// Held by each test of this module while it measures, so that the tests, which the harness runs
@@ -205,7 +213,7 @@ fn taxonomies_are_quick(site: &Site, bound: Duration) {
         with[0] <= without[0] * LONGER,
         "rebuilding with taxonomies took {with:?} s, against {without:?} s without"
     );
-    let index = RedbIndex::new(site.work.join("site").join("index"))
+    let index = SiteIndex::new(site.work.join("site").join("index"))
         .open()
         .unwrap();
     let moment = "2026-12-31T00:00:00Z".parse().unwrap();
@@ -253,7 +261,7 @@ fn ten_thousand_posts_are_rebuilt_and_looked_up_within_the_bounds() {
         seconds < f64::from(60 * SLACK),
         "rebuilding {POSTS} posts took {seconds} s"
     );
-    let index = RedbIndex::new(site.work.join("site").join("index"))
+    let index = SiteIndex::new(site.work.join("site").join("index"))
         .open()
         .unwrap();
     let bound = Duration::from_millis(10) * SLACK;
@@ -456,7 +464,7 @@ fn timed_queries() -> Vec<FieldQuery> {
 /// The first 20 visible items of each declared type, one item's fields, and each of
 /// [`timed_queries`] are answered within `bound`.
 fn custom_types_are_quick(site: &Site, bound: Duration) {
-    let index = RedbIndex::new(site.work.join("site").join("index"))
+    let index = SiteIndex::new(site.work.join("site").join("index"))
         .open()
         .unwrap();
     let moment = "2026-12-31T00:00:00Z".parse().unwrap();
@@ -598,7 +606,7 @@ fn commit_addressed(site: &Site) {
 }
 
 /// Every kind of address resolves within `bound`, as its outcome says.
-fn addresses_are_quick(index: &RedbIndex, bound: Duration) {
+fn addresses_are_quick(index: &SiteIndex, bound: Duration) {
     use domain::address::{RequestPath, Resolution};
     let index = index.open().unwrap();
     let base = domain::configuration::BaseAddress::parse("http://localhost:8080/").unwrap();
@@ -676,8 +684,8 @@ fn written_in(
     use application::index::IndexRebuild;
     use domain::address::Target;
     let started = Instant::now();
-    let index = RedbIndex::new(folder);
-    let mut rebuild = index.rebuild().unwrap();
+    let index = SiteIndex::new(folder);
+    let mut rebuild = index.rebuild(&build.types).unwrap();
     let items = if addresses {
         let _checked = testkit::resolution::addressed_items(build, items);
         testkit::resolution::addressed_items(build, items)
@@ -685,7 +693,7 @@ fn written_in(
         items.to_vec()
     };
     for item in &items {
-        rebuild.put(item).unwrap();
+        rebuild.put(item, None).unwrap();
     }
     for term in terms {
         rebuild.put_term(term).unwrap();
@@ -728,7 +736,7 @@ fn ten_thousand_items_resolve_within_the_bound_and_their_addresses_add_little_to
     assert_eq!(report["terms"].as_u64(), Some(500));
     assert!(report["addresses"].as_u64().unwrap() > 8_000, "{report}");
     let full = report["seconds"].as_f64().unwrap();
-    let store = RedbIndex::new(site.work.join("site").join("index"));
+    let store = SiteIndex::new(site.work.join("site").join("index"));
     addresses_are_quick(&store, Duration::from_millis(10) * SLACK);
     // What the rebuild stored, without addresses, written again with and without them.
     let index = store.open().unwrap();
@@ -832,7 +840,7 @@ fn a_site_with_a_thousand_commits_is_rebuilt_and_its_redirects_answer_within_the
         seconds < 60.0 * f64::from(SLACK),
         "the rebuild took {seconds} s"
     );
-    let index = RedbIndex::new(site.work.join("site").join("index"));
+    let index = SiteIndex::new(site.work.join("site").join("index"));
     let index = index.open().unwrap();
     let base = domain::configuration::BaseAddress::parse("http://localhost:8080/").unwrap();
     let visitors = Visitors::new(&index, "2026-12-31T12:00:00Z".parse().unwrap());
@@ -914,7 +922,7 @@ fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
         seconds < f64::from(60 * SLACK),
         "rebuilding {POSTS} posts with links took {seconds} s"
     );
-    let index = RedbIndex::new(site.work.join("site").join("index"))
+    let index = SiteIndex::new(site.work.join("site").join("index"))
         .open()
         .unwrap();
     let visitors = Visitors::new(&index, "2026-12-31T00:00:00Z".parse().unwrap());
@@ -928,6 +936,7 @@ fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
         redirects: testkit::content::default_redirects(),
         base,
         html: testkit::content::default_html(),
+        language: None,
     };
     let mut times: Vec<Duration> = (0..200)
         .map(|at| {
@@ -955,5 +964,47 @@ fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
     assert!(
         slow < Duration::from_millis(5) * SLACK,
         "rendering a post with 20 links took {slow:?}"
+    );
+    let clone = site.repository();
+    let (settings, _) = load_site(&TomlFiles, &FakeMetrics::default(), &clone).unwrap();
+    stored_html_is_quick(&index, &settings, slow);
+}
+
+/// Different posts, each asked for once after everything has appeared: their HTML comes from the
+/// index, and takes a fraction of `rendering` one (specs/030-site-search research R17).
+fn stored_html_is_quick(index: &impl ContentIndex, site: &SiteConfiguration, rendering: Duration) {
+    let view = SiteView {
+        index,
+        site,
+        rendered: &MemoryItems::new(0),
+        markup: &adapter_markup::Markdown,
+        metrics: &FakeMetrics::default(),
+        searches: &SearchPlaces::with(1, 0, Duration::ZERO),
+        moment: "2028-01-01T00:00:00Z".parse().unwrap(),
+    };
+    let mut times: Vec<Duration> = (0..POSTS)
+        .filter(|at| at % 6 != 0)
+        .step_by(POSTS * 5 / 6 / LOOKUPS)
+        .take(LOOKUPS)
+        .map(|at| {
+            let path = ContentPath::new(&format!("{}/p{at}", at % 100)).unwrap();
+            let id = ContentId::new(ContentKind::Post, path);
+            let started = Instant::now();
+            let content = view.rendered(&id).unwrap().unwrap();
+            let elapsed = started.elapsed();
+            assert_eq!(content.outline.len(), 20);
+            elapsed
+        })
+        .collect();
+    assert_eq!(times.len(), LOOKUPS);
+    times.sort();
+    let slow = times[LOOKUPS * 19 / 20 - 1];
+    println!(
+        "read the HTML of {LOOKUPS} posts in {:?}, p95 {slow:?}",
+        times[LOOKUPS / 2]
+    );
+    assert!(
+        slow * 4 < rendering,
+        "reading the HTML of a post took {slow:?}, and rendering one {rendering:?}"
     );
 }

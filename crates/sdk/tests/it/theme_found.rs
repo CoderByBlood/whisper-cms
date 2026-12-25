@@ -205,6 +205,27 @@ fn a_recorder_has_the_content_that_a_test_gives() {
     assert_eq!(denied.items(&Items::of("post")), Err(LookupError::Denied));
     let over = Recorder::new().over_lookups();
     assert_eq!(over.item("/"), Err(LookupError::TooMany));
+    // Every kind together, and a site that cannot be searched.
+    let all = Items::all().words("a");
+    assert_eq!(site.items(&all).map(|list| list.total), Ok(3));
+    for (site, error) in [
+        (Recorder::new().without_search(), LookupError::NoSearch),
+        (Recorder::new().with_busy_search(), LookupError::Busy),
+    ] {
+        assert_eq!(site.items(&all), Err(error));
+        assert_eq!(site.items(&Items::of("post")), Ok(Listing::default()));
+    }
+}
+
+#[test]
+fn a_search_has_what_was_typed_and_a_listing() {
+    let one = found(r#"{"items":[],"kind":"search","search":"<b> boats","page":1,"total":0}"#);
+    assert_eq!((one.kind(), one.search()), ("search", Some("<b> boats")));
+    assert_eq!(one.listing().map(|list| list.page), Some(1));
+    assert_eq!(found(r#"{"items":[],"kind":"search"}"#).search(), None);
+    let given = Found::of_search(Some("boats"), Listing::default());
+    let site = Recorder::new().with_found(&given);
+    assert_eq!(site.found(), given);
 }
 
 /// An item goes back to the host as it came, its body by name.

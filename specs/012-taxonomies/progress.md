@@ -32,3 +32,4 @@ Branch: `012-taxonomies`
 - Gate fixes: the index reader's filter passes the other terms' numbers as a slice instead of a
   `dyn` closure (allowlist); fixed codec tests now reach every decoding error, which the random
   draws reached on macOS but missed one of on Linux; the fake index store can fail `put_term`.
+- 2026-12-24: feature 30 replaced the engine of the content index by `tantivy` (AD-118, specs/030-site-search); research R5 and the documents that describe the index updated.

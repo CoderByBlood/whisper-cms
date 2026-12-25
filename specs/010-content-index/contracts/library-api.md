@@ -14,11 +14,11 @@ pub trait IndexStore {
     type Rebuild: IndexRebuild;
 
     /// Opens the index for reading. Readers keep the snapshot they opened while a rebuild in
-    /// the same process runs, and see the new index after reopening once it commits.
+    /// any process runs, and see the new index after reopening once it commits.
     ///
     /// # Errors
     ///
-    /// `Missing`, `Stale`, `Damaged`, and `InUse`.
+    /// `Missing`, `Stale`, and `Damaged`.
     fn open(&self) -> Result<Self::Index, IndexError>;
 
     /// Starts replacing the whole index. Until `commit`, the previous index is unchanged and
@@ -27,9 +27,9 @@ pub trait IndexStore {
     ///
     /// # Errors
     ///
-    /// `InUse` when another process has the index open or another rebuild is running;
+    /// `InUse` when another rebuild is running, in this process or another;
     /// `Unwritable` when its folder or file cannot be created.
-    fn rebuild(&self) -> Result<Self::Rebuild, IndexError>;
+    fn rebuild(&self, types: &ContentTypes) -> Result<Self::Rebuild, IndexError>;
 }
 
 /// A rebuild in progress: everything `put` becomes the index at `commit`, and nothing else.
@@ -123,7 +123,7 @@ history (research R4, R5).
 
 | Item | Contract |
 |------|----------|
-| `RedbIndex::new(folder: PathBuf) -> RedbIndex` | No I/O. Implements `IndexStore`; passes `testkit::conformance::index_store`. |
+| `SiteIndex::new(folder: PathBuf) -> SiteIndex` | No I/O. Implements `IndexStore`; passes `testkit::conformance::index_store`. |
 
 ## testkit
 

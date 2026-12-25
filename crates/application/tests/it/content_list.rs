@@ -34,6 +34,8 @@ fn build(schema_version: u32) -> IndexBuild {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     }
@@ -58,6 +60,7 @@ fn rules(zone: &TimeZoneName) -> SiteRules<'_> {
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
         html: testkit::content::default_html(),
+        language: None,
     }
 }
 
@@ -228,20 +231,22 @@ fn an_index_of_another_commit_or_time_zone_is_refused() {
 }
 
 #[test]
-fn a_missing_stale_damaged_or_held_index_is_refused() {
+fn a_missing_stale_or_damaged_index_is_refused() {
     let items = sample_indexed_items();
     let stale = FakeIndexStore::default().with_index(build(1), &items);
     for (store, kind) in [
         (FakeIndexStore::default(), "no_index"),
         (stale, "stale_index"),
         (store_of(&items).damaged(), "damaged_index"),
-        (store_of(&items).held_by_another_process(), "in_use"),
     ] {
         let refused = list(&store, Timestamp::UNIX_EPOCH).unwrap_err();
         assert!(matches!(refused, ListError::Index(_)), "{refused:?}");
         assert_eq!(refused.kind(), kind);
         assert!(refused.to_string().contains("content index"), "{refused}");
     }
+    // A rebuild that runs refuses no reader.
+    let store = store_of(&items).being_rebuilt();
+    assert!(list(&store, Timestamp::UNIX_EPOCH).is_ok());
     let unwritable = ListError::from(IndexError::Unwritable {
         path: "index".into(),
         reason: "denied".to_owned(),
@@ -304,6 +309,7 @@ fn custom_kinds_follow_pages_by_slug_each_in_its_shape_s_order() {
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
         html: testkit::content::default_html(),
+        language: None,
     };
     let moment = at("2026-12-17T12:00:00Z");
     let commit = CommitId::from_bytes(COMMIT);

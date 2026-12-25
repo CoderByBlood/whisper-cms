@@ -1,7 +1,7 @@
 //! Archives and filters of terms with more items than one row of the archive table holds, which
 //! the conformance suite's sites never have, answered as the in-memory index answers them.
 
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use application::index::{
     ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
     IndexedItem, IndexedTerm,
@@ -76,11 +76,13 @@ fn built<S: IndexStore>(
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
-    let mut rebuild = store.rebuild()?;
-    items.iter().try_for_each(|item| rebuild.put(item))?;
+    let mut rebuild = store.rebuild(&build.types)?;
+    items.iter().try_for_each(|item| rebuild.put(item, None))?;
     terms.iter().try_for_each(|term| rebuild.put_term(term))?;
     rebuild.commit(&build)?;
     store.open()
@@ -120,7 +122,7 @@ fn long_archives_are_answered_as_the_model_answers_them() {
     let items = [pages(&posts), posts].concat();
     let terms = indexed_terms(&items);
     let scratch = tempfile::tempdir().unwrap();
-    let store = RedbIndex::new(scratch.path().to_path_buf());
+    let store = SiteIndex::new(scratch.path().to_path_buf());
     let index = built(&store, &items, &terms).unwrap();
     let model = built(&FakeIndexStore::default(), &items, &terms).unwrap();
     let base = Timestamp::from_second(1_780_272_000).unwrap();
