@@ -149,13 +149,18 @@ class Said {
     this.say("site.address", facts.address);
     this.say("site.home", facts.home);
     this.say("site.time_zone", facts.timeZone);
+    this.optional("site.language", facts.language);
+    this.optional("site.search", facts.search);
   }
 
   // What `items` gives.
   items(name: string, items: Items): bool {
     const listing = site.items(items);
-    if (listing == null) this.say(name, "refused");
-    else this.listing(name, listing);
+    if (listing == null) {
+      this.say(name, site.lastError == "the site has no search" ? "no search" : "refused");
+    } else {
+      this.listing(name, listing);
+    }
     return listing != null;
   }
 }
@@ -170,6 +175,7 @@ function show(request: Request): Answer {
   said.request(request);
   const found: Found = site.found();
   said.say("found.kind", found.kind);
+  said.optional("found.search", found.search);
   const answer = Answer.page("page").value("found", "found");
   const item = found.item;
   if (item != null) {
@@ -211,6 +217,16 @@ export function ask(request: Request): Answer {
     const bodies = Items.of("post").term("categories", "guides").withBodies();
     if (said.items("bodies", bodies)) answer.value("bodies", "lookup.7.items");
     said.items("unknown", Items.of("nothing"));
+  } else if (what == "words") {
+    said.items("best", Items.of("post").words("one"));
+    said.items("newest", Items.of("post").words("one").newest());
+    said.items("all", Items.all().words("one \"the\" -third").perPage(1).page(2));
+    said.items("in term", Items.of("post").words("one").term("categories", "guides"));
+    said.items("by author", Items.of("post").words("one").author("ana"));
+    said.items("in time", Items.all().words("one").date("2026-12"));
+    const fields = Items.of("recipes").words("soup").field("servings", ">=", 2);
+    if (said.items("with fields", fields.withBodies())) answer.value("bodies", "lookup.7.items");
+    said.items("nothing", Items.all().words("nowhere"));
   } else if (what == "many") {
     for (let count = 0; count < 20; count++) site.items(Items.of("page"));
     site.items(Items.of("page"));
@@ -278,6 +294,10 @@ export function authorArchive(request: Request): Answer {
 }
 
 export function dateArchive(request: Request): Answer {
+  return show(request);
+}
+
+export function search(request: Request): Answer {
   return show(request);
 }
 

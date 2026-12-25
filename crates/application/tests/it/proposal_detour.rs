@@ -56,7 +56,7 @@ fn ask(served: &Served, path: &str, detour: Option<&Detour>) -> Answer {
         query: None,
         headers: Vec::new(),
     };
-    let finding = served.find(path, now()).unwrap();
+    let finding = served.find(path, None, now()).unwrap();
     served.answer(finding, detour, asked, now()).unwrap()
 }
 

@@ -225,6 +225,17 @@ pub(crate) fn unavailable(wait: Duration) -> Page {
     after(page, wait)
 }
 
+/// The answer to a search while too many others are searching, which may be asked again after `wait`.
+pub(crate) fn search_busy(wait: Duration) -> Page {
+    let page = short(
+        StatusCode::SERVICE_UNAVAILABLE,
+        NO_STORE,
+        "Too many searches",
+        "Many people are searching at the moment. Please try again in a moment.",
+    );
+    after(page, wait)
+}
+
 /// The answer to a request that failed, with the `reference` that the log has too.
 pub(crate) fn failed(reference: &str) -> Page {
     short(

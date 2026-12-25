@@ -6,6 +6,7 @@ use super::SitePath;
 use crate::address::{ArchiveDate, PageNumber};
 use crate::content::{ContentKind, FieldName, TaxonomySlug, TypeSlug};
 use crate::policy::IdentityName;
+use crate::search::Typed;
 use crate::template::Decimal;
 
 /// The most that the lookups of one call may be.
@@ -36,6 +37,9 @@ pub enum LookupProblem {
     /// It has a field that lookups do not have, or both `item` and `items`, or neither.
     #[error("a lookup must have either `item` or `items`, and no field that lookups do not have")]
     UnknownField,
+    /// It asks for items of every kind without words to search for.
+    #[error("a lookup without `item` and `items` must have `words`")]
+    NoWords,
     /// It asks for items by more than one thing.
     #[error("a lookup may have only one of `term`, `author`, `date`, and `fields` with `order`")]
     Combined,
@@ -59,15 +63,19 @@ pub enum Lookup {
         /// Whether its body is wanted.
         body: bool,
     },
-    /// Items of a kind.
+    /// Items of a kind, or with some words.
     Items(LookupItems),
 }
 
 /// A question for a page of items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LookupItems {
-    /// Their kind.
-    pub kind: ContentKind,
+    /// Their kind; `None`, only with words, for every kind that the site's search finds.
+    pub kind: Option<ContentKind>,
+    /// The words that they have, read as on the search page.
+    pub words: Option<Typed>,
+    /// Whether the newest of those with the words come first, and not the best matches.
+    pub by_date: bool,
     /// Which of them.
     pub selection: Selection,
     /// Which page.
@@ -191,7 +199,7 @@ impl Lookup {
                     })?,
                 body: flag(&mut fields, "body")?,
             },
-            (None, Some(kind)) => Self::Items(items(&kind, &mut fields)?),
+            (None, kind) => Self::Items(items(kind.as_ref(), &mut fields)?),
             _ => return Err(LookupProblem::UnknownField),
         };
         if fields.is_empty() {
@@ -221,17 +229,66 @@ fn flag(fields: &mut Map<String, Json>, field: &'static str) -> Result<bool, Loo
 }
 
 /// Reads a question for items of `kind`, with the other `fields`.
-fn items(kind: &Json, fields: &mut Map<String, Json>) -> Result<LookupItems, LookupProblem> {
-    let kind = match kind.as_str() {
-        Some("post") => Some(ContentKind::Post),
-        Some("page") => Some(ContentKind::Page),
-        Some(slug) => TypeSlug::new(slug).ok().map(ContentKind::Custom),
-        None => None,
-    };
-    let kind = kind.ok_or(LookupProblem::Field {
+fn items(
+    kind: Option<&Json>,
+    fields: &mut Map<String, Json>,
+) -> Result<LookupItems, LookupProblem> {
+    let words = take(fields, "words", "text", |json| {
+        json.as_str().map(Typed::new)
+    })?;
+    let expected = LookupProblem::Field {
         field: "items",
         expected: KIND,
-    })?;
+    };
+    let kind = match kind.filter(|kind| !kind.is_null()) {
+        Some(kind) => Some(kind.as_str().and_then(kind_of).ok_or(expected)?),
+        None if words.is_none() => return Err(LookupProblem::NoWords),
+        // Only a type has fields.
+        None if fields.contains_key("fields") => return Err(expected),
+        None => None,
+    };
+    let by_date = if words.is_some() {
+        take(
+            fields,
+            "order",
+            "`match` or `date` in a lookup with `words`",
+            |json| match json.as_str()? {
+                "match" => Some(false),
+                "date" => Some(true),
+                _ => None,
+            },
+        )?
+    } else {
+        None
+    };
+    Ok(LookupItems {
+        kind,
+        words,
+        by_date: by_date.unwrap_or_default(),
+        selection: selection(fields)?,
+        page: take(fields, "page", "1 to 999999", |json| {
+            PageNumber::parse(&json.as_u64()?.to_string())
+        })?
+        .unwrap_or(PageNumber::FIRST),
+        per_page: take(fields, "per_page", "1 or more", |json| {
+            let number = json.as_u64().filter(|number| *number > 0)?;
+            Some(u8::try_from(number).unwrap_or(u8::MAX))
+        })?,
+        bodies: flag(fields, "bodies")?,
+    })
+}
+
+/// The kind that lookups call `name`.
+fn kind_of(name: &str) -> Option<ContentKind> {
+    match name {
+        "post" => Some(ContentKind::Post),
+        "page" => Some(ContentKind::Page),
+        slug => TypeSlug::new(slug).ok().map(ContentKind::Custom),
+    }
+}
+
+/// Reads which items are asked for.
+fn selection(fields: &mut Map<String, Json>) -> Result<Selection, LookupProblem> {
     let term = take(
         fields,
         "term",
@@ -288,21 +345,10 @@ fn items(kind: &Json, fields: &mut Map<String, Json>) -> Result<LookupItems, Loo
     let mut selections = [term, author, date, by_fields].into_iter().flatten();
     let selection = selections.next().unwrap_or(Selection::All);
     if selections.next().is_some() {
-        return Err(LookupProblem::Combined);
+        Err(LookupProblem::Combined)
+    } else {
+        Ok(selection)
     }
-    Ok(LookupItems {
-        kind,
-        selection,
-        page: take(fields, "page", "1 to 999999", |json| {
-            PageNumber::parse(&json.as_u64()?.to_string())
-        })?
-        .unwrap_or(PageNumber::FIRST),
-        per_page: take(fields, "per_page", "1 or more", |json| {
-            let number = json.as_u64().filter(|number| *number > 0)?;
-            Some(u8::try_from(number).unwrap_or(u8::MAX))
-        })?,
-        bodies: flag(fields, "bodies")?,
-    })
 }
 
 /// Reads a year, a month, or a day, such as `2026`, `2026-12`, or `2026-12-21`.

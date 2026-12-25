@@ -736,6 +736,27 @@ fn a_plugin_with_endpoints_requests_them_and_says_what_they_are() -> TestResult 
     Ok(())
 }
 
+/// specs/030-site-search contracts/host-interface.md: an older host would refuse the route.
+#[test]
+fn a_theme_with_a_route_for_searches_needs_the_host_that_has_them() -> TestResult {
+    for (routes, host) in [
+        (&["GET search", "GET fallback"][..], "^0.3.7"),
+        (&["GET fallback"], "^0.3.1"),
+    ] {
+        let routes: Result<Vec<Route>, _> = routes.iter().map(|one| Route::parse(one)).collect();
+        let routes = routes.map_err(|error| error.to_string())?;
+        let built = Built {
+            routes: Some(Routes::new(routes).map_err(|problems| format!("{problems:?}"))?),
+            host_interface: HostRequirement::parse("^0.3.1").map_err(|error| error.to_string())?,
+            ..telling(&[], false, &[])?
+        };
+        let manifest = compose(&settings(&raw())?, &built, &shape(Vec::new()))
+            .map_err(|problems| format!("{problems:?}"))?;
+        assert_eq!(manifest.host.to_string(), host);
+    }
+    Ok(())
+}
+
 /// specs/028-outbound-network contracts/sdk.md, *Build*.
 #[test]
 fn a_plugin_with_services_requests_them_and_waiting_and_says_what_they_are() -> TestResult {

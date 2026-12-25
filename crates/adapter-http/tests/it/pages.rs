@@ -177,6 +177,43 @@ fn a_theme_that_gives_nothing_is_a_short_page_without_the_reason() {
     assert_eq!(resting.header("retry-after"), Some("42"));
 }
 
+/// Every answer at the address of the search is kept out of search engines, whatever the theme says of
+/// it (specs/030-site-search FR-017).
+#[test]
+fn the_search_page_is_never_indexed() {
+    let own = [("X-Robots-Tag", "noarchive")];
+    let retry = Duration::from_millis(1_200);
+    let answers = answers()
+        .searching("/search/", Answer::Page(hello(200, &own)))
+        .searching("/built/", Answer::BuiltIn(hello(200, &[])))
+        .searching("/beyond/", Answer::BuiltIn(hello(404, &[])))
+        .searching("/busy/", Answer::SearchBusy { retry })
+        .searching("/broken/", Answer::Malformed);
+    let site = Running::new(answers);
+    for (path, status, tags) in [
+        ("/search/", 200, &["noarchive", "noindex"][..]),
+        ("/built/", 200, &["noindex"]),
+        ("/beyond/", 404, &["noindex"]),
+        ("/busy/", 503, &["noindex"]),
+        ("/broken/", 400, &["noindex"]),
+        ("/", 200, &[]),
+        ("/nothing/", 404, &[]),
+    ] {
+        let reply = site.get(path);
+        assert_eq!(
+            (reply.status, all(&reply, "x-robots-tag")),
+            (status, tags.to_vec()),
+            "{path}"
+        );
+        let head = site.ask("HEAD", path, &[]);
+        assert_eq!(names(&head), names(&reply), "{path}");
+    }
+    let busy = site.get("/busy/");
+    assert_eq!(busy.header("retry-after"), Some("2"));
+    assert_eq!(busy.header("cache-control"), Some("no-store"));
+    assert!(busy.text().contains("search"), "{}", busy.text());
+}
+
 #[test]
 fn head_has_the_headers_of_the_page_and_other_methods_reach_no_theme() {
     let site = Running::new(answers());

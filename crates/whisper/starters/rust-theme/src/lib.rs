@@ -50,6 +50,13 @@ fn written(period: Period) -> String {
     })
 }
 
+/// The page of a search. The host found the results, and `list.search` is what was typed.
+fn search(_: &Request, _: &impl Site) -> Answer {
+    Answer::page("search")
+        .with("heading", "Search")
+        .value("list", "found")
+}
+
 /// What is not found. Its status is 404 unless the answer sets another.
 fn not_found(_: &Request, _: &impl Site) -> Answer {
     Answer::page("not-found").with("heading", "Not found")
@@ -81,5 +88,6 @@ whispercms::theme! {
     archive("tags"): term,
     author_archive: author,
     date_archive: date,
+    search: search,
     not_found: not_found,
 }

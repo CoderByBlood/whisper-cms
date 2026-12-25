@@ -340,6 +340,19 @@
 - The host interface is 0.3.6: `whispercms:settings` with `read`. Both SDKs have typed settings, `setting!` in Rust and `whispercms.settings` of `package.json` in AssemblyScript, and extensions made before run unchanged.
 - Test files give settings with `settings`, and name those that must be refused with `refused_settings`. `whispercms-test` has `Test::settings` and `Test::refuses_setting`. **`moment` and `signed_at` of test files must be in UTC**,
   as every stored date.
+- **The content index has a new engine**, and schema version 10: run `whisper rebuild-index`, or start the server, which builds it again. The file `index/content.redb` of an
+  earlier version is not used any more and can be deleted.
+- Commands that read the index, such as `whisper content list`, work while a server runs and while the index is rebuilt, and no longer exit 75. `whisper rebuild-index` works beside a server
+  too; the server takes the new index at its next start. A second server on one site directory is refused as before.
+- The index stores the finished HTML of every item, so the first visitor of a page waits no longer than the next. Building the index takes longer for it.
+- **Visitors can search a site**, at `/search/`: titles, excerpts, bodies, the names of terms, and custom fields with the new `searchable = true`. Words in quotes are found together, and `-word` leaves items out. A
+  search finds only what visitors may see. `/?s=…` leads there. The built-in pages have the box and the page.
+- `language` under `[site]` names the site's language. For 18 languages a search also finds other forms of a word and ignores very common ones; `whisper validate` gives the notice `search-without-rules` for a site
+  without one of these. `[search]` changes the address (`base`), leaves types out (`leave_out`), or turns searching off (`enabled = false`). **`/search/` is now an address of the site's own**: `whisper validate` names content that is in its way.
+- `whisper search` shows what a search finds, now or at a moment.
+- Themes have the route `search`, `site.search` and `site.language` in every template, and lookups by words: `Items::of("post").words("boats")`. New themes have a search box and page. See *Add a search* in `docs/guide/themes.md`.
+- The host interface is 0.3.7, with `words` and `order = "match"` in lookups of `whispercms:content`. Extensions made before run unchanged.
+- New metrics: `whisper.search.searches` and `whisper.search.duration`. What visitors search for is never logged.
 
 ## v0.0.1
 

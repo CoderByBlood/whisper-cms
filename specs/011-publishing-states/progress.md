@@ -31,3 +31,4 @@ Branch: `011-publishing-states`
 - Implementation notes: `VisibleFrom::of` takes the item's `Details` (the contract named the item);
   `adapter-index` merges its sticky and plain tables for `Sticky::Any` as research R4 says; the
   equivalence gate's site now holds every status, sticky posts, and scheduled pages.
+- 2026-12-24: feature 30 replaced the engine of the content index by `tantivy` (AD-118, specs/030-site-search); research R4 and the documents that describe the index updated.

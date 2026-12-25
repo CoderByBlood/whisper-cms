@@ -33,6 +33,7 @@ whispercms::theme! {
     page: any,
     author_archive: any,
     date_archive: any,
+    search: any,
     not_found: any,
     item("recipes"): any,
     listing("recipes"): any,
@@ -56,7 +57,7 @@ fn answered(number: i32, length: i32) -> (bool, Recorder) {
 
 #[test]
 fn each_route_calls_its_handler_by_its_number() {
-    assert_eq!(__whispercms_routes::<Recorder>().len(), 12);
+    assert_eq!(__whispercms_routes::<Recorder>().len(), 13);
     let answer = |number, length| {
         let (good, site) = answered(number, length);
         assert!(good, "{:?}", site.lines());
@@ -70,7 +71,7 @@ fn each_route_calls_its_handler_by_its_number() {
     }
     let expected = json!({"context": {"route": "fallback"}, "template": "index"});
     assert_eq!(answer(1, 0), expected);
-    assert_eq!(answer(11, 0), expected);
+    assert_eq!(answer(12, 0), expected);
 }
 
 #[test]
@@ -87,11 +88,11 @@ fn what_cannot_be_answered_fails_and_says_why() {
             })
             .collect::<String>()
     };
-    for number in [-1, 12] {
+    for number in [-1, 13] {
         let expected = format!("route {number} could not be answered: the theme has no such route");
         assert_eq!(told(answered(number, 0)), expected);
     }
-    let unwritten = told(answered(10, 0));
+    let unwritten = told(answered(11, 0));
     assert!(unwritten.contains("`a` cannot be written"), "{unwritten}");
     assert!(unwritten.contains("; `b` cannot be written"), "{unwritten}");
     let site = Recorder::new();
@@ -111,7 +112,7 @@ fn a_request_is_read_as_the_host_writes_it_and_what_is_not_known_is_ignored() {
     let data = br#"{"route":"post","method":"GET","path":"/2026/12/hello/","query":{"q":["boats","b"],
         "e":[]},"segments":{"name":"boat"},"headers":{"accept-language":"en","x-new":"1"},
         "cut":["query"],"moment":"2026-12-21T09:00:00Z","site":{"title":"Example",
-        "address":"https://example.com/","home":"/","time_zone":"UTC","more":1},"found":"post","new":{}}"#;
+        "address":"https://example.com/","home":"/","time_zone":"UTC","language":"pt-BR","search":"/busca/","more":1},"found":"post","new":{}}"#;
     let request: Request = serde_json::from_slice(data).unwrap();
     assert_eq!(
         (request.query("q"), request.query("e")),
@@ -126,6 +127,10 @@ fn a_request_is_read_as_the_host_writes_it_and_what_is_not_known_is_ignored() {
         (request.site.title.as_str(), request.site.description),
         ("Example", None)
     );
+    let (language, search) = (request.site.language, request.site.search);
+    assert_eq!(language.as_deref(), Some("pt-BR"));
+    assert_eq!(search.as_deref(), Some("/busca/"));
+    assert_eq!(example.site.search, None);
     assert_eq!(
         (request.found.as_str(), request.cut),
         ("post", vec!["query".to_owned()])

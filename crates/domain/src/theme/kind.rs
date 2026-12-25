@@ -24,6 +24,8 @@ pub enum PageKind {
     AuthorArchive,
     /// The archive of a year, a month, or a day.
     DateArchive,
+    /// The page of a search.
+    Search,
     /// Nothing that visitors see.
     NotFound,
 }
@@ -54,6 +56,7 @@ impl PageKind {
             Some(Target::Term(term)) => Self::Archive(term.taxonomy().clone()),
             Some(Target::Author { .. }) => Self::AuthorArchive,
             Some(Target::Date { .. }) => Self::DateArchive,
+            Some(Target::Search) => Self::Search,
         }
     }
 
@@ -75,6 +78,7 @@ impl PageKind {
                 "page" => Some(Self::Page),
                 "author-archive" => Some(Self::AuthorArchive),
                 "date-archive" => Some(Self::DateArchive),
+                "search" => Some(Self::Search),
                 "not-found" => Some(Self::NotFound),
                 _ => None,
             },
@@ -114,6 +118,7 @@ impl fmt::Display for PageKind {
             Self::Archive(slug) => write!(f, "archive:{slug}"),
             Self::AuthorArchive => f.write_str("author-archive"),
             Self::DateArchive => f.write_str("date-archive"),
+            Self::Search => f.write_str("search"),
             Self::NotFound => f.write_str("not-found"),
         }
     }

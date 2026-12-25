@@ -13,6 +13,7 @@ mod policy;
 mod proposals;
 mod rendering;
 mod resolution;
+mod search;
 mod serving;
 mod sites;
 mod templates;
@@ -59,6 +60,7 @@ fn benchmarks() -> Vec<Benchmark> {
         templates::BENCHMARKS,
         themes::BENCHMARKS,
         proposals::BENCHMARKS,
+        search::BENCHMARKS,
     ]
     .concat()
 }
@@ -121,7 +123,7 @@ fn main() -> ExitCode {
 fn run(args: &[&str]) -> Result<String, Failure> {
     match args {
         ["--describe"] => Ok(describe()),
-        ["--prepare", folder] => [Which::Plain, Which::Full]
+        ["--prepare", folder] => [Which::Plain, Which::Full, Which::Searched]
             .iter()
             .try_for_each(|site| site.prepare(Path::new(folder)))
             .map(|()| String::new())

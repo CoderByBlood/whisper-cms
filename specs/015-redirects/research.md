@@ -162,6 +162,9 @@ hidden items count, as they do for collisions.
 
 ## R7. One new index table; schema version 7
 
+**The layout changed on 2026-12-24** (specs/030-site-search/data-model.md, AD-118): each redirect is a record that is found by
+its key, and `redirects` reads them in key order.
+
 **Decision**: the index gains a `redirects` table, `AddressKey` → the declared redirect from the
 address, the holders of an automatic one, or both (R4). The build record gains the former page
 bases and a digest of the redirect settings, so an index built with other redirects is refused as

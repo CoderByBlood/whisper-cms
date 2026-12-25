@@ -127,7 +127,7 @@ all must be equal.
 - **Two rebuilds at once**: a second `rebuild-index` while one is running waits for it or refuses
   with a clear message; it never corrupts the index.
 - **Readers during a rebuild**: readers in the same process see the old or the new index whole,
-  never a mix; another process is told the index is in use.
+  never a mix; so does another process (changed on 2026-12-24 by feature 30, AD-118).
 - **Index deleted**: the index folder is deleted by hand; the next rebuild recreates it, and
   anything that opens it before then is told to rebuild.
 - **Unreadable index location**: the index folder cannot be created or written; the command
@@ -143,8 +143,8 @@ all must be equal.
 - **FR-001**: WhisperCMS MUST build the content index from the files of the verified commit that
   is checked out in the site repository: it lists the
   content files, splits each file's front matter from its body, checks every item and the set of
-  items with the rules of feature 09, and stores each post and page with all its fields and its
-  body.
+  items with the rules of feature 09, and stores each post and page with all its fields, its
+  body, and its final HTML (the last since 2026-12-24, feature 30, AD-123).
 - **FR-002**: The content index MUST be a derived store (Principle IV): everything in it comes from
   the repository, it holds nothing that cannot be rebuilt, it is never backed up, and deleting it
   loses nothing.

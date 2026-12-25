@@ -15,7 +15,8 @@ use super::{FIELD_SCHEMA, Key, Node, Problem, ProblemCode, SourceFile, Value};
 use crate::content::fields::{NotAValue, field_value};
 
 /// The help of a problem inside a field's table that has none of its own.
-const FIELD_HELP: &str = "a field has a `type`, and optionally `list`, `required`, `default`, `queryable`, `label`, \
+const FIELD_HELP: &str = "a field has a `type`, and optionally `list`, `required`, `default`, `queryable`, \
+     `searchable`, `label`, \
      and the rules of its type (docs/guide/configuration.md#custom-fields)";
 
 /// `types` with the fields the `fields` table of `walk` declares, dates in `zone`; their
@@ -266,6 +267,7 @@ fn options(
     let list = flag("list", &mut problems);
     let required = flag("required", &mut problems);
     let queryable = flag("queryable", &mut problems);
+    let searchable = flag("searchable", &mut problems);
     let count = |name: &str, problems: &mut Vec<Problem>| {
         take(leaves.get(name).as_ref().map(count), problems)
     };
@@ -325,6 +327,7 @@ fn options(
                 max_count,
             },
             queryable,
+            searchable,
             label,
         })
     } else {
@@ -446,6 +449,7 @@ pub(crate) fn refused(leaves: &FieldLeaves<'_>, key: &Key, error: &InvalidValue)
         InvalidValue::RuleNotAllowed { rule, .. } => Some(*rule),
         InvalidValue::DefaultRefused { .. } | InvalidValue::RequiredWithDefault => Some("default"),
         InvalidValue::NotQueryable { .. } => Some("queryable"),
+        InvalidValue::NotSearchable { .. } => Some("searchable"),
         InvalidValue::TooMany { .. } | InvalidValue::Duplicate => Some("values"),
         _ => None,
     };

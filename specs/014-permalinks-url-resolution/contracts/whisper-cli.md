@@ -66,5 +66,5 @@ For `not_found`, `target`, `page`, and `address` are absent.
 
 Exit 0 for `found`, `redirect`, and `not_found`. Refusals, as `content list`: bad options (2);
 nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built
-from another commit, time zone, or configuration (65); no repository (66); in use (75); invalid
+from another commit, time zone, or configuration (65); no repository (66); invalid
 settings or `site.toml` (78).

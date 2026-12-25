@@ -2,16 +2,19 @@
 //! (specs/018-server-runtime/contracts/whisper-cli.md).
 
 use std::collections::BTreeSet;
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::net::SocketAddr;
+use std::num::NonZero;
 use std::sync::Arc;
+use std::thread::available_parallelism;
 use std::time::Instant;
 
 use adapter_cache::{MemoryItems, MemorySnippets};
 use adapter_config::{DocumentFrontMatter, TomlFiles};
 use adapter_git::CommitFiles;
 use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates, Stopped};
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use adapter_markup::{Insertions, Markdown};
 use adapter_outbound::OutboundServices;
 use adapter_policy::CedarEngine;
@@ -33,6 +36,7 @@ use application::extensions::{
 use application::index::{IndexStore, RebuildError};
 use application::proposals::{Mode, Proposing};
 use application::repository::SecretCredentials;
+use application::search::SearchPlaces;
 use application::secrets::{TrustedReader, read_secret};
 use application::serving::{
     IndexUse, ServedSite, ServedState, StartError, StartPorts, StartStep, StartWarning, Started,
@@ -73,15 +77,16 @@ const RENDERED_BYTES: usize = 4 * 1024 * 1024;
 const SNIPPET_BYTES: usize = 1024 * 1024;
 
 /// The built-in pages, which show a site when no theme does (specs/025-theme-runtime research R19).
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     ("layout", include_str!("../pages/layout.html")),
     ("item", include_str!("../pages/item.html")),
     ("listing", include_str!("../pages/listing.html")),
+    ("search", include_str!("../pages/search.html")),
     ("not-found", include_str!("../pages/not-found.html")),
 ];
 
 /// The index as a server reads it.
-type Index = <RedbIndex as IndexStore>::Index;
+type Index = <SiteIndex as IndexStore>::Index;
 
 /// The extensions of the site, ready to be invoked.
 type Extensions = LoadedExtensions<PreparedModule, Compiled>;
@@ -111,10 +116,42 @@ type Site = ServedSite<
 
 /// `whisper serve`.
 pub fn run(args: &ServeArgs, metrics: &OtelMetrics) -> ExitStatus {
-    let (Ok(status) | Err(status)) = settings(args, metrics)
-        .and_then(|settings| prepare((args.format, mode(args)), &settings, metrics))
-        .map(|ready| serve(args.format, ready, metrics));
+    let (Ok(status) | Err(status)) = settings(args, metrics).and_then(|settings| {
+        let alone = only_server(args.format, &settings)?;
+        let ready = prepare((args.format, mode(args)), &settings, metrics)?;
+        let status = serve(args.format, ready, metrics);
+        drop(alone);
+        Ok(status)
+    });
     status
+}
+
+/// The lock that only one server of a site directory has. The system frees it when the process ends,
+/// however it ends.
+fn only_server(format: ReportFormat, settings: &InstanceSettings) -> Result<File, ExitStatus> {
+    let path = settings.site_directory().path();
+    fs::create_dir_all(path)
+        .and_then(|()| File::create(path.join("serve.lock")))
+        .map_err(TryLockError::Error)
+        .and_then(|lock| lock.try_lock().map(|()| lock))
+        .map_err(|error| {
+            let (status, reason, message) = match error {
+                TryLockError::WouldBlock => (
+                    ExitStatus::TemporaryFailure,
+                    "in_use",
+                    "another server is running on this site directory; stop it, or give this one a \
+                     site directory of its own"
+                        .to_owned(),
+                ),
+                TryLockError::Error(error) => (
+                    ExitStatus::CannotCreate,
+                    "unwritable",
+                    format!("cannot write to {}: {error}", path.display()),
+                ),
+            };
+            refuse(format, reason, &format!("error: {message}\n"), &message);
+            status
+        })
 }
 
 /// How the server shows what plugins do.
@@ -282,7 +319,7 @@ fn prepare(
             },
             modules: &WasmModules::default(),
             sandbox: &WasmSandbox::default(),
-            store: &RedbIndex::new(directory.index()),
+            store: &SiteIndex::new(directory.index()),
             metrics,
             templates: &Templates,
         },
@@ -328,9 +365,7 @@ fn prepare(
         theme_json(named.as_ref(), &extensions),
         extensions_json(&extensions, &registered, &origin, &service_keys),
     );
-    let active =
-        named.and_then(|named| ActiveTheme::of(&mut extensions, &named, site.base_address()));
-    let themes = themes(active);
+    let themes = themes(named.as_ref(), &mut extensions, site.base_address());
     let proposing = proposing(mode, &site, themes.active.as_ref());
     let site = ServedSite {
         index,
@@ -339,6 +374,7 @@ fn prepare(
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: metrics.clone(),
+        searches: SearchPlaces::new(available_parallelism().unwrap_or(NonZero::<usize>::MIN)),
         themes,
     };
     let events = EventBus::new(
@@ -360,15 +396,18 @@ fn prepare(
     )
 }
 
-/// What shows the site: its `active` theme, or the built-in pages.
+/// What shows the site at `base`: the theme that it `named`, taken from its `extensions`, or the
+/// built-in pages.
 fn themes(
-    active: Option<ActiveTheme<PreparedModule, Compiled>>,
+    named: Option<&ExtensionId>,
+    extensions: &mut Extensions,
+    base: &domain::configuration::BaseAddress,
 ) -> Themes<WasmSandbox, MemoryStates, Templates> {
     Themes {
         sandbox: WasmSandbox::default(),
         states: MemoryStates::default(),
         engine: Templates,
-        active,
+        active: named.and_then(|named| ActiveTheme::of(extensions, named, base)),
         built_in: BuiltInPages::compile(&Templates, &PAGES),
         began: Instant::now(),
     }

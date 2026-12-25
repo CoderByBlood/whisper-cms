@@ -134,7 +134,7 @@ pub fn list_content<S: IndexStore>(.., kind: Option<ContentKind>) -> Result<Cont
   condition, in the kind's order or by the sort field, ties in the kind's order, items without a
   value last in both directions, each once, paged exactly. The `index_store` conformance suite
   compares every query with a reference computed from the items, on `FakeIndexStore` and
-  `RedbIndex`, with a broken fake per rule (SC-004).
+  `SiteIndex`, with a broken fake per rule (SC-004).
 - `Visitors::query` refuses a query `QueryError` names (R10) before asking the index.
 - `Visitors::fields` returns the item's fields completed with defaults; hidden items are `None`.
 - Existing behavior for posts and pages is unchanged: the previous suites run with

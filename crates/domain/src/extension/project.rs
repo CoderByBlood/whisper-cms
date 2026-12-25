@@ -18,7 +18,7 @@ use crate::policy::ExtensionId;
 use crate::proposal::{AcceptanceRule, AcceptanceRules, ScriptSources};
 use crate::service::{Service, Services};
 use crate::setting::SettingDeclarations;
-use crate::theme::Routes;
+use crate::theme::{PageKind, Route, RouteTarget, Routes};
 
 /// The language of a plugin project, which decides how it is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -636,7 +636,12 @@ pub fn compose(
     let proposals = used.contains(&Capability::ProposeResponses)
         || manifest.accepts != AcceptanceRules::default();
     let events = !built.emits.is_empty() || !built.listens.is_empty();
-    manifest.host = if used.contains(&Capability::ReadSettings) {
+    let searching = |route: &Route| route.target == RouteTarget::Kind(PageKind::Search);
+    let routes = built.routes.iter().flat_map(Routes::all);
+    let searches = routes.into_iter().any(searching);
+    manifest.host = if searches {
+        built.host_interface.with_searches()
+    } else if used.contains(&Capability::ReadSettings) {
         built.host_interface.with_settings()
     } else if used.contains(&Capability::CallServices) {
         built.host_interface.with_services()

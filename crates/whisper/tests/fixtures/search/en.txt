@@ -1,0 +1,19 @@
+building boats | build-boat
+wooden boat | build-boat
+paint | paint-boat
+harbour history | harbour-history
+museum tickets | museum
+opening museum | museum
+soup | fish-soup
+baking | bread
+knot | knots
+storms | storm
+weather forecasts | forecast
+puffin | birds
+child sailing | children | apart
+engines | engine
+"life jacket" children | children
+join club | club
+lighthouse | lighthouse
+"weather forecast" | forecast
+sailing courses | club

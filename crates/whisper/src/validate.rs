@@ -20,6 +20,7 @@ use application::extensions::{
 };
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
+use application::search::review_language;
 use application::telemetry::Metrics;
 use application::themes::{check_addresses, check_order, check_site, never_accepted};
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfiguration};
@@ -199,6 +200,7 @@ fn installed(
     let (wrong, unchosen) = check_site(&file, site.theme(), &found);
     let clashes = check_addresses((&file, repository), site, &found, content);
     notices.extend(unchosen);
+    notices.extend(review_language(&file, site));
     notices.extend(set.map_or_default(|set| never_accepted(&file, site.theme(), &found, set)));
     let (unfit, events) = set.map_or_default(|set| review_events(&found, &top, set));
     notices.extend(events);

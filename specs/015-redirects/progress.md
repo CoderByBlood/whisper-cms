@@ -36,3 +36,4 @@ Branch: `015-redirects`
   have the site's settings without their positions.
 - `whisper.redirect.list` is a span beside those of research R11.
 - `ListError::OtherConfiguration` now names permalinks and redirects too.
+- 2026-12-24: feature 30 replaced the engine of the content index by `tantivy` (AD-118, specs/030-site-search); research R7 and the documents that describe the index updated.

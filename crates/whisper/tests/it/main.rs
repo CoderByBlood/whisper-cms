@@ -88,6 +88,18 @@ mod sdk_parity;
 mod sdk_serve;
 mod sdk_server;
 mod sdk_timing;
+mod search_collection;
+mod search_command;
+mod search_docs;
+mod search_hidden;
+mod search_languages;
+mod search_page;
+mod search_private;
+mod search_settings;
+mod search_theme;
+mod search_timing;
+#[path = "support/searching.rs"]
+mod searching;
 mod secret;
 mod serve;
 mod serve_addresses;

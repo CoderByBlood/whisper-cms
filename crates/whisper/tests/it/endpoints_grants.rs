@@ -300,6 +300,7 @@ fn nothing_else_answers_at_the_address_of_an_endpoint() {
     let reply = server.get(&format!("{SHOP}none"));
     assert_eq!(reply.status, 404);
     assert!(!reply.text().contains("Taken"), "{}", reply.text());
+    drop(server);
     // A redirect of the site cannot begin there.
     let toml = crate::themes::configuration(Some(crate::themes::THEME));
     let toml = toml.replace("\"/old/\"", &format!("\"{SHOP}events.ics\""));

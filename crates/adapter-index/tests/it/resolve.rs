@@ -1,10 +1,10 @@
-//! `Visitors::resolve` over the redb index answers every request as the reference model computed
+//! `Visitors::resolve` over the index answers every request as the reference model computed
 //! from the items does, for generated sites and every WordPress structure
 //! (specs/014-permalinks-url-resolution SC-002, specs/015-redirects SC-004).
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use application::index::IndexStore;
 use domain::configuration::BaseAddress;
 use testkit::content::sample_permalinks;
@@ -34,7 +34,7 @@ proptest::proptest! {
         let redirects = generated_redirects(&site.stored());
         let site = Site { redirects: &redirects, ..site };
         let scratch = tempfile::tempdir().unwrap();
-        let store = RedbIndex::new(scratch.path().join("index"));
+        let store = SiteIndex::new(scratch.path().join("index"));
         store_site(&store, &site).unwrap();
         let index = store.open().unwrap();
         proptest::prop_assert_eq!(

@@ -13,7 +13,7 @@ use crate::type_list::conforms;
 use std::fs;
 use std::process::Output;
 
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use application::index::IndexStore;
 use process::text;
 use serde_json::{Value, json};
@@ -169,13 +169,15 @@ fn every_refusal_has_its_status() {
     assert_status(&site.pull(&[]), 0);
     refused(&asked(), 65, "other_commit");
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
-    // Held, damaged, and missing.
+    // Read while it is rebuilt, damaged, and missing.
     {
-        let held = RedbIndex::new(site.work.join("site/index"));
-        let _rebuild = held.rebuild().unwrap();
-        refused(&asked(), 75, "in_use");
+        let held = SiteIndex::new(site.work.join("site/index"));
+        let _rebuild = held
+            .rebuild(&domain::content::ContentTypes::default())
+            .unwrap();
+        assert_status(&asked(), 0);
     }
-    let index = site.work.join("site/index/content.redb");
+    let index = site.work.join("site/index/meta.json");
     fs::write(&index, "not an index").unwrap();
     refused(&asked(), 65, "damaged_index");
     fs::remove_file(&index).unwrap();

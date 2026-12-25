@@ -73,7 +73,7 @@ fn check(folder: &Path, rounds: u32) -> Result<Duration, String> {
 
 /// Rebuilds the index of `site`, which must hold these numbers of posts, recipes, and declared and
 /// automatic redirects.
-fn rebuild(site: &Site, rounds: u32, counts: [usize; 4]) -> Result<Duration, String> {
+pub fn rebuild(site: &Site, rounds: u32, counts: [usize; 4]) -> Result<Duration, String> {
     let (configuration, policy) = (site.configuration()?, policy::policy()?);
     let index = site.fresh_index()?;
     timed(rounds, |_| {

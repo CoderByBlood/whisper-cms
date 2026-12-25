@@ -55,6 +55,9 @@ Functions:
 
 ## `adapter-index` tables
 
+Until 2026-12-24. Since then these are records and lists of the index, whose fields and keys are in
+specs/030-site-search/data-model.md (AD-118); what is found is the same.
+
 | Table | Key | Value |
 |-------|-----|-------|
 | `addresses` (new) | `AddressKey` bytes | encoded `Target` (item identity, term identity, or listing kind) |

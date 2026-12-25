@@ -2,10 +2,12 @@
 
 use domain::address::{Address, Segment, Target};
 use domain::configuration::Fingerprint;
+use domain::content::ContentId;
 use domain::redirect::StoredRedirect;
+use domain::search::{ItemWords, Place};
 
-use super::codec::{encode_item, encode_redirect, encode_target, encode_term};
-use super::ports::{IndexBuild, IndexError, IndexRebuild, IndexedItem, IndexedTerm};
+use super::codec::{encode_content, encode_item, encode_redirect, encode_target, encode_term};
+use super::ports::{IndexBuild, IndexError, IndexRebuild, IndexedItem, IndexedTerm, StoredContent};
 
 /// A rebuild that also digests what is put, in order. Each record is digested with a mark of what it
 /// is and the digest of the records before it, so neither can be taken for the other.
@@ -32,9 +34,26 @@ impl<R: IndexRebuild> Digested<R> {
         self.digest = after(&self.digest, marked, record);
     }
 
-    pub(super) fn put(&mut self, item: &IndexedItem) -> Result<(), IndexError> {
+    pub(super) fn put(
+        &mut self,
+        item: &IndexedItem,
+        words: Option<&ItemWords>,
+    ) -> Result<(), IndexError> {
         self.add(b'i', &encode_item(item));
-        self.rebuild.put(item)
+        if let Some(words) = words {
+            self.add(b'w', &encode_words(words));
+        }
+        self.rebuild.put(item, words)
+    }
+
+    pub(super) fn put_content(
+        &mut self,
+        id: &ContentId,
+        content: &StoredContent,
+    ) -> Result<(), IndexError> {
+        self.add(b'o', &encode_target(&Target::Item(id.clone())));
+        self.add(b'h', &encode_content(content));
+        self.rebuild.put_content(id, content)
     }
 
     pub(super) fn put_term(&mut self, term: &IndexedTerm) -> Result<(), IndexError> {
@@ -65,6 +84,26 @@ impl<R: IndexRebuild> Digested<R> {
         };
         self.rebuild.commit(&build).map(|()| build)
     }
+}
+
+/// Every word of `words` with its place, its position, and its stems.
+fn encode_words(words: &ItemWords) -> Vec<u8> {
+    let mut record = Vec::new();
+    for place in Place::ALL {
+        for spot in words.spots(place) {
+            let form = spot.form();
+            record.extend(spot.position().to_le_bytes());
+            record.extend_from_slice(form.word().as_str().as_bytes());
+            for stem in form.stems() {
+                // No word holds a separator.
+                record.push(b' ');
+                record.extend_from_slice(stem.as_str().as_bytes());
+            }
+            record.push(b'\n');
+        }
+        record.push(b'\n');
+    }
+    record
 }
 
 /// `digest` with the former page bases, which numbered pages' redirects come from.

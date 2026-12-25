@@ -135,6 +135,12 @@ impl FieldType {
         !matches!(self, Self::LongText | Self::Address | Self::Media)
     }
 
+    /// Whether its values are words, which a search may find: texts and choices.
+    #[must_use]
+    pub const fn is_searchable(self) -> bool {
+        matches!(self, Self::Text | Self::LongText | Self::Choice)
+    }
+
     /// Whether `min` and `max` apply to it: integers, numbers, and dates.
     #[must_use]
     pub const fn has_range(self) -> bool {
@@ -170,6 +176,10 @@ pub struct FieldRules {
 
 /// A field's settings besides its name and type, each with its default.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a setting of its own, which an owner writes as `true` or `false`"
+)]
 pub struct FieldOptions {
     /// Whether its value is a list of values of its type.
     pub list: bool,
@@ -181,6 +191,8 @@ pub struct FieldOptions {
     pub rules: FieldRules,
     /// Whether items may be found and sorted by it.
     pub queryable: bool,
+    /// Whether a search finds items by the words in it.
+    pub searchable: bool,
     /// The label editors show; its name when none.
     pub label: Option<TermName>,
 }
@@ -426,13 +438,17 @@ impl FieldDeclaration {
         }
     }
 
-    /// Checks `required`, `queryable`, and the default.
+    /// Checks `required`, `queryable`, `searchable`, and the default.
     fn settings(&self) -> Result<(), InvalidValue> {
         let options = &self.options;
         if options.required && options.default.is_some() {
             Err(InvalidValue::RequiredWithDefault)
         } else if options.queryable && !self.field_type.is_queryable() {
             Err(InvalidValue::NotQueryable {
+                field_type: self.field_type.as_str(),
+            })
+        } else if options.searchable && !self.field_type.is_searchable() {
+            Err(InvalidValue::NotSearchable {
                 field_type: self.field_type.as_str(),
             })
         } else {

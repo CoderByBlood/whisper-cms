@@ -62,7 +62,11 @@ fn failing(results: &[Invocation]) -> Served {
 fn a_failure_ends_only_its_call_and_never_shows_part_of_a_page() {
     for (result, reason) in failures() {
         let served = failing(&[result]);
-        for (request, status) in [("/2026/01/02/a/", 200), ("/nothing/", 404)] {
+        for (request, status) in [
+            ("/2026/01/02/a/", 200),
+            ("/search/?q=hi", 200),
+            ("/nothing/", 404),
+        ] {
             let answer = ask(&served, request, now()).unwrap();
             let good = matches!(&answer, Answer::BuiltIn(page) if page.status == status);
             assert!(good, "{reason}: {answer:?}");

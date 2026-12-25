@@ -21,7 +21,7 @@ use crate::extensions::{
 };
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
-use crate::serving::{AnswerError, RenderedItems, SiteView};
+use crate::serving::{AnswerError, RenderedItems, Searched, SiteView};
 use crate::telemetry::catalogue::{THEME_ANSWER_DURATION, THEME_ANSWERS};
 use crate::telemetry::{Label, Metrics};
 use crate::templates::{RenderSettings, TemplateEngine, render};
@@ -34,6 +34,8 @@ const NO_PLACE: Duration = Duration::from_secs(1);
 pub enum Wanted<'a> {
     /// What visitors see, or `None` where they see nothing.
     Page(Option<&'a Paged>),
+    /// The search page, for a search that has been made.
+    Search(&'a Searched),
     /// An address of the theme's own.
     Own {
         /// The number of its route.
@@ -293,6 +295,7 @@ impl Wanted<'_> {
     fn kind(&self) -> Option<PageKind> {
         match self {
             Self::Page(shown) => Some(PageKind::of(shown.map(|paged| &paged.target))),
+            Self::Search(_) => Some(PageKind::Search),
             Self::Own { .. } => None,
         }
     }
@@ -306,7 +309,7 @@ fn route<'a, L, C>(
 ) -> Option<(usize, &'a RouteTarget)> {
     match (wanted, kind) {
         (Wanted::Own { number, target, .. }, _) => Some((*number, *target)),
-        (Wanted::Page(_), kind) => theme
+        (Wanted::Page(_) | Wanted::Search(_), kind) => theme
             .zip(kind)
             .map(|(theme, kind)| theme.routes().choose(kind)),
     }
@@ -328,6 +331,7 @@ where
     match (wanted, kind) {
         (Wanted::Page(Some(shown)), Some(kind)) => site.found(kind, shown),
         (Wanted::Page(_), _) => Ok(only("not-found")),
+        (Wanted::Search(searched), _) => site.found_by(searched),
         (Wanted::Own { .. }, _) => Ok(only("address")),
     }
 }
@@ -370,7 +374,7 @@ where
         let none = BTreeMap::new();
         let segments = match wanted {
             Wanted::Own { segments, .. } => segments,
-            Wanted::Page(_) => &none,
+            Wanted::Page(_) | Wanted::Search(_) => &none,
         };
         let kind = wanted.kind();
         let found = kind.as_ref().map(ToString::to_string);

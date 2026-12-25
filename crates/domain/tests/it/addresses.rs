@@ -463,6 +463,11 @@ fn reserved_shapes_are_found_whether_or_not_the_archive_exists() -> TestResult {
         (&["Media", "2026", "soup"][..], Some(Reserved::Media)),
         (&["media", "page", "2"][..], Some(Reserved::NumberedPage)),
         (&["about", "media"][..], None),
+        (&["search"][..], Some(Reserved::SearchBase)),
+        (&["Search"][..], Some(Reserved::SearchBase)),
+        (&["search", "page", "2"][..], Some(Reserved::NumberedPage)),
+        (&["search", "tips"][..], Some(Reserved::SearchBase)),
+        (&["about", "search"][..], None),
         (&["page"][..], None),
         (&["about"][..], None),
         (&[][..], None),
@@ -570,6 +575,38 @@ fn requests_are_recognized_by_the_shape_of_date_and_author_archives() -> TestRes
         &[][..],
     ] {
         assert_eq!(shape(nothing), None, "{nothing:?}");
+    }
+    Ok(())
+}
+
+/// Where the search page is, also after a site moved it, and nowhere once it is off
+/// (specs/030-site-search FR-017).
+#[test]
+fn the_search_page_has_an_address_unless_the_site_turned_it_off() -> TestResult {
+    let (types, taxonomies, zone) = (types()?, taxonomies()?, TimeZoneName::utc());
+    let second = PageNumber::parse("2").ok_or(InvalidValue::Empty)?;
+    for (base, is_there, is_not) in [
+        (Some("search"), "Search", "find"),
+        (Some("find"), "find", "search"),
+        (None, "", "search"),
+    ] {
+        let permalinks = Permalinks {
+            search: base.map(Segment::new).transpose()?,
+            ..Permalinks::default()
+        };
+        let addresses = Addresses::new(&permalinks, &types, &taxonomies, &zone);
+        let address = addresses.target(&Target::Search);
+        let expected = base.map(|base| format!("/{base}/page/2/"));
+        let paged = address.map(|address| addresses.paged(address, second).to_string());
+        assert_eq!(paged, expected);
+        let shape = |segment: &str| addresses.shape(&[segment.to_owned()]);
+        assert_eq!(shape(is_there), base.map(|_| Target::Search));
+        assert_eq!(shape(is_not), None);
+        assert_eq!(
+            addresses.shape(&["search".to_owned(), "x".to_owned()]),
+            None
+        );
+        assert_eq!(addresses.reserved(&Address::new([is_not])?), None);
     }
     Ok(())
 }

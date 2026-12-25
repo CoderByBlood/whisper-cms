@@ -588,6 +588,7 @@ fn a_field_needs_a_known_type_and_known_settings() {
         ("list", text("yes")),
         ("required", Value::Integer(1)),
         ("queryable", text("no")),
+        ("searchable", text("no")),
         ("label", Value::Integer(1)),
         ("min_length", text("1")),
         ("values", text("thai")),

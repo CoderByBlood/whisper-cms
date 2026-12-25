@@ -170,6 +170,9 @@ p = ["style"]                                # more attributes for one already p
 
 ## R9. Rendered when asked for, from the index
 
+**No longer holds.** Since 2026-12-24 a rebuild renders each item and stores its final HTML with the moment from which
+it is right, and only before that moment a request renders (AD-123, specs/030-site-search research R17).
+
 **Decision**: the index already holds each body. `render_content` reads the item, resolves its links,
 and renders. Nothing rendered is stored, and the index schema stays 7.
 

@@ -11,6 +11,7 @@ use crate::html::PermittedHtml;
 use crate::ingress::{CorsRules, RateLimit};
 use crate::policy::ExtensionId;
 use crate::redirect::Redirects;
+use crate::search::Language;
 use crate::setting::SETTINGS_FILE_SCHEMA;
 
 /// A schema version this release reads.
@@ -463,6 +464,8 @@ pub struct SiteConfiguration {
     cors: CorsRules,
     theme: Option<ExtensionId>,
     plugin_order: PluginOrder,
+    language: Option<Language>,
+    search_leaves_out: BTreeSet<ContentKind>,
 }
 
 impl SiteConfiguration {
@@ -491,6 +494,8 @@ impl SiteConfiguration {
             cors: CorsRules::default(),
             theme: None,
             plugin_order: PluginOrder::default(),
+            language: None,
+            search_leaves_out: BTreeSet::new(),
         }
     }
 
@@ -585,6 +590,35 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn plugin_order(&self) -> &PluginOrder {
         &self.plugin_order
+    }
+
+    /// The same configuration in `language`, whose rules a search goes by (specs/030-site-search
+    /// data-model.md), or in none that it names.
+    #[must_use]
+    pub fn with_language(self, language: Option<Language>) -> Self {
+        Self { language, ..self }
+    }
+
+    /// The language that the site names, if any.
+    #[must_use]
+    pub const fn language(&self) -> Option<&Language> {
+        self.language.as_ref()
+    }
+
+    /// The same configuration whose search page leaves out the items of `kinds`.
+    #[must_use]
+    pub fn with_search_leaving_out(self, kinds: BTreeSet<ContentKind>) -> Self {
+        Self {
+            search_leaves_out: kinds,
+            ..self
+        }
+    }
+
+    /// The kinds whose items the search page leaves out. Where the page is, and whether there is
+    /// one, is in [`Self::permalinks`].
+    #[must_use]
+    pub const fn search_leaves_out(&self) -> &BTreeSet<ContentKind> {
+        &self.search_leaves_out
     }
 
     /// The site's permalink settings.

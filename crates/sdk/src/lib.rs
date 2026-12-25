@@ -1,4 +1,4 @@
-//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.6,
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.7,
 //! [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk), and [`theme`], with which
 //! a theme answers visitors' requests (specs/025-theme-runtime).
 //!
@@ -62,7 +62,7 @@ pub use service::{
 /// The versions of the host interface that this SDK works with, which becomes the manifest's
 /// `host_interface`. That of a plugin that proposes something is `^0.3.2`, and that of one that emits
 /// events or listens to other plugins `^0.3.3`, that of one with endpoints
-/// `^0.3.4`, that of one that calls services `^0.3.5`, and that of one with settings `^0.3.6`, which `whisper extension build` writes by itself.
+/// `^0.3.4`, that of one that calls services `^0.3.5`, that of one with settings `^0.3.6`, and that of a theme with the route `search` `^0.3.7`, which `whisper extension build` writes by itself.
 ///
 /// ```
 /// assert_eq!(whispercms::HOST_INTERFACE, "^0.3");

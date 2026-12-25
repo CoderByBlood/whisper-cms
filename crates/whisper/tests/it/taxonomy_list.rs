@@ -8,7 +8,7 @@ use crate::site_repository;
 
 use std::process::Output;
 
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexRebuild, IndexStore};
 use domain::configuration::TimeZoneName;
 use domain::repository::CommitId;
@@ -149,11 +149,12 @@ fn refused(output: &Output, status: i32, reason: &str) -> String {
 #[test]
 fn an_index_built_with_other_taxonomies_is_refused_with_65() {
     let site = indexed();
-    // An index of this commit and time zone, built with the built-in taxonomies only. The handle
-    // is dropped before the command runs, which would otherwise find it in use.
+    // An index of this commit and time zone, built with the built-in taxonomies only.
     {
-        let index = RedbIndex::new(site.work.join("site/index"));
-        let rebuild = index.rebuild().unwrap();
+        let index = SiteIndex::new(site.work.join("site/index"));
+        let rebuild = index
+            .rebuild(&domain::content::ContentTypes::default())
+            .unwrap();
         rebuild
             .commit(&IndexBuild {
                 schema_version: INDEX_SCHEMA_VERSION,
@@ -167,6 +168,8 @@ fn an_index_built_with_other_taxonomies_is_refused_with_65() {
                 permalinks: domain::address::Permalinks::default(),
                 redirects: testkit::content::default_redirects()
                     .digest(testkit::content::sample_base()),
+                html: domain::html::PermittedHtml::built_in().digest(),
+                language: None,
                 former_page_bases: Vec::new(),
                 digest: domain::configuration::Fingerprint::of(b"index"),
             })
@@ -198,7 +201,7 @@ fn the_refusals_of_content_list_are_those_of_taxonomy_list() {
     site.commit("main", &[("content/posts/later.md", NOTES)]);
     assert_status(&site.pull(&[]), 0);
     refused(&list(&site, &["--format", "json"]), 65, "other_commit");
-    std::fs::remove_file(site.work.join("site/index/content.redb")).unwrap();
+    std::fs::remove_file(site.work.join("site/index/meta.json")).unwrap();
     refused(&list(&site, &["--format", "json"]), 65, "no_index");
     let output = list(&site, &["--at", "yesterday"]);
     // A usage error, as for `content list`.

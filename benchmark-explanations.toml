@@ -17,3 +17,13 @@ reason = "Half of its answers are now pages: the built-in item and not-found tem
 benchmark = "serving/request"
 allow = 90
 reason = "Two of three answers are now rendered pages, with the content's title, date, and body, instead of one constant page that no theme is installed (feature 25)"
+
+[[explanation]]
+benchmark = "ingestion/rebuild-index"
+allow = 214
+reason = "A rebuild now renders every item and stores its final HTML, which a request then reads instead of rendering it (feature 30, AD-123)"
+
+[[explanation]]
+benchmark = "ingestion/rebuild-index-full"
+allow = 104
+reason = "A rebuild now renders every item and stores its final HTML, which a request then reads instead of rendering it (feature 30, AD-123)"

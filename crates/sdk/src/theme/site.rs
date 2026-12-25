@@ -22,6 +22,10 @@ pub enum LookupError {
     Denied,
     /// The handler asked as often as it may, or what it was given is as large as it may be.
     TooMany,
+    /// It asks for words, and the site has no search.
+    NoSearch,
+    /// It asks for words, and too many others are searching now.
+    Busy,
 }
 
 impl fmt::Display for LookupError {
@@ -30,6 +34,8 @@ impl fmt::Display for LookupError {
             Self::NotHere => "content can be looked up only while a route is answered",
             Self::Denied => "the site does not grant `read-content`",
             Self::TooMany => "the handler looked up as much as it may",
+            Self::NoSearch => "the site has no search",
+            Self::Busy => "too many searches run at the same time",
         })
     }
 }
@@ -65,11 +71,15 @@ pub enum Test {
 /// assert_ne!(guides, Items::of("post"));
 /// let cheap = Items::of("recipes").field("price", Test::AtMost, 20).ascending("price");
 /// assert_ne!(cheap, Items::of("recipes"));
+/// let boats = Items::all().words("wooden boats").newest();
+/// assert_ne!(boats, Items::all().words("wooden boats"));
 /// ```
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Items {
-    #[serde(rename = "items")]
-    kind: String,
+    #[serde(rename = "items", skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    words: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     term: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,7 +89,7 @@ pub struct Items {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     fields: Vec<(String, Test, serde_json::Value)>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    order: Option<(String, &'static str)>,
+    order: Option<Order>,
     #[serde(skip_serializing_if = "Option::is_none")]
     page: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -87,12 +97,33 @@ pub struct Items {
     bodies: bool,
 }
 
+/// An order of items.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+enum Order {
+    /// By a field, and its direction.
+    Field(String, &'static str),
+    /// By something that every item has.
+    Named(&'static str),
+}
+
 impl Items {
     /// The items of `kind`: `post`, `page`, or a type that the site declares.
     #[must_use]
     pub fn of(kind: &str) -> Self {
         Self {
-            kind: kind.to_owned(),
+            kind: Some(kind.to_owned()),
+            ..Self::all()
+        }
+    }
+
+    /// The items of every kind that the site's search page finds. It needs [`Self::words`], and cannot ask
+    /// for fields.
+    #[must_use]
+    pub const fn all() -> Self {
+        Self {
+            kind: None,
+            words: None,
             term: None,
             author: None,
             date: None,
@@ -102,6 +133,22 @@ impl Items {
             per_page: None,
             bodies: false,
         }
+    }
+
+    /// Those with all of these `words`, or forms of them, as the search page finds them: the best matches
+    /// first, unless they are asked for as [`Self::newest`]. Only the first 200 characters and 10 words
+    /// count.
+    #[must_use]
+    pub fn words(mut self, words: &str) -> Self {
+        self.words = Some(words.to_owned());
+        self
+    }
+
+    /// The newest first, and not the best matches; only with [`Self::words`].
+    #[must_use]
+    pub fn newest(mut self) -> Self {
+        self.order = Some(Order::Named("date"));
+        self
     }
 
     /// Those that hold `term` of `taxonomy`, such as `guides/rust` of `categories`, or one below it.
@@ -136,14 +183,14 @@ impl Items {
     /// The least value of the field `name` first.
     #[must_use]
     pub fn ascending(mut self, name: &str) -> Self {
-        self.order = Some((name.to_owned(), "ascending"));
+        self.order = Some(Order::Field(name.to_owned(), "ascending"));
         self
     }
 
     /// The greatest value of the field `name` first.
     #[must_use]
     pub fn descending(mut self, name: &str) -> Self {
-        self.order = Some((name.to_owned(), "descending"));
+        self.order = Some(Order::Field(name.to_owned(), "descending"));
         self
     }
 
@@ -287,6 +334,8 @@ pub trait Site: Host {
         let capacity = usize::try_from(length).map_err(|_| match length {
             -2 => LookupError::Denied,
             -3 => LookupError::TooMany,
+            -4 => LookupError::NoSearch,
+            -5 => LookupError::Busy,
             _ => LookupError::NotHere,
         })?;
         Ok(read_with(capacity, |into| self.read_lookup(into)).unwrap_or_default())

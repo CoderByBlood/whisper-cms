@@ -80,6 +80,8 @@ fn build() -> IndexBuild {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     }

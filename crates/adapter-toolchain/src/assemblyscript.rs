@@ -33,12 +33,13 @@ const SOURCE: &str = "assembly/index.ts";
 pub const START: &str = "start";
 
 /// The functions of a theme's entry file that answer a page kind by their names, and that page kind.
-const PAGES: [(&str, &str); 7] = [
+const PAGES: [(&str, &str); 8] = [
     ("home", "home"),
     ("post", "post"),
     ("page", "page"),
     ("authorArchive", "author-archive"),
     ("dateArchive", "date-archive"),
+    ("search", "search"),
     ("notFound", "not-found"),
     ("fallback", "fallback"),
 ];

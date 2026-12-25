@@ -9,7 +9,9 @@ use domain::content::{
 };
 use jiff::Timestamp;
 
-use crate::index::{ContentIndex, FieldQuery, IndexError, IndexedItem, IndexedTerm, QueryError};
+use crate::index::{
+    ContentIndex, FieldQuery, IndexError, IndexedItem, IndexedTerm, Matches, QueryError, Search,
+};
 
 mod list;
 mod redirects;
@@ -68,6 +70,27 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     #[must_use]
     pub const fn new(index: &'a I, moment: Timestamp) -> Self {
         Self { index, moment }
+    }
+
+    /// The index they are found in.
+    #[must_use]
+    pub const fn index(&self) -> &'a I {
+        self.index
+    }
+
+    /// At most `limit` of the items that `search` finds, from position `offset`, as
+    /// [`ContentIndex::search`] says.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    pub fn search(
+        &self,
+        search: &Search<'_>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Matches, IndexError> {
+        self.index.search(self.moment, search, offset, limit)
     }
 
     /// The moment the answers are for.
@@ -400,11 +423,11 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     }
 
     /// The kinds whose items the archive or listing `target` shows, each paged on its own: every
-    /// kind that a term's taxonomy classifies, and else the one that it is of. An item has none.
+    /// kind that a term's taxonomy classifies, and else the one that it is of. An item and the search page have none.
     #[must_use]
     pub fn kinds(&self, target: &Target) -> Vec<ContentKind> {
         match target {
-            Target::Item(_) => Vec::new(),
+            Target::Item(_) | Target::Search => Vec::new(),
             Target::Term(term) => {
                 let taxonomy = self.index.build().taxonomies.get(term.taxonomy());
                 let kinds = taxonomy.into_iter().flat_map(Taxonomy::kinds);
@@ -431,7 +454,7 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError> {
         match target {
-            Target::Item(_) => Ok(Vec::new()),
+            Target::Item(_) | Target::Search => Ok(Vec::new()),
             Target::Term(term) => self.archive(term, kind, offset, limit),
             Target::Listing(kind) => self.items(*kind, offset, limit),
             Target::Date { kind, date } => {

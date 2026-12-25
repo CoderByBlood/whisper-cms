@@ -84,6 +84,7 @@ fn check(files: &FakeContentFiles, front_matter: &FakeFrontMatter) -> CheckedCon
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     )

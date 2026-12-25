@@ -146,6 +146,14 @@ fn a_lookup_is_what_the_host_reads() {
             posts().descending("price"),
             r#"{"items":"post","order":["price","descending"],"bodies":false}"#,
         ),
+        (
+            posts().words("a \"b\"").author("ana"),
+            r#"{"items":"post","words":"a \"b\"","author":"ana","bodies":false}"#,
+        ),
+        (
+            Items::all().words("boats").newest(),
+            r#"{"words":"boats","order":"date","bodies":false}"#,
+        ),
     ] {
         assert_eq!(asked(&items), expected);
     }
@@ -163,6 +171,8 @@ fn a_refused_lookup_says_why() {
         (-1, LookupError::NotHere),
         (-2, LookupError::Denied),
         (-3, LookupError::TooMany),
+        (-4, LookupError::NoSearch),
+        (-5, LookupError::Busy),
     ] {
         let site = Asked(RefCell::default(), code);
         assert_eq!(site.items(&Items::of("post")), Err(error));

@@ -6,6 +6,7 @@
 
 pub mod address;
 pub mod certificate;
+mod composed;
 pub mod configuration;
 pub mod content;
 pub mod endpoint;
@@ -19,6 +20,7 @@ pub mod proof;
 pub mod proposal;
 pub mod redirect;
 pub mod repository;
+pub mod search;
 pub mod secrets;
 mod sensitive;
 pub mod service;

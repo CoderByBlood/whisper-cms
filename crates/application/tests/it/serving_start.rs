@@ -485,7 +485,7 @@ fn an_index_that_cannot_be_used_is_replaced_and_one_in_use_is_not() {
         );
     }
     let mut instance = Instance::new();
-    instance.store = FakeIndexStore::default().held_by_another_process();
+    instance.store = FakeIndexStore::default().being_rebuilt();
     let error = instance.error();
     assert_eq!(
         error,

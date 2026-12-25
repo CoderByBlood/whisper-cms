@@ -9,15 +9,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use application::index::{
     Condition, ContentIndex, Direction, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild, IndexError,
-    IndexRebuild, IndexStore, IndexedItem, IndexedTerm, MAX_CONDITIONS, Test, snapshot,
+    IndexRebuild, IndexStore, IndexedItem, IndexedTerm, MAX_CONDITIONS, StoredContent, Test,
+    snapshot,
 };
 use domain::address::{Address, Target};
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    ContentDate, ContentId, ContentItem, ContentKind, ContentType, ContentTypes, Decimal,
-    FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldText, FieldType, FieldValue,
-    Fields, Slug, Sticky, TaxonomySlug, TermId, TermPath, TypeSlug, WrittenDate,
+    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentType, ContentTypes,
+    Decimal, FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldText, FieldType,
+    FieldValue, Fields, Post, Slug, Sticky, TaxonomySlug, TermId, TermPath, TypeSlug, WrittenDate,
 };
+use domain::html::{Anchor, OutlineEntry, RenderedContent};
 use domain::policy::IdentityName;
 use domain::redirect::StoredRedirect;
 use domain::repository::CommitId;
@@ -25,12 +27,12 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::verdict;
 
-const FIRST: [u8; 20] = [0x11; 20];
+pub(super) const FIRST: [u8; 20] = [0x11; 20];
 const SECOND: [u8; 20] = [0x22; 20];
 
 /// The build record of `items` from `commit`, with the kinds of
 /// [`crate::content::sample_types`].
-fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]) -> IndexBuild {
+pub(super) fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]) -> IndexBuild {
     let count = |kind| {
         let count = items.iter().filter(|item| item.item.kind() == kind).count();
         u64::try_from(count).unwrap_or(u64::MAX)
@@ -57,6 +59,8 @@ fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]) -> IndexB
         custom,
         permalinks: domain::address::Permalinks::default(),
         redirects: crate::content::default_redirects().digest(crate::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(&commit),
     }
@@ -80,21 +84,21 @@ fn replace<'a>(
     terms: &[IndexedTerm],
     build: &IndexBuild,
 ) -> Result<(), IndexError> {
-    let mut rebuild = store.rebuild()?;
+    let mut rebuild = store.rebuild(&build.types)?;
     let items: Vec<&IndexedItem> = items.into_iter().collect();
     let addresses = stored(build, items.iter().copied(), terms);
     let (first, others) = items
         .split_first()
         .map_or((None, &[][..]), |(first, others)| (Some(*first), others));
     first
-        .map_or(Ok(()), |item| rebuild.put(item))
+        .map_or(Ok(()), |item| rebuild.put(item, None))
         .and_then(|()| terms.iter().try_for_each(|term| rebuild.put_term(term)))
         .and_then(|()| {
             addresses
                 .iter()
                 .try_for_each(|(address, target)| rebuild.put_address(address, target))
         })
-        .and_then(|()| others.iter().try_for_each(|item| rebuild.put(item)))
+        .and_then(|()| others.iter().try_for_each(|item| rebuild.put(item, None)))
         .and_then(|()| rebuild.commit(build))
 }
 
@@ -122,7 +126,7 @@ fn stored<'a>(
 }
 
 /// `items`, every other one with an address of its own under `item/`, its kind, and its path.
-fn addressed(items: &[IndexedItem]) -> Vec<IndexedItem> {
+pub(super) fn addressed(items: &[IndexedItem]) -> Vec<IndexedItem> {
     items
         .iter()
         .zip([true, false].into_iter().cycle())
@@ -359,7 +363,7 @@ fn visible_at(
 
 /// The moments worth asking about: every instant an item becomes visible, the nanosecond before
 /// it, and the first and last instants there are, in order and each once.
-fn moments(items: &[IndexedItem]) -> Vec<Timestamp> {
+pub(super) fn moments(items: &[IndexedItem]) -> Vec<Timestamp> {
     items
         .iter()
         .filter_map(|item| item.visible_from.instant())
@@ -525,6 +529,7 @@ fn lists_filtered(index: &impl ContentIndex, items: &[IndexedItem], terms: &[Ind
     let unknown: Vec<TermId> = ids.iter().take(1).cloned().chain(unknown_term()).collect();
     let filters: Vec<Vec<TermId>> = [Vec::new(), ids.clone(), unknown]
         .into_iter()
+        .chain(ids.iter().map(|id| vec![id.clone()]))
         .chain(pairs)
         .collect();
     let hierarchical = |kind| index.build().types.is_hierarchical(kind) != Some(false);
@@ -545,8 +550,8 @@ fn lists_filtered(index: &impl ContentIndex, items: &[IndexedItem], terms: &[Ind
 }
 
 /// The kinds of [`crate::content::sample_field_types`], with queryable fields for posts
-/// (`score`) and docs (`version`, and `topic` with a default) besides the recipes'.
-fn query_types() -> ContentTypes {
+/// (`score`, and `marks`, a list of texts of any length) and docs (`version`, and `topic` with a default) besides the recipes'.
+pub(super) fn query_types() -> ContentTypes {
     let field = |name: &str, field_type, options| {
         FieldName::new(name)
             .ok()
@@ -564,7 +569,14 @@ fn query_types() -> ContentTypes {
         },
         ..queryable.clone()
     };
-    let posts = [field("score", FieldType::Integer, queryable.clone())];
+    let marks = FieldOptions {
+        list: true,
+        ..queryable.clone()
+    };
+    let posts = [
+        field("score", FieldType::Integer, queryable.clone()),
+        field("marks", FieldType::Text, marks),
+    ];
     let docs = [
         field("version", FieldType::Decimal, queryable),
         field("topic", FieldType::Choice, topic),
@@ -640,7 +652,7 @@ fn query_values(item: &IndexedItem, n: usize, zone: &TimeZoneName) -> Fields {
 }
 
 /// `items`, each with the values of [`query_values`].
-fn with_query_values(items: &[IndexedItem], zone: &TimeZoneName) -> Vec<IndexedItem> {
+pub(super) fn with_query_values(items: &[IndexedItem], zone: &TimeZoneName) -> Vec<IndexedItem> {
     items
         .iter()
         .zip(0_usize..)
@@ -676,12 +688,12 @@ fn queried(
     found.into_iter().map(|(_, id, _)| id).collect()
 }
 
-/// The queries asked about `declared`'s kind: none at all; each queryable field sorted both
+/// The queries asked about `declared`'s kind: one on an undeclared field; none at all; each queryable field sorted both
 /// ways unless it is a list; equal to each value an item of the kind has, or for a list
 /// containing it; for a field with ranges, between each two values next to each other, from the
 /// least on, and up to the greatest; and the conditions every value of one item meets, eight of
 /// them, sorted by its first field that is not a list.
-fn queries_of(declared: &ContentType, items: &[IndexedItem]) -> Vec<FieldQuery> {
+pub(super) fn queries_of(declared: &ContentType, items: &[IndexedItem]) -> Vec<FieldQuery> {
     let on = |field: &FieldName, test| Condition {
         field: field.clone(),
         test,
@@ -695,7 +707,13 @@ fn queries_of(declared: &ContentType, items: &[IndexedItem]) -> Vec<FieldQuery> 
         .filter(|item| item.item.kind() == declared.kind())
         .map(|item| declared.complete(&item.item.details().fields))
         .collect();
-    let mut queries = vec![FieldQuery::default()];
+    // Nothing meets a condition on a field that is not declared.
+    let undeclared = FieldName::new("undeclared").ok().map(|name| {
+        let test = Test::Equals(FieldValue::Boolean(true));
+        filter(vec![on(&name, test)])
+    });
+    let mut queries: Vec<FieldQuery> = undeclared.into_iter().collect();
+    queries.push(FieldQuery::default());
     let mut together = Vec::new();
     for (_, field) in declared.queryable() {
         let name = field.name();
@@ -833,6 +851,81 @@ fn queries_hold<S: IndexStore>(
             .is_ok_and(|index| answers_queries(&index, &valued))
 }
 
+/// The dated ones of `items`, each with a path of almost the most bytes that one can have, and with
+/// two of the longest texts, which differ in their last character, for the posts, which have a list of them.
+fn longest(items: &[IndexedItem], zone: &TimeZoneName) -> Vec<IndexedItem> {
+    let folders = vec!["\u{6f22}".repeat(100); 13].join("/");
+    let text = |last: &str| {
+        let start = "\u{10348}".repeat(FieldText::MAX - 1);
+        FieldText::new(start + last).ok().map(FieldValue::Text)
+    };
+    let texts: Option<Vec<FieldValue>> = ["a", "b"].into_iter().map(text).collect();
+    let marks = FieldName::new("marks")
+        .ok()
+        .zip(texts.map(FieldValue::List));
+    with_query_values(items, zone)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(n, indexed)| {
+            let ContentItem::Post(post) = &indexed.item else {
+                return None;
+            };
+            let long = marks.clone().filter(|_| post.kind() == ContentKind::Post);
+            let fields = post
+                .details()
+                .fields
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .chain(long)
+                .collect();
+            ContentPath::new(&format!("{folders}/{n}"))
+                .and_then(|path| {
+                    Post::new(post.kind(), path, post.details().clone(), post.sticky())
+                })
+                .ok()
+                .map(|post| IndexedItem {
+                    item: ContentItem::Post(post).with_fields(fields),
+                    ..indexed
+                })
+        })
+        .collect()
+}
+
+/// Checks that a store fresh from `fresh`, given `items` and `terms` as [`check`] takes them, but
+/// with the longest paths and values, answers as any other. Such keys are slow to read, so once is
+/// enough.
+///
+/// # Errors
+///
+/// A message when it does not hold.
+pub fn check_longest<S: IndexStore>(
+    fresh: impl Fn() -> S,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+    zone: &TimeZoneName,
+) -> Result<(), String> {
+    let items = longest(items, zone);
+    let build = IndexBuild {
+        types: query_types(),
+        ..build(FIRST, zone, &items)
+    };
+    let store = fresh();
+    let long = replace(&store, &items, terms, &build).is_ok()
+        && store.open().is_ok_and(|index| {
+            answers(&index, &items)
+                && lists_visible(&index, &items)
+                && lists_by_author(&index, &items)
+                && answers_queries(&index, &items)
+        });
+    verdict(
+        "IndexStore",
+        [(
+            long,
+            "items with the longest paths and values must be found as any other",
+        )],
+    )
+}
+
 /// Whether two stores fresh from `fresh`, given `items` and `terms` in opposite orders, answer
 /// the same.
 fn order_free<S: IndexStore>(
@@ -890,11 +983,74 @@ fn addresses_hold(
     )
 }
 
+/// Whether `reader`, opened on `store`, keeps what it has while later rebuilds commit, and what
+/// readers and other rebuilds find while one runs. `items` are those of the build `first`, and all
+/// but the first of them those of the build `second`.
+///
+/// # Errors
+///
+/// A message naming each rule that does not hold.
+fn rebuilds_hold<S: IndexStore>(
+    store: &S,
+    opened: Option<&S::Index>,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+    (first, second): (&IndexBuild, &IndexBuild),
+) -> Result<(), String> {
+    let fewer = items.get(1..).unwrap_or_default();
+    // Three rebuilds, as what one leaves of the state before it, the next may remove.
+    let kept = opened.is_some_and(|reader| {
+        [second, first, second]
+            .into_iter()
+            .all(|build| replace(store, fewer, terms, build).is_ok())
+            && reader.build() == first
+            && answers(reader, items)
+            && store
+                .open()
+                .is_ok_and(|index| index.build() == second && answers(&index, fewer))
+    });
+    let before = store.open().and_then(|index| snapshot(&index));
+    let beside = store.rebuild(&first.types).is_ok_and(|mut rebuild| {
+        items.iter().all(|item| rebuild.put(item, None).is_ok())
+            && store.open().and_then(|index| snapshot(&index)) == before
+    });
+    let dropped = store
+        .rebuild(&first.types)
+        .is_ok_and(|mut rebuild| items.iter().all(|item| rebuild.put(item, None).is_ok()))
+        && store.open().and_then(|index| snapshot(&index)) == before;
+    let in_use = store
+        .rebuild(&first.types)
+        .is_ok_and(|_running| matches!(store.rebuild(&first.types), Err(IndexError::InUse)))
+        && store.rebuild(&first.types).is_ok();
+    verdict(
+        "IndexStore",
+        [
+            (
+                kept,
+                "a reader must keep the index it opened while later rebuilds commit, and a new reader must see the new one",
+            ),
+            (
+                beside,
+                "opening while a rebuild runs must give the last committed index",
+            ),
+            (
+                dropped,
+                "a rebuild dropped before its commit must change nothing",
+            ),
+            (
+                in_use,
+                "a second rebuild while one runs must fail with InUse, and succeed after it ends",
+            ),
+        ],
+    )
+}
+
 /// Checks through the port only, with stores from `fresh` that each start empty, and `items`, a
 /// valid set of at least three items of posts, pages, and the kinds of
 /// [`crate::content::sample_types`] whose dates mean instants in `zone`: that a new
 /// store has no index; that a built index answers every query as the contract says and has the
-/// build record it was given; that a reader keeps the index it opened while a later one commits;
+/// build record it was given; that a reader keeps the index it opened while later ones commit; that
+/// the index opens as it was while a rebuild runs;
 /// that a rebuild dropped before its commit changes nothing; that a second rebuild while one runs
 /// is refused with `InUse`; that a later `put` of the same identity replaces the earlier one; that
 /// the order of `put`s does not change what the index answers; that every query answers for
@@ -935,23 +1091,13 @@ pub fn check<S: IndexStore>(
         )
     });
     let addressed = addresses_hold(opened.as_ref().ok().filter(|_| built), items, terms, &first);
-    let kept = opened.as_ref().is_ok_and(|reader| {
-        replace(&store, &fewer, terms, &second).is_ok()
-            && reader.build() == &first
-            && answers(reader, items)
-            && store
-                .open()
-                .is_ok_and(|index| index.build() == &second && answers(&index, &fewer))
-    });
-    let before = store.open().and_then(|index| snapshot(&index));
-    let dropped = store
-        .rebuild()
-        .is_ok_and(|mut rebuild| items.iter().all(|item| rebuild.put(item).is_ok()))
-        && store.open().and_then(|index| snapshot(&index)) == before;
-    let in_use = store
-        .rebuild()
-        .is_ok_and(|_running| matches!(store.rebuild(), Err(IndexError::InUse)))
-        && store.rebuild().is_ok();
+    let rebuilds = rebuilds_hold(
+        &store,
+        opened.as_ref().ok(),
+        items,
+        terms,
+        (&first, &second),
+    );
     let replaced = later_put_wins(&fresh, items, terms, &first);
     let same = order_free(&fresh, items, terms, &first);
     let queries = queries_hold(&fresh, items, terms, zone);
@@ -987,18 +1133,6 @@ pub fn check<S: IndexStore>(
                 "filtered must list the items of a dated kind visible at the moment holding every term, newest first, in windows without repeats or gaps, and none of a hierarchical kind",
             ),
             (
-                kept,
-                "a reader must keep the index it opened while a later rebuild commits, and a new reader must see the new one",
-            ),
-            (
-                dropped,
-                "a rebuild dropped before its commit must change nothing",
-            ),
-            (
-                in_use,
-                "a second rebuild while one runs must fail with InUse, and succeed after it ends",
-            ),
-            (
                 replaced,
                 "a later put of the same identity must replace the earlier one",
             ),
@@ -1012,7 +1146,13 @@ pub fn check<S: IndexStore>(
             ),
         ],
     );
-    both(both(held, addressed), redirects_hold(&fresh, &first))
+    both(
+        both(both(held, addressed), rebuilds),
+        both(
+            redirects_hold(&fresh, &first),
+            contents_hold(&fresh, items, &first),
+        ),
+    )
 }
 
 /// Whether a store fresh from `fresh`, given [`crate::content::sample_redirects`], the first of them after another from
@@ -1030,7 +1170,7 @@ fn redirects_hold<S: IndexStore>(fresh: &impl Fn() -> S, build: &IndexBuild) -> 
     let earlier = both.and_then(|(first, second)| {
         StoredRedirect::new(first.address().clone(), None, second.holders().to_vec()).ok()
     });
-    let written = store.rebuild().and_then(|mut rebuild| {
+    let written = store.rebuild(&build.types).and_then(|mut rebuild| {
         earlier
             .iter()
             .chain(redirects)
@@ -1094,6 +1234,75 @@ fn redirects_hold<S: IndexStore>(fresh: &impl Fn() -> S, build: &IndexBuild) -> 
             (
                 replaced,
                 "a later put_redirect from the same address must replace the earlier one",
+            ),
+        ],
+    )
+}
+
+/// The content that the suite stores for the `n`-th item: some of it with a heading, a moment, and
+/// characters of several bytes.
+fn content(n: usize) -> StoredContent {
+    let text = format!("Größe {n}");
+    let outline = (0..n % 3).map(|_| OutlineEntry {
+        level: 2,
+        text: text.clone(),
+        anchor: Anchor::of(&text),
+    });
+    StoredContent {
+        content: RenderedContent {
+            html: format!("<p>{text}</p>\n").repeat(n),
+            outline: outline.collect(),
+        },
+        from: Timestamp::from_second(i64::try_from(n).unwrap_or_default())
+            .ok()
+            .filter(|_| n.is_multiple_of(2)),
+    }
+}
+
+/// Whether the content of items is stored as [`IndexRebuild::put_content`] and
+/// [`ContentIndex::content`] say (specs/030-site-search contracts/library-api.md).
+fn contents_hold<S: IndexStore>(
+    fresh: &impl Fn() -> S,
+    items: &[IndexedItem],
+    build: &IndexBuild,
+) -> Result<(), String> {
+    let ids: Vec<ContentId> = items.iter().map(|item| item.item.id()).collect();
+    let (without, with) = ids
+        .split_last()
+        .map_or((None, &[][..]), |(last, others)| (Some(last), others));
+    let store = fresh();
+    let stored = store.rebuild(&build.types).is_ok_and(|mut rebuild| {
+        // Before the items, and all but the last one twice, of which the later counts.
+        let twice = (1..).zip(with).all(|(n, id)| {
+            rebuild.put_content(id, &content(n + 1)).is_ok()
+                && rebuild.put_content(id, &content(n)).is_ok()
+        });
+        twice
+            && items.iter().all(|item| rebuild.put(item, None).is_ok())
+            && rebuild.commit(build).is_ok()
+    });
+    let index = store.open().ok().filter(|_| stored);
+    let given = index.as_ref().is_some_and(|index| {
+        (1..)
+            .zip(with)
+            .all(|(n, id)| index.content(id) == Ok(Some(content(n))))
+    });
+    let none = index.is_some_and(|index| {
+        without.is_some_and(|id| index.content(id) == Ok(None))
+            && ContentPath::new("no/such-item").is_ok_and(|path| {
+                index.content(&ContentId::new(ContentKind::Post, path)) == Ok(None)
+            })
+    });
+    verdict(
+        "IndexStore",
+        [
+            (
+                given,
+                "content must give what the last put_content for the item stored, byte for byte, with its outline and moment",
+            ),
+            (
+                none,
+                "content must give nothing for an item without it, and for one the index does not have",
             ),
         ],
     )

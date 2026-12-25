@@ -3,8 +3,6 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use unicode_normalization::UnicodeNormalization;
-
 use super::ContentId;
 use crate::address::{encode, unescape};
 use crate::configuration::BaseAddress;
@@ -77,7 +75,7 @@ fn resolve(item: &ContentId, written: &str) -> Result<(Vec<String>, bool), LinkE
             ".." => {
                 parts.pop().ok_or(LinkError::Outside)?;
             }
-            name => parts.push(name.nfc().collect()),
+            name => parts.push(crate::composed::composed(name)),
         }
     }
     Ok((parts, folder))

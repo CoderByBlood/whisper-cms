@@ -63,6 +63,7 @@ enum Other<'a> {
     Item(&'a ItemPlace<'a>),
     Term(&'a TaxonomySlug, String),
     Listing(ContentKind),
+    Search,
 }
 
 impl Other<'_> {
@@ -81,6 +82,7 @@ impl Other<'_> {
                 format!("the archive of {noun} `{path}`")
             }
             Self::Listing(kind) => format!("the listing of `{}`", kind.folder()),
+            Self::Search => "the search page (`search.base`)".to_owned(),
         }
     }
 }
@@ -102,7 +104,8 @@ fn archives<'a>(
         let listing = addresses.listing(kind)?;
         Some((listing, Other::Listing(kind)))
     });
-    of_terms.chain(listings).collect()
+    let search = addresses.search().map(|search| (search, Other::Search));
+    of_terms.chain(listings).chain(search).collect()
 }
 
 /// Every address of the content in `checked`, of the site at `repository`, with what is there in words.
@@ -172,7 +175,7 @@ pub(super) fn address_problems(
     for (address, other) in archives(addresses, rules, terms) {
         taken.entry(address.key()).or_default().push(other);
     }
-    let hiding = hiding_redirects(&taken, rules, site);
+    let hiding = hiding_redirects(&taken, addresses, rules, site);
     with_addresses
         .iter()
         .filter_map(|(place, item, address)| {
@@ -203,9 +206,11 @@ pub(super) fn address_problems(
 }
 
 /// The problems of the declared redirects from an address in `taken`: visitors would still see
-/// what is there, so the redirect would never be followed.
+/// what is there, so the redirect would never be followed. Those from below the search page are
+/// problems too, as its further pages are there.
 fn hiding_redirects(
     taken: &BTreeMap<AddressKey, Vec<Other<'_>>>,
+    addresses: Addresses<'_>,
     rules: SiteRules<'_>,
     (entry, file): (usize, &Path),
 ) -> Vec<(usize, Problem)> {
@@ -216,9 +221,14 @@ fn hiding_redirects(
         .enumerate()
         .filter_map(|(place, redirect)| {
             let key = redirect.from().key();
-            let other = taken.get(&key).and_then(|others| others.first())?;
+            let there = taken.get(&key).and_then(|others| others.first());
+            let there = there.map(Other::described).or_else(|| {
+                let reserved = addresses.reserved(redirect.from())?;
+                (reserved == Reserved::SearchBase)
+                    .then(|| "below the search page (`search.base`)".to_owned())
+            })?;
             let from = shown(&site_path(redirect.from(), rules.base));
-            let message = format!("`{from}` is {}", other.described());
+            let message = format!("`{from}` is {there}");
             let problem = Problem::new(ProblemCode::RedirectHidesContent, file, message)
                 .setting(format!("redirects[{place}].from"))
                 .help(Some(
@@ -265,6 +275,7 @@ pub(crate) fn reserved_words(reserved: &Reserved) -> String {
         Reserved::TaxonomyBase { setting } => {
             format!("is reserved for term archives (`{setting}`)")
         }
+        Reserved::SearchBase => "is reserved for the search page (`search.base`)".to_owned(),
         Reserved::Media => "is below the address of the site's media".to_owned(),
     }
 }

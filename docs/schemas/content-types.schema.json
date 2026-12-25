@@ -45,7 +45,7 @@
     },
     "field": {
       "type": "object",
-      "required": ["name", "label", "type", "list", "required", "queryable", "default", "rules"],
+      "required": ["name", "label", "type", "list", "required", "queryable", "searchable", "default", "rules"],
       "additionalProperties": false,
       "properties": {
         "name": { "type": "string" },
@@ -74,6 +74,10 @@
         "required": { "type": "boolean" },
         "queryable": {
           "description": "Whether items may be found and sorted by it.",
+          "type": "boolean"
+        },
+        "searchable": {
+          "description": "Whether a search finds items by the words in it.",
           "type": "boolean"
         },
         "default": {

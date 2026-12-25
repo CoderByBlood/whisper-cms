@@ -70,6 +70,14 @@ impl Shop {
             .unwrap();
         assert_status(&output, 0);
         let shop = Self { sandbox };
+        // Without a language, `whisper validate` has a notice.
+        let toml = shop.site().join("site.toml");
+        let text = fs::read_to_string(&toml).unwrap();
+        fs::write(
+            toml,
+            text.replacen("[site]\n", "[site]\nlanguage = \"en\"\n", 1),
+        )
+        .unwrap();
         shop.trust(&publishers(&[("acme", &acme())]));
         shop
     }

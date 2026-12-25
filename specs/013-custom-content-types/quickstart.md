@@ -35,7 +35,7 @@ A built `whisper` (`cargo build -p whisper`), and a site made with `whisper init
 ## 4. Queries (US4)
 
 `cargo test -p application --test it visibility` covers `Visitors::query` and its refusals over
-the fake; the conformance suite checks queries on `RedbIndex`.
+the fake; the conformance suite checks queries on `SiteIndex`.
 `cargo test -p whisper --release --test it index_timing` times listings, lookups, filters, and
 sorts on 10,000 items (SC-002) and the rebuild with fields (SC-003).
 

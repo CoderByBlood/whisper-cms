@@ -363,6 +363,7 @@ impl<'a> Model<'a> {
                     })
             }
             Target::Listing(kind) => beyond(visible(*kind).count()),
+            Target::Search => true,
             Target::Date { kind, date } => {
                 let (from, until) = date.range(&self.site.build.zone);
                 beyond(
@@ -441,6 +442,7 @@ pub fn requests(site: &Site<'_>, base: &BaseAddress) -> Vec<String> {
                 .map(|redirect| redirect.address().clone()),
         )
         .chain(archives.filter_map(|target| addresses.target(&target)))
+        .chain(addresses.target(&Target::Search))
         .collect();
     let page_bases: Vec<&Segment> = std::iter::once(&site.build.permalinks.page_base)
         .chain(&site.build.former_page_bases)
@@ -553,6 +555,8 @@ pub fn generated_site(
         custom: BTreeMap::new(),
         permalinks,
         redirects: crate::content::default_redirects().digest(crate::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Segment::new("seite").into_iter().collect(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
@@ -644,10 +648,10 @@ pub fn addressable_types() -> ContentTypes {
 ///
 /// The store's error.
 pub fn store_site(store: &impl IndexStore, site: &Site<'_>) -> Result<(), IndexError> {
-    store.rebuild().and_then(|mut rebuild| {
+    store.rebuild(&site.build.types).and_then(|mut rebuild| {
         site.items
             .iter()
-            .try_for_each(|item| rebuild.put(item))
+            .try_for_each(|item| rebuild.put(item, None))
             .and_then(|()| {
                 site.terms
                     .iter()

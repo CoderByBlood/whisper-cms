@@ -31,6 +31,7 @@ fn a_rendering_records_its_outcome_kind_and_links_only() {
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
         html: testkit::content::default_html(),
+        language: None,
     };
     let recipe = ContentKind::Custom(domain::content::TypeSlug::new("recipes").unwrap());
     for (store, of, outcome, kind, links) in [

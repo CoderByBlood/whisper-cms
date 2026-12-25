@@ -142,6 +142,9 @@ files, and `domain` would hold an incomplete model.
 
 ## R5. The index stores resolved terms, an archive table per kind, and term records
 
+**The layout changed on 2026-12-24** (specs/030-site-search/data-model.md, AD-118): an archive is one sorted list for each
+term, with the terms below it, and a filter by several terms meets their sets, which reads every match (TD-57).
+
 **Decision**: Index schema version 3.
 
 - `IndexedItem` gains `terms`: the identities (`TermId` = taxonomy and path) of the terms the item

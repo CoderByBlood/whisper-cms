@@ -2,9 +2,11 @@
 
 {% block main %}
 <h1>{{ heading }}</h1>
+{%- block about %}
 {%- if about %}
 <p>{{ about }}</p>
 {%- endif %}
+{%- endblock %}
 {%- for item in list.items %}
 <article>
 <h2><a href="{{ item.address }}">{{ item.title }}</a></h2>
@@ -14,7 +16,9 @@
 <p>{{ item.excerpt }}</p>
 </article>
 {%- else %}
+{%- block empty %}
 <p>There is nothing here yet.</p>
+{%- endblock %}
 {%- endfor %}
 {%- if list.pages > 1 %}
 <nav aria-label="Pages">

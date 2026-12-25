@@ -95,6 +95,7 @@ fn validate_with(
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
     )
 }
@@ -529,6 +530,7 @@ fn check_site(recipes: Vec<(&str, Vec<(Key, Node)>)>) -> CheckedContent {
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     )

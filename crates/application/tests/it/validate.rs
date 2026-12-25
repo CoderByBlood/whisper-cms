@@ -230,7 +230,7 @@ fn unknown_settings_suggest_the_closest_name_when_it_is_close() {
     assert_eq!(
         unknown.expected.as_deref(),
         Some(
-            "one of `title`, `description`, `base_address`, `time_zone`, `default_category`, `theme`, `plugin_order`"
+            "one of `title`, `description`, `base_address`, `time_zone`, `language`, `default_category`, `theme`, `plugin_order`"
         )
     );
 
@@ -244,7 +244,7 @@ fn unknown_settings_suggest_the_closest_name_when_it_is_close() {
         far.expected.as_deref(),
         Some(
             "one of `schema`, `site`, `environments`, `taxonomies`, `types`, `fields`, \
-             `permalinks`, `redirects`, `html`, \
+             `permalinks`, `search`, `redirects`, `html`, \
              `rate_limit`, `cors`"
         )
     );

@@ -35,6 +35,7 @@ fn problems(kind: ContentKind, name: &str, text: &[u8]) -> Vec<Problem> {
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
     );
     result.map_or_else(

@@ -19,7 +19,7 @@ use crate::nth::Nth;
 
 const HELLO: &str = "content/posts/hello.md";
 
-fn moment() -> Timestamp {
+pub fn moment() -> Timestamp {
     "2026-07-01T00:00:00Z".parse().unwrap()
 }
 
@@ -239,9 +239,9 @@ fn every_refusal_of_a_listing_is_one_of_this_one() {
 }
 
 /// A store whose index fails at a read.
-struct FailingStore<'a> {
-    store: &'a FakeIndexStore,
-    left: usize,
+pub struct FailingStore<'a> {
+    pub store: &'a FakeIndexStore,
+    pub left: usize,
 }
 
 impl IndexStore for FailingStore<'_> {
@@ -250,13 +250,14 @@ impl IndexStore for FailingStore<'_> {
 
     fn open(&self) -> Result<Self::Index, IndexError> {
         self.store.open().map(|index| Nth {
+            gates: None,
             index,
             left: self.left.into(),
         })
     }
 
-    fn rebuild(&self) -> Result<Self::Rebuild, IndexError> {
-        self.store.rebuild()
+    fn rebuild(&self, types: &domain::content::ContentTypes) -> Result<Self::Rebuild, IndexError> {
+        self.store.rebuild(types)
     }
 }
 

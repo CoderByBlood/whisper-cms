@@ -3,9 +3,10 @@
 use domain::address::{RequestPath, Resolution, Target};
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    ContentDate, ContentType, Decimal, FieldText, FieldType, FieldValue, TermId, TermPath,
-    WrittenDate,
+    ContentDate, ContentType, Decimal, FieldText, FieldType, FieldValue, TaxonomySlug, TermId,
+    TermPath, WrittenDate,
 };
+use domain::search::{SearchTerms, Typed};
 use domain::template::Value;
 use domain::theme::{
     AssetAddresses, Lookup, LookupCondition, LookupItems, LookupLimits, LookupProblem, LookupTest,
@@ -14,8 +15,11 @@ use domain::theme::{
 
 use super::facts::Listed;
 use crate::extensions::{LookupRefusal, Surroundings};
-use crate::index::{Condition, ContentIndex, Direction, FieldQuery, IndexError, QueryError, Test};
+use crate::index::{
+    Among, Condition, ContentIndex, Direction, FieldQuery, IndexError, QueryError, Test,
+};
 use crate::markup::ContentMarkup;
+use crate::search::{SearchError, SearchQuestion, search};
 use crate::serving::{AnswerError, RenderedItems, SiteView};
 use crate::telemetry::catalogue::THEME_LOOKUPS;
 use crate::telemetry::{Label, Metrics};
@@ -178,11 +182,14 @@ where
     /// The listing that `asked` asks for; nothing for a type or a term that visitors do not know.
     fn items(&mut self, asked: &LookupItems) -> Result<Option<Value>, Stop> {
         let build = self.view.index.build();
-        let Some(declared) = build.types.get(asked.kind) else {
+        let size = asked.size(build.permalinks.per_page.get());
+        if let Some(words) = &asked.words {
+            return self.matching(asked, words, size);
+        }
+        let Some(declared) = asked.kind.and_then(|kind| build.types.get(kind)) else {
             return Ok(None);
         };
-        let size = asked.size(build.permalinks.per_page.get());
-        let kind = asked.kind;
+        let kind = declared.kind();
         let target = match &asked.selection {
             Selection::All => Target::Listing(kind),
             Selection::Author(name) => Target::Author {
@@ -190,18 +197,10 @@ where
                 name: name.clone(),
             },
             Selection::Date(date) => Target::Date { kind, date: *date },
-            Selection::Term { taxonomy, term } => {
-                let path = TermPath::new(term).ok();
-                let target = path.map(|path| Target::Term(TermId::new(taxonomy.clone(), path)));
-                // A term that only hidden items hold is like one that there is not.
-                let shown = target
-                    .as_ref()
-                    .map(|one| self.view.visitors().address_of(one));
-                match (target, shown.transpose()?.flatten()) {
-                    (Some(target), Some(_)) => target,
-                    _ => return Ok(None),
-                }
-            }
+            Selection::Term { taxonomy, term } => match self.term(taxonomy, term)? {
+                Some(term) => Target::Term(term),
+                None => return Ok(None),
+            },
             Selection::Fields { conditions, order } => {
                 let query = query(declared, &build.zone, conditions, order.as_ref());
                 let query = query.ok_or(FIELDS)?;
@@ -226,6 +225,86 @@ where
         self.listing(asked, &listed)
     }
 
+    /// The term `term` of `taxonomy`, if visitors see one: one that only hidden items hold is like one
+    /// that there is not.
+    fn term(&self, taxonomy: &TaxonomySlug, term: &str) -> Result<Option<TermId>, Stop> {
+        let Ok(path) = TermPath::new(term) else {
+            return Ok(None);
+        };
+        let term = TermId::new(taxonomy.clone(), path);
+        let shown = self
+            .view
+            .visitors()
+            .address_of(&Target::Term(term.clone()))?;
+        Ok(shown.map(|_| term))
+    }
+
+    /// The listing of what `asked` asks for that has `words`, with `size` items on a page; nothing for a
+    /// type or a term that visitors do not know.
+    fn matching(
+        &mut self,
+        asked: &LookupItems,
+        words: &Typed,
+        size: u8,
+    ) -> Result<Option<Value>, Stop> {
+        let view = self.view;
+        let build = view.index.build();
+        let declared = asked.kind.map(|kind| build.types.get(kind));
+        let term;
+        let mut query_of = FieldQuery::default();
+        let among = match &asked.selection {
+            Selection::All => Some(Among::All),
+            Selection::Author(name) => Some(Among::Author(name)),
+            Selection::Date(date) => {
+                let (from, until) = date.range(&build.zone);
+                Some(Among::Between(from, until))
+            }
+            Selection::Term {
+                taxonomy,
+                term: name,
+            } => {
+                term = self.term(taxonomy, name)?;
+                term.as_ref().map(Among::Term)
+            }
+            Selection::Fields { conditions, .. } => {
+                if let Some(declared) = declared.flatten() {
+                    query_of = query(declared, &build.zone, conditions, None)
+                        .filter(|query| query.check(declared).is_ok())
+                        .ok_or(FIELDS)?;
+                }
+                Some(Among::Fields(&query_of.conditions))
+            }
+        };
+        let kinds = match declared {
+            None => view.searched_kinds(),
+            Some(declared) => declared.into_iter().map(ContentType::kind).collect(),
+        };
+        let question = SearchQuestion {
+            terms: &SearchTerms::read(words, build.language.as_ref()),
+            kinds: &kinds,
+            among: among.unwrap_or_default(),
+            by_date: asked.by_date,
+            page: asked.page,
+            size,
+            hurried: true,
+        };
+        let found = search(&view.visitors(), &question, view.searches, view.metrics);
+        let found = found.map_err(|error| match error {
+            SearchError::Off => Stop::Refused(LookupRefusal::NoSearch),
+            SearchError::Busy => Stop::Refused(LookupRefusal::Busy),
+            SearchError::Index(error) => error.into(),
+        })?;
+        if among.is_none() || matches!(declared, Some(None)) {
+            return Ok(None);
+        }
+        let listed = Listed {
+            items: found.items.into_iter().map(|(id, _)| id).collect(),
+            total: found.total,
+            pages: found.pages,
+        };
+        self.listing(asked, &listed)
+    }
+
     /// `listed` as a value.
     fn listing(&mut self, asked: &LookupItems, listed: &Listed) -> Result<Option<Value>, Stop> {
         let items = self.given(&listed.items, asked.bodies)?;
@@ -233,10 +312,8 @@ where
         let there = values
             .into_iter()
             .filter_map(|(name, value)| value.map(|value| (name, value)));
-        let name = asked.kind.name();
-        Ok(Some(Value::fields(
-            there.chain([("type", Value::text(name))]),
-        )))
+        let name = asked.kind.map(|kind| ("type", Value::text(kind.name())));
+        Ok(Some(Value::fields(there.chain(name))))
     }
 }
 

@@ -16,6 +16,7 @@ mod rebuild_index;
 mod redirect_list;
 mod report;
 mod repository;
+mod search;
 mod secret;
 mod self_test;
 mod serve;
@@ -133,6 +134,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Taxonomy(TaxonomyCommand::List(args)) => taxonomy_list::run(args, metrics),
         Command::Type(TypeCommand::List(args)) => type_list::run(args, metrics),
         Command::Address(AddressCommand::Resolve(args)) => address_resolve::run(args, metrics),
+        Command::Search(args) => search::run(args, metrics),
         Command::Redirect(RedirectCommand::List(args)) => redirect_list::run(args, metrics),
         Command::Extension(command) => extension::run(command, metrics),
         Command::Theme(ThemeCommand::Render(args)) => theme_render::run(args, metrics),

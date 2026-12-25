@@ -10,6 +10,12 @@ trait_object = "dyn fmt::Debug"
 reason = "tracing's `Visit::record_debug` passes field values as `&dyn Debug`; the trait fixes this signature, so implementing it needs the trait object"
 plan = "specs/003-observability-errors/plan.md"
 
+[[dyn]]
+path = "crates/adapter-index/src/folder.rs"
+trait_object = "dyn FileHandle"
+reason = "tantivy's `Directory::get_file_handle` returns `Arc<dyn FileHandle>`; the trait fixes this signature, so a folder that tries again what Windows denies for a moment needs the trait object"
+plan = "specs/030-site-search/plan.md"
+
 
 [[unsafe]]
 crate = "sdk"

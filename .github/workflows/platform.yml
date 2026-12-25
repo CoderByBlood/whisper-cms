@@ -39,7 +39,7 @@ jobs:
       - uses: ./.github/actions/check
         with:
           arguments: --only tests --part ${{ matrix.part }}/${{ strategy.job-total }}
-          cache: check
+          cache: tests
           save-cache: ${{ matrix.part == 1 }}
       - name: Export coverage
         run: cargo xtask coverage export --output coverage-${{ inputs.platform }}-${{ matrix.part }}.json

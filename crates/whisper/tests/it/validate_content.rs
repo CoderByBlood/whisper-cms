@@ -17,6 +17,11 @@ fn initialized() -> Result<(Sandbox, PathBuf), String> {
     let output = sandbox.run(&["init", "--admin", "ana", "site"], &[])?;
     if output.status.code() == Some(0) {
         let repository = sandbox.work().join("site").join("repository");
+        // Without a language, there would be a notice after the problems.
+        let toml = repository.join("site.toml");
+        let settings = fs::read_to_string(&toml).map_err(|e| e.to_string())?;
+        let settings = settings.replacen("[site]\n", "[site]\nlanguage = \"en\"\n", 1);
+        fs::write(toml, settings).map_err(|e| e.to_string())?;
         Ok((sandbox, repository))
     } else {
         Err(text(&output.stderr))

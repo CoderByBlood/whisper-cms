@@ -78,7 +78,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Model-Free Request Path:** Model interaction is the slowest and least predictable work in the system, so it is kept out of the request/response cycle entirely.
 - **Local Reasoning:** Functions and abstractions are small, explicit, and testable in isolation.
 - **Benchmark Verification:** Benchmarks of the hot paths (building the index, resolving addresses, rendering, answering, and policy decisions) run for every pull request, which fails when one takes over 5 % more instructions than at the commit the change started from, unless the change explains it (AD-063).
-- **Reuse of Rendered Content:** A server renders an item once for as long as the result is the same, and keeps at most 4 MiB of results, dropping what was not used for longest (AD-066). A result over 512 KiB is not kept. The index may take 4 MiB of memory.
+- **Reuse of Rendered Content:** The index stores the final HTML of each item, made when it is built, with the moment from which it is right (AD-123). A server renders an item only before that moment. It keeps at most 4 MiB of what it read or made in memory, for as long as it is right, dropping what was not used for longest (AD-066). A result over 512 KiB is not kept. The files of the index are mapped into memory, and the system keeps of them what is used and what it has room for (AD-118).
+- **Places for Searches:** At most half of the processors search at the same moment, and never more than eight; at most 48 searches wait, for one second, and get their places in the order in which they came (AD-122). A search counts at most 200 characters and 10 words. With 10,000 posts of 10 KB, its bounds are 50 ms for 95 % of searches by 50 visitors at once and 200 ms for the costliest (timing test `search_timing`, benchmark `search/words`). A site that turns searching off pays nothing for it.
 - **Limits for Each Visitor:** A request's head may take 16 KiB and 15 seconds, and an unread answer 30 seconds. One visitor may send 600 requests at once and 1,200 a minute, unless the site says otherwise, and have 100 connections, 16 answers in preparation, and 200 begun and not wholly sent (AD-069, TD-36). Over HTTP/2, a connection that cancels, sends without a purpose, or leaves answers unread beyond fixed bounds is closed (AD-071). All visitors together have 1,000 connections and 64 answers in preparation at the same moment; more wait (AD-065).
 - **Policy Evaluation:** Policy is compiled once when it is loaded, and the policies that could apply are prepared per role set and per action, so a decision evaluates only those. A decision takes a few microseconds; its time is held to SC-003 of feature 05 by a timing test, and its cost to that of earlier commits by the benchmarks.
 
@@ -101,7 +102,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Layered Persistence Model:**
   - **Git:** canonical system-of-record for content, configuration, and extension state; audit trail and deployment channel. A review branch carries pending change proposals and their decisions and is never served.
   - **Derived stores:** fully rebuildable from Git, never backed up, deletable at any time. The content index is derived, and CI verifies that a `rebuild-index` from Git matches the incrementally maintained index.
-    - A derived store is rebuilt atomically: the new contents are written in one transaction that replaces the old only when it commits, so a failed or interrupted rebuild leaves the previous store readable, and a reader keeps the snapshot it opened.
+    - A derived store is rebuilt atomically: the new contents replace the old in one commit, so a failed or interrupted rebuild leaves the previous store readable, and a reader keeps the snapshot it opened.
     - A derived store's schema changes by rebuilding, never by migration: the store records its schema version, and a store of another version, or one that cannot be read, is reported as needing a rebuild and then replaced whole.
     - Equivalence is defined by queries: two indexes are equivalent when every query of the `ContentIndex` port gives the same answer (an index snapshot), so the test holds whatever the engine stores inside.
   - **Authoritative stores:** hold data that cannot be rebuilt from Git; backed up and restore-tested. The operational store, held by each server, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The extension data store holds host-provided per-extension data, written only through change proposals decided by policy. The secrets store holds one instance's credentials; it belongs to the instance rather than the site, so each instance keeps its own and it is backed up with its protection key kept apart (AD-047).
@@ -318,6 +319,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Redaction:** Secrets and personal data are wrapped in `domain::Sensitive`, whose every text form is `[redacted]`.
 
 - **Requests:** Each request runs in the span `whisper.http.request` and is logged, counted, and timed with its method and kind of answer, never with its address, its headers, or who sent it. An internal error shows the visitor a reference, and the log has the same reference with the cause.
+- **Searches:** Each search runs in the span `whisper.search` with how many words it has, how many results, and how it ended, and is counted and timed (`whisper.search.searches`, `whisper.search.duration`). What was searched for is in no log, trace, or metric (R-36).
 - **Tracing Layers:** Correlate spans across ingress, event, extension, and persistence layers.
 - **Structured Logs:** Every operation emits structured logs for analysis.
 - **Metrics:** Built-in counters for request latency, event processing time, sandbox invocations, agent tasks, and model usage.
@@ -349,6 +351,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 **Summary:** WhisperCMS is locale-neutral at its core.
 
 - **Core Independence:** No built-in multilingual assumption; multilingual content remains out of core scope.
+- **One Language for Each Site:** `language` under `[site]` names it by its standard code. A search follows its published rules for the forms of a word, its own letters, and its very common words, for 18 languages (AD-120); templates have it as `site.language`. Without one, words are found as they are written.
 - **Optional Support:** Provided through themes or extensions.
 - **Admin Localization:** The admin client UI is localizable, including right-to-left layouts, and the extension SDK supports translatable strings.
 - **Accessibility:** Admin clients and the default theme meet WCAG 2.2 AA.

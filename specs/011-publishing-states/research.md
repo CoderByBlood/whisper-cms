@@ -70,6 +70,9 @@ presentation rule (sticky first, and only in one listing) into every engine. Rej
 
 ## R4. Tables in `adapter-index`
 
+**The layout changed on 2026-12-24**: lists of sorted keys in place of tables, read from the key of the moment on
+(specs/030-site-search/data-model.md, AD-118). The order and the cost of a first page are as decided here.
+
 **Decision**: Two new tables replace `posts_by_date` for visitors, and one is added for schedules:
 
 | Table | Key | Value | Holds |
@@ -160,7 +163,7 @@ server's request metrics (feature 18), and spans on every lookup would cost more
   absorbing element; validation of the new statuses and dates.
 - **Port conformance** (`testkit::conformance::index_store`, extended): for generated item sets and
   moments, `visible_posts` and `next_change` equal a reference computed from `get` over every item
-  (SC-002, SC-005); run against `FakeIndexStore` and `RedbIndex`.
+  (SC-002, SC-005); run against `FakeIndexStore` and the index.
 - **Application** (`crates/application/tests/visibility.rs`): `Visitors` over the fake: sticky-first
   order, exact paging across the sticky boundary, hidden equals missing (SC-004), pages under hidden
   pages, next change; the codec round-trips `visible_from` and refuses disagreeing records.

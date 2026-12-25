@@ -3,19 +3,26 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use std::sync::Barrier;
+use std::thread;
+use std::time::Duration;
+
 use application::extensions::LookupRefusal;
+use application::index::Among;
+use application::search::{SearchError, SearchPlaces, SearchQuestion, search};
 use application::serving::{Answer, AnswerError};
 use application::visibility::Visitors;
-use domain::address::{ArchiveDate, Target};
+use domain::address::{ArchiveDate, PageNumber, Target};
 use domain::content::ContentKind;
 use domain::policy::IdentityName;
+use domain::search::{SearchTerms, Typed};
 use domain::theme::LookupProblem;
 use jiff::{SignedDuration, Timestamp};
-use testkit::fakes::FakeRenderedItems;
+use testkit::fakes::{FakeMetrics, FakeRenderedItems};
 
-use crate::history::published;
+use crate::history::{SITE, published};
 use crate::served::{Sample, Served, ask, id};
-use crate::themed::{asking, now, post, site};
+use crate::themed::{asking, now, post, site, site_with};
 
 /// What each of `lookups` gives on `served`.
 fn replies(served: Served, lookups: &[&str]) -> Vec<Result<String, LookupRefusal>> {
@@ -210,7 +217,7 @@ fn a_condition_that_a_field_cannot_have_ends_the_call() {
         );
     }
     let found = replies(recipes(), &["{}"]).remove(0);
-    assert_eq!(found, Err(LookupRefusal::Bad(LookupProblem::UnknownField)));
+    assert_eq!(found, Err(LookupRefusal::Bad(LookupProblem::NoWords)));
 }
 
 #[test]
@@ -343,4 +350,193 @@ fn a_count_is_that_of_the_items_that_are_held() {
         assert_eq!(visitors.count(&item, ContentKind::Page).unwrap(), 0);
     }
     assert!(counted > 0);
+}
+
+/// What `lookup`, a lookup by words without its braces, finds among [`recipes`] with other pages.
+fn worded(lookup: &str) -> Result<Vec<String>, LookupRefusal> {
+    let found = replies(recipes(), &[&format!("{{{lookup}}}")]).remove(0);
+    found.map(|json| titles(&json))
+}
+
+/// Every field with words (specs/030-site-search US5).
+#[test]
+fn a_lookup_by_words_finds_what_has_them_and_meets_the_rest() {
+    for (lookup, expected) in [
+        // The texts are equal, so the newest is first.
+        (r#""words":"hi","items":"recipes""#, vec!["C", "B", "A"]),
+        (r#""words":"HI -c","items":"recipes""#, vec!["B", "A"]),
+        // The title counts more than anything.
+        (r#""words":"b","items":"recipes""#, vec!["B"]),
+        (r#""words":"hot""#, vec!["C", "B", "A"]),
+        (r#""words":"post page""#, vec![]),
+        (r#""words":"post","items":"post""#, vec!["P"]),
+        (r#""words":"post","items":"recipes""#, vec![]),
+        (r#""words":"hi","term":"topics:hot""#, vec!["C", "B", "A"]),
+        (r#""words":"hi","term":"topics:dark""#, vec![]),
+        (r#""words":"hi","author":"ana""#, vec!["C", "B", "A"]),
+        (r#""words":"hi","author":"ben""#, vec![]),
+        (r#""words":"hi","date":"2026-01-03""#, vec!["B"]),
+        (
+            r#""words":"hi","items":"recipes","fields":[["servings",">=",4]]"#,
+            vec!["C", "B"],
+        ),
+        (
+            r#""words":"hi","items":"recipes","per_page":1,"page":2"#,
+            vec!["B"],
+        ),
+        (r#""words":"-hi""#, vec![]),
+        (r#""words":"""#, vec![]),
+    ] {
+        assert_eq!(worded(lookup).unwrap(), expected, "{lookup}");
+    }
+    // What visitors do not know is as if there were none.
+    for nothing in [
+        r#"{"words":"hi","items":"unknown"}"#,
+        r#"{"words":"hi","items":"unknown","fields":[["servings","=",4]]}"#,
+        r#"{"words":"hi","term":"tags:secret"}"#,
+        r#"{"words":"hi","term":"topics:none"}"#,
+        r#"{"words":"hi","term":"topics:A B"}"#,
+    ] {
+        assert_eq!(reply(recipes(), nothing), "null", "{nothing}");
+    }
+    for bad in [
+        r#""words":"hi","items":"recipes","fields":[["servings","=","four"]]"#,
+        r#""words":"hi","items":"recipes","fields":[["ingredients","=","lime"]]"#,
+    ] {
+        let refused = worded(bad);
+        assert!(
+            matches!(refused, Err(LookupRefusal::Bad(_))),
+            "{bad}: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lookup_by_words_is_a_page_of_the_best_or_the_newest() {
+    let files = || {
+        site(&[
+            ("content/posts/a.md", &post("Boats", 1, "", "Old\n")),
+            ("content/posts/b.md", &post("B", 2, "", "Of boats\n")),
+        ])
+    };
+    let best = reply(files(), r#"{"words":"boats","per_page":1}"#);
+    assert_eq!(titles(&best), ["Boats"]);
+    // Items of every kind have no type together.
+    let about = r#""page":1,"pages":2,"total":2}"#;
+    assert!(best.ends_with(about), "{best}");
+    let newest = reply(
+        files(),
+        r#"{"words":"boats","items":"post","order":"date","bodies":true}"#,
+    );
+    assert_eq!(titles(&newest), ["B", "Boats"]);
+    assert!(newest.ends_with(r#""total":2,"type":"post"}"#), "{newest}");
+    assert!(
+        newest.contains(r#""body":{"$value":"lookup.1.items.0.body"}"#),
+        "{newest}"
+    );
+}
+
+/// Such a lookup counts as one, and one that is refused does not count.
+#[test]
+fn a_call_has_at_most_20_lookups_by_words() {
+    let all = replies(recipes(), &[r#"{"words":"hi"}"#; 21]);
+    assert!(all.iter().take(20).all(Result::is_ok));
+    assert_eq!(all.last(), Some(&Err(LookupRefusal::Enough)));
+}
+
+#[test]
+fn a_kind_that_is_left_out_is_found_only_by_name() {
+    let files = [("content/pages/a.md", published("", "Boats\n"))];
+    let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
+    let left_out = || site_with(SITE, "[search]\nleave_out = [\"pages\"]\n", &files);
+    assert_eq!(titles(&reply(left_out(), r#"{"words":"boats"}"#)), [""; 0]);
+    let named = reply(left_out(), r#"{"words":"boats","items":"page"}"#);
+    assert_eq!(titles(&named), ["T"]);
+}
+
+#[test]
+fn a_site_without_a_search_and_a_busy_one_say_so() {
+    let words = r#"{"words":"hi","items":"unknown"}"#;
+    let off = site_with(SITE, "[search]\nenabled = false\n", &[]);
+    let told = replies(off, &[words, r#"{"items":"page"}"#]);
+    assert_eq!(told[0], Err(LookupRefusal::NoSearch));
+    assert!(told[1].is_ok());
+
+    let mut busy = recipes();
+    busy.index.gates = Some([Barrier::new(2), Barrier::new(2)]);
+    let busy = asking(busy, &[r#"{"words":"hi"}"#]);
+    let question = SearchQuestion {
+        terms: &SearchTerms::read(&Typed::new("hi"), None),
+        kinds: &[ContentKind::Post],
+        among: Among::All,
+        by_date: false,
+        page: PageNumber::FIRST,
+        size: 1,
+        hurried: false,
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let visitors = Visitors::new(&busy.index, now());
+            search(
+                &visitors,
+                &question,
+                &busy.searches,
+                &FakeMetrics::default(),
+            )
+        });
+        let [begun, end] = busy.index.gates.as_ref().unwrap();
+        begun.wait();
+        let answer = ask(&busy, "/nothing/", now()).unwrap();
+        end.wait();
+        assert!(matches!(answer, Answer::Page(_)), "{answer:?}");
+    });
+    assert_eq!(busy.themes.sandbox.replies(), [Err(LookupRefusal::Busy)]);
+}
+
+/// However long others may wait, a handler has no time for it.
+#[test]
+fn a_hurried_search_waits_only_a_moment() {
+    let mut busy = recipes();
+    busy.index.gates = Some([Barrier::new(2), Barrier::new(2)]);
+    let places = SearchPlaces::with(1, 1, Duration::from_mins(5));
+    let terms = SearchTerms::read(&Typed::new("hi"), None);
+    let run = |hurried| {
+        let question = SearchQuestion {
+            terms: &terms,
+            kinds: &[ContentKind::Post],
+            among: Among::All,
+            by_date: false,
+            page: PageNumber::FIRST,
+            size: 1,
+            hurried,
+        };
+        let visitors = Visitors::new(&busy.index, now());
+        search(&visitors, &question, &places, &FakeMetrics::default())
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| run(false));
+        let [begun, end] = busy.index.gates.as_ref().unwrap();
+        begun.wait();
+        // Only the end of the first search ends this test if it waits for its place.
+        assert_eq!(run(true), Err(SearchError::Busy));
+        end.wait();
+    });
+}
+
+#[test]
+fn an_index_that_cannot_be_searched_is_not_the_theme_s_fault() {
+    let mut served = asking(recipes(), &[r#"{"words":"hi"}"#]);
+    served.index.left = 0.into();
+    let error = ask(&served, "/search/x/y/", now());
+    assert!(matches!(error, Err(AnswerError::Index(_))), "{error:?}");
+    // The same for every later read: of the term, of the search, and of what it finds.
+    let lookup = r#"{"words":"hi","items":"recipes","term":"topics:hot"}"#;
+    let failed = (0..20)
+        .take_while(|left| {
+            let mut served = asking(recipes(), &[lookup]);
+            served.index.left = (*left).into();
+            matches!(ask(&served, "/nothing/", now()), Err(AnswerError::Index(_)))
+        })
+        .count();
+    assert!((3..20).contains(&failed), "{failed}");
 }

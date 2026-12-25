@@ -15,12 +15,13 @@ pub struct BuiltInPages<T> {
     templates: T,
     item: TemplateName,
     listing: TemplateName,
+    search: TemplateName,
     not_found: TemplateName,
 }
 
 impl<T> BuiltInPages<T> {
     /// Compiles `sources`, each the name of a template and its text. `None` when they do not compile,
-    /// or `item`, `listing`, or `not-found` is not among them.
+    /// or `item`, `listing`, `search`, or `not-found` is not among them.
     #[must_use]
     pub fn compile<E: TemplateEngine<Templates = T>>(
         engine: &E,
@@ -45,14 +46,20 @@ impl<T> BuiltInPages<T> {
             let mut all = engine.names(&templates);
             all.find(|name| name.as_str() == wanted).cloned()
         };
-        let found = [find("item"), find("listing"), find("not-found")];
-        let [Some(item), Some(listing), Some(not_found)] = found else {
+        let found = [
+            find("item"),
+            find("listing"),
+            find("search"),
+            find("not-found"),
+        ];
+        let [Some(item), Some(listing), Some(search), Some(not_found)] = found else {
             return None;
         };
         Some(Self {
             templates,
             item,
             listing,
+            search,
             not_found,
         })
     }
@@ -61,6 +68,7 @@ impl<T> BuiltInPages<T> {
     const fn template(&self, kind: &PageKind) -> &TemplateName {
         match kind {
             PageKind::Post | PageKind::Page | PageKind::Item(_) => &self.item,
+            PageKind::Search => &self.search,
             PageKind::NotFound => &self.not_found,
             _ => &self.listing,
         }

@@ -79,7 +79,7 @@ pub fn check_content(..) -> CheckedContent;   // adds address-collision, reserve
   a request written otherwise than its target's canonical address is `Redirect`. The same index,
   moment, and request always give the same resolution.
 - The `index_store` conformance suite checks `by_address`, `between`, and `by_author` against a
-  reference over generated items on `FakeIndexStore` and `RedbIndex`, with a broken fake per rule;
+  reference over generated items on `FakeIndexStore` and `SiteIndex`, with a broken fake per rule;
   a `resolve` suite compares every resolution with a reference model built from the files (SC-002).
 
 ## `testkit`

@@ -216,6 +216,10 @@ The templates are constants, so a test shows that they compile. If they did not,
 
 ## R20. Memory of an idle server
 
+**The part about the index no longer holds**: since 2026-12-24 its files are mapped, with no limit of their own (AD-118).
+The 4 MiB of rendered content and the 50 MB stay. An item with over 512 KiB of HTML is read from the index for
+each request, and not rendered (AD-123).
+
 Feature 18 left it to this feature to measure again once themes ask for rendered content (its research,
 *Measured*). After 1,000 visits CI then read 59 MB and over HTTPS 56 MB, over the 50 MB of feature 18's
 SC-005: about 10 MB of kept bodies took about 15 MB.

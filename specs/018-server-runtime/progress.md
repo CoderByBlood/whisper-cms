@@ -15,3 +15,4 @@ Branch: `018-server-runtime`
   dependency-graph, allowlist, source-rules, deny, and audit on macOS and in a Linux container, where the
   benchmarks passed too; clippy for Windows; diagrams. Miri does not apply (no `unsafe`). The required CI checks
   enforce the gates on every platform before merge
+- 2026-12-24: feature 30 replaced the engine of the content index by `tantivy` (AD-118, specs/030-site-search); research R6 and R12 and the documents that describe the index updated.

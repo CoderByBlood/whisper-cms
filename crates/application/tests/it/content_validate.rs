@@ -60,6 +60,7 @@ fn validate(
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
     )
 }
@@ -253,6 +254,7 @@ fn a_written_file_reads_back_equal_in_both_formats() {
                     redirects: testkit::content::default_redirects(),
                     base: testkit::content::sample_base(),
                     html: testkit::content::default_html(),
+                    language: None,
                 },
             )
             .unwrap();
@@ -355,6 +357,7 @@ fn more_than_50_problems_are_counted_and_the_rest_omitted() {
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
     )
     .unwrap_err();
@@ -589,6 +592,7 @@ fn a_written_file_with_terms_reads_back_equal() {
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
                 html: testkit::content::default_html(),
+                language: None,
             },
         )
         .unwrap();

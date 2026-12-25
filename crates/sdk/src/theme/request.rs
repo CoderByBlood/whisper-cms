@@ -27,6 +27,12 @@ pub struct SiteFacts {
     pub home: String,
     /// Its time zone, such as `Europe/Lisbon`.
     pub time_zone: String,
+    /// Its language, such as `en` or `pt-BR`, if it names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// The address of its search page, such as `/search/`, if it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
 }
 
 /// A request that a route answers. It has nothing that tells who asked.

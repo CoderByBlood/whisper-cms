@@ -105,6 +105,7 @@ fn record(span: &Span, resolution: &Resolution) {
                 Target::Listing(_) => "listing",
                 Target::Date { .. } => "date",
                 Target::Author { .. } => "author",
+                Target::Search => "search",
             },
         );
     }
@@ -340,6 +341,8 @@ impl<I: ContentIndex> Visitors<'_, I> {
             Target::Listing(kind) | Target::Date { kind, .. } | Target::Author { kind, .. } => {
                 self.held(target, *kind, offset, 1).map(any)
             }
+            // Which pages it has depends on what is searched for, which is not in the address.
+            Target::Search => Ok(true),
         };
         holds.map(|holds| {
             holds

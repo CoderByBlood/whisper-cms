@@ -1,9 +1,10 @@
 //! An index one read of which fails.
 
+use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use application::index::{
-    ContentIndex, FieldQuery, IndexBuild, IndexError, IndexedItem, IndexedTerm,
+    ContentIndex, FieldQuery, IndexBuild, IndexError, IndexedItem, IndexedTerm, Matches, Search,
 };
 use domain::address::{AddressKey, Target};
 use domain::content::{ContentId, ContentKind, ContentPath, Slug, Sticky, TaxonomySlug, TermId};
@@ -15,6 +16,8 @@ use jiff::Timestamp;
 pub struct Nth<I> {
     pub index: I,
     pub left: AtomicUsize,
+    /// What a search waits for, if anything: once when it begins, and once before it ends.
+    pub gates: Option<[Barrier; 2]>,
 }
 
 impl<I> Nth<I> {
@@ -39,6 +42,7 @@ impl<I> Nth<I> {
         Self {
             index,
             left: AtomicUsize::new(usize::MAX),
+            gates: None,
         }
     }
 }
@@ -52,6 +56,13 @@ impl<I: ContentIndex> ContentIndex for Nth<I> {
 
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
         self.read()?.get(id)
+    }
+
+    fn content(
+        &self,
+        id: &domain::content::ContentId,
+    ) -> Result<Option<application::index::StoredContent>, application::index::IndexError> {
+        self.read()?.content(id)
     }
 
     fn by_slug(
@@ -80,6 +91,19 @@ impl<I: ContentIndex> ContentIndex for Nth<I> {
         limit: u64,
     ) -> Ids {
         self.read()?.visible(moment, kind, which, offset, limit)
+    }
+
+    fn search(
+        &self,
+        moment: Timestamp,
+        search: &Search<'_>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Matches, IndexError> {
+        for gate in self.gates.iter().flatten() {
+            gate.wait();
+        }
+        self.read()?.search(moment, search, offset, limit)
     }
 
     fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {

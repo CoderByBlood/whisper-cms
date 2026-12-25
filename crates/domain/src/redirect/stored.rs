@@ -83,7 +83,7 @@ impl StoredRedirect {
         } else if !holders.iter().all(|holder| match holder.target {
             Target::Item(_) => declared.is_none(),
             Target::Term(_) | Target::Listing(_) => true,
-            Target::Date { .. } | Target::Author { .. } => false,
+            Target::Date { .. } | Target::Author { .. } | Target::Search => false,
         }) {
             bad("has a former holder that never redirects")
         } else {

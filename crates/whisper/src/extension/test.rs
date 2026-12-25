@@ -16,7 +16,7 @@ use adapter_cache::{MemoryItems, MemorySnippets};
 use adapter_config::{
     ContentDirectory, DocumentFrontMatter, PackageFolder, TomlFiles, WrittenProposal, test_file,
 };
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use adapter_markup::{Insertions, Markdown};
 use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
 use adapter_templates::{Compiled, Templates};
@@ -218,7 +218,7 @@ fn run_file<M: Metrics>(
             })
         })
         .and_then(|folder| {
-            let store = RedbIndex::new(folder.path().to_path_buf());
+            let store = SiteIndex::new(folder.path().to_path_buf());
             index_files(source, &commit, formats, &store, metrics, rules)
                 .and_then(|_| store.open().map_err(RebuildError::from))
                 .map(|index| (folder, index))

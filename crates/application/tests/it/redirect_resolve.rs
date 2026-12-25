@@ -23,6 +23,7 @@ const CATEGORIES: &str = "content/taxonomies/categories.toml";
 /// What `request` is answered with at `moment`, in words.
 fn at(store: &FakeIndexStore, request: &str, moment: &str) -> String {
     let index = Nth {
+        gates: None,
         index: store.open().unwrap(),
         left: usize::MAX.into(),
     };
@@ -438,6 +439,7 @@ fn a_read_that_fails_fails_the_answer_whichever_it_is() {
     ] {
         let request = RequestPath::parse(request, sample_base()).unwrap();
         let mut index = Nth {
+            gates: None,
             index: store.open().unwrap(),
             left: usize::MAX.into(),
         };

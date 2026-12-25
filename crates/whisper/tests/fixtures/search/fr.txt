@@ -1,0 +1,14 @@
+pains | pain
+fromage | fromage
+marché samedi | marche
+MARCHE | marche
+randonnée montagne | randonnee
+refuges | refuge
+cheval | chevaux
+champignon | champignons
+histoire école | ecole
+bibliotheque | bibliotheque
+vélos | velo | apart
+forêts automne | foret
+neiges | neige
+reparer velo | velo

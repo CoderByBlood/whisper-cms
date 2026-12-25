@@ -1,6 +1,6 @@
 //! The fake of `Answers`: a site that answers as a test says.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -8,6 +8,7 @@ use application::extensions::RequestFacts;
 use application::index::IndexError;
 use application::serving::{Answer, AnswerError, Answers, Finding, FoundItem, MediaFile, Place};
 use application::themes::SitePage;
+use domain::address::{Address, PageNumber, Paged, Target};
 use domain::media::MediaType;
 use domain::proposal::Detour;
 use jiff::Timestamp;
@@ -63,6 +64,8 @@ impl Gate {
 pub struct FakeAnswers {
     scripts: BTreeMap<String, Scripted>,
     items: BTreeMap<String, FoundItem>,
+    /// Where the search page is.
+    searches: BTreeSet<String>,
     /// Each file, and the bytes that reading it gives.
     files: Vec<(MediaFile, Vec<u8>)>,
     asked: Mutex<Vec<(String, Option<String>, Timestamp)>>,
@@ -85,6 +88,13 @@ impl FakeAnswers {
     pub fn finding(mut self, path: &str, item: FoundItem) -> Self {
         self.items.insert(path.to_owned(), item);
         self
+    }
+
+    /// The same answers with `answer` for the search page, which is at `path`.
+    #[must_use]
+    pub fn searching(mut self, path: &str, answer: Answer) -> Self {
+        self.searches.insert(path.to_owned());
+        self.with(path, answer)
     }
 
     /// The same answers with a file of `bytes` at `path`.
@@ -178,15 +188,25 @@ pub fn site_page(html: &str) -> SitePage {
 impl Answers for FakeAnswers {
     type File = Cursor<Vec<u8>>;
 
-    /// Has the item that was set, and says of every place that it is outside.
-    fn find(&self, path: &str, _: Timestamp) -> Result<Finding, AnswerError> {
+    /// Has the item that was set, and says of every place but the search page that it is outside.
+    fn find(&self, path: &str, _: Option<&str>, _: Timestamp) -> Result<Finding, AnswerError> {
         match self.scripts.get(path) {
             Some(Scripted::Fail) => Err(AnswerError::Index(IndexError::Damaged {
                 reason: "the fake was told to fail".to_owned(),
             })),
             _ => Ok(Finding {
                 item: self.items.get(path).cloned(),
-                place: Place::Outside,
+                place: if self.searches.contains(path) {
+                    Place::Shown {
+                        target: Paged {
+                            target: Target::Search,
+                            page: PageNumber::FIRST,
+                        },
+                        address: Address::home(),
+                    }
+                } else {
+                    Place::Outside
+                },
             }),
         }
     }

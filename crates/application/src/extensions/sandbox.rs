@@ -123,6 +123,12 @@ pub enum LookupRefusal {
     /// The call has asked as much as it may.
     #[error("the call has asked for as much content as it may")]
     Enough,
+    /// It searches for words on a site without a search.
+    #[error("the site has no search")]
+    NoSearch,
+    /// Too many others are searching.
+    #[error("too many searches run at the same time")]
+    Busy,
     /// It is no lookup, which ends the call.
     #[error(transparent)]
     Bad(#[from] LookupProblem),
@@ -142,7 +148,8 @@ pub trait Surroundings {
     ///
     /// [`LookupRefusal::Enough`] after
     /// [`LookupLimits::LOOKUPS`](domain::theme::LookupLimits::LOOKUPS) answers, or when the bodies
-    /// given would be too large together; and [`LookupRefusal::Bad`].
+    /// given would be too large together; [`LookupRefusal::NoSearch`] and [`LookupRefusal::Busy`] for a
+    /// lookup by words; and [`LookupRefusal::Bad`].
     fn find(&mut self, lookup: &[u8]) -> Result<&str, LookupRefusal> {
         let _ = lookup;
         Err(LookupRefusal::Enough)

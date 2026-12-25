@@ -11,10 +11,13 @@
 }
 body { margin: 0 auto; max-width: 42rem; padding: 1.5rem; background: var(--page); color: var(--text); font: 1.0625rem/1.6 system-ui, sans-serif; overflow-wrap: anywhere; }
 a { color: var(--link); text-decoration: underline; }
-a:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+a:focus-visible, input:focus-visible, button:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
 header, footer { border: solid var(--line); border-width: 0 0 1px; padding-bottom: 1rem; }
 footer { border-width: 1px 0 0; margin-top: 3rem; padding: 1rem 0 0; }
 h1, h2, h3 { line-height: 1.25; }
+form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+input, button { font: inherit; color: inherit; background: var(--page); border: 1px solid var(--quiet); border-radius: 4px; padding: 0.4rem 0.6rem; }
+input { flex: 1 1 12rem; min-width: 0; }
 .quiet { color: var(--quiet); }
 img, video, svg { max-width: 100%; height: auto; }
 pre, table { display: block; max-width: 100%; overflow-x: auto; }
@@ -27,6 +30,13 @@ nav a { display: inline-block; margin-right: 1.5rem; padding: 0.25rem 0; }
 {%- block header %}
 <p><a href="{{ site.home }}">{{ site.title }}</a></p>
 {%- endblock %}
+{%- if site.search and found.kind in ["home", "search"] %}
+<form action="{{ site.search }}" role="search">
+<label for="search">Search this site</label>
+<input id="search" name="q" type="search" maxlength="200" value="{{ found.search }}">
+<button>Search</button>
+</form>
+{%- endif %}
 </header>
 <main>
 {%- block main %}{% endblock %}

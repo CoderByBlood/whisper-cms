@@ -81,6 +81,7 @@ kinds = ["posts"]
 | `site.description` | string | no | — | 1–1,000 characters, no control characters except line feeds, no leading or trailing whitespace. |
 | `site.base_address` | string | yes | — | An absolute `http` or `https` address with a host and no user name, password, query, or fragment, whose path does not start with `/_whisper/`, where the server's own addresses are. A trailing `/` is added. |
 | `site.time_zone` | string | no | `"UTC"` | An IANA time zone name, such as `Europe/London`. |
+| `site.language` | string | no | — | A standard language code, such as `en` or `pt-BR`: the language by whose rules [a search](#search) finds other forms of a word. |
 | `environments` | table of strings | yes | — | 1–16 entries. Each name is 1–32 characters: a lowercase letter, then lowercase letters, digits, or `-`. Each value is a Git branch name of 1–100 ASCII letters, digits, `-`, `_`, `.`, and `/`, not starting with `-`, `.`, or `/`, not ending with `/`, `.`, or `.lock`, without `..`, `//`, or `/.`, and not `HEAD`. No two environments may name the same branch. |
 | `site.default_category` | string | no | — | The path of a category, such as `uncategorized` or `news/general`: 1–10 slugs separated by `/`. Posts that list no category are filed under it, and `content/taxonomies/categories.toml` must define it. |
 | `site.theme` | string | no | — | The name of a theme, `publisher/name`: the one [extension](extensions.md) that shows the site. Without it, or when it cannot be loaded, the site is shown on WhisperCMS's built-in pages. |
@@ -96,6 +97,9 @@ kinds = ["posts"]
 | `permalinks.date_base` | string | no | `""` | Empty, for date archives at `/2026/12/`, or a [base](#permalinks), for `/<base>/2026/12/`. |
 | `permalinks.per_page` | integer | no | `10` | 1–100. |
 | `permalinks.automatic_redirects` | boolean | no | `true` | `false` stops [redirects](#redirects) from addresses that changed. |
+| `search.enabled` | boolean | no | `true` | `false` turns [searching](#search) off. |
+| `search.base` | string | no | `"search"` | A [base](#permalinks): the search page is at `/<base>/`. |
+| `search.leave_out` | array of strings | no | — | The kinds whose items the [search page](#search) does not show: `posts`, `pages`, or declared types, each once. |
 | `redirects` | array of tables | no | — | At most 10,000 [redirects](#redirects), each a `[[redirects]]` table. |
 | `html.attributes` | array of strings | no | — | At most 100 attributes that every element [content may hold](#html-in-content) may have, such as `class`. |
 | `html.elements` | table | no | — | At most 100 [elements](#html-in-content) that content may also hold, or that get more attributes, each with a list of at most 100 attributes. |
@@ -134,6 +138,9 @@ base_address = "http://localhost:8080/"
 
 # The IANA time zone dates are shown in.
 time_zone = "UTC"
+
+# The language of the site, by whose rules a search finds other forms of a word.
+# language = "en"
 
 # The path of the category a post without any is filed under.
 # default_category = "uncategorized"
@@ -188,6 +195,17 @@ production = "main"
 
 # Whether an address that changed redirects to the present one.
 # automatic_redirects = true
+
+# The search page.
+# [search]
+# Whether visitors can search the site.
+# enabled = true
+
+# The segment that is the address of the search page.
+# base = "search"
+
+# The kinds whose items the search page does not show.
+# leave_out = []
 
 # The site's own redirects, each a `[[redirects]]` table.
 # [[redirects]]
@@ -283,6 +301,7 @@ default = "thai"
 type = "text"
 list = true
 max_count = 100
+searchable = true
 ```
 
 | Setting | Type | Required | Default | Allowed values |
@@ -292,6 +311,7 @@ max_count = 100
 | `required` | boolean | no | `false` | `true` makes every item of the kind give a value. Refused with `default`. |
 | `default` | the field's type | no | — | The value of an item that gives none, which every rule of the field must accept. Refused with `required`. |
 | `queryable` | boolean | no | `false` | `true` indexes the field, so the site can list the items of the kind whose values meet up to 8 conditions (equal to a value, a list holding a value, or a range), sorted by it; at most 8 fields of a kind. Refused for `long_text`, `address`, and `media`. |
+| `searchable` | boolean | no | `false` | `true` lets [a search](#search) find items by the words in the field. Only for `text`, `long_text`, and `choice`, and lists of them. |
 | `label` | string | no | — | The label editors show, 1–200 characters on one line; the field's name when none. |
 | `min_length` | integer | no | — | For `text` and `long_text`: the fewest characters. |
 | `max_length` | integer | no | — | For `text` and `long_text`: the most characters, at most 10,000. |
@@ -367,12 +387,41 @@ is at its parents' slugs and its own: an about page is at `/about/`, and a page 
 
 A **base**, and a word of a structure, is 1–100 lowercase ASCII letters, digits, and `-`, and
 not four digits, which is the shape of a year. No two bases may be the same: the category,
-tag, author, page, and date bases, and each type's and taxonomy's.
+tag, author, page, date, and search bases, and each type's and taxonomy's.
 
 Date archives are at `/2026/`, `/2026/12/`, and `/2026/12/17/`, author archives at
 `/author/<name>/`, and page 2 of any archive or listing at `…/page/2/`. These addresses, and
 the bases, are reserved: `whisper validate` reports an item whose address would be one. Each
 page of an archive or listing shows `per_page` items.
+
+## Search
+
+Visitors search the site at `/search/`, which shows what they look for and the items that have it, the
+best matches first:
+
+```toml
+[site]
+language = "pt-BR"
+
+[search]
+base = "busca"
+leave_out = ["pages"]
+```
+
+`language` is the standard code of the site's language. In a language whose rules WhisperCMS knows, a
+search also finds other forms of a word, so that `boat` finds `boats`, and very common words such as
+`the` need not be in what it finds. The languages with rules are Arabic, Danish, Dutch, English, Finnish,
+French, German, Greek, Hungarian, Italian, Norwegian, Portuguese, Romanian, Russian, Spanish, Swedish,
+Tamil, and Turkish. Without a language, or in another one, words are found as they are, whatever their
+case and accents, and `whisper validate` gives the notice `search-without-rules`.
+
+The rules are the published ones of the [Snowball](https://snowballstem.org/) project. They do not know every
+form: in English, `child` does not find `children`, and in French, `photos` does not find `photo`. Whoever
+finds nothing can try another form.
+
+`leave_out` names the kinds whose items the page does not show, `enabled = false` turns searching off,
+with no page at the address, and [`searchable`](#custom-fields) adds the words of a field. A change of
+these settings, except `leave_out`, takes effect with the next index, which every commit builds.
 
 ## Redirects
 

@@ -13,6 +13,7 @@ mod check;
 mod cli;
 mod coverage;
 mod dependency_graph;
+mod doc_engine;
 mod doc_links;
 mod miri;
 mod mobile;

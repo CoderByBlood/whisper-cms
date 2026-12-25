@@ -66,6 +66,7 @@ impl<I: ContentIndex> Visitors<I> {
 ### `render_content`
 
 Refuses as `list_content` does (index missing, of another commit, or of another configuration). It
-renders hidden items too; `Visitors::render` is the part a server uses after resolving an address.
+renders hidden items too, and always afresh. A server renders with `Visitors::render` only before the moment from which
+the HTML that the index stores is right (since 2026-12-24, AD-123).
 Links are answered for the moment, whoever asks, so an operator sees what visitors will.
 It reads the index only.

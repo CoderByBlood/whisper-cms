@@ -10,7 +10,7 @@ use crate::site_repository;
 use std::fs;
 use std::process::Output;
 
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexRebuild, IndexStore};
 use domain::configuration::TimeZoneName;
 use domain::repository::CommitId;
@@ -215,10 +215,11 @@ fn an_index_that_does_not_match_the_working_copy_is_refused_with_65() {
     assert_status(&output, 65);
     assert!(text(&output.stderr).starts_with("error: the content index was built from commit"));
     // An index of this commit, built with another time zone.
-    // Each handle is dropped before the command runs, which would otherwise find it in use.
     let write = |schema_version, zone: &str| {
-        let index = RedbIndex::new(site.work.join("site/index"));
-        let rebuild = index.rebuild().unwrap();
+        let index = SiteIndex::new(site.work.join("site/index"));
+        let rebuild = index
+            .rebuild(&domain::content::ContentTypes::default())
+            .unwrap();
         rebuild
             .commit(&IndexBuild {
                 schema_version,
@@ -232,6 +233,8 @@ fn an_index_that_does_not_match_the_working_copy_is_refused_with_65() {
                 permalinks: domain::address::Permalinks::default(),
                 redirects: testkit::content::default_redirects()
                     .digest(testkit::content::sample_base()),
+                html: domain::html::PermittedHtml::built_in().digest(),
+                language: None,
                 former_page_bases: Vec::new(),
                 digest: domain::configuration::Fingerprint::of(b"index"),
             })
@@ -244,14 +247,15 @@ fn an_index_that_does_not_match_the_working_copy_is_refused_with_65() {
 }
 
 #[test]
-fn a_missing_damaged_or_held_index_is_refused() {
+fn an_index_is_read_while_it_is_rebuilt_and_a_missing_or_damaged_one_is_refused() {
     let site = indexed();
-    let file = site.work.join("site/index/content.redb");
+    let file = site.work.join("site/index/meta.json");
     {
-        let held = RedbIndex::new(site.work.join("site/index"));
-        let _rebuild = held.rebuild().unwrap();
-        let message = refused(&list(&site, &["--format", "json"]), 75, "in_use");
-        assert!(message.contains("wait for it to finish"), "{message}");
+        let held = SiteIndex::new(site.work.join("site/index"));
+        let _rebuild = held
+            .rebuild(&domain::content::ContentTypes::default())
+            .unwrap();
+        assert_status(&list(&site, &["--format", "json"]), 0);
     }
     fs::write(&file, "not an index").unwrap();
     refused(&list(&site, &["--format", "json"]), 65, "damaged_index");
@@ -402,11 +406,12 @@ fn a_type_the_site_does_not_declare_is_a_usage_error() {
 #[test]
 fn an_index_built_with_other_types_is_refused_with_65() {
     let site = typed();
-    // An index of this commit and time zone, built with no declared types. The handle is
-    // dropped before the command runs, which would otherwise find it in use.
+    // An index of this commit and time zone, built with no declared types.
     {
-        let index = RedbIndex::new(site.work.join("site/index"));
-        let rebuild = index.rebuild().unwrap();
+        let index = SiteIndex::new(site.work.join("site/index"));
+        let rebuild = index
+            .rebuild(&domain::content::ContentTypes::default())
+            .unwrap();
         rebuild
             .commit(&IndexBuild {
                 schema_version: INDEX_SCHEMA_VERSION,
@@ -420,6 +425,8 @@ fn an_index_built_with_other_types_is_refused_with_65() {
                 permalinks: domain::address::Permalinks::default(),
                 redirects: testkit::content::default_redirects()
                     .digest(testkit::content::sample_base()),
+                html: domain::html::PermittedHtml::built_in().digest(),
+                language: None,
                 former_page_bases: Vec::new(),
                 digest: domain::configuration::Fingerprint::of(b"index"),
             })

@@ -13,6 +13,7 @@ use domain::content::{
 use domain::html::PermittedHtml;
 use domain::policy::IdentityName;
 use domain::redirect::Redirects;
+use domain::search::Language;
 
 use super::fields::{item_fields, moved_field_help};
 use super::terms::path_help;
@@ -64,6 +65,8 @@ pub struct SiteRules<'a> {
     pub base: &'a BaseAddress,
     /// The HTML its content may hold (specs/016-content-rendering).
     pub html: &'a PermittedHtml,
+    /// The language whose rules a search goes by (specs/030-site-search).
+    pub language: Option<&'a Language>,
 }
 
 impl<'a> SiteRules<'a> {
@@ -78,6 +81,7 @@ impl<'a> SiteRules<'a> {
             redirects: site.redirects(),
             base: site.base_address(),
             html: site.html(),
+            language: site.language(),
         }
     }
 }

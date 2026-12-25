@@ -17,7 +17,7 @@ use domain::theme::PageKind;
 use crate::configuration::redirects::site_path;
 use crate::index::{ContentIndex, IndexError, IndexedItem, IndexedTerm};
 use crate::markup::ContentMarkup;
-use crate::serving::{AnswerError, RenderedItems, SiteView};
+use crate::serving::{AnswerError, RenderedItems, SEARCH_FIELD, Searched, SiteView};
 use crate::telemetry::Metrics;
 
 /// The words of an excerpt that is made of an item's text.
@@ -81,6 +81,8 @@ where
     pub(super) fn about(&self) -> Value {
         let base = self.site.base_address();
         let description = self.site.description();
+        let language = self.site.language();
+        let search = self.index.build().addresses().search();
         fields([
             ("title", text(self.site.title().as_str())),
             (
@@ -90,6 +92,8 @@ where
             ("address", text(base.as_str())),
             ("home", text(base.path())),
             ("time_zone", text(self.site.time_zone().as_str())),
+            ("language", language.and_then(|one| text(one.as_str()))),
+            ("search", search.map(|address| self.address(&address))),
         ])
     }
 
@@ -112,20 +116,53 @@ where
                 let author = text(name.as_str());
                 ("author-archive", vec![("author", author)])
             }
+            Target::Search => return self.found_by(&Searched::default()),
         };
         let kinds = self.visitors().kinds(target);
         let size = self.index.build().permalinks.per_page.get();
         let listed = self.listed(target, &kinds, *page, size)?;
         let items = self.items(&listed.items)?;
-        let next = u64::from(page.get()) < listed.pages;
-        let next = next.then(|| page.get() + 1);
-        let around = [
-            ("previous", self.page_of(target, page.get().checked_sub(1))),
-            ("next", self.page_of(target, next)),
-        ];
+        let around = self.around(target, *page, listed.pages, "");
         let values = listed.values(*page, items);
         let named = [("kind", text(name))].into_iter().chain(about);
         Ok(fields(named.chain(values).chain(around)))
+    }
+
+    /// What the search page shows for `searched`.
+    pub(super) fn found_by(&self, searched: &Searched) -> Result<Value, AnswerError> {
+        let Searched { typed, page, found } = searched;
+        let listed = Listed {
+            items: found.items.iter().map(|(id, _)| id.clone()).collect(),
+            total: found.total,
+            pages: found.pages,
+        };
+        let items = self.items(&listed.items)?;
+        let words = Some(typed.text()).filter(|typed| !typed.is_empty());
+        let named = [("kind", text("search")), ("search", words.and_then(text))];
+        let query = format!("?{}", typed.as_form(SEARCH_FIELD));
+        let around = self.around(&Target::Search, *page, found.pages, &query);
+        let values = listed.values(*page, items);
+        Ok(fields(named.into_iter().chain(values).chain(around)))
+    }
+
+    /// The addresses of the pages before and after page `page` of the `pages` of `target`, each with
+    /// `query` after it.
+    fn around(
+        &self,
+        target: &Target,
+        page: PageNumber,
+        pages: u64,
+        query: &str,
+    ) -> [Named<'static>; 2] {
+        let next = u64::from(page.get()) < pages;
+        let next = next.then(|| page.get() + 1);
+        [
+            (
+                "previous",
+                self.page_of(target, page.get().checked_sub(1), query),
+            ),
+            ("next", self.page_of(target, next, query)),
+        ]
     }
 
     /// The item `id`, which a page of `kind` shows.
@@ -179,12 +216,14 @@ where
             .collect()
     }
 
-    /// The address of page `page` of `target`, if there is such a page.
-    fn page_of(&self, target: &Target, page: Option<u32>) -> Option<Value> {
+    /// The address of page `page` of `target` with `query` after it, if there is such a page.
+    fn page_of(&self, target: &Target, page: Option<u32>, query: &str) -> Option<Value> {
         let page = page.and_then(|page| PageNumber::parse(&page.to_string()));
         let addresses = self.index.build().addresses();
-        page.zip(addresses.target(target))
-            .map(|(page, address)| self.address(&addresses.paged(address, page)))
+        page.zip(addresses.target(target)).map(|(page, address)| {
+            let address = addresses.paged(address, page);
+            Value::text(&(site_path(&address, self.site.base_address()) + query))
+        })
     }
 
     /// `address` as a link to it has it.
@@ -202,7 +241,7 @@ where
         let given = details.excerpt.as_ref();
         let id = item.item.id();
         let content = if body || given.is_none() {
-            self.rendered(&id)?
+            self.rendered_from(&id, || Ok(Some(item)))?
         } else {
             None
         };

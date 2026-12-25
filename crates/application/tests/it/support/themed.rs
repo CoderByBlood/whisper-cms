@@ -80,7 +80,12 @@ pub fn now() -> Timestamp {
 
 /// The site at `base` with `files`, each a path and a text, without a theme.
 pub fn site_at(base: &str, files: &[(&str, &str)]) -> Served {
-    let text = format!("{SITE}{SETTINGS}").replace("https://example.com/", base);
+    site_with(&SITE.replace("https://example.com/", base), "", files)
+}
+
+/// The site whose settings begin with `first` and end with `last`, with `files`.
+pub fn site_with(first: &str, last: &str, files: &[(&str, &str)]) -> Served {
+    let text = format!("{first}{SETTINGS}{last}");
     let mut all = vec![("site.toml", text.as_str())];
     all.extend_from_slice(files);
     let history = History::of(&[&all]);

@@ -4,6 +4,7 @@
 use std::sync::atomic::Ordering;
 
 use application::serving::{Answer, AnswerError};
+use testkit::fakes::FakeRenderedItems;
 
 use crate::history::published;
 use crate::served::{Served, ask};
@@ -31,9 +32,11 @@ fn full() -> Served {
 }
 
 /// How many reads `served` needs to answer `request`: with any fewer, it is an error, and none of them
-/// is a failure of the theme, which answers at last.
-fn at_each_read(served: &Served, request: &str) -> usize {
+/// is a failure of the theme, which answers at last. Nothing read before is remembered, which would
+/// save a later try the reads that are to fail.
+fn at_each_read(served: &mut Served, request: &str) -> usize {
     for left in 0.. {
+        served.rendered = FakeRenderedItems::new(1 << 20);
         served.index.left.store(left, Ordering::Relaxed);
         match ask(served, request, now()) {
             Ok(answer) => {
@@ -64,8 +67,8 @@ fn a_page_whose_site_cannot_be_read_is_an_error_at_every_read() {
         "/author/ana/",
         "/nothing/",
     ] {
-        let served = asking(full(), &[]);
-        assert!(at_each_read(&served, request) > 0, "{request}");
+        let mut served = asking(full(), &[]);
+        assert!(at_each_read(&mut served, request) > 0, "{request}");
     }
 }
 
@@ -80,8 +83,8 @@ fn a_lookup_in_a_site_that_cannot_be_read_is_an_error_at_every_read() {
         r#"{"items":"recipes","date":"2026-01"}"#,
         r#"{"items":"recipes","fields":[["servings","=",2]]}"#,
     ] {
-        let served = asking(full(), &[lookup]);
-        let reads = at_each_read(&served, "/nothing/");
+        let mut served = asking(full(), &[lookup]);
+        let reads = at_each_read(&mut served, "/nothing/");
         assert!(reads > 1, "{lookup}");
     }
 }

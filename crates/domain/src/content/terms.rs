@@ -185,6 +185,12 @@ impl TermSet {
             .filter(move |term| term.id().taxonomy() == taxonomy)
     }
 
+    /// The term `id`.
+    #[must_use]
+    pub fn term(&self, id: &TermId) -> Option<&Term> {
+        self.terms.get(id)
+    }
+
     /// The terms of item `id`, sorted: those its references name, and the default category for a
     /// post without categories.
     #[must_use]

@@ -17,6 +17,27 @@ repository = "https://github.com/CoderByBlood/whisper-cms"
 [workspace.dependencies]
 cargo_metadata = "0.23"
 clap = { version = "4.6", features = ["derive"] }
+frostem = { version = "=3.20261223.0", default-features = false, features = [
+    "arabic",
+    "danish",
+    "dutch",
+    "english",
+    "finnish",
+    "french",
+    "german",
+    "greek",
+    "hungarian",
+    "italian",
+    "norwegian",
+    "portuguese",
+    "romanian",
+    "russian",
+    "spanish",
+    "swedish",
+    "tamil",
+    "turkish",
+] }
+icu_locale_core = { version = "2.4", default-features = false, features = ["alloc"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 serde = { version = "1", features = ["derive"] }
@@ -66,8 +87,8 @@ base64ct = { version = "1.8", default-features = false, features = ["alloc"] }
 # Content (specs/009-posts-and-pages/plan.md, Dependency Register).
 saphyr-parser = "0.4"
 unicode-normalization = "0.1"
-# Content index (specs/010-content-index/plan.md, Dependency Register).
-redb = "5.0"
+# Content index (specs/030-site-search/plan.md, Dependency Register).
+tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4-compression"] }
 # Content rendering (specs/016-content-rendering/plan.md, Dependency Register). `html5ever` follows
 # the version `ammonia` uses.
 comrak = { version = "1.4", default-features = false }
@@ -103,6 +124,7 @@ wat = { version = "=1.228.0", default-features = false }
 wasm-smith = { version = "0.228", default-features = false, features = ["wasmparser"] }
 
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
+
 [workspace.metadata.xtask]
 # Crates used by admin clients: built for every mobile target in rust-toolchain.toml.
 admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets", "adapter-signing", "adapter-index", "adapter-markup", "adapter-wasm", "adapter-sandbox", "adapter-templates"]
@@ -126,6 +148,24 @@ opt-level = 3
 [profile.dev.package.wasmi_ir]
 opt-level = 3
 [profile.dev.package.wasmparser]
+opt-level = 3
+
+# Without these, the tests that build and read many indexes take about a fifth longer.
+[profile.dev.package.ownedbytes]
+opt-level = 3
+[profile.dev.package.tantivy]
+opt-level = 3
+[profile.dev.package.tantivy-bitpacker]
+opt-level = 3
+[profile.dev.package.tantivy-columnar]
+opt-level = 3
+[profile.dev.package.tantivy-common]
+opt-level = 3
+[profile.dev.package.tantivy-fst]
+opt-level = 3
+[profile.dev.package.tantivy-sstable]
+opt-level = 3
+[profile.dev.package.tantivy-stacker]
 opt-level = 3
 
 [workspace.lints.rust]

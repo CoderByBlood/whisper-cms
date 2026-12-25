@@ -3,8 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use unicode_normalization::UnicodeNormalization;
-
 use super::{ContentTitle, Excerpt, Slug, TaxonomySlug};
 use crate::configuration::InvalidValue;
 
@@ -30,12 +28,7 @@ impl TermPath {
     /// [`InvalidValue::Empty`], [`InvalidValue::TooDeep`], or an error of [`Slug::new`] for the
     /// first slug that is not one ([`InvalidValue::Slug`] for an empty one, as in `a//b`).
     pub fn new(value: &str) -> Result<Self, InvalidValue> {
-        // ASCII is always in composed form, and a rebuild checks every path several times.
-        let composed: String = if value.is_ascii() {
-            value.to_owned()
-        } else {
-            value.nfc().collect()
-        };
+        let composed = crate::composed::composed(value);
         if composed.is_empty() {
             Err(InvalidValue::Empty)
         } else if composed.split('/').count() > Self::MAX_DEPTH {

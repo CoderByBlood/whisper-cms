@@ -66,6 +66,7 @@ fn every_target_has_its_page_kind() {
             PageKind::AuthorArchive,
             "author-archive",
         ),
+        (Target::Search, PageKind::Search, "search"),
     ];
     for (target, kind, written) in cases {
         assert_eq!(PageKind::of(Some(&target)), kind);

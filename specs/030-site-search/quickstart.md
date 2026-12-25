@@ -1,0 +1,9 @@
+# Quickstart: Validating Site Search
+
+1. **The new engine, before any search**: `cargo nextest run -p testkit -p adapter-index`, the tests `index_equivalence`, `index_interrupt`, and `rebuild_index` of `whisper`, then alone and in release `cargo nextest run -p whisper --release --profile timing --test it -E 'test(index_timing)'`. All present ones pass with their present limits. By hand: start a server, then run `whisper content list` and `whisper rebuild-index` in another terminal; both work.
+2. **Stored HTML**: `cargo nextest run -p application -p whisper -E 'test(stored_content)'`. By hand: let a post link to one that is scheduled a few minutes ahead, serve the site, and see the link appear at that minute without a rebuild.
+3. **Rules**: `cargo nextest run -p domain -p application -E 'test(search)'`. Words, accents, forms in 18 languages (SC-009), reading a search, order.
+4. **Ports**: `cargo nextest run -p testkit -p adapter-index -p adapter-markup`. Both suites, against fakes and adapters.
+5. **Whole server**: `cargo nextest run -p whisper -E 'test(search_)'`. The page, `/?s=`, hidden items, themes in both languages, settings, the command, the collection of SC-006, and the marked word that must be in no log.
+6. **Random sites** (SC-007) **and speed** (SC-001 to SC-004): `cargo nextest run -p whisper -p application --release --profile timing --test it -E 'test(search_timing) + test(random_searches_timing)'`.
+7. **By hand** (SC-008): with a `WHISPER_SETTINGS` of your own, serve a site without a theme. Its front page has a box. Search for a word, for another form of it, for two words in quotes, and with `-`. Schedule a post in the future: `whisper search` does not find it, and with `--at` after its date it does. Then add a box to a theme with the guide alone, and take the time.

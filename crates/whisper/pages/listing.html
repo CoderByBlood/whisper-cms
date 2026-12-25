@@ -9,10 +9,12 @@
 {%- endblock %}
 
 {% block main %}
+{%- block heading %}
 <h1>{% if found.kind == "home" %}{{ site.title }}{% else %}{% if found.date %}{{ found.date.year }}{% if found.date.month %}-{% if found.date.month < 10 %}0{% endif %}{{ found.date.month }}{% endif %}{% if found.date.day %}-{% if found.date.day < 10 %}0{% endif %}{{ found.date.day }}{% endif %}{% else %}{{ found.term.name|default(found.author)|default(found.type) }}{% endif %}{% endif %}</h1>
 {%- if found.term.description %}
 <p>{{ found.term.description }}</p>
 {%- endif %}
+{%- endblock %}
 {%- for item in found.items %}
 <article>
 <h2><a href="{{ item.address }}">{{ item.title }}</a></h2>
@@ -21,7 +23,9 @@
 <p>{{ item.excerpt }}</p>
 </article>
 {%- else %}
+{%- block empty %}
 <p>There is nothing here yet.</p>
+{%- endblock %}
 {%- endfor %}
 {% endblock %}
 

@@ -132,6 +132,7 @@ fn rebuilt_with(
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
                 html: testkit::content::default_html(),
+                language: None,
             },
             None,
         )
@@ -227,7 +228,7 @@ fn a_refused_rebuild_records_no_items_or_duration() {
 #[test]
 fn a_rebuild_that_cannot_write_is_failed() {
     let (clone, front_matter) = site(true);
-    let store = FakeIndexStore::default().held_by_another_process();
+    let store = FakeIndexStore::default().being_rebuilt();
     let (built, captured) = rebuilt(&clone, &front_matter, &store);
     assert!(!built);
     assert_eq!(outcome(&captured), Some("failed"));
@@ -249,6 +250,8 @@ fn a_listing_runs_in_its_span_with_counts_and_no_content() {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
@@ -308,6 +311,8 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
@@ -329,6 +334,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
                 html: testkit::content::default_html(),
+                language: None,
             },
             moment,
         )
@@ -362,6 +368,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
                 html: testkit::content::default_html(),
+                language: None,
             },
             moment,
         )
@@ -389,6 +396,7 @@ fn rules(zone: &TimeZoneName) -> application::content::SiteRules<'_> {
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
         html: testkit::content::default_html(),
+        language: None,
     }
 }
 
@@ -408,6 +416,8 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
@@ -425,6 +435,7 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
                     redirects: testkit::content::default_redirects(),
                     base: testkit::content::sample_base(),
                     html: testkit::content::default_html(),
+                    language: None,
                 },
             )
         })
@@ -546,6 +557,8 @@ fn a_resolution_records_its_outcome_and_target_and_never_the_address() {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     };

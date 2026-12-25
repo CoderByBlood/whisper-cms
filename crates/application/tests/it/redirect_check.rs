@@ -85,6 +85,7 @@ fn problems<S: AsRef<str>>(sources: &[(&[S], bool)]) -> Vec<(String, String)> {
             redirects: &Redirects::new(true, declared).unwrap(),
             base: sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     );
@@ -109,11 +110,16 @@ fn a_redirect_from_what_has_the_address_is_reported_at_its_entry() {
         (&["About"], false),
         (&["RECIPES"], false),
         (&["tag", "release"][..], false),
+        (&["Search"], false),
+        (&["search", "old"], false),
+        (&["author", "ana"], false),
     ]);
     let expected = [
         (1, "`/About/` is the address of `content/pages/about.md`"),
         (2, "`/RECIPES/` is the listing of `recipes`"),
         (3, "`/tag/release/` is the archive of the tag `release`"),
+        (4, "`/Search/` is the search page (`search.base`)"),
+        (5, "`/search/old/` is below the search page (`search.base`)"),
     ]
     .map(|(place, message)| (format!("redirects[{place}].from"), message.to_owned()));
     assert_eq!(found, expected);

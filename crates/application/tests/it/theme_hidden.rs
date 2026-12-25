@@ -9,7 +9,7 @@ use crate::served::ask;
 use crate::themed::{asking, called, now, post, site};
 
 /// What visitors ask for: every kind of page, and where the hidden items would be.
-const REQUESTS: [&str; 20] = [
+const REQUESTS: [&str; 26] = [
     "/",
     "/page/2/",
     "/2026/01/02/a/",
@@ -30,10 +30,16 @@ const REQUESTS: [&str; 20] = [
     "/secret/",
     "/secret/below/",
     "/nothing/",
+    "/search/?q=secret",
+    "/search/?q=words",
+    "/search/?q=below+OR+hidden",
+    "/search/?q=hi",
+    "/search/?q=news",
+    "/search/page/2/?q=hot",
 ];
 
 /// What a handler asks for in each of them.
-const LOOKUPS: [&str; 18] = [
+const LOOKUPS: [&str; 20] = [
     r#"{"items":"post"}"#,
     r#"{"items":"post","per_page":1,"page":2}"#,
     r#"{"items":"post","bodies":true}"#,
@@ -48,6 +54,8 @@ const LOOKUPS: [&str; 18] = [
     r#"{"items":"post","date":"2026-07"}"#,
     r#"{"items":"recipes","fields":[["servings",">=",1]]}"#,
     r#"{"items":"recipes","order":["servings","descending"]}"#,
+    r#"{"words":"words"}"#,
+    r#"{"words":"hi","term":"tags:hidden"}"#,
     r#"{"item":"/2026/01/09/secret/","body":true}"#,
     r#"{"item":"/recipes/secret/"}"#,
     r#"{"item":"/secret/"}"#,

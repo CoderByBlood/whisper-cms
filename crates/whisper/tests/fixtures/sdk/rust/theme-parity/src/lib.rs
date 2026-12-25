@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 use whispercms::theme::{
-    Answer, FieldValue, Item, Items, Link, Listing, Request, Site, SiteFacts, Term, Test,
+    Answer, FieldValue, Item, Items, Link, Listing, LookupError, Request, Site, SiteFacts, Term, Test,
 };
 
 /// Values of each kind that a template can get.
@@ -151,6 +151,8 @@ impl Said {
         self.say("site.address", &request.site.address);
         self.say("site.home", &request.site.home);
         self.say("site.time_zone", &request.site.time_zone);
+        self.optional("site.language", request.site.language.as_deref());
+        self.optional("site.search", request.site.search.as_deref());
     }
 
     /// What `items` gives, and whether it may be looked up.
@@ -158,6 +160,7 @@ impl Said {
         let listing = site.items(items);
         match &listing {
             Ok(listing) => self.listing(name, listing),
+            Err(LookupError::NoSearch) => self.say(name, "no search"),
             Err(_) => self.say(name, "refused"),
         }
         listing.is_ok()
@@ -174,6 +177,7 @@ fn show(request: &Request, site: &impl Site) -> Answer {
     said.request(request);
     let found = site.found();
     said.say("found.kind", found.kind());
+    said.optional("found.search", found.search());
     let mut answer = Answer::page("page").value("found", "found");
     if let Some(item) = found.clone().item() {
         said.item("item", &item);
@@ -240,6 +244,23 @@ fn ask(request: &Request, site: &impl Site) -> Answer {
             }
             said.items(site, "unknown", &Items::of("nothing"));
         }
+        "words" => {
+            let posts = || Items::of("post").words("one");
+            said.items(site, "best", &posts());
+            said.items(site, "newest", &posts().newest());
+            let few = Items::all().words("one \"the\" -third").per_page(1).page(2);
+            said.items(site, "all", &few);
+            said.items(site, "in term", &posts().term("categories", "guides"));
+            said.items(site, "by author", &posts().author("ana"));
+            said.items(site, "in time", &Items::all().words("one").date("2026-12"));
+            let fields = Items::of("recipes")
+                .words("soup")
+                .field("servings", Test::AtLeast, 2);
+            if said.items(site, "with fields", &fields.with_bodies()) {
+                answer = answer.value("bodies", "lookup.7.items");
+            }
+            said.items(site, "nothing", &Items::all().words("nowhere"));
+        }
         "many" => {
             for _ in 0..20 {
                 let _ = site.items(&Items::of("page"));
@@ -289,6 +310,7 @@ whispercms::theme! {
     page: show,
     author_archive: show,
     date_archive: show,
+    search: show,
     not_found: show,
     item("recipes"): show,
     listing("recipes"): show,

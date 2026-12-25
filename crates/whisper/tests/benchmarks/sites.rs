@@ -1,4 +1,4 @@
-//! The two sites the benchmarks read (research R8): made by rules and with fixed dates, so that
+//! The three sites the benchmarks read (research R8): made by rules and with fixed dates, so that
 //! each prepared folder holds the same.
 
 use std::fmt::Write as _;
@@ -9,7 +9,7 @@ use std::process::Stdio;
 
 use adapter_config::{DocumentFrontMatter, TomlFiles};
 use adapter_git::GixRepositories;
-use adapter_index::RedbIndex;
+use adapter_index::SiteIndex;
 use adapter_markup::Markdown;
 use application::configuration::load_site;
 use application::content::{Formats, SiteRules};
@@ -57,6 +57,14 @@ impl Site {
         }
     }
 
+    /// The plain site, in English and with a search, which the other two have turned off: so what is
+    /// measured of them does not pay for it (specs/030-site-search SC-005).
+    pub fn searched(folder: &Path) -> Self {
+        Self {
+            folder: folder.join("searched"),
+        }
+    }
+
     /// Its working copy.
     pub fn repository(&self) -> PathBuf {
         self.folder.join("repository")
@@ -70,17 +78,17 @@ impl Site {
     }
 
     /// Its index, built when it was prepared.
-    pub fn index(&self) -> RedbIndex {
-        RedbIndex::new(self.folder.join("index"))
+    pub fn index(&self) -> SiteIndex {
+        SiteIndex::new(self.folder.join("index"))
     }
 
     /// A folder for an index that is built to be measured, empty.
-    pub fn fresh_index(&self) -> Result<RedbIndex, String> {
+    pub fn fresh_index(&self) -> Result<SiteIndex, String> {
         let folder = self.folder.join("rebuilt");
         if folder.exists() {
             fs::remove_dir_all(&folder).map_err(text)?;
         }
-        Ok(RedbIndex::new(folder))
+        Ok(SiteIndex::new(folder))
     }
 
     /// Builds `index` from its commit, as `whisper rebuild-index` does.
@@ -88,7 +96,7 @@ impl Site {
         &self,
         configuration: &SiteConfiguration,
         policy: &PolicySet,
-        index: &RedbIndex,
+        index: &SiteIndex,
     ) -> Result<Rebuilt, String> {
         let repository = GixRepositories::default()
             .open(&self.repository())
@@ -153,14 +161,17 @@ pub enum Which {
     Plain,
     /// [`Site::full`].
     Full,
+    /// [`Site::searched`].
+    Searched,
 }
 
 impl Which {
     /// Makes the site and its index in `folder`.
     pub fn prepare(self, folder: &Path) -> Result<(), String> {
         match self {
-            Self::Plain => Site::plain(folder).make(&plain()),
+            Self::Plain => Site::plain(folder).make(&plain(&settings(OFF))),
             Self::Full => Site::full(folder).make(&full()),
+            Self::Searched => Site::searched(folder).make(&plain(&searched())),
         }
     }
 }
@@ -180,12 +191,25 @@ fn file(path: &str, content: &str) -> String {
     )
 }
 
+/// What turns the search of a site off.
+const OFF: &str = "\n[search]\nenabled = false\n";
+
+/// The settings of a site in English with a search.
+fn searched() -> String {
+    file(
+        "site.toml",
+        &SETTINGS.replace("[site]\n", "[site]\nlanguage = \"en\"\n"),
+    )
+}
+
+/// The settings of a site that says no more.
+const SETTINGS: &str = "schema = 1\n\n[site]\ntitle = \"Measured\"\n\
+                        base_address = \"http://localhost:8080/\"\n\n\
+                        [environments]\nproduction = \"main\"\n";
+
 /// The settings of a site, with `more`.
 fn settings(more: &str) -> String {
-    let start = "schema = 1\n\n[site]\ntitle = \"Measured\"\n\
-                 base_address = \"http://localhost:8080/\"\n\n\
-                 [environments]\nproduction = \"main\"\n";
-    file("site.toml", &format!("{start}{more}"))
+    file("site.toml", &format!("{SETTINGS}{more}"))
 }
 
 /// The front matter of a dated item, number `index`, with `more` fields.
@@ -220,8 +244,8 @@ fn sections(count: usize, linked: usize, index: usize) -> String {
     text
 }
 
-/// The stream of the plain site.
-fn plain() -> String {
+/// The stream of the plain site with `settings`.
+fn plain(settings: &str) -> String {
     let special = [
         // A post of some pages, with a link now and then.
         sections(20, 10, 1),
@@ -233,7 +257,7 @@ fn plain() -> String {
          | A | B |\n| - | - |\n| 1 | <b>2</b> |\n\n"
             .repeat(40),
     ];
-    let mut stream = commit(0) + &settings("");
+    let mut stream = commit(0) + settings;
     for index in 0..ITEMS {
         let text = dated(index, "") + &sections(12, 4, index);
         stream += &file(&format!("content/posts/{}/p{index}.md", index % 10), &text);
@@ -300,7 +324,7 @@ fn categories() -> String {
 /// The stream of the full site: its items, then [`MOVES`] commits that give the first [`MOVED`]
 /// another slug, the last of which declares its redirects.
 fn full() -> String {
-    let mut stream = commit(0) + &settings(DECLARATIONS);
+    let mut stream = commit(0) + &settings(&format!("{DECLARATIONS}{OFF}"));
     stream += &file("content/taxonomies/categories.toml", &categories());
     for index in 0..ITEMS {
         let (path, text) = item(index, false);
@@ -316,7 +340,7 @@ fn full() -> String {
             let redirects = (0..DECLARED).fold(String::new(), |text, at| {
                 text + &format!("\n[[redirects]]\nfrom = \"/old/{at}/\"\nto = \"/recipes/\"\n")
             });
-            stream += &settings(&format!("{DECLARATIONS}{redirects}"));
+            stream += &settings(&format!("{DECLARATIONS}{OFF}{redirects}"));
         }
     }
     stream

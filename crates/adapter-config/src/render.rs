@@ -55,6 +55,11 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
         "site.time_zone",
         &quote(site.time_zone().as_str()),
     );
+    comment(&mut text, SITE_SCHEMA, "site.language");
+    let (mark, language) = site
+        .language()
+        .map_or(("# ", "en"), |own| ("", own.as_str()));
+    let _ = writeln!(text, "{mark}language = {}", quote(language));
     let default_category = site.taxonomies().default_category().map_or_else(
         || "# default_category = \"uncategorized\"".to_owned(),
         |path| format!("default_category = {}", quote(path.as_str())),
@@ -112,6 +117,7 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     }
     types_and_fields(&mut text, site.content_types());
     permalinks_table(&mut text, site);
+    search_table(&mut text, site);
     redirect_tables(&mut text, site);
     html_table(&mut text, site.html());
     rate_limit_table(&mut text, site.rate_limit());
@@ -162,7 +168,11 @@ fn types_and_fields(text: &mut String, content_types: &ContentTypes) {
 fn permalinks_table(text: &mut String, site: &SiteConfiguration) {
     let permalinks = site.permalinks();
     let automatic = site.redirects().automatic();
-    let prefix = if permalinks == &Permalinks::default() && automatic {
+    let defaults = Permalinks {
+        search: permalinks.search.clone(),
+        ..Permalinks::default()
+    };
+    let prefix = if permalinks == &defaults && automatic {
         "# "
     } else {
         ""
@@ -186,6 +196,31 @@ fn permalinks_table(text: &mut String, site: &SiteConfiguration) {
         ("automatic_redirects", automatic.to_string()),
     ] {
         comment(text, SITE_SCHEMA, &format!("permalinks.{name}"));
+        let _ = writeln!(text, "{prefix}{name} = {value}");
+    }
+}
+
+/// Appends the `[search]` table with every setting of `site`, commented out when all are the defaults.
+/// When searching is off, there is no segment to show but the default one.
+fn search_table(text: &mut String, site: &SiteConfiguration) {
+    let default = Permalinks::default().search;
+    let search = &site.permalinks().search;
+    let left_out = site.search_leaves_out();
+    let prefix = if *search == default && left_out.is_empty() {
+        "# "
+    } else {
+        ""
+    };
+    let base = search.as_ref().or(default.as_ref());
+    let base = base.map_or_default(|base| quote(base.as_str()));
+    let kinds: Vec<String> = left_out.iter().map(|kind| quote(kind.folder())).collect();
+    let _ = write!(text, "\n# The search page.\n{prefix}[search]\n");
+    for (name, value) in [
+        ("enabled", search.is_some().to_string()),
+        ("base", base),
+        ("leave_out", format!("[{}]", kinds.join(", "))),
+    ] {
+        comment(text, SITE_SCHEMA, &format!("search.{name}"));
         let _ = writeln!(text, "{prefix}{name} = {value}");
     }
 }
@@ -310,6 +345,7 @@ fn field_table(text: &mut String, kind: &str, field: &FieldDeclaration) {
         ("list", options.list),
         ("required", options.required),
         ("queryable", options.queryable),
+        ("searchable", options.searchable),
     ] {
         if set {
             line(name, "true".to_owned());

@@ -77,7 +77,7 @@ Scanning tests too keeps "workspace code" literal: tests return concrete error t
   normal and build dependencies transitively and reports the full path to any banned crate.
 - **Initial banned list:** async runtimes (`tokio`, `async-std`, `smol`, `mio`), HTTP and web
   frameworks (`hyper`, `axum`, `actix-web`, `rocket`, `warp`, `tower`, `reqwest`), storage engines
-  (`sqlx`, `diesel`, `rusqlite`, `sled`, `redb`, `tantivy`), Git (`git2`, `gix`), and WebAssembly
+  (`sqlx`, `diesel`, `rusqlite`, `sled`, `redb`, `tantivy`; the content index has used the last since 2026-12-24, AD-118), Git (`git2`, `gix`), and WebAssembly
   runtimes (`wasmtime`, `wasmer`, `wasmi`).
 - **Rationale:** A data file can grow without code changes and is reviewed in pull requests.
 

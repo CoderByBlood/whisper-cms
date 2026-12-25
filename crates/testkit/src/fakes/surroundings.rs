@@ -17,6 +17,7 @@ use domain::theme::{Lookup, LookupLimits};
 pub struct FakeSurroundings {
     found: BTreeMap<String, String>,
     assets: BTreeMap<String, String>,
+    unsearched: BTreeMap<String, LookupRefusal>,
     asked: Vec<String>,
     takes: bool,
     refused: BTreeMap<String, ProposalRefusal>,
@@ -117,6 +118,13 @@ impl FakeSurroundings {
         self
     }
 
+    /// A fake that refuses `lookup` for `refusal`, which does not count.
+    #[must_use]
+    pub fn refusing_lookup(mut self, lookup: &str, refusal: LookupRefusal) -> Self {
+        self.unsearched.insert(lookup.to_owned(), refusal);
+        self
+    }
+
     /// A fake whose asset `name` is at `address`.
     #[must_use]
     pub fn asset_at(mut self, name: &str, address: &str) -> Self {
@@ -138,6 +146,9 @@ impl Surroundings for FakeSurroundings {
         }
         Lookup::parse(lookup)?;
         let lookup = String::from_utf8_lossy(lookup).into_owned();
+        if let Some(refusal) = self.unsearched.get(&lookup) {
+            return Err(*refusal);
+        }
         let found = self.found.get(&lookup).map_or("null", String::as_str);
         self.asked.push(lookup);
         Ok(found)

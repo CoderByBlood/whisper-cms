@@ -242,6 +242,7 @@ fn a_site_s_own_permalinks_and_bases_read_back_equal() {
         page_base: segment("p"),
         date_base: Some(segment("archive")),
         per_page: PerPage::new(25).unwrap(),
+        search: Some(segment("find")),
     };
     for permalinks in [permalinks, Permalinks::default()] {
         let site = site(None)
@@ -374,6 +375,7 @@ fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
         html: testkit::content::default_html(),
+        language: None,
     };
     for item in items {
         for format in FrontMatterFormat::ALL {
@@ -730,4 +732,41 @@ fn roles_without_descriptions_render_and_validate_back() {
         validate_policy_files(Path::new("/s/policy"), &files).unwrap(),
         set
     );
+}
+
+#[test]
+fn a_site_s_language_and_search_read_back_equal() {
+    use domain::address::{Permalinks, Segment};
+    use domain::content::ContentKind;
+
+    let plain = site(None).unwrap();
+    let language = domain::search::Language::new("pt-BR").unwrap();
+    let all = [ContentKind::Post, ContentKind::Page];
+    let moved = Permalinks {
+        search: Some(Segment::new("busca").unwrap()),
+        ..Permalinks::default()
+    };
+    let off = Permalinks {
+        search: None,
+        ..Permalinks::default()
+    };
+    let mut fingerprints = vec![plain.fingerprint()];
+    for site in [
+        plain.clone().with_language(Some(language)),
+        plain
+            .clone()
+            .with_search_leaving_out(all.into_iter().collect()),
+        plain
+            .clone()
+            .with_search_leaving_out([ContentKind::Page].into_iter().collect()),
+        plain.clone().with_permalinks(moved).unwrap(),
+        plain.with_permalinks(off).unwrap(),
+    ] {
+        let text = render_site_configuration(&site);
+        let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+        assert_eq!(read, site, "{text}");
+        assert_eq!(read.fingerprint(), site.fingerprint());
+        assert!(!fingerprints.contains(&site.fingerprint()), "{text}");
+        fingerprints.push(site.fingerprint());
+    }
 }

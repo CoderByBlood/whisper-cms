@@ -109,6 +109,7 @@ fn check(
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         policy,
     )
@@ -427,6 +428,7 @@ fn files_that_cannot_be_read_are_named_with_why() {
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     );
@@ -463,6 +465,7 @@ fn files_that_cannot_be_read_are_named_with_why() {
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     );
@@ -775,6 +778,7 @@ fn an_undefined_default_category_is_reported_in_the_site_configuration() {
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     );
@@ -930,6 +934,7 @@ fn check_under(
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
+            language: None,
         },
         None,
     )

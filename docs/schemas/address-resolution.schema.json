@@ -25,7 +25,8 @@
         { "$ref": "#/$defs/term" },
         { "$ref": "#/$defs/listing" },
         { "$ref": "#/$defs/date" },
-        { "$ref": "#/$defs/author" }
+        { "$ref": "#/$defs/author" },
+        { "$ref": "#/$defs/search" }
       ]
     },
     "page": {
@@ -105,6 +106,14 @@
         "type": { "const": "author" },
         "kind": { "type": "string" },
         "name": { "type": "string" }
+      }
+    },
+    "search": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "search" }
       }
     }
   }

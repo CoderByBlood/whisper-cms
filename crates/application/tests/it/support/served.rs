@@ -2,10 +2,11 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use application::extensions::RequestFacts;
 use application::index::{IndexBuild, IndexStore, IndexedItem, IndexedTerm};
+use application::search::SearchPlaces;
 use application::serving::{Answer, AnswerError, Answers as _, ServedSite};
 use application::themes::{BuiltInPages, Themes};
 use domain::address::Permalinks;
@@ -44,6 +45,7 @@ pub fn serve(store: &FakeIndexStore, settings: SiteConfiguration) -> Served {
     let sources = [
         ("item", "built-in item"),
         ("listing", "built-in listing"),
+        ("search", "built-in search"),
         ("not-found", "built-in not found"),
     ];
     ServedSite {
@@ -53,6 +55,7 @@ pub fn serve(store: &FakeIndexStore, settings: SiteConfiguration) -> Served {
         rendered: FakeRenderedItems::new(1 << 20),
         markup: FakeMarkup,
         metrics: Box::leak(Box::default()),
+        searches: SearchPlaces::with(1, 0, Duration::ZERO),
         themes: Themes {
             sandbox: FakeSandbox::default(),
             states: FakeExtensionStates::default(),
@@ -147,5 +150,5 @@ pub fn ask(served: &Served, request: &str, moment: Timestamp) -> Result<Answer, 
         query: query.map(str::to_owned),
         headers: Vec::new(),
     };
-    served.answer(served.find(path, moment)?, None, asked, moment)
+    served.answer(served.find(path, query, moment)?, None, asked, moment)
 }

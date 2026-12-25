@@ -107,8 +107,8 @@ impl ListError {
             Self::Index(IndexError::Missing) => "no_index",
             Self::Index(IndexError::Stale { .. }) => "stale_index",
             Self::Index(IndexError::Damaged { .. }) => "damaged_index",
-            Self::Index(IndexError::InUse) => "in_use",
-            Self::Index(IndexError::Unwritable { .. }) => "io",
+            // Neither happens to a reader.
+            Self::Index(IndexError::InUse | IndexError::Unwritable { .. }) => "io",
             Self::OtherCommit { .. } => "other_commit",
             Self::OtherTimeZone { .. } => "other_time_zone",
             Self::OtherConfiguration => "other_configuration",
@@ -150,7 +150,7 @@ pub fn list_content<S: IndexStore>(
 }
 
 /// Checks that `build` is of the commit `checked_out` and has the time zone, the content types,
-/// the taxonomies, and the permalinks of `rules`, which the addresses it stores depend on.
+/// the taxonomies, the permalinks, the language, and the permitted HTML of `rules`, which what it stores depends on.
 pub(crate) fn same_site(
     build: &IndexBuild,
     checked_out: &CommitId,
@@ -160,6 +160,8 @@ pub(crate) fn same_site(
         if (&build.types, &build.permalinks, &build.taxonomies)
             == (rules.types, rules.permalinks, rules.taxonomies)
             && build.redirects == rules.redirects.digest(rules.base)
+            && build.html == rules.html.digest()
+            && build.language.as_ref() == rules.language
         {
             Ok(())
         } else {

@@ -343,6 +343,12 @@ pub enum InvalidValue {
     /// A required field with a default.
     #[error("must not have a `default` when it is `required`")]
     RequiredWithDefault,
+    /// A field marked searchable whose type holds no words.
+    #[error("cannot be `searchable`: {field_type} fields hold no words")]
+    NotSearchable {
+        /// The field's type.
+        field_type: &'static str,
+    },
     /// A field marked queryable whose type cannot be queried.
     #[error("cannot be `queryable`: {field_type} fields cannot be searched or sorted")]
     NotQueryable {

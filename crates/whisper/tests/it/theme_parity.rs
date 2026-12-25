@@ -215,6 +215,7 @@ fn each_parity_theme_has_every_kind_of_route_and_imports_every_function() {
         "GET not-found",
         "GET page",
         "GET post",
+        "GET search",
     ];
     assert_eq!(routes, [expected, expected]);
 }

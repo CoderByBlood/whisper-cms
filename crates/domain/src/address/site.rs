@@ -3,7 +3,7 @@
 //! R5, R7).
 
 use super::path::fold;
-use super::{Address, ArchiveDate, PageNumber, Part, Permalinks, Reserved, Target, Token};
+use super::{Address, ArchiveDate, PageNumber, Part, Permalinks, Reserved, Segment, Target, Token};
 use crate::configuration::TimeZoneName;
 use crate::content::{
     ContentItem, ContentKind, ContentTypes, Slug, Taxonomies, TaxonomySlug, TermId, TermPath,
@@ -147,7 +147,21 @@ impl<'a> Addresses<'a> {
                 self.permalinks.author_base.as_str().to_owned(),
                 name.as_str().to_owned(),
             ])),
+            Target::Search => self.search(),
         }
+    }
+
+    /// The address of the search page; `None` when the site has no search.
+    #[must_use]
+    pub fn search(&self) -> Option<Address> {
+        let base = self.permalinks.search.as_ref();
+        base.map(|base| Address::of(vec![base.as_str().to_owned()]))
+    }
+
+    /// Whether `segment` is that of the search page.
+    fn is_search(&self, segment: &str) -> bool {
+        let base = self.permalinks.search.as_ref();
+        base.is_some_and(|base| base.as_str() == fold(segment))
     }
 
     /// `address`'s page `page`: the address itself for the first page, and
@@ -165,7 +179,7 @@ impl<'a> Addresses<'a> {
     }
 
     /// Why no item may have `address`: it has the shape of a numbered page, a date archive, or
-    /// an author archive, or lies under a taxonomy's or the author base (research R7), or below `/media/`, whether or
+    /// an author archive, or lies under a taxonomy's, the author, or the search base (research R7), or below `/media/`, whether or
     /// not that archive exists.
     #[must_use]
     pub fn reserved(&self, address: &Address) -> Option<Reserved> {
@@ -178,6 +192,8 @@ impl<'a> Addresses<'a> {
             Some(Reserved::NumberedPage)
         } else if first.as_deref() == Some(self.permalinks.author_base.as_str()) {
             Some(Reserved::AuthorBase)
+        } else if segments.first().is_some_and(|first| self.is_search(first)) {
+            Some(Reserved::SearchBase)
         } else if let Some(taxonomy) = self.taxonomies.iter().find(|taxonomy| {
             first.as_deref()
                 == Some(
@@ -209,7 +225,10 @@ impl<'a> Addresses<'a> {
             let slug = taxonomy.slug();
             self.permalinks.taxonomy_base(slug, self.taxonomies)
         });
-        let firsts = bases.chain([self.permalinks.author_base.as_str(), "media"]);
+        let search = self.permalinks.search.as_ref().map(Segment::as_str);
+        let firsts = bases
+            .chain([self.permalinks.author_base.as_str(), "media"])
+            .chain(search);
         let day = ArchiveDate::new(2026, Some(1), Some(1)).ok();
         let days = day.into_iter().flat_map(|date| {
             let kinds = self.types.kinds();
@@ -222,7 +241,7 @@ impl<'a> Addresses<'a> {
             .collect()
     }
 
-    /// The date or author archive `segments` have the shape of, if any: a request's segments
+    /// The search page, or the date or author archive `segments` have the shape of, if any: a request's segments
     /// after a numbered page is split off (research R5 step 4).
     #[must_use]
     pub fn shape(&self, segments: &[String]) -> Option<Target> {
@@ -235,6 +254,7 @@ impl<'a> Addresses<'a> {
                         name,
                     })
             }
+            [base] if self.is_search(base) => Some(Target::Search),
             _ => self.date(segments),
         }
     }

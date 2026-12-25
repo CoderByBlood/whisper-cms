@@ -6,6 +6,7 @@ title = "Sea & Salt"
 description = "Boats, and what to eat on them"
 base_address = "https://example.com/"
 time_zone = "UTC"
+language = "en"
 
 [environments]
 production = "main"

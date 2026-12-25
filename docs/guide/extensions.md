@@ -146,7 +146,7 @@ for the log, `observe-requests` when it handles the events of requests, `emit-ev
 [calls services](#calling-services). Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. A plugin that only listens to other plugins requests
 `observe-requests` as optional. `optional` may also name an event of another plugin. `host_interface` is
-the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, and `^0.3.6` for one with settings. `optional` naming something that the module does not use is
+the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, `^0.3.6` for one with settings, and `^0.3.7` for a theme with the route `search`. `optional` naming something that the module does not use is
 refused. `scripts` are the addresses that a plugin that adds scripts wants them from, and `accepts` is what a theme
 [accepts of plugins](themes.md#what-plugins-propose).
 
@@ -379,6 +379,7 @@ one that requests it as optional receives only the events of the system.
 | `service-not-granted` | A plugin may call some of its services, and this one is not granted. | Add it to `services` in the grant, if you want to allow it. |
 | `needless-service` | A grant of a service that the plugin does not declare. | Delete it, or correct the host. |
 | `settings-not-installed` | There are settings for an extension that is not installed. | Delete them, or install the extension. |
+| `search-without-rules` | The site has a search, and names no [language](configuration.md#search), or one without rules here, so words are found only as they are written. | Write `language` under `[site]`, or leave it. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
 
 ## Settings
@@ -2270,7 +2271,7 @@ support it.
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.6` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.7` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -2283,7 +2284,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.6. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.7. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -2350,7 +2351,8 @@ length of the request's data. All texts are UTF-8, and all data is JSON.
   path below `assets/`. It returns `-3` if the theme has none with this name.
 - `find(address, length)` looks up published content, and returns the length of what it found, which
   `read(address, capacity)` of `whispercms:content` then copies. It returns `-3` when the call has asked 20
-  times already, or for more than 8 MiB of bodies, and costs 10,000 units more. A lookup that is not
+  times already, or for more than 8 MiB of bodies. A lookup by words returns `-4` on a site without a search, and `-5` when
+  too many others are searching. Each costs 10,000 units more. A lookup that is not
   written as one is a fault.
 - `answer(address, length)` gives the answer, and returns `0`. The last one counts, and it is checked when
   the handler has ended.

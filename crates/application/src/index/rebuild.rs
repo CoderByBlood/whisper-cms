@@ -14,6 +14,7 @@ use domain::content::{
 };
 use domain::policy::PolicySet;
 use domain::repository::{CommitId, RepositoryPath, UncommittedChange};
+use domain::search::Vocabulary;
 use tracing::Span;
 
 use super::commit_content::CommitContent;
@@ -23,6 +24,8 @@ use super::ports::{
     IndexedTerm,
 };
 use super::redirects::{Kept, Present, declared_redirects, kept_redirects};
+use super::rendered::{Linked, final_content};
+use super::words::Texts;
 use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::content::{
     CONTENT_DIRECTORY, ContentFiles, Formats, FrontMatter, SiteRules, check_content, split,
@@ -47,6 +50,17 @@ pub(super) fn page_visibility(
     .take(MAX_PAGE_LEVELS)
     .map(|page| VisibleFrom::of(page.details()))
     .fold(VisibleFrom::Always, VisibleFrom::later)
+}
+
+/// From when visitors see `item`, one of a site with `pages`.
+fn visible_from(
+    pages: &BTreeMap<(ContentKind, &ContentPath), &Page>,
+    item: &ContentItem,
+) -> VisibleFrom {
+    match item {
+        ContentItem::Post(post) => VisibleFrom::of(post.details()),
+        ContentItem::Page(page) => page_visibility(pages, page),
+    }
 }
 
 /// The items' addresses, in item order.
@@ -215,7 +229,7 @@ fn outcome(result: Result<(), &RebuildError>) -> &'static str {
 /// unfinished, that the commit is verified, and that the working copy has no uncommitted change
 /// to `site.toml`, `policy/`, or `content/`. The content is then checked as `whisper validate`
 /// checks it, against `rules`, and authors checked when `policy` is given; only valid content is
-/// written, every item of every kind with its body and its terms, in identity order, then every
+/// written, every item of every kind with its body, its final HTML, and its terms, in identity order, then every
 /// term with the numbers of items of each kind holding it, and committed whole. Opens span `whisper.index.rebuild`, and records `whisper.index.items` by kind and
 /// `whisper.index.rebuild.duration` for each build.
 ///
@@ -338,21 +352,41 @@ fn build(
         .map(|(target, address)| (target.clone(), address.as_ref().map(Address::key)))
         .collect();
     let kept = kept(&present)?;
-    let mut rebuild = Digested::new(store.rebuild()?);
-    let stored_items = targets
+    let mut rebuild = Digested::new(store.rebuild(rules.types)?);
+    let addresses = targets
         .iter()
-        .filter(|(target, _)| matches!(target, Target::Item(_)));
-    for (item, (_, address)) in checked.set.items().zip(stored_items) {
-        rebuild.put(&IndexedItem {
+        .filter(|(target, _)| matches!(target, Target::Item(_)))
+        .map(|(_, address)| address.as_ref());
+    let listed: Vec<_> = checked
+        .set
+        .items()
+        .zip(addresses)
+        .map(|(item, address)| (item.id(), (visible_from(&pages, item), address)))
+        .collect();
+    let linked: Linked<'_> = listed.iter().cloned().collect();
+    // Without a search page, no words are read.
+    let texts = Texts {
+        types: rules.types,
+        terms: &checked.terms,
+    };
+    let searched = rules.permalinks.search.as_ref();
+    let mut vocabulary = searched.map(|_| Vocabulary::new(rules.language));
+    for (item, (id, (visible_from, address))) in checked.set.items().zip(&listed) {
+        let body = body(files, &checked.files, item)?;
+        let content = final_content(formats.markup, rules, &linked, id, &body);
+        let words = vocabulary.as_mut().map(|vocabulary| {
+            let text = content.as_ref().map(|content| content.content.text());
+            texts.words(vocabulary, item, &text.unwrap_or_default())
+        });
+        let stored = content.map_or(Ok(()), |content| rebuild.put_content(id, &content));
+        let item = IndexedItem {
             item: item.clone(),
-            body: body(files, &checked.files, item)?,
-            visible_from: match item {
-                ContentItem::Post(post) => VisibleFrom::of(post.details()),
-                ContentItem::Page(page) => page_visibility(&pages, page),
-            },
-            terms: checked.terms.item_terms(&item.id()).to_vec(),
-            address: address.clone(),
-        })?;
+            body,
+            visible_from: *visible_from,
+            terms: checked.terms.item_terms(id).to_vec(),
+            address: address.cloned(),
+        };
+        stored.and_then(|()| rebuild.put(&item, words.as_ref()))?;
     }
     for term in &terms {
         rebuild.put_term(term)?;
@@ -430,7 +464,9 @@ fn build_record(
         types: rules.types.clone(),
         custom,
         permalinks: rules.permalinks.clone(),
+        language: rules.language.cloned(),
         redirects: rules.redirects.digest(rules.base),
+        html: rules.html.digest(),
         former_page_bases: kept.page_bases.clone(),
         // The digest of nothing: the commit replaces it by that of what was put.
         digest: Fingerprint::of(b""),

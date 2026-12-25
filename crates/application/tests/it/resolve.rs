@@ -34,6 +34,8 @@ fn build() -> IndexBuild {
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        html: domain::html::PermittedHtml::built_in().digest(),
+        language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
     }
@@ -378,6 +380,38 @@ fn numbered_pages_are_found_up_to_the_last_page_of_visible_items() {
     ));
     assert_eq!(
         resolve(&index, today(), "/blog/page/02/"),
+        Resolution::NotFound
+    );
+}
+
+/// Whether a page of a search has results is known only once it was searched for, so each is found.
+#[test]
+fn the_search_page_is_found_with_every_number() {
+    let index = paged_index();
+    for (request, page) in [
+        ("/blog/search/", 1),
+        ("/blog/search/page/2/", 2),
+        ("/blog/search/page/900/", 900),
+    ] {
+        assert_eq!(
+            found(&index, today(), request),
+            Some((Target::Search, page)),
+            "{request}"
+        );
+    }
+    let search = Paged {
+        target: Target::Search,
+        page: PageNumber::FIRST,
+    };
+    for otherwise in ["/blog/Search/", "/blog/search", "/blog/search/page/1/"] {
+        assert_eq!(
+            resolve(&index, today(), otherwise),
+            Resolution::canonical(search.clone(), address(&["search"])),
+            "{otherwise}"
+        );
+    }
+    assert_eq!(
+        resolve(&index, today(), "/blog/search/tips/"),
         Resolution::NotFound
     );
 }
