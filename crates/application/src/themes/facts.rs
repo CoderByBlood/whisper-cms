@@ -241,7 +241,7 @@ where
         let given = details.excerpt.as_ref();
         let id = item.item.id();
         let content = if body || given.is_none() {
-            self.rendered(&id)?
+            self.rendered_from(&id, || Ok(Some(item)))?
         } else {
             None
         };

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::ops::{Bound, RangeBounds};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use application::index::IndexError;
 use domain::search::{Form, Part, Scale, Score, SearchTerms, Sought, Standing, Stem, Times, Word};
@@ -46,24 +47,38 @@ type Found = (Vec<u8>, Score);
 /// A document that visitors do not see.
 const UNSEEN: usize = usize::MAX;
 
-/// The items of one segment that visitors see. Each has a number, its place among them.
-struct Seen<'a> {
-    segment: &'a SegmentReader,
-    /// For each document, the number of the item.
-    numbers: Vec<usize>,
-    documents: Vec<DocId>,
-    lengths: Vec<u64>,
+/// An item that visitors see, by what is read of it for every search. A key of a column is given by its
+/// number, which is in the order of the keys.
+struct Shown {
+    document: DocId,
+    /// How many words it has.
+    length: u64,
+    order: Option<u64>,
+    date: Option<u64>,
+    address: u64,
 }
 
-/// How often one item has a word in one place.
-struct Counted {
-    typed: [u32; 3],
-    /// The most of any stem.
-    stems: [u32; 3],
+/// The items of one segment that visitors see at some moment. Each has a number, its place among them.
+#[derive(Default)]
+pub struct Visible {
+    /// The last instant that items are seen from. Until the next has come, the same items are seen.
+    until: Option<Bound<u64>>,
+    /// For each document, the number of the item.
+    numbers: Vec<usize>,
+    items: Vec<Shown>,
+}
+
+/// What the last search saw of a segment. Reading it for each would take longer than most searches do.
+pub type Remembered = Mutex<Option<Arc<Visible>>>;
+
+/// The items of one segment that a search is among.
+struct Seen<'a> {
+    segment: &'a SegmentReader,
+    visible: Arc<Visible>,
 }
 
 /// The numbers of the keys of `column` in `range`.
-fn numbers_in(column: &BytesColumn, range: &Range) -> Result<impl RangeBounds<u64>, IndexError> {
+fn numbers_in(column: &BytesColumn, range: &Range) -> Result<(Bound<u64>, Bound<u64>), IndexError> {
     let (start, end) = (Bound::Included(&range.0), Bound::Included(&range.1));
     column
         .dictionary()
@@ -76,51 +91,83 @@ fn column(segment: &SegmentReader, name: &str) -> Result<Option<BytesColumn>, In
     segment.fast_fields().bytes(name).map_err(damaged)
 }
 
+impl Visible {
+    /// The items of `segment` whose number in `since` is in `visible`.
+    fn read(
+        segment: &SegmentReader,
+        since: &BytesColumn,
+        visible: (Bound<u64>, Bound<u64>),
+    ) -> Result<Self, IndexError> {
+        let columns: Result<Vec<_>, _> = [ORDER_NAME, DATE_NAME, ADDRESS_NAME]
+            .iter()
+            .map(|name| column(segment, name))
+            .collect();
+        let lengths = segment.fast_fields().u64(LENGTH_NAME).map_err(damaged);
+        columns.and_then(|columns| {
+            lengths.map(|lengths| {
+                let ordinal = |at: usize, document: DocId| {
+                    let column = columns.get(at).and_then(Option::as_ref);
+                    column.and_then(|column| column.ords().first(document))
+                };
+                let mut numbers = vec![UNSEEN; as_index(segment.max_doc())];
+                let mut items = Vec::new();
+                for document in segment.doc_ids_alive() {
+                    let from = since.ords().first(document);
+                    if from.is_none_or(|from| !visible.contains(&from)) {
+                        continue;
+                    }
+                    for number in numbers.iter_mut().skip(as_index(document)).take(1) {
+                        *number = items.len();
+                    }
+                    items.push(Shown {
+                        document,
+                        length: lengths.first(document).unwrap_or_default(),
+                        order: ordinal(0, document),
+                        date: ordinal(1, document),
+                        address: ordinal(2, document).unwrap_or_default(),
+                    });
+                }
+                Self {
+                    until: Some(visible.1),
+                    numbers,
+                    items,
+                }
+            })
+        })
+    }
+}
+
 impl<'a> Seen<'a> {
-    /// The items of `segment` that visitors see at `by`.
-    fn new(segment: &'a SegmentReader, by: u128) -> Result<Self, IndexError> {
-        let mut seen = Self {
-            segment,
-            numbers: Vec::new(),
-            documents: Vec::new(),
-            lengths: Vec::new(),
-        };
+    /// The items of `segment` that visitors see at `by`: what is `remembered`, if it is still right.
+    fn new(
+        segment: &'a SegmentReader,
+        remembered: &Remembered,
+        by: u128,
+    ) -> Result<Self, IndexError> {
         let until = (Vec::new(), by.to_be_bytes().to_vec());
         column(segment, SINCE_NAME)
             .and_then(|since| {
-                // A segment without the column has no words.
-                since.map_or(Ok(()), |since| {
-                    let lengths = segment.fast_fields().u64(LENGTH_NAME).map_err(damaged);
-                    lengths.and_then(|lengths| {
-                        numbers_in(&since, &until).map(|visible| {
-                            seen.numbers = segment.doc_ids_alive().fold(
-                                vec![
-                                    UNSEEN;
-                                    usize::try_from(segment.max_doc()).unwrap_or(usize::MAX)
-                                ],
-                                |mut numbers, document| {
-                                    let from = since.ords().first(document);
-                                    let number = numbers.iter_mut().skip(as_index(document));
-                                    if from.is_some_and(|from| visible.contains(&from)) {
-                                        for number in number.take(1) {
-                                            *number = seen.documents.len();
-                                        }
-                                        seen.documents.push(document);
-                                        seen.lengths.extend(lengths.first(document));
-                                    }
-                                    numbers
-                                },
-                            );
-                        })
+                let visible = since.map(|since| {
+                    numbers_in(&since, &until).and_then(|visible| {
+                        // Others who search wait, as they would have to read the same.
+                        let mut last = remembered.lock().unwrap_or_else(PoisonError::into_inner);
+                        let same = last.as_ref().filter(|last| last.until == Some(visible.1));
+                        same.map_or_else(
+                            || Visible::read(segment, &since, visible).map(Arc::new),
+                            |same| Ok(Arc::clone(same)),
+                        )
+                        .inspect(|visible| *last = Some(Arc::clone(visible)))
                     })
-                })
+                });
+                // A segment without the column has no words.
+                visible.transpose().map(Option::unwrap_or_default)
             })
-            .map(|()| seen)
+            .map(|visible| Self { segment, visible })
     }
 
     /// The number of the item of `document`, if visitors see it.
     fn number(&self, document: DocId) -> Option<usize> {
-        let number = self.numbers.get(as_index(document)).copied();
+        let number = self.visible.numbers.get(as_index(document)).copied();
         number.filter(|number| *number != UNSEEN)
     }
 
@@ -186,11 +233,8 @@ impl<'a> Seen<'a> {
         form: &Form,
         stems: &BTreeSet<String>,
     ) -> Result<Vec<Times>, IndexError> {
-        let mut counted: Vec<Counted> = Vec::new();
-        counted.resize_with(self.documents.len(), || Counted {
-            typed: [0; 3],
-            stems: [0; 3],
-        });
+        // Until the end, `forms` has the most of any stem.
+        let mut counted = vec![Times::default(); self.visible.items.len()];
         let freqs = IndexRecordOption::WithFreqs;
         let typed = (0_usize..)
             .zip(lists.layout.words)
@@ -219,7 +263,7 @@ impl<'a> Seen<'a> {
                             self.postings(field, stem, freqs).map(|postings| {
                                 let count = |number: usize, postings: &SegmentPostings| {
                                     let one = counted.get_mut(number).into_iter();
-                                    for most in one.filter_map(|one| one.stems.get_mut(place)) {
+                                    for most in one.filter_map(|one| one.forms.get_mut(place)) {
                                         *most = postings.term_freq().max(*most);
                                     }
                                 };
@@ -231,23 +275,18 @@ impl<'a> Seen<'a> {
                     })
             })
             .map(|()| {
-                let times = |Counted { typed, stems }: &Counted| {
-                    let mut forms = *stems;
+                for Times { typed, forms } in &mut counted {
                     for (forms, typed) in forms.iter_mut().zip(typed) {
                         *forms = forms.saturating_sub(*typed);
                     }
-                    Times {
-                        typed: *typed,
-                        forms,
-                    }
-                };
-                counted.iter().map(times).collect()
+                }
+                counted
             })
     }
 
     /// How often each item has the phrase of `parts`.
     fn phrase(&self, lists: &Lists, parts: &[Part]) -> Result<Vec<Times>, IndexError> {
-        let mut times = vec![Times::default(); self.documents.len()];
+        let mut times = vec![Times::default(); self.visible.items.len()];
         (0_usize..)
             .zip(lists.layout.words)
             .try_for_each(|(place, field)| {
@@ -360,7 +399,8 @@ impl<'a> Seen<'a> {
         self.keys(field, &beginning_range(word), placed, |_, mut postings| {
             let mut positions = Vec::new();
             for ((number, _), ends) in begun.iter().zip(&mut ends) {
-                let document = self.documents.get(*number).copied().unwrap_or(TERMINATED);
+                let item = self.visible.items.get(*number);
+                let document = item.map_or(TERMINATED, |item| item.document);
                 if reaches(&mut postings, document) {
                     postings.positions(&mut positions);
                     ends.extend_from_slice(&positions);
@@ -418,7 +458,8 @@ impl Lists {
         }
         let segments = self.searcher.segment_readers().iter();
         let seen: Result<Vec<Seen<'_>>, _> = segments
-            .map(|segment| Seen::new(segment, asked.by))
+            .zip(&self.remembered)
+            .map(|(segment, remembered)| Seen::new(segment, remembered, asked.by))
             .collect();
         seen.and_then(|seen| {
             let sought: Result<Vec<Vec<Vec<Times>>>, _> = asked
@@ -467,7 +508,7 @@ impl Lists {
     fn wanted(&self, segments: &[Seen<'_>], kinds: &[Kind]) -> Result<Vec<Vec<bool>>, IndexError> {
         let mut wanted: Vec<Vec<bool>> = segments
             .iter()
-            .map(|seen| vec![false; seen.documents.len()])
+            .map(|seen| vec![false; seen.visible.items.len()])
             .collect();
         kinds
             .iter()
@@ -483,13 +524,14 @@ impl Lists {
                         column(seen.segment, ORDER_NAME).and_then(|order| {
                             order.map_or(Ok(()), |order| {
                                 numbers_in(&order, &kind.order).map(|of_kind| {
-                                    for (wanted, document) in wanted.iter_mut().zip(&seen.documents)
+                                    for (wanted, item) in wanted.iter_mut().zip(&seen.visible.items)
                                     {
-                                        let place = order.ords().first(*document);
-                                        *wanted |= place
+                                        let document = item.document;
+                                        *wanted |= item
+                                            .order
                                             .is_some_and(|place| of_kind.contains(&place))
-                                            && (kind.lists.is_empty() || lists.holds(*document))
-                                            && (kind.tags.is_empty() || tags.holds(*document));
+                                            && (kind.lists.is_empty() || lists.holds(document))
+                                            && (kind.tags.is_empty() || tags.holds(document));
                                     }
                                 })
                             })
@@ -511,9 +553,10 @@ fn found(
     wanted: &[Vec<bool>],
 ) -> Result<(Vec<Found>, u64), IndexError> {
     let count = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
+    let items = || segments.iter().flat_map(|seen| &seen.visible.items);
     let scale = Scale {
-        items: segments.iter().map(|seen| count(seen.lengths.len())).sum(),
-        words: segments.iter().flat_map(|seen| &seen.lengths).sum(),
+        items: items().map(|_| 1).sum(),
+        words: items().map(|item| item.length).sum(),
     };
     let rarities: Vec<u64> = sought
         .iter()
@@ -543,20 +586,20 @@ fn found(
                 let times = times.and_then(|times| times.get(number));
                 times.copied().unwrap_or_default()
             };
-            let matching = wanted.iter().enumerate().filter_map(|(number, wanted)| {
+            let items = seen.visible.items.iter().zip(wanted).enumerate();
+            let matching = items.filter_map(|(number, (item, wanted))| {
                 let matches = *wanted
                     && (0..sought.len()).all(|thing| !of(sought, thing, number).is_none())
                     && (0..out.len()).all(|thing| of(out, thing, number).is_none());
-                matches.then_some(number)
+                matches.then_some((number, item))
             });
-            let scored = matching.map(|number| {
-                let length = seen.lengths.get(number).copied().unwrap_or_default();
+            let scored = matching.map(|(number, item)| {
                 let scores = rarities.iter().enumerate().map(|(thing, rarity)| {
-                    scale.score(*rarity, &of(sought, thing, number), length)
+                    scale.score(*rarity, &of(sought, thing, number), item.length)
                 });
-                (number, scores.fold(Score::default(), Score::and))
+                (item, scores.fold(Score::default(), Score::and))
             });
-            let scored: Vec<(usize, Score)> = scored.collect();
+            let scored: Vec<(&Shown, Score)> = scored.collect();
             total += count(scored.len());
             let columns = column(seen.segment, DATE_NAME).and_then(|dates| {
                 column(seen.segment, ADDRESS_NAME).map(|addresses| (dates, addresses))
@@ -564,21 +607,12 @@ fn found(
             columns.and_then(|(dates, addresses)| {
                 // Without the column, the segment has no items.
                 addresses.map_or(Ok(()), |addresses| {
-                    let ordinal = |column: &BytesColumn, number: usize| {
-                        let document = seen.documents.get(number);
-                        document.and_then(|document| column.ords().first(*document))
-                    };
                     let mut standings: Vec<_> = scored
                         .into_iter()
-                        .map(|(number, score)| {
-                            let date = dates.as_ref().and_then(|dates| ordinal(dates, number));
-                            let address = ordinal(&addresses, number).unwrap_or_default();
-                            (
-                                Standing::by_match(ranked(score), date, address),
-                                date,
-                                address,
-                                score,
-                            )
+                        .map(|(item, score)| {
+                            let Shown { date, address, .. } = *item;
+                            let standing = Standing::by_match(ranked(score), date, address);
+                            (standing, date, address, score)
                         })
                         .collect();
                     // The first of all are among the first of each. One segment skips by itself.

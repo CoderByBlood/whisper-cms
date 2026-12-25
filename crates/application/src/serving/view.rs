@@ -1,6 +1,7 @@
 //! One commit's site at one moment: what a whole answer is made from (specs/025-theme-runtime
 //! FR-013).
 
+use std::borrow::Borrow;
 use std::sync::Arc;
 
 use domain::address::{PageNumber, Target};
@@ -86,18 +87,28 @@ where
     ///
     /// [`AnswerError::Index`], and [`AnswerError::Excess`].
     pub fn rendered(&self, id: &ContentId) -> Result<Option<Arc<RenderedContent>>, AnswerError> {
+        self.rendered_from(id, || self.visitors().item(id))
+    }
+
+    /// The content of `id` as [`Self::rendered`] gives it, for which `item` gives the item if visitors
+    /// see it. Who has it already spares reading it again.
+    pub(crate) fn rendered_from<T: Borrow<IndexedItem>>(
+        &self,
+        id: &ContentId,
+        item: impl FnOnce() -> Result<Option<T>, IndexError>,
+    ) -> Result<Option<Arc<RenderedContent>>, AnswerError> {
         let mut outcome = "reused";
         // `None` is an item that visitors do not see, which is not kept.
         let fresh = || {
-            self.visitors()
-                .item(id)
+            item()
                 .map_err(|error| Some(error.into()))
                 .and_then(|item| item.ok_or(None))
                 .and_then(|item| {
+                    let item = item.borrow();
                     let stored = self.stored(id, item.visible_from);
                     let (kept, how) = match stored.map_err(|error| Some(error.into())) {
                         Ok(Some(kept)) => (Ok(kept), "stored"),
-                        Ok(None) => (self.made(&item).map_err(Some), "made"),
+                        Ok(None) => (self.made(item).map_err(Some), "made"),
                         Err(error) => (Err(error), "stored"),
                     };
                     outcome = how;

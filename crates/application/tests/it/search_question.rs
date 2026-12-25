@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Barrier;
 use std::sync::atomic::Ordering;
-use std::thread;
+use std::thread::{self, ScopedJoinHandle};
 use std::time::Duration;
 
 use application::extensions::NoticeCode;
@@ -150,6 +150,37 @@ fn a_search_waits_for_a_place_while_not_too_many_do() {
         assert_eq!(places.busy(), (1, 0));
         leave.wait();
         assert_eq!(second.join().unwrap().unwrap().total, 14);
+    });
+    assert_eq!(places.busy(), (0, 0));
+}
+
+#[test]
+fn places_are_given_in_the_order_in_which_searches_came() {
+    let (served, places) = (gated(), SearchPlaces::with(1, 3, Duration::from_mins(5)));
+    let [entered, leave] = served.index.gates.as_ref().unwrap();
+    thread::scope(|scope| {
+        let mut searches = Vec::new();
+        for waiting in 0..4 {
+            searches.push(scope.spawn(|| page(&served, "boat", 1, &places)));
+            if waiting == 0 {
+                entered.wait();
+            }
+            while places.busy() != (1, waiting) {
+                thread::yield_now();
+            }
+        }
+        for (at, waiting) in [2, 1, 0].into_iter().enumerate() {
+            leave.wait();
+            // The place is never free in between, so nobody who comes now can take it.
+            assert_eq!(places.busy().0, 1);
+            entered.wait();
+            assert_eq!(places.busy(), (1, waiting));
+            while !searches.iter().skip(at).any(ScopedJoinHandle::is_finished) {
+                thread::yield_now();
+            }
+            assert!(searches[at].is_finished(), "search {at} was overtaken");
+        }
+        leave.wait();
     });
     assert_eq!(places.busy(), (0, 0));
 }

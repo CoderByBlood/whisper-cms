@@ -13,6 +13,7 @@ use tantivy::{
 };
 
 use crate::layout::{Layout, ORDER_NAME, Range, damaged, entry_parts, record_within};
+use crate::search::Remembered;
 
 /// How many blocks of records a reader keeps unpacked for each segment.
 const KEPT_BLOCKS: usize = 16;
@@ -144,17 +145,20 @@ pub struct Lists {
     pub layout: Layout,
     /// The records of each segment.
     stores: Vec<StoreReader>,
+    /// What the last search saw of each segment.
+    pub remembered: Vec<Remembered>,
 }
 
 impl Lists {
     /// What `searcher` has.
     pub fn new(searcher: Searcher) -> Result<Self, TantivyError> {
-        let stores: Result<_, _> = searcher
+        let stores: Result<Vec<_>, _> = searcher
             .segment_readers()
             .iter()
             .map(|segment| segment.get_store_reader(KEPT_BLOCKS))
             .collect();
         stores.map_err(TantivyError::from).map(|stores| Self {
+            remembered: stores.iter().map(|_| Remembered::default()).collect(),
             searcher,
             layout: Layout::new().1,
             stores,

@@ -135,6 +135,11 @@ These weights are the start. The collection of SC-006 may show better ones; then
 - At most half of the processors, at least one and at most eight, search at the same time. Others wait up to one second. After that, the search page answers 503 with `Retry-After: 1`. At most 48 wait: with eight that run, 56 of the 64 threads that answer requests, so that places for pages remain.
 - A theme's lookup by words waits at most 20 ms, then says `busy`: its handler has 100 ms for everything, and holds a place that readers need.
 
+- Places are given in the order in which searches came. A freed place stays taken until the first who waits has it, so whoever comes at that moment does not overtake.
+- What visitors see of a segment (which items, their lengths, and the keys of their order, date, and address) is kept from one search to the next, and read again when the next item appears. This is in memory, about 64 bytes for each item.
+
+The last two points were added after the second run of CI, where SC-001 took 76.7 ms of its 50 ms. In a Linux container with four processors, 95 % of the searches of 50 visitors took 15 to 20 ms, about 11 ms once what is visible was kept, and 6.8 ms once nobody was overtaken. More places made it no faster.
+
 Both numbers were changed during implementation. The plan had 16 that wait, and the timing test of SC-001, with 50 visitors at once, was refused some searches; the limit in the code was wrong, not the target.
 
 **Rationale**: Ten visitors with costly searches would otherwise take ten processors, and pages would wait (SC-003).

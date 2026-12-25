@@ -3,9 +3,10 @@
 //!
 //! People search for names and illnesses: nothing here records what is searched for.
 
+use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::path::Path;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use domain::address::{Address, PageNumber};
@@ -34,9 +35,17 @@ pub struct SearchPlaces {
     waiting: usize,
     /// How long one waits.
     patience: Duration,
-    /// How many run and wait now.
-    now: Mutex<(usize, usize)>,
-    freed: Condvar,
+    now: Mutex<Queue>,
+}
+
+/// Who has a place now, and who waits for one.
+#[derive(Debug, Default)]
+struct Queue {
+    /// How many places are taken.
+    running: usize,
+    /// Those who wait, the first to come first. A freed place is theirs in this order, and stays taken
+    /// in between: if whoever comes at that moment got it, some would be overtaken again and again.
+    waiting: VecDeque<Arc<Condvar>>,
 }
 
 /// A place for one search, free again when this is dropped.
@@ -45,8 +54,11 @@ struct Taken<'a>(&'a SearchPlaces);
 
 impl Drop for Taken<'_> {
     fn drop(&mut self) {
-        self.0.lock().0 -= 1;
-        self.0.freed.notify_one();
+        let mut now = self.0.lock();
+        match now.waiting.pop_front() {
+            Some(first) => first.notify_one(),
+            None => now.running -= 1,
+        }
     }
 }
 
@@ -76,39 +88,40 @@ impl SearchPlaces {
             running: running.max(1),
             waiting,
             patience,
-            now: Mutex::new((0, 0)),
-            freed: Condvar::new(),
+            now: Mutex::default(),
         }
     }
 
     /// How many searches run, and how many wait.
     #[must_use]
     pub fn busy(&self) -> (usize, usize) {
-        *self.lock()
+        let now = self.lock();
+        (now.running, now.waiting.len())
     }
 
-    fn lock(&self) -> MutexGuard<'_, (usize, usize)> {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
         self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A place, once there is one; `None` when too many wait, or it takes longer than `patience`. Blocks.
     fn take(&self, patience: Duration) -> Option<Taken<'_>> {
         let mut now = self.lock();
-        if now.0 >= self.running {
-            if now.1 >= self.waiting {
-                return None;
-            }
-            now.1 += 1;
-            let full = |now: &mut (usize, usize)| now.0 >= self.running;
-            let waited = self.freed.wait_timeout_while(now, patience, full);
-            now = waited.unwrap_or_else(PoisonError::into_inner).0;
-            now.1 -= 1;
-            if now.0 >= self.running {
-                return None;
-            }
+        if now.running < self.running {
+            now.running += 1;
+            return Some(Taken(self));
         }
-        now.0 += 1;
-        Some(Taken(self))
+        if now.waiting.len() >= self.waiting {
+            return None;
+        }
+        let turn = Arc::new(Condvar::new());
+        now.waiting.push_back(Arc::clone(&turn));
+        let waits = |now: &mut Queue| now.waiting.iter().any(|one| Arc::ptr_eq(one, &turn));
+        let waited = turn.wait_timeout_while(now, patience, waits);
+        now = waited.unwrap_or_else(PoisonError::into_inner).0;
+        let before = now.waiting.len();
+        now.waiting.retain(|one| !Arc::ptr_eq(one, &turn));
+        // Who is no longer among those who wait was given a place.
+        (now.waiting.len() == before).then(|| Taken(self))
     }
 }
 

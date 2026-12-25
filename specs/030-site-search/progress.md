@@ -31,6 +31,7 @@ Branch: `030-site-search`
   - An excerpt read its whole text when that was one long paragraph, with an allocation for each word, as `first_words` had been rewritten to share its reading with search. Lists of posts were three to four times slower, and two timing tests missed their 50 ms on slower machines. The benchmarks have short paragraphs and did not show it. `html_text_timing` now does. In a Linux container with four processors, 95 % of answers to 50 visitors take 4.5 ms (20 ms with the defect, 7 ms at a14578f), and the pages of `settings_timing` 17 to 18 ms (40 ms, 20 ms).
   - On Windows, a reader could make a rebuild in another process fail (R15). This needs one `dyn`, `dyn FileHandle` (plan.md, Constitution Check, row 4). **Approved by the user on 2026-12-25**, with the change of the plan.
   - A test of `whisper validate` expected paths as Unix writes them.
+- 2026-12-25: the second run of CI passed on Windows and in every other check but `timing (linux)`: SC-001 took 76.7 ms of its 50 ms. Fixed in code, with no limit changed (R10): a search read again which items are visible, those who waited for a place were overtaken by those who came later, and a page read the record of each item it lists twice. In a Linux container with four processors, 95 % of the searches of 50 visitors take 6.8 ms (15 to 20 ms before).
 
 ## Measurements
 
