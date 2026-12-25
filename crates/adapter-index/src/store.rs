@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 
 use application::index::{IndexError, IndexStore};
 use domain::content::ContentTypes;
-use tantivy::{Index, IndexReader, ReloadPolicy, TantivyError};
+use tantivy::{Index, IndexReader, IndexSettings, ReloadPolicy, TantivyError};
 
+use crate::folder::{IndexFolder, read};
 use crate::layout::{Layout, damaged};
 use crate::lists::Lists;
 use crate::reader::SiteReader;
@@ -51,16 +52,23 @@ impl SiteIndex {
 
     /// What says which state is committed: `None` when there is no index.
     fn committed(&self) -> Result<Option<Vec<u8>>, IndexError> {
-        match fs::read(self.folder.join(COMMITTED)) {
+        match read(&self.folder.join(COMMITTED)) {
             Ok(state) => Ok(Some(state)),
             Err(error) if absent(&error) => Ok(None),
             Err(error) => Err(damaged(error)),
         }
     }
 
+    /// The index that is in the folder.
+    fn opened(&self) -> Result<Index, TantivyError> {
+        IndexFolder::open(&self.folder)
+            .map_err(TantivyError::from)
+            .and_then(Index::open)
+    }
+
     /// The committed state, once every file of it is as it was written.
     fn checked(&self) -> Result<SiteReader, IndexError> {
-        Index::open_in_dir(&self.folder)
+        self.opened()
             .and_then(|index| {
                 index.validate_checksum().and_then(|wrong| {
                     if wrong.is_empty() {
@@ -81,14 +89,15 @@ impl SiteIndex {
     /// or it has other fields. The caller holds the lock.
     fn writable(&self) -> Result<Index, IndexError> {
         let (schema, _) = Layout::new();
-        let found = Index::open_in_dir(&self.folder).ok();
+        let found = self.opened().ok();
         found
             .filter(|index| index.schema() == schema)
             .map_or_else(
                 || {
                     self.cleared()
                         .map_err(TantivyError::from)
-                        .and_then(|()| Index::create_in_dir(&self.folder, schema))
+                        .and_then(|()| IndexFolder::open(&self.folder).map_err(TantivyError::from))
+                        .and_then(|folder| Index::create(folder, schema, IndexSettings::default()))
                 },
                 Ok,
             )

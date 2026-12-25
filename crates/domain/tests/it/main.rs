@@ -28,6 +28,7 @@ mod field_values;
 mod fields;
 mod html;
 mod html_text;
+mod html_text_timing;
 mod links;
 mod media;
 mod path_pattern;

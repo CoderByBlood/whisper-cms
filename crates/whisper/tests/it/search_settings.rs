@@ -1,5 +1,7 @@
 //! What the owner of a site decides of its search (specs/030-site-search US6, FR-026).
 
+use std::path::PathBuf;
+
 use crate::process::text;
 use crate::searching::{post, settings, titles};
 use crate::serving::Serving;
@@ -77,10 +79,14 @@ fn what_has_the_address_of_the_search_is_reported() {
         "error[address-collision]: `/search/` is also the search page (`search.base`)\n",
         "error[reserved-address]: `/search/old/` is reserved for the search page (`search.base`)\n",
         "error[redirect-hides-content]: `/search/new/` is below the search page (`search.base`)\n",
-        "content/pages/search.md",
-        "content/pages/search/old.md",
     ] {
         assert!(told.contains(part), "{part}: {told}");
+    }
+    for file in [&["search.md"][..], &["search", "old.md"]] {
+        // As this system writes paths.
+        let file: PathBuf = ["content", "pages"].iter().chain(file).collect();
+        let file = file.display().to_string();
+        assert!(told.contains(&file), "{file}: {told}");
     }
     // A type whose items are listed there.
     let types = "\n[types.search]\nname = \"Searches\"\n";

@@ -72,7 +72,7 @@ The host interface becomes 0.3.7, and the index schema 10.
 | 1 | Priority served, and impact on every higher priority | VII | **UX**: visitors find content. **Safety**: hidden items change nothing; searches are not recorded; what was typed is escaped as every value; cost is limited. **Performance**: searches cannot take the processors that pages need (SC-003); nothing is added when search is off (SC-005). |
 | 2 | Evidence that new abstractions are zero-cost | VIII | Ports stay generic. Timing tests and benchmarks, above. |
 | 3 | Crates added or changed, circle of each, edges inward | I | None new. Rules in `domain::search`, use case in `application::search`, fields and lists in `adapter-index`. |
-| 4 | New `dyn` uses | II | None: the adapter reads matches with concrete types (R15). |
+| 4 | New `dyn` uses | II | One, found by CI on Windows: `dyn FileHandle` in `crates/adapter-index/src/folder.rs`. `tantivy`'s trait `Directory` fixes the signature of `get_file_handle`, and a folder of our own has to implement it, to try again what Windows denies while a reader has a file open (R15). Matches are read with concrete types. |
 | 5 | New dependencies | III | `tantivy` meets III.3, and the exception for `redb` ends. `frostem` departs from III.3 (Complexity Tracking). `icu_locale_core`. Our own code is a published formula, because the scores of `tantivy` count hidden items and are not whole numbers (R1). |
 | 6 | Data stores | IV | The content index stays derived and stays one store; its engine changes, it also holds HTML, and `whisper rebuild-index` creates it from Git. Nothing is migrated (Data Store Register). |
 | 7 | Extension write paths | V | N/A: only reading. |

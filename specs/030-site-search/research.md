@@ -180,7 +180,7 @@ A lookup with words may leave out `items`, and then asks for every kind. It take
 | Several processes | Any process may read at any time. Only one rebuilds; a second gets `InUse` from the lock of `tantivy`, which ends with its process | 4,356 openings during another process's rebuilds, none bad; every second rebuild refused |
 | Damage | All checksums are checked at each opening (7 ms for 105 MB). A mismatch is `Damaged`, and the next rebuild removes the damaged index under the lock | 1,200 damaged files: without the check 14 panics and 14 wrong answers, with it none. `redb` as we use it today: 10 panics, and wrong items in 578 |
 | Memory | One writer thread with a fixed budget. A server that only reads holds no writer | See the tests below |
-| `dyn` | The adapter reads lists of matches with concrete types, so our code names no trait object | The prototype did use `Box<dyn Query>` for conditions |
+| `dyn` | The adapter reads lists of matches with concrete types, so our code names no trait object there. One signature of `tantivy` needs one: the folder that tries again on Windows | The prototype did use `Box<dyn Query>` for conditions |
 
 **The order of the steps when an index is opened**: read the list of files, check the checksums, read the build record and its schema version. A folder without an index is `Missing`. A leftover `content.redb` of a development build is not read and there is no code for it, as there is no release from before; the changelog says that it can be deleted.
 
@@ -188,6 +188,7 @@ A lookup with words may leave out `items`, and then asks for every kind. It take
 - *Windows*: files that are in use cannot be deleted there. By its source, `tantivy` keeps a list and deletes them later. On macOS, with old files made undeletable, replacing worked, and the files went once they could. A test replaces the index 20 times under readers, then once without, and counts the files.
 - *x86-64*: a test compares a checksum over the results and scores of 2,000 searches.
 - *Memory*: the present timing test of an idle server (50 MB). Parts of the index that were read count as memory of the process, as they are mapped.
+- *Windows, readers beside a rebuild* (corrected during implementation): `tantivy` replaces `.managed.json` for every new file, and `meta.json` at a commit, with a call that Windows denies while any process has the old file open. The first run of CI there met it: a reader made a rebuild in another process fail. `IndexFolder` wraps the folder of `tantivy` and tries again for some seconds, both to replace and to read such a file. Nothing else changes, and elsewhere there is one try.
 - *Speed*: the present timing tests of the index, and the benchmarks.
 
 If a benchmark or a timing test fails, the code changes, not the limit. If that is not enough, the numbers go to the user before anything else is changed.

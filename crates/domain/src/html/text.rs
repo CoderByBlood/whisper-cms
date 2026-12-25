@@ -17,6 +17,10 @@ const ENTITIES: [(&str, &str); 5] = [
     ("&nbsp;", "\u{A0}"),
 ];
 
+/// About how many bytes a piece of text has at most, so that who wants only the first words does not
+/// look for the end of a long paragraph.
+const LONGEST_TEXT: usize = 1_024;
+
 /// A piece of HTML, as readers see it.
 enum Piece<'a> {
     /// Text, or a space where a tag divides words.
@@ -41,8 +45,10 @@ fn pieces(html: &str) -> impl Iterator<Item = Piece<'_>> {
             (Piece::Text(character), name.len())
         } else {
             // An `&` that begins no entity is one.
-            let begins = |(_, character): &(usize, char)| matches!(character, '<' | '&');
-            let next = rest.char_indices().skip(1).find(begins);
+            let ends = |(at, character): &(usize, char)| {
+                matches!(character, '<' | '&') || *at >= LONGEST_TEXT
+            };
+            let next = rest.char_indices().skip(1).find(ends);
             let length = next.map_or(rest.len(), |(at, _)| at);
             (Piece::Text(rest.get(..length).unwrap_or_default()), length)
         };
@@ -65,26 +71,34 @@ impl RenderedContent {
     /// ```
     #[must_use]
     pub fn first_words(&self, most: usize) -> String {
-        let mut words: Vec<String> = Vec::new();
-        let mut word = String::new();
-        for piece in pieces(&self.html) {
-            let Piece::Text(text) = piece else { continue };
-            for character in text.chars() {
-                if character.is_whitespace() {
-                    end(&mut word, &mut words);
-                } else {
-                    word.push(character);
+        let mut words = String::new();
+        let mut begun = 0;
+        let mut within = false;
+        let texts = pieces(&self.html).filter_map(|piece| match piece {
+            Piece::Text(text) => Some(text),
+            Piece::Description(_) => None,
+        });
+        // A list has many excerpts, and a text may be one long piece: nothing is read after the word
+        // that tells that there are more.
+        for character in texts.flat_map(str::chars) {
+            if character.is_whitespace() {
+                within = false;
+                continue;
+            }
+            if !within {
+                if begun == most {
+                    words.push('…');
+                    break;
                 }
+                if begun > 0 {
+                    words.push(' ');
+                }
+                begun += 1;
+                within = true;
             }
-            // One word more than wanted tells that there are more.
-            if words.len() > most {
-                break;
-            }
+            words.push(character);
         }
-        end(&mut word, &mut words);
-        let more = words.len() > most;
-        words.truncate(most);
-        words.join(" ") + if more { "…" } else { "" }
+        words
     }
 
     /// The whole text, without markup, with the descriptions of images: what a search finds
@@ -123,13 +137,6 @@ fn description(tag: &str) -> Option<&str> {
     std::iter::from_fn(|| parts.next().zip(parts.next()))
         .find(|(name, _)| name.trim_start() == "alt=")
         .map(|(_, value)| value)
-}
-
-/// Moves `word`, if there is one, to `words`.
-fn end(word: &mut String, words: &mut Vec<String>) {
-    if !word.is_empty() {
-        words.push(std::mem::take(word));
-    }
 }
 
 /// The length of the tag that `html` begins with: to the first `>` outside a quoted value.

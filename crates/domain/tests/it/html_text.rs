@@ -44,6 +44,15 @@ fn characters_that_html_writes_as_entities_are_themselves() {
     );
 }
 
+/// However long, and wherever its characters begin.
+#[test]
+fn a_long_text_is_whole() {
+    for start in ["", "a", "ab"] {
+        let text = format!("{start}{}", "wörd→".repeat(1_000));
+        assert_eq!(words(&format!("<p>{text}</p>")), [text]);
+    }
+}
+
 /// An excerpt is made of what is read, without the descriptions of images.
 #[test]
 fn the_first_words_have_no_descriptions() {
@@ -53,6 +62,9 @@ fn the_first_words_have_no_descriptions() {
         outline: Vec::new(),
     };
     assert_eq!(content.first_words(9), "One two");
+    assert_eq!(content.first_words(2), "One two");
+    assert_eq!(content.first_words(1), "One…");
+    assert_eq!(content.first_words(0), "…");
 }
 
 #[test]

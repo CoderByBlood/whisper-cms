@@ -27,6 +27,11 @@ Branch: `030-site-search`
 - 2026-12-24: T080: an agent walked through quickstart.md by hand, with settings of its own, and everything was as it says.
 - SC-008 (a box added to a theme in under five minutes with the guide alone) needs a person who has not seen the guide. It is not measured. The three steps of the guide are lines of the starter theme, which a test compares.
 
+- 2026-12-25: the first run of CI found three defects, all fixed in code, with no limit changed:
+  - An excerpt read its whole text when that was one long paragraph, with an allocation for each word, as `first_words` had been rewritten to share its reading with search. Lists of posts were three to four times slower, and two timing tests missed their 50 ms on slower machines. The benchmarks have short paragraphs and did not show it. `html_text_timing` now does. In a Linux container with four processors, 95 % of answers to 50 visitors take 4.5 ms (20 ms with the defect, 7 ms at a14578f), and the pages of `settings_timing` 17 to 18 ms (40 ms, 20 ms).
+  - On Windows, a reader could make a rebuild in another process fail (R15). This needs one `dyn`, `dyn FileHandle` (plan.md, Constitution Check, row 4). **Approved by the user on 2026-12-25**, with the change of the plan.
+  - A test of `whisper validate` expected paths as Unix writes them.
+
 ## Measurements
 
 Development machine (Apple silicon), release builds. Limits are those of the tests.

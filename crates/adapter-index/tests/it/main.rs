@@ -4,6 +4,7 @@
 mod archives;
 mod conformance;
 mod files;
+mod folder;
 mod processes;
 mod random_searches;
 mod random_searches_timing;
