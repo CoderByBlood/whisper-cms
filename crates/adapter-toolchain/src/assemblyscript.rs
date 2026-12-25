@@ -67,6 +67,7 @@ pub fn settings(project: &Path) -> Result<RawSettings, ToolchainError> {
             homepage: text(at("homepage")),
             optional: names(ours("optional")),
             scripts: names(ours("scripts")),
+            templates: ours("templates").cloned(),
             accepts: accepted(ours("accepts")),
         }
     })

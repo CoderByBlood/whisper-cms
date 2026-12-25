@@ -8,6 +8,7 @@ use domain::proposal::{Proposal, ProposalRefusal};
 
 use super::{Collected, Made};
 use crate::extensions::{Invocation, TraceHeaders};
+use crate::themes::Chosen;
 
 /// The most bytes of each header.
 const LIMIT: usize = 4_096;
@@ -46,6 +47,10 @@ impl RequestTrace {
             Made::Endpoint => None,
             Made::Other => return Vec::new(),
         };
+        let templates = match made {
+            Made::Page(page) => page.chosen.as_deref().map_or_default(tried),
+            _ => Vec::new(),
+        };
         let decided = collected.decided().map(|(plugin, proposal, decision)| {
             let (kind, what) = (proposal.kind().as_str(), subject(proposal));
             format!("{plugin} {kind}{what} {}", decision.as_str())
@@ -53,12 +58,24 @@ impl RequestTrace {
         let proposals: Vec<_> = decided.chain(self.refused.iter().cloned()).collect();
         let headers = [
             ("x-whisper-route", route.map(str::to_owned)),
+            ("x-whisper-template", listed(&templates)),
             ("x-whisper-handlers", listed(&self.handlers)),
             ("x-whisper-proposals", listed(&proposals)),
         ];
         let there = |(name, value): (_, Option<String>)| value.map(|value| (name, value));
         headers.into_iter().filter_map(there).collect()
     }
+}
+
+/// The names of templates that were tried for `chosen`, each with what came of it.
+fn tried(chosen: &Chosen) -> Vec<String> {
+    let names = chosen.tried.iter();
+    names
+        .map(|name| {
+            let used = *name == chosen.template;
+            format!("{name} {}", if used { "used" } else { "-" })
+        })
+        .collect()
 }
 
 /// A proposal of `extension` that was refused for `reason`, so many `times`.

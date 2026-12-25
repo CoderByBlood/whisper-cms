@@ -57,6 +57,15 @@ pub(crate) fn failure(result: &Result<ToolOutput, ToolError>) -> Option<String> 
     }
 }
 
+/// What a command that succeeded wrote to its standard output, or the output of one that did not.
+pub(crate) fn printed(result: Result<ToolOutput, ToolError>) -> Result<String, String> {
+    match result {
+        Ok(output) if output.success() => Ok(output.stdout),
+        Ok(output) => Err(failure_message(&output)),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// Passed when every command succeeded; otherwise one finding per failed command.
 pub(crate) fn outcome_of_runs(rule: &str, ran: &[Ran]) -> Outcome {
     Outcome::from_findings(

@@ -76,7 +76,7 @@ fn a_snapshot_holds_the_answer_of_every_query() {
     assert_eq!(taken.items, expected);
     assert_eq!(
         pages.first(),
-        Some(&(None, index.children(ContentKind::Page, None).unwrap()))
+        Some(&(None, index.children(ContentKind::Page, None, None).unwrap()))
     );
     let parents: Vec<_> = pages.iter().map(|(parent, _)| parent.clone()).collect();
     let path = |text: &str| Some(ContentPath::new(text).unwrap());
@@ -715,11 +715,12 @@ impl ContentIndex for Failing {
         &self,
         kind: ContentKind,
         parent: Option<&ContentPath>,
+        at: Option<Timestamp>,
     ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
         if self.fails == Fails::Children {
             return Err(failure());
         }
-        self.index.children(kind, parent)
+        self.index.children(kind, parent, at)
     }
 
     fn visible(
@@ -837,6 +838,14 @@ impl ContentIndex for Failing {
             return Err(failure());
         }
         self.index.by_address(key)
+    }
+
+    fn around(
+        &self,
+        moment: jiff::Timestamp,
+        id: &domain::content::ContentId,
+    ) -> Result<application::index::Around, application::index::IndexError> {
+        self.index.around(moment, id)
     }
 
     fn between(

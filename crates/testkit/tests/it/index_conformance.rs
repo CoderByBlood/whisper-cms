@@ -4,8 +4,8 @@
 use std::cell::{Cell, RefCell};
 
 use application::index::{
-    Among, ContentIndex, FieldQuery, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
-    IndexedTerm, Matches, Search, StoredContent, Test, order,
+    Among, Around, ContentIndex, FieldQuery, IndexBuild, IndexError, IndexRebuild, IndexStore,
+    IndexedItem, IndexedTerm, Matches, Search, StoredContent, Test, order,
 };
 use domain::address::{Address, AddressKey, Target};
 use domain::configuration::TimeZoneName;
@@ -117,6 +117,8 @@ enum Fault {
     Forgets,
     /// `children` comes in reverse slug order.
     ChildrenReversed,
+    /// `children` has hidden ones at a moment.
+    ChildrenHidden,
     /// A reader sees each later commit.
     ReadersFollow,
     /// A rebuild dropped before its commit commits anyway.
@@ -135,6 +137,10 @@ enum Fault {
     IgnoresMoment,
     /// `visible` mixes sticky items into `Sticky::Not`.
     StickyInNot,
+    /// `around` gives items visible at any moment.
+    HiddenNeighbour,
+    /// `around` takes the older for the newer.
+    NeighboursSwapped,
     /// `next_change` counts the moment itself as after it.
     NextIncludesMoment,
     /// `terms` comes in reverse path order.
@@ -318,6 +324,18 @@ impl ContentIndex for BrokenIndex<'_> {
         Ok(found)
     }
 
+    fn around(&self, moment: jiff::Timestamp, id: &ContentId) -> Result<Around, IndexError> {
+        let index = self.current();
+        match self.store.fault {
+            Fault::HiddenNeighbour => index.around(jiff::Timestamp::MAX, id),
+            Fault::NeighboursSwapped => index.around(moment, id).map(|around| Around {
+                older: around.newer,
+                newer: around.older,
+            }),
+            _ => index.around(moment, id),
+        }
+    }
+
     fn between(
         &self,
         moment: jiff::Timestamp,
@@ -392,8 +410,10 @@ impl ContentIndex for BrokenIndex<'_> {
         &self,
         kind: ContentKind,
         parent: Option<&ContentPath>,
+        at: Option<jiff::Timestamp>,
     ) -> Result<Vec<ContentId>, IndexError> {
-        let mut children = self.current().children(kind, parent)?;
+        let at = at.filter(|_| self.store.fault != Fault::ChildrenHidden);
+        let mut children = self.current().children(kind, parent, at)?;
         if self.store.fault == Fault::ChildrenReversed {
             children.reverse();
         }
@@ -419,7 +439,7 @@ impl ContentIndex for BrokenIndex<'_> {
         if self.store.fault == Fault::WrongShapeAnswered && hierarchical {
             return self
                 .current()
-                .children(kind, None)
+                .children(kind, None, None)
                 .map(|top| window(top, offset, limit));
         }
         self.current().visible(moment, kind, which, offset, limit)
@@ -744,6 +764,9 @@ fn sample_build() -> IndexBuild {
 /// The rule every fault of what an index holds breaks.
 const ANSWER_RULE: &str = "answer every query as the contract says";
 
+/// The rule every fault of `term_items` breaks.
+const ARCHIVE_RULE: &str = "term_items must list the items of a term and the terms below it";
+
 /// The rule every fault of `query` breaks.
 const QUERY_RULE: &str =
     "query must list the items of a kind visible at the moment meeting every condition";
@@ -756,6 +779,7 @@ fn the_suite_catches_every_broken_rule() {
         (Fault::NoMissing, "open must fail with Missing"),
         (Fault::Forgets, ANSWER_RULE),
         (Fault::ChildrenReversed, ANSWER_RULE),
+        (Fault::ChildrenHidden, ANSWER_RULE),
         (
             Fault::ReadersFollow,
             "a reader must keep the index it opened",
@@ -792,6 +816,8 @@ fn the_suite_catches_every_broken_rule() {
             Fault::StickyInNot,
             "visible must list the items of a dated kind visible at the moment",
         ),
+        (Fault::HiddenNeighbour, "around must give"),
+        (Fault::NeighboursSwapped, "around must give"),
         (
             Fault::NextIncludesMoment,
             "next_change must give the earliest instant after the moment",
@@ -800,22 +826,10 @@ fn the_suite_catches_every_broken_rule() {
             Fault::TermsReversed,
             "terms must list a taxonomy's terms in path order",
         ),
-        (
-            Fault::DescendantsLeftOut,
-            "term_items must list the items of a term and the terms below it",
-        ),
-        (
-            Fault::HiddenInArchive,
-            "term_items must list the items of a term and the terms below it",
-        ),
-        (
-            Fault::ItemTwice,
-            "term_items must list the items of a term and the terms below it",
-        ),
-        (
-            Fault::PagesByDate,
-            "term_items must list the items of a term and the terms below it",
-        ),
+        (Fault::DescendantsLeftOut, ARCHIVE_RULE),
+        (Fault::HiddenInArchive, ARCHIVE_RULE),
+        (Fault::ItemTwice, ARCHIVE_RULE),
+        (Fault::PagesByDate, ARCHIVE_RULE),
         (
             Fault::FilterAny,
             "filtered must list the items of a dated kind visible at the moment holding every term",
@@ -825,10 +839,7 @@ fn the_suite_catches_every_broken_rule() {
             Fault::WrongShapeAnswered,
             "visible must list the items of a dated kind visible at the moment",
         ),
-        (
-            Fault::CustomUnhidden,
-            "term_items must list the items of a term and the terms below it",
-        ),
+        (Fault::CustomUnhidden, ARCHIVE_RULE),
         (Fault::NoValueFirst, QUERY_RULE),
         (Fault::HiddenMatch, QUERY_RULE),
         (Fault::ListTwice, QUERY_RULE),

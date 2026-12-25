@@ -14,9 +14,10 @@ checks it and serves it. WhisperCMS is being built, feature by feature, and is n
 - **Run themes and plugins** in a sandbox, where each can do only what the site grants it. Each has settings, which the site
   gives it. Plugins handle events, propose changes to pages, tell each other what happens, answer at addresses of their own,
   such as for webhooks, and call the services that the site permits.
+- **Show it with a theme** that comes with WhisperCMS, or with one of your own, with search and feeds.
 - **Build and test extensions** in Rust or AssemblyScript.
 
-An editor, a default theme, comments, and search are among what is still to come: the [roadmap](docs/features.md) has every feature, in order,
+An editor and comments are among what is still to come: the [roadmap](docs/features.md) has every feature, in order,
 with its status. For now, content is written in files and committed with Git.
 
 ## Try it
@@ -51,6 +52,7 @@ a specification, becomes a plan, then tasks, then code.
 | `docs/guide/secrets.md` | The secrets store, where its protection key comes from, the `whisper secret` commands, backup, and exit statuses. |
 | `docs/guide/policy.md` | Identities, roles, the action catalogue, Cedar policies, grants of extensions, and the policy files' problem codes. |
 | `docs/guide/extensions.md` | Installing, writing, testing, and publishing plugins, with the manifest, the sandbox, and the host interface. |
+| `docs/guide/default-theme.md` | The theme that comes with WhisperCMS: a new site, a page at its front, and whom the site trusts. |
 | `docs/guide/themes.md` | Choosing, writing, and testing a theme. |
 | `docs/guide/templates.md` | The language of a theme's templates. |
 | `docs/schemas/` | JSON Schemas of what commands print with `--format json`: serving, addresses, redirects, rendered content, content types, and reports and tests of extensions and themes. |

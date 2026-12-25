@@ -16,10 +16,15 @@
     "id": "{{id}}",
     "name": "{{name}}",
     "kind": "theme",
-    "routes": {
-      "archive:categories": "term",
-      "archive:tags": "term"
+    "templates": {
+      "hierarchy": true,
+      "offers": {
+        "landing": {
+          "name": "Landing page, without heading and details",
+          "kinds": ["page"]
+        }
+      }
     },
-    "optional": []
+    "optional": ["log", "read-content"]
   }
 }

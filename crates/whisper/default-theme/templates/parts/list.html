@@ -1,0 +1,35 @@
+{#- The `list` of items under its heading, with links to its other pages. #}
+{%- if list.term.parents %}
+<nav aria-labelledby="above">
+<h2 id="above" class="hidden">{% with word = "above" %}{% include "parts/say" %}{% endwith %}</h2>
+<ol class="path">
+{%- for one in list.term.parents %}
+<li><a href="{{ one.address }}">{{ one.name }}</a></li>
+{%- endfor %}
+</ol>
+</nav>
+{%- endif %}
+<h1>{% if list.author %}{% with word = "by-author" %}{% include "parts/say" %}{% endwith %} {% endif %}
+{%- if list.kind == "search" %}{% with word = "search" %}{% include "parts/say" %}{% endwith %}{% else %}{{ heading }}{% endif %}</h1>
+{%- if about %}
+<p>{{ about }}</p>
+{%- endif %}
+{%- if list.posts_page.body %}
+<div class="text">{{ list.posts_page.body }}</div>
+{%- endif %}
+{%- if list.search %}
+<p role="status">
+{%- if list.total %}{{ list.total }} {% if list.total == 1 %}{% with word = "one-result" %}{% include "parts/say" %}{% endwith %}{% else %}{% with word = "results" %}{% include "parts/say" %}{% endwith %}{% endif %}
+{%- else %}{% with word = "no-results" %}{% include "parts/say" %}{% endwith %}{% endif %} “{{ list.search }}”</p>
+{%- endif %}
+{%- for one in list.items %}
+{% include "parts/entry" %}
+{%- else %}
+{%- if list.kind != "search" %}
+<p>{% with word = "none" %}{% include "parts/say" %}{% endwith %}</p>
+{%- endif %}
+{%- endfor %}
+{% include "parts/pages" %}
+{%- if list.feeds %}
+<p><a href="{{ list.feeds.rss }}">{% with word = "feed" %}{% include "parts/say" %}{% endwith %}: {{ heading }}</a></p>
+{%- endif %}

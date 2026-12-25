@@ -12,8 +12,8 @@ pub(crate) mod facts;
 mod lookup;
 
 pub use active::{ActiveTheme, Themes};
-pub(crate) use answer::answer_watched;
-pub use answer::{Shown, SitePage, Wanted, WithoutTheme, answer};
+pub use answer::{Chosen, Shown, SitePage, Wanted, WithoutTheme, answer};
+pub(crate) use answer::{answer_watched, step_of};
 pub use built_in::BuiltInPages;
 pub(crate) use check::hidden_routes;
 pub use check::{NotShown, check_addresses, check_order, check_site, never_accepted};

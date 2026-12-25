@@ -4,6 +4,8 @@
 // Shared by the test modules below.
 #[path = "support/callers.rs"]
 mod callers;
+#[path = "support/default_theme.rs"]
+mod default_theme;
 #[path = "support/extensions.rs"]
 mod extensions;
 #[path = "support/process.rs"]
@@ -27,11 +29,17 @@ mod terminal;
 #[path = "support/themes.rs"]
 mod themes;
 
+mod accessibility;
 mod address_resolve;
 mod cli;
 mod content_list;
 mod content_render;
 mod content_timing;
+mod default_theme_docs;
+mod default_theme_links;
+mod default_theme_package;
+mod default_theme_pages;
+mod default_theme_timing;
 mod diagnostics;
 mod endpoints_docs;
 mod endpoints_events;
@@ -60,6 +68,8 @@ mod feeds_plugin;
 mod feeds_settings;
 mod feeds_theme;
 mod feeds_timing;
+mod front_page;
+mod hierarchy;
 mod https_timing;
 mod index_equivalence;
 mod index_interrupt;
@@ -144,11 +154,13 @@ mod starter;
 mod subscribing;
 mod taxonomy_list;
 mod templates;
+mod theme_add;
 mod theme_addresses;
 mod theme_assets;
 mod theme_built_in;
 mod theme_docs;
 mod theme_failures;
+mod theme_names;
 mod theme_parity;
 mod theme_render;
 mod theme_sdk;

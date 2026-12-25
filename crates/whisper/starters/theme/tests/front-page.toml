@@ -1,0 +1,36 @@
+# A site whose owner chose a page as the front page, and another for the latest posts.
+format = 1
+site = "front-page"
+
+[[test]]
+name = "the front page and the posts page"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+get = "/"
+[test.step.expect]
+template = "page"
+tried = ["front-page", "page-welcome", "page"]
+page = ["<h1>Welcome aboard</h1>", "Come and see the <em>boats</em>."]
+page-without = ["Newer news"]
+
+[[test.step]]
+get = "/welcome/"
+[test.step.expect]
+outcome = "not-called"
+
+# The posts are under the title and the text of their page, and the text is on the first one only.
+[[test.step]]
+get = "/news/"
+[test.step.expect]
+template = "home"
+tried = ["home"]
+page = ["<title>News – Sea &amp; Salt</title>", "<h1>News</h1>", "What <em>happens</em> here.", ">Newer news</a>", "Page 1 of 2", "href=\"/news/page/2/\""]
+page-without = ["<h1>Sea &amp; Salt</h1>"]
+
+[[test.step]]
+get = "/news/page/2/"
+[test.step.expect]
+template = "home"
+page = ["<title>News (2/2) – Sea &amp; Salt</title>", "<h1>News</h1>", ">Older news</a>"]
+page-without = ["What <em>happens</em> here."]

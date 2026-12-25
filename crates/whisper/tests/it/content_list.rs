@@ -274,7 +274,7 @@ fn a_site_without_a_repository_or_commit_is_refused() {
     refused(&list(&site, &["--format", "json"]), 66, "no_repository");
     let sandbox = site::Sandbox::new().unwrap();
     let output = sandbox
-        .run(&["init", "--admin", "ana", "site"], &[])
+        .run(&["init", "--admin", "ana", "--no-theme", "site"], &[])
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     let output = sandbox

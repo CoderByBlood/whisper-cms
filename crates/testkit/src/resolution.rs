@@ -15,8 +15,8 @@ use application::index::{
 };
 use application::visibility::Visitors;
 use domain::address::{
-    Address, AddressContext, AddressKey, ArchiveDate, PageNumber, Paged, Permalinks, RequestPath,
-    Resolution, Segment, Target,
+    Address, AddressContext, AddressKey, ArchiveDate, FrontPage, InForce, PageNumber, Paged,
+    Permalinks, RequestPath, Resolution, Segment, Target,
 };
 use domain::configuration::{BaseAddress, TimeZoneName};
 use domain::content::{
@@ -135,6 +135,25 @@ impl Site<'_> {
         items.chain(terms).chain(listings).collect()
     }
 
+    /// The own address of the page `id`, if visitors see it at `moment`.
+    fn page_seen(&self, id: &ContentId, moment: Timestamp) -> Option<Address> {
+        let page = self.items.iter().find(|item| item.item.id() == *id)?;
+        let seen = page.visible_from.at(moment);
+        page.address.clone().filter(|_| seen)
+    }
+
+    /// The front page at `moment`: the page that is named, with the address of the posts page, if visitors
+    /// see them. Without the first, the second does not count (specs/032-default-theme FR-013).
+    fn front(&self, moment: Timestamp) -> Option<InForce> {
+        let named = self.build.permalinks.front.as_ref()?;
+        self.page_seen(&named.page(), moment)?;
+        let posts = named.posts();
+        Some(InForce {
+            page: named.page(),
+            posts: posts.and_then(|id| self.page_seen(&id, moment)),
+        })
+    }
+
     /// Where a link to the file of the item `to`, followed by `suffix`, leads visitors at
     /// `moment` on a site at `base`: below the base address, to the item's address; `None` when
     /// visitors do not see the item, it has no address, or the site has no such item
@@ -152,6 +171,9 @@ impl Site<'_> {
             .address
             .as_ref()
             .filter(|_| item.visible_from.at(moment))?;
+        let front = self.front(moment).is_some_and(|front| front.page == *to);
+        let home = Address::home();
+        let address = if front { &home } else { address };
         // The whole address without its scheme and host.
         let whole = address.written(base);
         let path = whole.splitn(4, '/').nth(3).unwrap_or_default();
@@ -213,11 +235,19 @@ impl<'a> Model<'a> {
             return followed;
         }
         let there = followed != Resolution::NotFound;
+        // The feed of the posts is at the top, whatever is at the home address.
+        let posts = Paged {
+            target: FeedOf::Posts.page(),
+            page: PageNumber::FIRST,
+        };
         let split = self.site.build.permalinks.feeds.as_ref();
         let Some((page, format, _)) = split.and_then(|base| last.split_feed(base)) else {
             return followed;
         };
         let (paged, permanent, reason) = match self.resolve_page(&page, moment) {
+            _ if page.address() == Address::home() => {
+                (Some(posts), true, RedirectReason::Canonical)
+            }
             Resolution::Found { target, .. } => (Some(target), true, RedirectReason::Canonical),
             Resolution::Redirect {
                 target,
@@ -225,14 +255,6 @@ impl<'a> Model<'a> {
                 reason,
                 ..
             } => (target, permanent, reason),
-            // The site has its feed also before its first post.
-            Resolution::NotFound if page.address() == Address::home() => {
-                let paged = Paged {
-                    target: FeedOf::Posts.page(),
-                    page: PageNumber::FIRST,
-                };
-                (Some(paged), true, RedirectReason::Canonical)
-            }
             Resolution::NotFound => (None, true, RedirectReason::Canonical),
         };
         let of = paged
@@ -325,15 +347,19 @@ impl<'a> Model<'a> {
         let (rest, page) = request
             .clone()
             .split_page(&self.site.build.permalinks.page_base);
-        self.page(
-            self.named(&rest)?,
-            page.unwrap_or(PageNumber::FIRST),
-            moment,
-        )
+        let page = page.unwrap_or(PageNumber::FIRST);
+        self.page(self.named(&rest, page, moment)?, page, moment)
     }
 
-    /// What has the address of `request`.
-    fn named(&self, request: &RequestPath) -> Option<Target> {
+    /// What has page `page` of the address of `request` at `moment`. Only the first page of the home address
+    /// is the front page's.
+    fn named(&self, request: &RequestPath, page: PageNumber, moment: Timestamp) -> Option<Target> {
+        if request.segments().is_empty()
+            && page == PageNumber::FIRST
+            && let Some(front) = self.site.front(moment)
+        {
+            return Some(Target::Item(front.page));
+        }
         self.stored
             .get(&request.key())
             .cloned()
@@ -347,6 +373,17 @@ impl<'a> Model<'a> {
         page: PageNumber,
         moment: Timestamp,
     ) -> Option<(Paged, Address)> {
+        // While the posts page counts, the listing of the posts stands in its place.
+        let front = self.site.front(moment);
+        let named = self.site.build.permalinks.front.as_ref();
+        let posts = named.and_then(FrontPage::posts).map(Target::Item);
+        let listed =
+            front.is_some_and(|front| front.posts.is_some()) && posts.as_ref() == Some(&target);
+        let target = if listed {
+            Target::Listing(ContentKind::Post)
+        } else {
+            target
+        };
         self.canonical(&target, page, moment)
             .map(|address| (Paged { target, page }, address))
     }
@@ -382,7 +419,7 @@ impl<'a> Model<'a> {
                     _ => None,
                 })
                 .find_map(|(rest, page)| {
-                    self.named(&rest)
+                    self.named(&rest, page, moment)
                         .filter(|target| !matches!(target, Target::Item(_)))
                         .and_then(|target| self.page(target, page, moment))
                         .or_else(|| held(&rest, page))
@@ -394,7 +431,8 @@ impl<'a> Model<'a> {
     /// visible then, on its first page only; any other target while it holds a visible item at
     /// the page's first position, or a defined term's archive on its first page.
     fn canonical(&self, target: &Target, page: PageNumber, moment: Timestamp) -> Option<Address> {
-        let addresses = self.site.build.addresses();
+        let front = self.site.front(moment);
+        let addresses = self.site.build.addresses().at_front(front.as_ref());
         let offset = page.offset(self.site.build.permalinks.per_page.get());
         let first = page == PageNumber::FIRST;
         let visible = |kind: ContentKind| {
@@ -408,14 +446,11 @@ impl<'a> Model<'a> {
         let beyond = |count: usize| u64::try_from(count).unwrap_or(u64::MAX) > offset;
         let holds = match target {
             Target::Item(id) => {
-                return self
-                    .site
-                    .items
-                    .iter()
-                    .find(|indexed| indexed.item.id() == *id)
-                    .filter(|indexed| first && indexed.visible_from.at(moment))
-                    .and_then(|indexed| indexed.address.clone());
+                let own = self.site.page_seen(id, moment).filter(|_| first);
+                return own.map(|own| addresses.target(target).unwrap_or(own));
             }
+            // It is there also before the first post.
+            Target::Listing(ContentKind::Post) if first => true,
             Target::Term(id) => {
                 let defined = self
                     .site

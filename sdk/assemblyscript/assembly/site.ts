@@ -6,20 +6,24 @@ import { log } from "./log";
 import { Json, Kind, parse } from "./json";
 import { quoted, utf8 } from "./text";
 import {
+  Around,
   Found,
   Item,
   Listing,
+  ListingLink,
   MAX_GIVEN,
+  around as readAround,
   bytes,
   found as readFound,
   given,
   item as readItem,
   listing as readListing,
+  listings as readListings,
 } from "./theme";
 
 /**
  * A question for a page of published items, as `site.items` asks it. Only one of a term, an author, a
- * date, and fields can be asked for; the host refuses more, and ends the call.
+ * date, what is below an item, and fields can be asked for; the host refuses more, and ends the call.
  */
 export class Items {
   /** What is asked, but for the conditions. */
@@ -72,6 +76,16 @@ export class Items {
   /** Those of `period`: a year, a month, or a day, such as `2026-12`. */
   date(period: string): Items {
     this.asked.set("date", period);
+    return this;
+  }
+
+  /**
+   * Those directly below the item at `address`, such as `/about/`, or at the top for `/`. Only for pages,
+   * and for a type whose items can be below others; the host refuses it for others, and ends the call. It
+   * cannot be asked for with `words`.
+   */
+  below(address: string): Items {
+    this.asked.set("below", address);
     return this;
   }
 
@@ -143,7 +157,7 @@ class Order {
 /** The name of the asset that is asked for, in UTF-8. */
 let wanted: ArrayBuffer = new ArrayBuffer(0);
 
-/** What `lookup` gives: an object, or `null` when there is none, or `site.lastError` says why. */
+/** What `lookup` gives, an object or a list, or `null` when there is none, or `site.lastError` says why. */
 function lookUp(lookup: string): Json | null {
   const question = utf8(lookup);
   const length = contentFind(changetype<usize>(question), question.byteLength);
@@ -157,7 +171,7 @@ function lookUp(lookup: string): Json | null {
   const data = bytes(length, (address, capacity) => contentRead(address, capacity));
   const value = data != null ? parse(data, MAX_GIVEN) : null;
   if (value == null) log.error("the host's data is malformed: what a lookup gave is not JSON");
-  return value != null && value.kind == Kind.Object ? value : null;
+  return value != null && (value.kind == Kind.Object || value.kind == Kind.Array) ? value : null;
 }
 
 /** What a handler can ask the host for. */
@@ -192,6 +206,25 @@ export namespace site {
     const object = lookUp(items.json());
     if (object != null) return readListing(object);
     return lastError == null ? new Listing() : null;
+  }
+
+  /**
+   * The items just before and after the one at `address`, in the order of the listing of its type, where
+   * `sticky` makes no difference; `null` when visitors find no post, or item of a type with dates, there, or
+   * `lastError` says why.
+   */
+  export function around(address: string): Around | null {
+    const object = lookUp(new Fields().set("around", address).json());
+    return object == null ? null : readAround(object);
+  }
+
+  /**
+   * The listings that visitors see: that of the posts, then those of the types that the site declares; `null`
+   * when `lastError` says why.
+   */
+  export function listings(): ListingLink[] | null {
+    const listings = lookUp(new Fields().set("listings", true).json());
+    return listings == null ? null : readListings(listings.items);
   }
 
   /**

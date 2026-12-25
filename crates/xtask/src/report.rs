@@ -38,11 +38,13 @@ pub enum GuardrailName {
     Audit,
     /// Undefined-behaviour checks for allowlisted `unsafe` code.
     Miri,
+    /// Every page of the default theme meets what a browser and `axe-core` can check of WCAG 2.2 AA.
+    Accessibility,
 }
 
 impl GuardrailName {
     /// Every guardrail, in run order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Toolchain,
         Self::Fmt,
         Self::Clippy,
@@ -58,6 +60,7 @@ impl GuardrailName {
         Self::Deny,
         Self::Audit,
         Self::Miri,
+        Self::Accessibility,
     ];
 
     /// The name used on the command line and in the report.
@@ -79,6 +82,7 @@ impl GuardrailName {
             Self::Deny => "deny",
             Self::Audit => "audit",
             Self::Miri => "miri",
+            Self::Accessibility => "accessibility",
         }
     }
 }

@@ -7,8 +7,10 @@ use std::fmt;
 
 use super::{
     Capability, EventName, ExtensionKind, ExtensionVersion, HomePage, HostInterface,
-    HostRequirement, Manifest, ModuleShape, Need, ShownText,
+    HostRequirement, Manifest, ModuleShape, Need, ShownText, Templates,
 };
+use serde_json::Value as Json;
+
 use crate::configuration::InvalidValue;
 use crate::endpoint::Endpoints;
 use crate::plugin_event::{
@@ -83,13 +85,15 @@ pub enum Setting {
     Optional,
     /// The addresses that its scripts come from.
     Scripts,
+    /// What a theme says about its templates.
+    Templates,
     /// What a theme accepts of what plugins propose.
     Accepts,
 }
 
 impl Setting {
     /// Every setting, in the order of the manifest's fields.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Id,
         Self::Version,
         Self::Name,
@@ -98,6 +102,7 @@ impl Setting {
         Self::Homepage,
         Self::Optional,
         Self::Scripts,
+        Self::Templates,
         Self::Accepts,
     ];
 
@@ -112,6 +117,7 @@ impl Setting {
             Self::License => "license",
             Self::Homepage => "homepage",
             Self::Optional | Self::Scripts => "capabilities",
+            Self::Templates => "templates",
             Self::Accepts => "accepts",
         }
     }
@@ -128,6 +134,7 @@ impl Setting {
             (Language::Rust, Self::Homepage) => "package.homepage",
             (Language::Rust, Self::Optional) => "package.metadata.whispercms.optional",
             (Language::Rust, Self::Scripts) => "package.metadata.whispercms.scripts",
+            (Language::Rust, Self::Templates) => "package.metadata.whispercms.templates",
             (Language::Rust, Self::Accepts) => "package.metadata.whispercms.accepts",
             (Language::AssemblyScript, Self::Id) => "whispercms.id",
             (Language::AssemblyScript, Self::Version) => "version",
@@ -137,6 +144,7 @@ impl Setting {
             (Language::AssemblyScript, Self::Homepage) => "homepage",
             (Language::AssemblyScript, Self::Optional) => "whispercms.optional",
             (Language::AssemblyScript, Self::Scripts) => "whispercms.scripts",
+            (Language::AssemblyScript, Self::Templates) => "whispercms.templates",
             (Language::AssemblyScript, Self::Accepts) => "whispercms.accepts",
         }
     }
@@ -164,6 +172,8 @@ pub struct RawSettings {
     pub optional: Vec<String>,
     /// The addresses that its scripts come from.
     pub scripts: Vec<String>,
+    /// What a theme says about its templates: `hierarchy`, and `offers` with a table for each template.
+    pub templates: Option<Json>,
     /// What a theme says that it accepts of what plugins propose, each by its key, such as `status` or
     /// `feeds.status`, with `None` for a value that is neither `true` nor `false`.
     pub accepts: Vec<(String, Option<bool>)>,
@@ -203,6 +213,15 @@ pub enum SettingsError {
         /// The key.
         key: String,
     },
+    /// Something that a theme says about its templates is wrong.
+    Templates {
+        /// The key, such as `offers.wide.name`; empty for all of it.
+        key: String,
+        /// What is wrong.
+        error: InvalidValue,
+    },
+    /// A plugin says something about templates.
+    PluginTemplates,
     /// A plugin says what it accepts.
     PluginAccepts,
 }
@@ -240,10 +259,12 @@ impl SettingsProblem {
             SettingsError::UnknownCapability { .. } => "unknown-capability",
             SettingsError::UnknownRule { .. } => "unknown-setting",
             SettingsError::PluginAccepts => "plugin-accepts",
+            SettingsError::PluginTemplates => "plugin-templates",
             SettingsError::Invalid(_)
             | SettingsError::NotUsed { .. }
             | SettingsError::NotListened { .. }
             | SettingsError::NoScripts
+            | SettingsError::Templates { .. }
             | SettingsError::NotBoolean { .. } => "invalid-value",
         }
     }
@@ -298,6 +319,16 @@ impl fmt::Display for SettingsProblem {
             SettingsError::NotBoolean { key } => {
                 write!(f, "`{key}` of `{source}` must be `true` or `false`")
             }
+            SettingsError::Templates { key, error } if key.is_empty() => {
+                write!(f, "`{source}` {error}")
+            }
+            SettingsError::Templates { key, error } => {
+                write!(f, "`{key}` of `{source}` {error}")
+            }
+            SettingsError::PluginTemplates => write!(
+                f,
+                "`{source}` is about templates, which only themes have; delete it"
+            ),
             SettingsError::PluginAccepts => write!(
                 f,
                 "`{source}` says what is accepted, which only themes do; delete it"
@@ -317,6 +348,8 @@ pub struct ProjectSettings {
     /// The events of other plugins that it can do without.
     unheard: BTreeSet<PluginEventName>,
     scripts: ScriptSources,
+    /// What a theme says about its templates, if the project says anything about them.
+    templates: Option<Templates>,
     /// What a theme accepts, if the project says anything about it.
     accepts: Option<AcceptanceRules>,
 }
@@ -391,6 +424,8 @@ impl ProjectSettings {
         }
         let scripts = ScriptSources::new(&raw.scripts).map_err(|(_, error)| error);
         let scripts = checked.take(Setting::Scripts, Some(scripts));
+        let templates = raw.templates.as_ref();
+        let templates = templates.and_then(|json| checked.templates(json));
         let accepts = checked.accepts(&raw.accepts);
         for (setting, error) in checked.errors {
             report(setting, error);
@@ -409,6 +444,7 @@ impl ProjectSettings {
                     optional,
                     unheard,
                     scripts: scripts.unwrap_or_default(),
+                    templates,
                     accepts,
                 })
             }
@@ -484,6 +520,18 @@ struct Checked {
 }
 
 impl Checked {
+    /// What `json` says about templates, if all of it can be read.
+    fn templates(&mut self, json: &Json) -> Option<Templates> {
+        let read = Templates::read(json);
+        read.map_err(|wrong| {
+            let wrong = wrong.into_iter();
+            let wrong = wrong.map(|(key, error)| SettingsError::Templates { key, error });
+            self.errors
+                .extend(wrong.map(|error| (Setting::Templates, error)));
+        })
+        .ok()
+    }
+
     /// The rules that `raw` gives, if there are any.
     fn accepts(&mut self, raw: &[(String, Option<bool>)]) -> Option<AcceptanceRules> {
         let mut refused = Vec::new();
@@ -558,10 +606,11 @@ impl Built {
 }
 
 /// The versions of the host interface that an extension needs which was built as `built`, uses the
-/// capabilities `used`, and accepts what `accepts` says: those of its SDK that have all of it.
+/// capabilities `used`, and says `templates` and `accepts`: those of its SDK that have all of it.
 fn host_interface(
     built: &Built,
     used: &BTreeSet<Capability>,
+    templates: &Templates,
     accepts: &AcceptanceRules,
 ) -> HostRequirement {
     let proposals =
@@ -570,7 +619,9 @@ fn host_interface(
     let events = !built.emits.is_empty() || !built.listens.is_empty();
     let routes = || built.routes.iter().flat_map(Routes::all);
     let host = &built.host_interface;
-    if says || routes().any(|route| route.target.is_feed()) {
+    if templates.is_used() {
+        host.with_templates()
+    } else if says || routes().any(|route| route.target.is_feed()) {
         host.with_feeds()
     } else if routes().any(|route| route.target == RouteTarget::Kind(PageKind::Search)) {
         host.with_searches()
@@ -617,7 +668,7 @@ const fn needed_unless(optional: bool) -> Need {
 ///
 /// A [`SettingsError::NotUsed`] for each optional capability that the module does not use, a
 /// [`SettingsError::NotListened`] for each optional event that it does not listen to,
-/// [`SettingsError::NoScripts`], and [`SettingsError::PluginAccepts`].
+/// [`SettingsError::NoScripts`], [`SettingsError::PluginTemplates`], and [`SettingsError::PluginAccepts`].
 pub fn compose(
     settings: &ProjectSettings,
     built: &Built,
@@ -663,9 +714,12 @@ pub fn compose(
         .then_some((Setting::Scripts, SettingsError::NoScripts));
     let accepting = settings.accepts.is_some() && kind == ExtensionKind::Plugin;
     let accepting = accepting.then_some((Setting::Accepts, SettingsError::PluginAccepts));
+    let templating = settings.templates.is_some() && kind == ExtensionKind::Plugin;
+    let templating = templating.then_some((Setting::Templates, SettingsError::PluginTemplates));
     let problems: Vec<_> = unused
         .chain(unheard)
         .chain(no_scripts)
+        .chain(templating)
         .chain(accepting)
         .map(|(setting, error)| SettingsProblem {
             setting,
@@ -678,7 +732,8 @@ pub fn compose(
     }
     let mut manifest = settings.manifest.clone();
     manifest.accepts = settings.accepts.clone().unwrap_or_default();
-    manifest.host = host_interface(built, &used, &manifest.accepts);
+    manifest.templates = settings.templates.clone().unwrap_or_default();
+    manifest.host = host_interface(built, &used, &manifest.templates, &manifest.accepts);
     manifest.kind = kind;
     manifest.scripts.clone_from(&settings.scripts);
     manifest.events.clone_from(&built.handled);

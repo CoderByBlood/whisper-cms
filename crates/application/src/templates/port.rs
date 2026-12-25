@@ -106,6 +106,12 @@ pub trait TemplateEngine {
 
     /// The names of the compiled templates, in order.
     fn names<'t>(&self, templates: &'t Self::Templates) -> impl Iterator<Item = &'t TemplateName>;
+
+    /// Whether `name` is one of the [`Self::names`], without looking at all of them.
+    fn has(&self, templates: &Self::Templates, name: &TemplateName) -> bool;
+
+    /// The names of the templates that others include or build on, in order.
+    fn parts<'t>(&self, templates: &'t Self::Templates) -> impl Iterator<Item = &'t TemplateName>;
 }
 
 /// An engine that is lent.
@@ -134,5 +140,13 @@ impl<E: TemplateEngine> TemplateEngine for &E {
 
     fn names<'t>(&self, templates: &'t Self::Templates) -> impl Iterator<Item = &'t TemplateName> {
         E::names(self, templates)
+    }
+
+    fn has(&self, templates: &Self::Templates, name: &TemplateName) -> bool {
+        E::has(self, templates, name)
+    }
+
+    fn parts<'t>(&self, templates: &'t Self::Templates) -> impl Iterator<Item = &'t TemplateName> {
+        E::parts(self, templates)
     }
 }

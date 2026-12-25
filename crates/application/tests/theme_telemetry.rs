@@ -28,7 +28,9 @@ mod support;
 mod themed;
 
 use served::{Served, ask};
-use themed::{PLAIN, activated, now, post, says, site, theme_module, themed as with_theme};
+use themed::{
+    PLAIN, activated, choosing, now, post, says, site, theme_module, themed as with_theme,
+};
 
 const ROUTES: [&str; 2] = ["GET fallback", "GET /own/{name}/"];
 
@@ -209,4 +211,26 @@ fn every_other_outcome_has_a_name() {
     let served = shown(&[], vec![Invocation::ended(Ending::Busy)]);
     let busy = counted(&recorded(&served, &["/"]), "whisper.theme.answers");
     assert_eq!(busy, sums([("busy", 1.0)]));
+}
+
+/// specs/032-default-theme: the span says which step was taken, and never the name of what was shown.
+#[test]
+fn the_step_of_the_hierarchy_is_traced_without_the_name_of_the_page() {
+    let files = [
+        ("content/posts/first.md", post("A", 2, "", "Hi\n")),
+        ("content/pages/secret-page.md", post("B", 2, "", "Hi\n")),
+    ];
+    let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
+    let templates = ["index", "singular", "single-post-first"];
+    let more = "[templates]\nhierarchy = true\n";
+    let served = choosing(site(&files), &["GET fallback"], &templates, more);
+    let requests = ["/2026/01/02/first/", "/secret-page/", "/"];
+    let captured = recorded(&served, &requests);
+    let spans = captured.spans.iter();
+    let steps: Vec<_> = spans
+        .filter(|span| span.name == "whisper.theme.answer")
+        .filter_map(|span| span.fields.get("template"))
+        .collect();
+    assert_eq!(steps, ["named", "singular", "index"]);
+    assert!(!format!("{captured:?}").contains("secret"));
 }

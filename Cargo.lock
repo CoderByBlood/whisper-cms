@@ -1336,6 +1336,7 @@ dependencies = [
  "frostem",
  "hmac",
  "icu_locale_core",
+ "idna",
  "jiff 1.1.1",
  "proptest",
  "semver",

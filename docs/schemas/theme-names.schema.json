@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper theme names --format json",
+  "description": "Which templates an address of a site could be shown with (specs/032-default-theme/contracts/whisper-cli.md). `outcome` is `refused` when the site cannot be read.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["format", "outcome", "address", "theme", "names", "used"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": 1 },
+        "outcome": {
+          "description": "`page` for a page of the site, `not-found` when nothing is there, `named-by-theme` for a feed and for an address of the theme's own, `redirect` when visitors are sent elsewhere, and `file` for a file of the site.",
+          "enum": ["page", "not-found", "named-by-theme", "redirect", "file"]
+        },
+        "address": { "description": "The address as it was given.", "type": "string" },
+        "theme": { "description": "The id of the theme that the site names, if it names one.", "type": ["string", "null"] },
+        "names": {
+          "description": "The names of the templates, in the order in which they are tried.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "there"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "there": { "description": "Whether the theme has it.", "type": "boolean" }
+            }
+          }
+        },
+        "used": {
+          "description": "The one that is used; null when the theme has none of them, or names its templates itself.",
+          "type": ["string", "null"]
+        },
+        "to": { "description": "Where visitors are sent; only for a redirect.", "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["format", "outcome", "reason", "message", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": 1 },
+        "outcome": { "const": "refused" },
+        "reason": {
+          "description": "`invalid-site`, `invalid-settings`, `no-settings`, `not-found`, `unreadable`, or a code of `whisper extension validate`.",
+          "type": "string"
+        },
+        "message": { "type": "string" },
+        "files": {
+          "description": "The files that have problems, as `whisper extension validate` reports them.",
+          "type": "array",
+          "items": { "type": "object" }
+        }
+      }
+    }
+  ]
+}

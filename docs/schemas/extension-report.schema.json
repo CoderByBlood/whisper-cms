@@ -257,7 +257,8 @@
         "package",
         "manifest",
         "module_bytes",
-        "presentation_files"
+        "presentation_files",
+        "notices"
       ],
       "additionalProperties": false,
       "properties": {
@@ -398,6 +399,13 @@
           "description": "How many templates and assets the package has; none for a plugin.",
           "type": "integer",
           "minimum": 0
+        },
+        "notices": {
+          "description": "What else there is to know.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/notice"
+          }
         }
       },
       "description": "`whisper extension build`: the package folder holds the manifest and the module, and is not sealed."

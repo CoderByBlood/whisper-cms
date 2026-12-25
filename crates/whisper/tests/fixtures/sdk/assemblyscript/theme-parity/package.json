@@ -15,6 +15,9 @@
       "feed:atom": "atom",
       "/ask/{what}/": "ask"
     },
+    "templates": {
+      "hierarchy": true
+    },
     "optional": [
       "read-content"
     ]

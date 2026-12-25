@@ -21,13 +21,13 @@ use adapter_markup::{Insertions, Markdown};
 use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
 use adapter_templates::{Compiled, Templates};
 use adapter_wasm::WasmModules;
-use application::configuration::{Invalid, load_site};
+use application::configuration::load_site;
 use application::content::{ContentFiles as _, EntryKind, Formats, SiteRules};
 use application::extensions::{
     CheckError, StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,
     load_trial, run_theme_trial, run_trial,
 };
-use application::index::{IndexError, IndexStore as _, RebuildError, index_files};
+use application::index::{IndexError, IndexStore, RebuildError, index_files};
 use application::proposals::{InsertionMarkup as _, Mode, Proposing};
 use application::telemetry::Metrics;
 use domain::configuration::{BaseAddress, SiteConfiguration};
@@ -38,6 +38,7 @@ use domain::plugin_event::Emission;
 use domain::proposal::{AcceptanceRules, Proposal, ProposalRefusal, ProposalRules};
 use domain::repository::CommitId;
 use serde_json::{Map, Value, json};
+use tempfile::TempDir;
 
 use super::report::{Done, Refusal};
 use super::resolved;
@@ -137,7 +138,7 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
 }
 
 /// The memory that rendered bodies of a test's site may take.
-const RENDERED_BYTES: usize = 64 << 20;
+pub const RENDERED_BYTES: usize = 64 << 20;
 
 /// The memory that cleaned snippets of plugins may take.
 const SNIPPET_BYTES: usize = 1 << 20;
@@ -201,36 +202,10 @@ fn run_file<M: Metrics>(
         }));
     };
     let place = folder.join(site);
-    let (site, _) = load_site(&TomlFiles, metrics, &place).map_err(of_the_site)?;
-    let formats = Formats {
-        front_matter: &DocumentFrontMatter,
-        markup: &Markdown,
-    };
-    let commit = CommitId::from_bytes([0; 20]);
-    let source = (&ContentDirectory, place.as_path());
-    let rules = SiteRules::of(&site);
+    let (site, _) = load_site(&TomlFiles, metrics, &place)
+        .map_err(|invalid| Refusal::invalid_files("invalid-site", invalid, TESTED))?;
     // The folder of the index is removed when the tests are over.
-    let (_folder, index) = tempfile::tempdir()
-        .map_err(|error| {
-            RebuildError::Index(IndexError::Unwritable {
-                path: std::env::temp_dir(),
-                reason: error.to_string(),
-            })
-        })
-        .and_then(|folder| {
-            let store = SiteIndex::new(folder.path().to_path_buf());
-            index_files(source, &commit, formats, &store, metrics, rules)
-                .and_then(|_| store.open().map_err(RebuildError::from))
-                .map(|index| (folder, index))
-        })
-        .map_err(|error| match error {
-            RebuildError::Invalid(invalid) => of_the_site(invalid),
-            other => Refusal::new(
-                ExitStatus::InvalidInput,
-                "invalid-site",
-                format!("{}: the site cannot be indexed: {other}", place.display()),
-            ),
-        })?;
+    let (_folder, index) = indexed(&place, &site, TESTED, metrics)?;
     let trial = TrialSite {
         engine: &Templates,
         index: &index,
@@ -254,8 +229,51 @@ fn run_file<M: Metrics>(
     ))
 }
 
+/// What the files that have problems belong to.
+const TESTED: &str = "the site of the tests";
+
+/// An index of the content of `site`, whose folder is `place`, in a folder of its own that is removed with the value.
+/// `subject` says which site it is when its content has problems.
+pub fn indexed(
+    place: &Path,
+    site: &SiteConfiguration,
+    subject: &'static str,
+    metrics: &impl Metrics,
+) -> Result<(TempDir, <SiteIndex as IndexStore>::Index), Refusal> {
+    let formats = Formats {
+        front_matter: &DocumentFrontMatter,
+        markup: &Markdown,
+    };
+    let commit = CommitId::from_bytes([0; 20]);
+    let source = (&ContentDirectory, place);
+    let rules = SiteRules::of(site);
+    tempfile::tempdir()
+        .map_err(|error| {
+            RebuildError::Index(IndexError::Unwritable {
+                path: std::env::temp_dir(),
+                reason: error.to_string(),
+            })
+        })
+        .and_then(|folder| {
+            let store = SiteIndex::new(folder.path().to_path_buf());
+            index_files(source, &commit, formats, &store, metrics, rules)
+                .and_then(|_| store.open().map_err(RebuildError::from))
+                .map(|index| (folder, index))
+        })
+        .map_err(|error| match error {
+            RebuildError::Invalid(invalid) => {
+                Refusal::invalid_files("invalid-site", invalid, subject)
+            }
+            other => Refusal::new(
+                ExitStatus::InvalidInput,
+                "invalid-site",
+                format!("{}: the site cannot be indexed: {other}", place.display()),
+            ),
+        })
+}
+
 /// The media files of the site at `place`, each by its path from there.
-fn media(place: &Path) -> BTreeSet<String> {
+pub fn media(place: &Path) -> BTreeSet<String> {
     let entries = ContentDirectory.entries(&place.join(MEDIA_DIRECTORY));
     entries
         .into_iter()
@@ -269,11 +287,6 @@ fn media(place: &Path) -> BTreeSet<String> {
             parts.join("/")
         })
         .collect()
-}
-
-/// The refusal of the tests, as their site has the problems `invalid`.
-fn of_the_site(invalid: Invalid) -> Refusal {
-    Refusal::invalid_files("invalid-site", invalid, "the site of the tests")
 }
 
 /// The test files that `files` names, or else those in the project's `tests` folder in name
@@ -524,6 +537,7 @@ fn answer_json(answer: &Answered) -> Value {
         "status": answer.status,
         "headers": answer.headers,
         "template": answer.template.as_ref().map(|(name, _)| name),
+        "tried": answer.tried,
         "redirect": answer.redirect,
         "built_in": answer.built_in,
         "entries": answer.entries,

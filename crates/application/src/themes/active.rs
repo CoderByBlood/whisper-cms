@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use domain::address::RequestPath;
 use domain::configuration::BaseAddress;
-use domain::extension::{Access, Manifest};
+use domain::extension::{Access, Manifest, Templates as TemplatesSaid};
 use domain::media::{MediaType, ServedPath};
 use domain::policy::ExtensionId;
 use domain::proposal::AcceptanceRules;
@@ -99,6 +99,12 @@ impl<L, T> ActiveTheme<L, T> {
     #[must_use]
     pub const fn routes(&self) -> &Routes {
         &self.routes
+    }
+
+    /// What its manifest says about its templates.
+    #[must_use]
+    pub const fn templates_said(&self) -> &TemplatesSaid {
+        &self.manifest.templates
     }
 
     /// What it accepts of what plugins propose.

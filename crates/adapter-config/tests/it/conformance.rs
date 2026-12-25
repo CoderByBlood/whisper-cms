@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use adapter_config::TomlFiles;
-use application::configuration::{ConfigurationFiles, Prepared, WriteErrorKind};
+use application::configuration::{
+    ConfigurationFiles, NotAdded, Prepared, ThemeSettingFile, WriteErrorKind,
+};
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
     RepositorySource, SiteConfiguration, SiteDirectory, SiteTitle, TimeZoneName,
 };
-use testkit::conformance::configuration_files;
+use testkit::conformance::{configuration_files, theme_setting_file};
 
 fn site() -> Result<SiteConfiguration, InvalidValue> {
     Ok(SiteConfiguration::new(
@@ -211,4 +213,33 @@ fn reading_text_checks_the_encoding() {
         Err(application::configuration::ReadError::ByteOrderMark)
     );
     assert!(TomlFiles.list(&path).is_err());
+}
+
+#[test]
+fn texts_are_written_and_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        configuration_files::check_texts(&TomlFiles, dir.path()),
+        Ok(())
+    );
+    let left = fs::read_dir(dir.path().join("texts")).unwrap().count();
+    assert_eq!(left, 1, "no temporary file is left");
+    // A folder is not a file that can be replaced.
+    assert!(TomlFiles.replace_text(dir.path(), "a").is_err());
+}
+
+#[test]
+fn a_theme_is_named_in_a_site_configuration() {
+    assert_eq!(theme_setting_file::check(&TomlFiles), Ok(()));
+    let id = domain::policy::ExtensionId::parse("acme/plain").unwrap();
+    for text in [
+        "not TOML",
+        "site = 3\n",
+        // Its line would be in the table before it.
+        "[[site]]\ntitle = \"A\"\n",
+        "[ \"site\" ]\ntitle = \"A\"\n",
+    ] {
+        let named = TomlFiles.with_theme(text, &id);
+        assert_eq!(named, Err(NotAdded::NoTable), "{text}");
+    }
 }

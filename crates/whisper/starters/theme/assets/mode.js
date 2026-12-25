@@ -26,6 +26,13 @@
     return root.dataset.mode ? root.dataset.mode === "dark" : device.matches;
   }
 
+  // Some browsers do not let the keyboard reach a table that scrolls.
+  document.addEventListener("DOMContentLoaded", function () {
+    for (const table of document.querySelectorAll("table")) {
+      if (table.scrollWidth > table.clientWidth) table.tabIndex = 0;
+    }
+  });
+
   // The button works only with this script, so only this script shows it.
   document.addEventListener("DOMContentLoaded", function () {
     const button = document.getElementById("mode");

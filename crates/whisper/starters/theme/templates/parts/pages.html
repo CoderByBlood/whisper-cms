@@ -1,0 +1,21 @@
+{#- The links to the other pages of `list`. #}
+{%- if list.pages > 1 %}
+<nav aria-labelledby="pages">
+<h2 id="pages" class="hidden">{% with word = "more" %}{% include "parts/say" %}{% endwith %}</h2>
+<ul class="row">
+{%- if list.previous %}
+{%- if list.first and list.first != list.previous %}
+<li><a href="{{ list.first }}">{% with word = "first" %}{% include "parts/say" %}{% endwith %}</a></li>
+{%- endif %}
+<li><a href="{{ list.previous }}" rel="prev">{% with word = "previous" %}{% include "parts/say" %}{% endwith %}</a></li>
+{%- endif %}
+<li>{% with word = "page" %}{% include "parts/say" %}{% endwith %} {{ list.page }} {% with word = "of" %}{% include "parts/say" %}{% endwith %} {{ list.pages }}</li>
+{%- if list.next %}
+<li><a href="{{ list.next }}" rel="next">{% with word = "next" %}{% include "parts/say" %}{% endwith %}</a></li>
+{%- if list.last and list.last != list.next %}
+<li><a href="{{ list.last }}">{% with word = "last" %}{% include "parts/say" %}{% endwith %}</a></li>
+{%- endif %}
+{%- endif %}
+</ul>
+</nav>
+{%- endif %}

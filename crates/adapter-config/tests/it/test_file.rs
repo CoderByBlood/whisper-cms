@@ -535,6 +535,7 @@ outcome = "completed"
 route = "GET item:recipes"
 status = 200
 template = "recipe"
+tried = ["single-recipes-soup", "recipe"]
 headers = { Cache-Control = "no-cache" }
 page = ["<h1>Soup</h1>"]
 page-without = ["Draft"]
@@ -576,6 +577,7 @@ entries = ["/recipes/soup/"]
                         route: Some("GET item:recipes".to_owned()),
                         status: Some(200),
                         template: Some("recipe".to_owned()),
+                        tried: Some(vec!["single-recipes-soup".to_owned(), "recipe".to_owned()]),
                         headers: headers("cache-control", "no-cache"),
                         context: context.map(|(path, value)| (path.to_owned(), value)).into(),
                         page: vec!["<h1>Soup</h1>".to_owned()],

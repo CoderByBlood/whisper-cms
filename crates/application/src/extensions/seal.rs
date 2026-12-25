@@ -153,13 +153,12 @@ where
         manifest,
         mut problems,
     } = unsealed(ports, folder)?;
-    let (templates, found) =
-        compile_templates(ports.templates, manifest.as_ref(), &contents, folder);
-    problems.extend(found);
+    let compiled = compile_templates(ports.templates, manifest.as_ref(), &contents, folder);
+    problems.extend(compiled.problems);
     match manifest.filter(|_| problems.is_empty()) {
         Some(manifest) => {
             let assets = contents.list().map_or_default(|files| Assets::of(&files));
-            Ok((manifest, templates, assets))
+            Ok((manifest, compiled.templates, assets))
         }
         None => Err(CheckError::Refused(Invalid::new(problems))),
     }

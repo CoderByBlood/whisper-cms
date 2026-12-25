@@ -76,6 +76,7 @@ mod template;
 mod term_set;
 mod theme_answer;
 mod theme_assets;
+mod theme_hierarchy;
 mod theme_lookup;
 mod theme_routes;
 mod verdict;

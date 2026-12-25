@@ -14,9 +14,11 @@ use adapter_wasm::WasmModules;
 use application::configuration::{
     Invalid, Problem, ProblemCode, check_serving_way, load, load_site,
 };
-use application::content::{CheckedContent, Formats, SiteRules, check_content};
+use application::content::{
+    CheckedContent, Formats, SiteRules, check_content, review_front_page, review_templates,
+};
 use application::extensions::{
-    CheckPorts, Notice, PackagePlace, check_installed, review_events, review_grants,
+    CheckPorts, CheckedPackage, Notice, PackagePlace, check_installed, review_events, review_grants,
 };
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
@@ -28,6 +30,7 @@ use domain::content::ContentKind;
 use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::policy::{PolicyFingerprint, PolicySet};
 use domain::setting::SETTINGS_DIRECTORY;
+use jiff::Timestamp;
 
 use crate::cli::{ReportFormat, ValidateArgs};
 use crate::extension::{ports, settings_of};
@@ -201,6 +204,9 @@ fn installed(
     let clashes = check_addresses((&file, repository), site, &found, content);
     notices.extend(unchosen);
     notices.extend(review_language(&file, site));
+    let front = review_front_page(&file, site.permalinks(), content, Timestamp::now());
+    notices.extend(front);
+    notices.extend(review_templates(repository, site.theme(), &found, content));
     notices.extend(set.map_or_default(|set| never_accepted(&file, site.theme(), &found, set)));
     let (unfit, events) = set.map_or_default(|set| review_events(&found, &top, set));
     notices.extend(events);
@@ -215,6 +221,8 @@ fn installed(
         }
     }
     notices.extend(found.review.notices.iter().cloned());
+    let packages = found.loaded.iter().flat_map(CheckedPackage::notices);
+    notices.extend(packages.cloned());
     let missing = Some([missing, unfit].concat()).filter(|missing| !missing.is_empty());
     let opened = GixRepositories::default().open(repository).ok().flatten();
     let interrupted = opened.and_then(|repository| repository.unfinished().transpose());

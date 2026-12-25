@@ -585,6 +585,16 @@ fn what_a_project_says_of_scripts_and_themes_is_checked() {
             problem("plugin-accepts", "accepts"),
         ])
     );
+    // specs/032-default-theme.
+    let settings = RawSettings {
+        templates: r#"{"hierarchy": true}"#.parse().ok(),
+        ..raw()
+    };
+    let refused = Bench::new(project(Language::Rust, settings, "^0.3")).build();
+    assert_eq!(
+        refused.as_ref().err().map(problems),
+        Some(vec![problem("plugin-templates", "templates")])
+    );
     let settings = RawSettings {
         accepts: vec![("footer".to_owned(), Some(false))],
         ..raw()

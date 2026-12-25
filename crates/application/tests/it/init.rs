@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use application::configuration::{
-    ConfigurationFiles, CreatedSite, InitError, Links, NewSite, Overrides, init, starter_title,
-    validate_settings, validate_site,
+    AddThemeError, ConfigurationFiles, CreatedSite, InitError, Links, NewSite, NotAdded, Overrides,
+    ThemeAdded, init, starter_title, validate_settings, validate_site,
 };
 use application::policy::{Identities, default_roles, default_signers, validate_policy_files};
 use domain::configuration::{
@@ -60,6 +60,12 @@ fn request() -> Result<NewSite, InvalidValue> {
     })
 }
 
+/// Puts no theme in the site.
+#[expect(clippy::unnecessary_wraps, reason = "`init` asks for a result")]
+fn no_theme(_: &Path) -> Result<Option<ThemeAdded>, AddThemeError> {
+    Ok(None)
+}
+
 fn files() -> FakeConfigurationFiles {
     FakeConfigurationFiles::default().with_directory(Path::new(parent()))
 }
@@ -68,7 +74,7 @@ fn files() -> FakeConfigurationFiles {
 fn a_new_site_is_created_in_nine_steps_in_order() {
     let files = files();
     let repositories = FakeRepositoryInitializer::default();
-    let created = init(&files, &repositories, &request().unwrap()).unwrap();
+    let created = init(&files, &repositories, &request().unwrap(), no_theme).unwrap();
     let repository = PathBuf::from(site_dir()).join("repository");
     assert_eq!(
         created,
@@ -78,6 +84,7 @@ fn a_new_site_is_created_in_nine_steps_in_order() {
             site_configuration: repository.join("site.toml"),
             policy: repository.join("policy"),
             settings: PathBuf::from(settings()),
+            theme: None,
             created_directory: true,
         }
     );
@@ -142,6 +149,7 @@ fn an_existing_empty_directory_is_used() {
         &files,
         &FakeRepositoryInitializer::default(),
         &request().unwrap(),
+        no_theme,
     )
     .unwrap();
     assert!(!created.created_directory);
@@ -154,7 +162,7 @@ fn a_non_empty_directory_is_refused_before_anything_is_created() {
         .with_directory(Path::new(abs("/home/me/sites/blog/notes")));
     let before = files.paths();
     let repositories = FakeRepositoryInitializer::default();
-    let error = init(&files, &repositories, &request().unwrap()).unwrap_err();
+    let error = init(&files, &repositories, &request().unwrap(), no_theme).unwrap_err();
     assert_eq!(
         error,
         InitError::NotEmpty {
@@ -174,6 +182,7 @@ fn an_existing_settings_file_is_refused_before_anything_is_created() {
         &files,
         &FakeRepositoryInitializer::default(),
         &request().unwrap(),
+        no_theme,
     )
     .unwrap_err();
     assert_eq!(
@@ -194,6 +203,7 @@ fn a_missing_parent_directory_is_a_write_error() {
         &files,
         &FakeRepositoryInitializer::default(),
         &request().unwrap(),
+        no_theme,
     )
     .unwrap_err();
     assert!(matches!(error, InitError::Write(_)), "{error:?}");
@@ -222,6 +232,7 @@ fn a_failure_at_any_step_removes_everything_created_before_it() {
                 &files,
                 &FakeRepositoryInitializer::default(),
                 &request().unwrap(),
+                no_theme,
             );
             assert!(
                 matches!(error, Err(InitError::Write(_))),
@@ -239,6 +250,7 @@ fn a_repository_failure_removes_the_site_directory() {
         &files,
         &FakeRepositoryInitializer::default().failing(),
         &request().unwrap(),
+        no_theme,
     )
     .unwrap_err();
     assert!(matches!(error, InitError::Repository(_)));
@@ -261,4 +273,19 @@ fn starter_titles_come_from_the_directory_name() {
     );
     let cut_at_space = format!("{} y", "x".repeat(199));
     assert_eq!(starter_title(&cut_at_space).as_str(), "x".repeat(199));
+}
+
+#[test]
+fn a_theme_that_cannot_be_put_in_the_site_leaves_no_site() {
+    let files = files();
+    let repositories = FakeRepositoryInitializer::default();
+    let error = init(&files, &repositories, &request().unwrap(), |repository| {
+        assert_eq!(repository, PathBuf::from(site_dir()).join("repository"));
+        assert!(files.exists(&repository.join("policy/signers.toml")));
+        let id = domain::policy::ExtensionId::parse("acme/plain").unwrap();
+        Err(AddThemeError::Setting(NotAdded::NoTable, Box::new(id)))
+    })
+    .unwrap_err();
+    assert!(matches!(error, InitError::Theme(_)), "{error:?}");
+    assert_eq!(files.paths(), vec![PathBuf::from(parent())]);
 }

@@ -4,8 +4,8 @@
 
 use super::path::fold;
 use super::{
-    Address, AddressKey, ArchiveDate, PageNumber, Part, Permalinks, RequestPath, Reserved, Segment,
-    Target, Token,
+    Address, AddressKey, ArchiveDate, InForce, PageNumber, Part, Permalinks, RequestPath, Reserved,
+    Segment, Target, Token,
 };
 use crate::configuration::TimeZoneName;
 use crate::content::{
@@ -32,10 +32,11 @@ pub struct Addresses<'a> {
     types: &'a ContentTypes,
     taxonomies: &'a Taxonomies,
     zone: &'a TimeZoneName,
+    front: Option<&'a InForce>,
 }
 
 impl<'a> Addresses<'a> {
-    /// The addresses of a site. The settings are expected to have passed
+    /// The addresses of a site whose latest posts are at its home address. The settings are expected to have passed
     /// [`Permalinks::check`] against `types` and `taxonomies`.
     #[must_use]
     pub const fn new(
@@ -49,7 +50,16 @@ impl<'a> Addresses<'a> {
             types,
             taxonomies,
             zone,
+            front: None,
         }
+    }
+
+    /// The same addresses at a moment at which visitors see the front page `front`, if there is one: it
+    /// has the home address, and the listing of the posts that of the posts page, or none. The archives
+    /// of dates and the feeds stay where they are (specs/032-default-theme research R2).
+    #[must_use]
+    pub const fn at_front(self, front: Option<&'a InForce>) -> Self {
+        Self { front, ..self }
     }
 
     /// The settings.
@@ -120,25 +130,36 @@ impl<'a> Addresses<'a> {
         )
     }
 
-    /// The listing of `kind`: the home address for posts, `/<base>/` for a declared type, and
-    /// none for pages or a kind the site does not have.
+    /// The listing of `kind`: the home address for posts, or what the front page leaves them;
+    /// `/<base>/` for a declared type, and none for pages or a kind the site does not have.
     #[must_use]
     pub fn listing(&self, kind: ContentKind) -> Option<Address> {
+        match (kind, self.front) {
+            (ContentKind::Post, Some(front)) => front.posts.clone(),
+            _ => self.top(kind),
+        }
+    }
+
+    /// What the archives of dates and the feed of `kind` are below: its listing without a front page.
+    fn top(&self, kind: ContentKind) -> Option<Address> {
         match kind {
             ContentKind::Page => None,
             _ => self.root(kind),
         }
     }
 
-    /// The address of `target`; `None` for an item, whose address the index keeps, and for what
-    /// [`Self::listing`], [`Self::search`], or [`Self::feed`] gives none.
+    /// The address of `target`; `None` for an item but the front page, whose address the index keeps,
+    /// and for what [`Self::listing`], [`Self::search`], or [`Self::feed`] gives none.
     #[must_use]
     pub fn target(&self, target: &Target) -> Option<Address> {
         match target {
-            Target::Item(_) => None,
+            Target::Item(id) => {
+                let front = self.front.filter(|front| front.page == *id);
+                front.map(|_| Address::home())
+            }
             Target::Term(term) => Some(self.term(term)),
             Target::Listing(kind) => self.listing(*kind),
-            Target::Date { kind, date } => self.listing(*kind).map(|listing| {
+            Target::Date { kind, date } => self.top(*kind).map(|listing| {
                 listing.join(
                     self.permalinks
                         .date_base
@@ -166,7 +187,10 @@ impl<'a> Addresses<'a> {
             FeedFormat::Rss => None,
             FeedFormat::Atom => Some("atom".to_owned()),
         };
-        let page = self.target(&feed.of.page())?;
+        let page = match feed.of.page() {
+            Target::Listing(kind) => self.top(kind),
+            page => self.target(&page),
+        }?;
         Some(page.join([base.as_str().to_owned()].into_iter().chain(format)))
     }
 
@@ -198,7 +222,7 @@ impl<'a> Addresses<'a> {
     /// The listings that have a feed: of the posts, and of each type that has one.
     fn listings(&self) -> impl Iterator<Item = Address> + '_ {
         let kinds = self.types.kinds();
-        kinds.filter_map(|kind| self.listing(kind))
+        kinds.filter_map(|kind| self.top(kind))
     }
 
     /// The address of the search page; `None` when the site has no search.
@@ -327,7 +351,7 @@ impl<'a> Addresses<'a> {
         self.types
             .kinds()
             .filter(|kind| self.permalinks.structure(*kind, self.types).is_some())
-            .filter_map(|kind| self.listing(kind).map(|listing| (kind, listing)))
+            .filter_map(|kind| self.top(kind).map(|listing| (kind, listing)))
             .find_map(|(kind, listing)| {
                 let prefix: Vec<String> = listing
                     .segments()

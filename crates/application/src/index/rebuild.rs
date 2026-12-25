@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use domain::address::{Address, Addresses, Target};
+use domain::address::{Address, Addresses, FrontPage, Target};
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE};
 use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentSet, ContentTypes, MAX_PAGE_LEVELS,
@@ -39,7 +39,7 @@ use crate::telemetry::{Label, Metrics};
 /// From when visitors see `page`: no earlier than it and every item of its kind above it
 /// (specs/011-publishing-states research R1). The content check has refused loops and hierarchies
 /// deeper than [`MAX_PAGE_LEVELS`], so the walk ends.
-pub(super) fn page_visibility(
+pub(crate) fn page_visibility(
     pages: &BTreeMap<(ContentKind, &ContentPath), &Page>,
     page: &Page,
 ) -> VisibleFrom {
@@ -347,10 +347,26 @@ fn build(
         .collect();
     let terms = indexed_terms(addresses, rules.taxonomies, &checked.terms);
     let targets = with_addresses(addresses, items, &terms, rules.types);
-    let present: Present = targets
+    let from = |id: &ContentId| {
+        let item = checked.set.get(id);
+        item.map_or(VisibleFrom::Never, |item| visible_from(&pages, item))
+    };
+    let front = rules.permalinks.front.as_ref();
+    let front = front.filter(|front| from(&front.page()) != VisibleFrom::Never);
+    let mut present: Present = targets
         .iter()
         .map(|(target, address)| (target.clone(), address.as_ref().map(Address::key)))
         .collect();
+    // The listing of the posts is where the posts page is, and does not redirect from there. If either page
+    // has a date, it does until then: the index does not know the moment.
+    let always = |id: &ContentId| from(id) == VisibleFrom::Always;
+    let posts = front
+        .filter(|front| always(&front.page()))
+        .and_then(FrontPage::posts)
+        .filter(always);
+    if let Some(at) = posts.and_then(|id| present.get(&Target::Item(id)).cloned()) {
+        present.insert(Target::Listing(ContentKind::Post), at);
+    }
     let kept = kept(&present)?;
     let mut rebuild = Digested::new(store.rebuild(rules.types)?);
     let addresses = targets
@@ -363,7 +379,12 @@ fn build(
         .zip(addresses)
         .map(|(item, address)| (item.id(), (visible_from(&pages, item), address)))
         .collect();
-    let linked: Linked<'_> = listed.iter().cloned().collect();
+    let home = Address::home();
+    let mut linked: Linked<'_> = listed.iter().cloned().collect();
+    // Whoever sees the front page sees it at the home address, and so does a link to it.
+    if let Some((_, at)) = front.and_then(|front| linked.get_mut(&front.page())) {
+        *at = Some(&home);
+    }
     // Without a search page, no words are read.
     let texts = Texts {
         types: rules.types,

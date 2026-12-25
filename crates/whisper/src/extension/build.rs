@@ -12,12 +12,13 @@ use domain::extension::{Capability, ExtensionKind, HomePage, Manifest, ShownText
 use serde_json::{Value, json};
 
 use super::report::{
-    Done, Refusal, events_of, plugin_events_json, plugin_events_of, refusals, routes_of,
+    Done, Refusal, events_of, plugin_events_json, plugin_events_of, refusals, routes_of, tell,
 };
 use super::{endpoints, resolved, services};
 use crate::cli::ExtensionBuildArgs;
 use crate::instance::current_directory;
 use crate::report::ExitStatus;
+use crate::validate::notices_json;
 
 /// Builds the project.
 pub fn run(args: &ExtensionBuildArgs) -> Result<Done, Refusal> {
@@ -36,6 +37,7 @@ pub fn run(args: &ExtensionBuildArgs) -> Result<Done, Refusal> {
         templates: &Templates,
     };
     let report = build(&ports, &project, &out).map_err(refusal)?;
+    tell(args.format, &report.notices);
     Ok(Done {
         text: text(&report),
         outcome: "built",
@@ -44,6 +46,7 @@ pub fn run(args: &ExtensionBuildArgs) -> Result<Done, Refusal> {
             "manifest": manifest_json(&report.manifest),
             "module_bytes": report.module_bytes,
             "presentation_files": report.presentation,
+            "notices": notices_json(&report.notices),
         }),
     })
 }

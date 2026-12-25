@@ -277,6 +277,20 @@ pub const SITE_SCHEMA: &[Field] = &[
         summary: "What a feed has of each item: `full` text, or a `summary`.",
     },
     Field {
+        name: "front_page.page",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The page at the home address, by its path below content/pages, instead of the latest posts.",
+    },
+    Field {
+        name: "front_page.posts",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The page at whose address the latest posts are then, by its path below content/pages.",
+    },
+    Field {
         name: "redirects",
         kind: FieldKind::TableArray,
         required: false,
@@ -725,6 +739,7 @@ pub(crate) const SITE_SETTING_NAMES: &[&str] = &[
     "types",
     "fields",
     "permalinks",
+    "front_page",
     "redirects",
     "rate_limit",
     "cors",

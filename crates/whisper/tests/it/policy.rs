@@ -13,7 +13,7 @@ use site::Sandbox;
 /// A sandbox with a site at `work/site` made by `whisper init`, and its policy directory.
 fn initialized() -> Result<(Sandbox, PathBuf), String> {
     let sandbox = Sandbox::new().map_err(|e| e.to_string())?;
-    let output = sandbox.run(&["init", "site", "--admin", "ana"], &[])?;
+    let output = sandbox.run(&["init", "site", "--admin", "ana", "--no-theme"], &[])?;
     if output.status.code() == Some(0) {
         let policy = sandbox
             .work()

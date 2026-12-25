@@ -27,7 +27,7 @@ fn a_post_has_all_its_fields() {
     assert_eq!(
         found(&served, "/2026/01/02/hello/"),
         concat!(
-            r#"{"item":{"address":"/2026/01/02/hello/","author":"ana","#,
+            r#"{"item":{"address":"/2026/01/02/hello/","author":"ana","author_address":"/author/ana/","#,
             r#""body":{"$value":"found.item.body"},"date":"2026-01-02T00:00:00Z","#,
             r#""excerpt":"Short.","fields":{},"image":"/media/2026/a%20b.jpg","kind":"post","#,
             r#""slug":"hello","sticky":true,"terms":{"categories":[{"address":"#,
@@ -56,6 +56,44 @@ fn a_page_has_its_parent_and_no_field_that_is_not_set() {
         assert!(!team.contains(&format!("\"{unset}\"")), "{unset}: {team}");
     }
     assert!(!found(&served, "/about/").contains("parent"));
+}
+
+#[test]
+fn the_page_of_an_item_knows_all_that_is_above_it() {
+    let served = shown(&[
+        ("content/pages/about.md", &published("", "Us\n")),
+        (
+            "content/pages/team.md",
+            &published("parent = \"about\"", "We\n"),
+        ),
+        (
+            "content/pages/ana.md",
+            &published("parent = \"team\"", "I\n"),
+        ),
+    ]);
+    let ana = found(&served, "/about/team/ana/");
+    let parents = concat!(
+        r#""parents":[{"address":"/about/","title":"T"},"#,
+        r#"{"address":"/about/team/","title":"T"}]"#
+    );
+    assert!(ana.contains(parents), "{ana}");
+}
+
+#[test]
+fn the_page_of_a_dated_item_knows_where_its_author_s_items_are() {
+    let served = shown(&[
+        ("content/posts/a.md", &post("A", 2, "", "Text\n")),
+        ("content/recipes/soup.md", &post("Soup", 2, "", "Hi\n")),
+        ("content/pages/about.md", &published("", "Us\n")),
+    ]);
+    let a = found(&served, "/2026/01/02/a/");
+    assert!(a.contains(r#""author_address":"/author/"#), "{a}");
+    let address = a.split(r#""author_address":""#).nth(1).unwrap();
+    let address = address.split('"').next().unwrap();
+    assert!(titles(&found(&served, address)).contains(&"A"));
+    // The items of a listing, and pages, have none.
+    assert!(!found(&served, "/").contains("author_address"));
+    assert!(!found(&served, "/about/").contains("author_address"));
 }
 
 #[test]
@@ -165,16 +203,19 @@ fn a_listing_knows_its_pages() {
     let expected: Vec<String> = (6..=15).rev().map(|day| format!("P{day:02}")).collect();
     assert_eq!(titles(&second), expected);
     for part in [
-        r#""kind":"home""#,
+        r#""first":"/""#,
+        r#""kind":"home","last":"/page/3/""#,
         r#""next":"/page/3/""#,
         r#""page":2,"pages":3,"previous":"/","total":25,"type":"post""#,
     ] {
         assert!(second.contains(part), "{part}: {second}");
     }
     let first = found(&served, "/");
-    assert!(first.contains(r#""next":"/page/2/""#) && !first.contains("previous"));
+    assert!(first.contains(r#""last":"/page/3/""#) && first.contains(r#""next":"/page/2/""#));
+    assert!(!first.contains("previous") && !first.contains(r#""first""#));
     let last = found(&served, "/page/3/");
-    assert!(last.contains(r#""previous":"/page/2/""#) && !last.contains("next"));
+    assert!(last.contains(r#""first":"/""#) && last.contains(r#""previous":"/page/2/""#));
+    assert!(!last.contains("next") && !last.contains(r#""last""#));
     let archive = found(&served, "/category/news/page/2/");
     assert_eq!(titles(&archive), ["P15", "P14"]);
     assert!(

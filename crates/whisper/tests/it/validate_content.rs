@@ -14,7 +14,7 @@ use site::Sandbox;
 /// A sandbox with a site at `work/site` made by `whisper init --admin ana`, and its repository.
 fn initialized() -> Result<(Sandbox, PathBuf), String> {
     let sandbox = Sandbox::new().map_err(|e| e.to_string())?;
-    let output = sandbox.run(&["init", "--admin", "ana", "site"], &[])?;
+    let output = sandbox.run(&["init", "--admin", "ana", "--no-theme", "site"], &[])?;
     if output.status.code() == Some(0) {
         let repository = sandbox.work().join("site").join("repository");
         // Without a language, there would be a notice after the problems.
@@ -870,4 +870,43 @@ fn a_site_permits_more_html_and_a_body_over_a_limit_is_refused() {
             .contains("error[too-complex]: the body has more than 100 elements inside each other"),
         "{stderr}"
     );
+}
+
+/// specs/032-default-theme FR-036: what an item asks for is compared with what the theme offers, and it is a warning.
+#[test]
+fn a_template_that_the_theme_does_not_offer_is_a_warning_with_those_that_it_does() {
+    let (sandbox, repository) = initialized().unwrap();
+    let asking = |template: &str| {
+        let line = format!("author: ana\ntemplate: {template}\n---\n");
+        write(
+            &repository,
+            "pages/about.md",
+            &ABOUT.replace("author: ana\n---\n", &line),
+        )
+    };
+    let file = asking("wide");
+    // Without a theme, nobody knows.
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(!stderr.contains("template-not-offered"), "{stderr}");
+    let (status, _, stderr) = run(&sandbox, &["theme", "add"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let file = file.canonicalize().unwrap().display().to_string();
+    let file = file.strip_prefix(r"\\?\").unwrap_or(&file);
+    for part in ["template-not-offered", "`wide`", "`landing`", file] {
+        assert!(stderr.contains(part), "{part}: {stderr}");
+    }
+    asking("landing");
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(
+        (status, stderr.contains("template-not-offered")),
+        (Some(0), false)
+    );
+    // What no template can be called is a problem of the item.
+    asking("../wide");
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78), "{stderr}");
+    assert!(stderr.contains("`template`"), "{stderr}");
 }

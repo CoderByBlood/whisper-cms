@@ -1,0 +1,22 @@
+{#- The end of every page: its `listings`, and its first pages at the `top`. #}
+<footer>
+{%- if site.description %}
+<p>{{ site.description }}</p>
+{%- endif %}
+{%- if listings or top.items %}
+<nav aria-labelledby="site">
+<h2 id="site">{% with word = "site" %}{% include "parts/say" %}{% endwith %}</h2>
+<ul class="row">
+{%- for one in listings %}
+<li><a href="{{ one.address }}">{{ one.name }}</a></li>
+{%- endfor %}
+{#- The first listing is that of the posts, which may be at the address of a page. #}
+{%- set posts = listings|first %}
+{%- for one in top.items if one.address != site.home and one.address != posts.address %}
+<li><a href="{{ one.address }}">{{ one.title }}</a></li>
+{%- endfor %}
+</ul>
+</nav>
+{%- endif %}
+<p><a href="{{ site.home }}">{{ site.title }}</a></p>
+</footer>

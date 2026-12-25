@@ -128,6 +128,25 @@ impl ConfigurationFiles for TomlFiles {
         write_with_parent(path, &render_signers(rules))
     }
 
+    fn write_text(&self, path: &Path, text: &str) -> Result<(), WriteError> {
+        write_with_parent(path, text)
+    }
+
+    fn replace_text(&self, path: &Path, text: &str) -> Result<(), WriteError> {
+        let temporary = temporary_path(path);
+        let replaced = fs::metadata(path)
+            .and_then(|before| {
+                fs::write(&temporary, text)
+                    .and_then(|()| fs::set_permissions(&temporary, before.permissions()))
+            })
+            .and_then(|()| fs::rename(&temporary, path));
+        if replaced.is_err() {
+            // The first error is the one to report.
+            let _ = fs::remove_file(&temporary);
+        }
+        replaced.map_err(|e| write_error(path, &e))
+    }
+
     fn remove_file(&self, path: &Path) -> Result<(), WriteError> {
         fs::remove_file(path).map_err(|e| write_error(path, &e))
     }

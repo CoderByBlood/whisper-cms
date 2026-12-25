@@ -1,6 +1,6 @@
 //! The in-memory fake of the `TemplateEngine` port.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use application::configuration::ProblemCode;
@@ -8,20 +8,25 @@ use application::templates::{RenderSettings, TemplateEngine, TemplateProblem, Te
 use domain::template::{RenderFailure, RenderReason, TemplateLanguage, TemplateName, Value};
 
 /// Renders each template as its own text, with no tags read but `{{ asset("…") }}`, unless a fixed
-/// output or failure is set for its name. A template that is not UTF-8 is refused with `template-encoding`, and problems can be
+/// output or failure is set for its name. One can be forgotten once it is compiled. A template that is not UTF-8 is refused with `template-encoding`, and problems can be
 /// set by name. It records the names of every theme it compiled.
 #[derive(Clone, Debug, Default)]
 pub struct FakeTemplates {
     outputs: BTreeMap<TemplateName, String>,
     failures: BTreeMap<TemplateName, RenderReason>,
     problems: BTreeMap<TemplateName, Vec<(ProblemCode, u32, u32)>>,
+    forgotten: BTreeSet<TemplateName>,
+    parts: BTreeSet<TemplateName>,
     compiled: Arc<Mutex<Vec<Vec<TemplateName>>>>,
     rendered: Arc<Mutex<Vec<(TemplateName, Value)>>>,
 }
 
 /// The templates that [`FakeTemplates`] compiled: what each renders as.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FakeCompiled(BTreeMap<TemplateName, Result<String, RenderReason>>);
+pub struct FakeCompiled(
+    BTreeMap<TemplateName, Result<String, RenderReason>>,
+    BTreeSet<TemplateName>,
+);
 
 impl FakeTemplates {
     /// This fake, rendering the template `name` as `output`.
@@ -35,6 +40,20 @@ impl FakeTemplates {
     #[must_use]
     pub fn failing(mut self, name: &TemplateName, reason: RenderReason) -> Self {
         self.failures.insert(name.clone(), reason);
+        self
+    }
+
+    /// This fake, without the template `name` after compiling it, as if it was never there.
+    #[must_use]
+    pub fn forgetting(mut self, name: &TemplateName) -> Self {
+        self.forgotten.insert(name.clone());
+        self
+    }
+
+    /// This fake, with the template `name` as one that others include.
+    #[must_use]
+    pub fn including(mut self, name: &TemplateName) -> Self {
+        self.parts.insert(name.clone());
         self
     }
 
@@ -157,7 +176,7 @@ impl TemplateEngine for FakeTemplates {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(compiled.keys().cloned().collect());
-        Ok(FakeCompiled(compiled))
+        Ok(FakeCompiled(compiled, self.parts.clone()))
     }
 
     fn render(
@@ -194,5 +213,13 @@ impl TemplateEngine for FakeTemplates {
 
     fn names<'t>(&self, templates: &'t FakeCompiled) -> impl Iterator<Item = &'t TemplateName> {
         templates.0.keys()
+    }
+
+    fn has(&self, templates: &FakeCompiled, name: &TemplateName) -> bool {
+        templates.0.contains_key(name) && !self.forgotten.contains(name)
+    }
+
+    fn parts<'t>(&self, templates: &'t FakeCompiled) -> impl Iterator<Item = &'t TemplateName> {
+        templates.1.iter()
     }
 }

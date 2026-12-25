@@ -41,6 +41,7 @@ pub mod signature_verifier;
 pub mod site_files;
 pub mod surroundings;
 pub mod template_engine;
+pub mod theme_setting_file;
 pub mod toolchain;
 
 /// `Ok` when every check holds, else a message naming the port and each check that failed.

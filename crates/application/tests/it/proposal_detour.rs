@@ -14,7 +14,7 @@ use testkit::fakes::{FakeSandbox, FakeSiteFiles};
 
 use crate::proposal_events::{bus_with, making, visit};
 use crate::served::Served;
-use crate::themed::{called, now, post, says, site, theme_module, themed};
+use crate::themed::{called, choosing, now, post, says, site, theme_module, themed};
 
 const ROUTES: [&str; 3] = ["GET fallback", "GET post", "GET /own/{name}/"];
 const POST: &str = "/2026/01/02/a/";
@@ -163,4 +163,24 @@ fn the_first_that_the_theme_accepts_is_the_answer() {
     let without = proposed(&[new], &[gone], refusing(AcceptanceRule::Redirect));
     assert_eq!(without, Some(status(410)));
     assert_eq!(proposed(&[gone], &[new], None), None);
+}
+
+/// specs/032-default-theme: the page of a proposed status has the names of what is not there.
+#[test]
+fn a_status_is_shown_by_the_template_of_what_is_not_there() {
+    let served = choosing(
+        plain(),
+        &["GET fallback"],
+        &["404", "index", "single", "single-post-a"],
+        "[templates]\nhierarchy = true\n",
+    );
+    for (detour, html, status) in [
+        (None, "single-post-a", 200),
+        (Some(status(410)), "404", 410),
+    ] {
+        let Answer::Page(page) = ask(&served, POST, detour.as_ref()) else {
+            panic!("{html}");
+        };
+        assert_eq!((page.html.as_str(), page.status), (html, status));
+    }
 }

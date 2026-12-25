@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use application::configuration::{Problem, ProblemCode};
-use application::content::{Formats, SiteRules, check_content};
+use application::content::{Formats, SiteRules, check_content, review_templates};
 use application::extensions::{LoadPorts, Notice, NoticeCode, check_installed, load_installed};
 use application::index::CommitContent;
 use application::themes::{NotShown, check_addresses, check_order, check_site, never_accepted};
@@ -412,4 +412,83 @@ fn an_order_names_plugins_that_are_installed() {
             ("site.plugin_order[3]".to_owned(), ProblemCode::NotAPlugin),
         ]
     );
+}
+
+/// What is told of the items of a site whose page, post, recipe, and doc all ask for the template `landing`,
+/// with the theme `theme`.
+fn told_of_items(theme: Option<&str>, offers: &str) -> Vec<(String, String)> {
+    let text = format!(
+        "{SITE}[types.recipes]\nname = \"Recipes\"\n[types.docs]\nname = \"Docs\"\nhierarchical = true\n"
+    );
+    let asks = "template = \"landing\"";
+    let dated = format!("{asks}\ndate = 2026-01-02T00:00:00Z");
+    let files = [
+        ("content/docs/d.md", published(asks, "a")),
+        ("content/pages/p.md", published(asks, "a")),
+        ("content/pages/plain.md", published("", "a")),
+        ("content/posts/a.md", published(&dated, "a")),
+        ("content/recipes/r.md", published(&dated, "a")),
+    ];
+    let mut all = vec![("site.toml", text.as_str())];
+    all.extend(files.iter().map(|(path, text)| (*path, text.as_str())));
+    let history = History::of(&[&all]);
+    let site = settings(&text);
+    let formats = Formats {
+        front_matter: &history.front_matter,
+        markup: &FakeMarkup,
+    };
+    let content = check_content(
+        &CommitContent::new(&history.cloned(), history.commits().pop().unwrap()),
+        formats,
+        &FakeMetrics::default(),
+        Path::new(""),
+        SiteRules::of(&site),
+        None,
+    );
+    assert_eq!(content.invalid, None);
+    let package = Package::theme("acme/plain", "1.0.0")
+        .manifest_with("\"^0.3\"", "\"^0.3.9\"")
+        .with("templates/landing.html", b"landing")
+        .with("templates/wide.html", b"wide")
+        .stating(offers);
+    let shop = shop(&[("acme/plain", package)]);
+    let installed = check_installed(&shop.ports(), Path::new(TOP), Some(&granting(&[])));
+    assert_eq!(installed.loaded.len(), 1, "{:?}", installed.refused);
+    let theme = theme.map(extension);
+    let notices = review_templates(Path::new("/site"), theme.as_ref(), &installed, &content);
+    let told = notices.into_iter().map(|notice| {
+        assert_eq!(notice.code, NoticeCode::TemplateNotOffered);
+        assert!(notice.message.contains("`landing`"), "{}", notice.message);
+        let file = notice.file.strip_prefix("/site/content").unwrap();
+        let file = file.to_string_lossy().replace('\\', "/");
+        (file, notice.help)
+    });
+    told.collect()
+}
+
+/// specs/032-default-theme FR-037.
+#[test]
+fn an_item_that_asks_for_a_template_which_is_not_offered_is_worth_a_notice() {
+    let offer = |name: &str, kinds: &str| {
+        format!("[templates.offers.{name}]\nname = \"N\"\nkinds = [{kinds}]\n")
+    };
+    let told = |theme, offers: &str| -> Vec<String> {
+        let told = told_of_items(theme, offers);
+        told.into_iter().map(|(file, _)| file).collect()
+    };
+    let theme = Some("acme/plain");
+    let every = ["posts/a.md", "pages/p.md", "docs/d.md", "recipes/r.md"];
+    assert_eq!(told(theme, ""), every);
+    let all = offer("landing", "\"post\", \"page\", \"item\"");
+    assert_eq!(told(theme, &all), [""; 0]);
+    let some = offer("landing", "\"page\", \"item:docs\"");
+    assert_eq!(told(theme, &some), ["posts/a.md", "recipes/r.md"]);
+    // Without a theme, or with one that is not there, nothing can be said.
+    assert_eq!(told(None, ""), [""; 0]);
+    assert_eq!(told(Some("acme/gone"), ""), [""; 0]);
+    let help = |offers: &str| told_of_items(theme, offers).remove(0).1;
+    let none = help(&offer("landing", "\"page\""));
+    assert!(none.contains("offers none"), "{none}");
+    let wide = help(&offer("wide", "\"post\""));
+    assert!(wide.contains("one of these: `wide`"), "{wide}");
 }

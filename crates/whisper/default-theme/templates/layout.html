@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="{{ site.language or "en" }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% if heading and heading != site.title %}{{ heading }}{% if list.page > 1 %} ({{ list.page }}/{{ list.pages }}){% endif %} – {{ site.title }}{% else %}{{ site.title }}{% if list.page > 1 %} ({{ list.page }}/{{ list.pages }}){% endif %}{% endif %}{% endblock %}</title>
+{#- It runs before the page is drawn, so that a dark page never flashes white. #}
+<script src="{{ asset("mode.js") }}"></script>
+<link rel="stylesheet" href="{{ asset("site.css") }}">
+{%- if site.feeds %}
+<link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="{{ site.feeds.rss }}">
+<link rel="alternate" type="application/atom+xml" title="{{ site.title }}" href="{{ site.feeds.atom }}">
+{%- endif %}
+{#- The feeds of a category, a tag, an author, or a type of content. #}
+{%- if list.feeds and list.feeds.rss != site.feeds.rss %}
+<link rel="alternate" type="application/rss+xml" title="{{ heading }} – {{ site.title }}" href="{{ list.feeds.rss }}">
+<link rel="alternate" type="application/atom+xml" title="{{ heading }} – {{ site.title }}" href="{{ list.feeds.atom }}">
+{%- endif %}
+</head>
+<body>
+<a class="skip" href="#main">{% with word = "skip" %}{% include "parts/say" %}{% endwith %}</a>
+<header>
+<p class="site"><a href="{{ site.home }}">{{ site.title }}</a></p>
+{%- if site.search %}
+<form role="search" action="{{ site.search }}">
+<label for="search">{% with word = "search" %}{% include "parts/say" %}{% endwith %}</label>
+<input type="search" id="search" name="q" value="{{ list.search }}" maxlength="200">
+<button type="submit">{% with word = "find" %}{% include "parts/say" %}{% endwith %}</button>
+</form>
+{%- endif %}
+{#- Only mode.js shows this button, as it does nothing without scripts. #}
+<button type="button" id="mode" aria-pressed="false" hidden>{% with word = "dark" %}{% include "parts/say" %}{% endwith %}</button>
+</header>
+<main id="main" tabindex="-1">
+{%- block main %}{% endblock %}
+</main>
+{% include "parts/footer" %}
+</body>
+</html>

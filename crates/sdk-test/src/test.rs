@@ -561,6 +561,7 @@ pub struct Expect {
     route: Option<String>,
     status: Option<u16>,
     template: Option<String>,
+    tried: Option<Vec<String>>,
     headers: Vec<(String, String)>,
     context: Vec<(String, String)>,
     page: Vec<String>,
@@ -745,6 +746,13 @@ impl Expect {
         self
     }
 
+    /// That these names of templates are tried, in this order; the last one is the template that is used.
+    #[must_use]
+    pub fn tried(mut self, names: &[&str]) -> Self {
+        self.tried = Some(names.iter().map(|name| quoted(name)).collect());
+        self
+    }
+
     /// That the page has the header `name` with `value`.
     #[must_use]
     pub fn header(mut self, name: &str, value: &str) -> Self {
@@ -871,6 +879,7 @@ impl Expect {
             ("route", self.route.as_deref().map(quoted)),
             ("status", self.status.map(|status| status.to_string())),
             ("template", self.template.as_deref().map(quoted)),
+            ("tried", self.tried.as_ref().map(list)),
             ("headers", named(&self.headers)),
             ("context", named(&self.context)),
             ("page", texts(&self.page)),

@@ -57,6 +57,7 @@ impl Instance {
                 "init",
                 "--admin",
                 "ana",
+                "--no-theme",
                 "--settings",
                 "settings.toml",
                 "site",

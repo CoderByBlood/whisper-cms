@@ -4,6 +4,7 @@
 
 import {
   Answer,
+  Around,
   Feed,
   Feeds,
   FieldValue,
@@ -14,8 +15,10 @@ import {
   Items,
   Link,
   Listing,
+  ListingLink,
   Named,
   Period,
+  PostsPage,
   Request,
   SiteFacts,
   Term,
@@ -79,10 +82,14 @@ class Said {
     this.optional(name + ".date", item.date);
     this.optional(name + ".updated", item.updated);
     this.say(name + ".author", item.author);
+    if (item.authorAddress != null) this.optional(name + ".author_address", item.authorAddress);
     this.optional(name + ".excerpt", item.excerpt);
     this.say(name + ".sticky", item.sticky.toString());
     this.optional(name + ".image", item.image);
     this.link(name + ".parent", item.parent);
+    for (let index = 0; index < item.parents.length; index++) {
+      this.link(name + ".parents", item.parents[index]);
+    }
     const terms: Named<Term[]> = item.terms;
     for (let index = 0; index < terms.names.length; index++) {
       const held = terms.values[index];
@@ -109,8 +116,10 @@ class Said {
     this.say(name + ".page", listing.page.toString());
     this.say(name + ".pages", listing.pages.toString());
     this.say(name + ".total", listing.total.toString());
+    this.optional(name + ".first", listing.first);
     this.optional(name + ".previous", listing.previous);
     this.optional(name + ".next", listing.next);
+    this.optional(name + ".last", listing.last);
     this.optional(name + ".type", listing.type);
     const term = listing.term;
     if (term != null) this.term(name + ".term", term);
@@ -120,6 +129,25 @@ class Said {
       this.say(name + ".date.year", date.year.toString());
       this.say(name + ".date.month", date.month.toString());
       this.say(name + ".date.day", date.day.toString());
+    }
+    const posts: PostsPage | null = listing.postsPage;
+    if (posts != null) {
+      this.say(name + ".posts_page.title", posts.title);
+      this.say(name + ".posts_page.address", posts.address);
+      this.say(name + ".posts_page.body", (posts.body != null).toString());
+    }
+  }
+
+  beside(name: string, item: Item | null): void {
+    if (item == null) this.say(name, "null");
+    else this.item(name, item);
+  }
+
+  listings(listings: ListingLink[]): void {
+    for (let index = 0; index < listings.length; index++) {
+      this.say("listings.type", listings[index].type);
+      this.say("listings.name", listings[index].name);
+      this.say("listings.address", listings[index].address);
     }
   }
 
@@ -205,9 +233,10 @@ function show(request: Request): Answer {
   said.request(request);
   const found: Found = site.found();
   said.say("found.kind", found.kind);
+  said.say("found.front", found.front.toString());
   said.optional("found.search", found.search);
   said.feeds("found.feeds", found.feeds);
-  const answer = Answer.page("page").value("found", "found");
+  const answer = Answer.hierarchy().value("found", "found");
   const item = found.item;
   if (item != null) {
     said.item("item", item);
@@ -258,6 +287,25 @@ export function ask(request: Request): Answer {
     const fields = Items.of("recipes").words("soup").field("servings", ">=", 2);
     if (said.items("with fields", fields.withBodies())) answer.value("bodies", "lookup.7.items");
     said.items("nothing", Items.all().words("nowhere"));
+  } else if (what == "links") {
+    const around: Around | null = site.around("/2026/12/second/");
+    if (around != null) {
+      said.beside("around.older", around.older);
+      said.beside("around.newer", around.newer);
+      answer.with("item", around.older);
+    }
+    said.say("no item", (site.around("/nothing/") == null && site.lastError == null).toString());
+    said.say("no date", (site.around("/about/") == null && site.lastError == null).toString());
+    const listings = site.listings();
+    const named = new Values();
+    if (listings != null) {
+      said.listings(listings);
+      for (let index = 0; index < listings.length; index++) named.add(listings[index]);
+    }
+    answer.with("listings", named);
+    said.items("top", Items.of("page").below("/"));
+    said.items("below", Items.of("page").below("/about/").perPage(1));
+    said.items("below nothing", Items.of("page").below("/nothing/"));
   } else if (what == "many") {
     for (let count = 0; count < 20; count++) site.items(Items.of("page"));
     site.items(Items.of("page"));

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use application::index::{
-    ContentIndex, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild,
+    Around, ContentIndex, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild,
     IndexStore, IndexedItem, IndexedTerm, Matches, Search, StoredContent,
 };
 use domain::address::{Address, AddressKey, Target};
@@ -536,6 +536,7 @@ impl ContentIndex for FakeIndex {
         &self,
         kind: ContentKind,
         parent: Option<&ContentPath>,
+        at: Option<Timestamp>,
     ) -> Result<Vec<ContentId>, IndexError> {
         let mut children: Vec<&IndexedItem> = self
             .items()
@@ -543,6 +544,7 @@ impl ContentIndex for FakeIndex {
                 ContentItem::Page(page) => page.kind() == kind && page.parent() == parent,
                 ContentItem::Post(_) => false,
             })
+            .filter(|item| at.is_none_or(|at| item.visible_from.at(at)))
             .collect();
         children.sort_by(|a, b| a.item.details().slug.cmp(&b.item.details().slug));
         Ok(children.into_iter().map(|item| item.item.id()).collect())
@@ -663,6 +665,18 @@ impl ContentIndex for FakeIndex {
 
     fn by_address(&self, key: &AddressKey) -> Result<Option<Target>, IndexError> {
         Ok(self.0.addresses.get(key).cloned())
+    }
+
+    fn around(&self, moment: Timestamp, id: &ContentId) -> Result<Around, IndexError> {
+        self.visible(moment, id.kind(), Sticky::Any, 0, u64::MAX)
+            .map(|listed| {
+                let at = listed.iter().position(|one| one == id);
+                let beside = |at: Option<usize>| at.and_then(|at| listed.get(at)).cloned();
+                Around {
+                    older: beside(at.map(|at| at + 1)),
+                    newer: beside(at.and_then(|at| at.checked_sub(1))),
+                }
+            })
     }
 
     fn between(

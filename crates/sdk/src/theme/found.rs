@@ -129,6 +129,9 @@ pub struct Item {
     pub updated: Option<String>,
     /// Who wrote it.
     pub author: String,
+    /// The address of the listing of its author, if there is one: only the item of its own page has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_address: Option<String>,
     /// Its beginning, as text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<String>,
@@ -141,6 +144,9 @@ pub struct Item {
     /// The page above it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<Link>,
+    /// All pages above it, the highest first: only the item of its own page has them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<Link>,
     /// Its terms, by taxonomy.
     pub terms: BTreeMap<String, Vec<Term>>,
     /// The fields that the site declares for its type.
@@ -158,6 +164,19 @@ pub struct Item {
     pub body: Option<Html>,
 }
 
+/// The page that the owner of the site chose for the latest posts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PostsPage {
+    /// Its title.
+    pub title: String,
+    /// Its address, which is that of the first page of the posts.
+    pub address: String,
+    /// Its body: on the first page of the posts only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<Html>,
+}
+
 /// A page of items: a listing, an archive, or what a lookup gave.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -170,12 +189,18 @@ pub struct Listing {
     pub pages: u64,
     /// How many items there are on all pages.
     pub total: u64,
+    /// The address of the first page, on any other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first: Option<String>,
     /// The address of the page before.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
     /// The address of the page after.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+    /// The address of the last page, on any other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
     /// The type of the items, in a listing.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub type_name: Option<String>,
@@ -188,6 +213,34 @@ pub struct Listing {
     /// The period, in an archive of one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<Period>,
+    /// The page that has the latest posts, if the owner of the site chose one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub posts_page: Option<PostsPage>,
+}
+
+/// The items just before and after one, as [`Site::around`](super::Site::around) gives them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Around {
+    /// The one that was published before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub older: Option<Item>,
+    /// The one that was published after it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer: Option<Item>,
+}
+
+/// The name and address of a listing, as [`Site::listings`](super::Site::listings) gives them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ListingLink {
+    /// The type of its items: `post`, or the name of a declared type.
+    #[serde(rename = "type")]
+    pub type_name: String,
+    /// The name of the type for people; that of the page where the posts are, if the owner chose one.
+    pub name: String,
+    /// Its address.
+    pub address: String,
 }
 
 /// What was found at the address.
@@ -202,6 +255,7 @@ pub struct Listing {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
     kind: String,
+    front: bool,
     search: Option<String>,
     item: Option<Item>,
     listing: Option<Listing>,
@@ -214,6 +268,8 @@ pub struct Found {
 #[serde(default)]
 struct Head {
     kind: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    front: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     search: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -254,6 +310,21 @@ impl Found {
         }
     }
 
+    /// The same, at the home address of the site.
+    ///
+    /// ```
+    /// use whispercms::theme::{Found, Item};
+    ///
+    /// let welcome = Found::of_item("page", Item::default());
+    /// assert!(!welcome.front());
+    /// assert!(welcome.at_front().front());
+    /// ```
+    #[must_use]
+    pub fn at_front(mut self) -> Self {
+        self.front = true;
+        self
+    }
+
     /// The same, of which there are the feeds `feeds` too.
     ///
     /// ```
@@ -292,6 +363,12 @@ impl Found {
         &self.kind
     }
 
+    /// Whether it is the front page of the site: the latest posts, or the page that the owner chose.
+    #[must_use]
+    pub const fn front(&self) -> bool {
+        self.front
+    }
+
     /// What the visitor searches for, as it was typed, on the page of a search. Templates escape it, as
     /// every value.
     #[must_use]
@@ -328,6 +405,7 @@ impl Found {
     pub(super) fn from_json(data: &[u8]) -> Result<Self, serde_json::Error> {
         let Head {
             kind,
+            front,
             search,
             item,
             feeds,
@@ -340,6 +418,7 @@ impl Found {
         };
         Ok(Self {
             kind,
+            front,
             search,
             item,
             listing,
@@ -353,6 +432,7 @@ impl Found {
     pub(crate) fn to_json(&self) -> Vec<u8> {
         let head = Head {
             kind: self.kind.clone(),
+            front: self.front,
             search: self.search.clone(),
             item: self.item.clone(),
             feeds: self.feeds.clone(),

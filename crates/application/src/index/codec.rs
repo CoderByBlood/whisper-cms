@@ -15,7 +15,7 @@
 //! has one, as a presence byte and its segments (specs/014-permalinks-url-resolution research R8).
 //! A list is its length as four little-endian bytes, then its elements.
 
-use domain::address::{Address, PerPage, Permalinks, Segment, Structure, Target};
+use domain::address::{Address, FrontPage, PerPage, Permalinks, Segment, Structure, Target};
 use domain::configuration::{Fingerprint, TimeZoneName};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +31,7 @@ use domain::policy::IdentityName;
 use domain::redirect::{Declared, Destination, Holder, StoredRedirect};
 use domain::repository::CommitId;
 use domain::search::Language;
+use domain::template::TemplateName;
 use jiff::Timestamp;
 
 use super::ports::{
@@ -78,6 +79,7 @@ const ELSEWHERE: u8 = 1;
 ///     dates: Dates::default(),
 ///     excerpt: None,
 ///     featured_image: None,
+///     template: None,
 ///     terms: Assignments::default(),
 ///     fields: Fields::default(),
 /// };
@@ -107,6 +109,7 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
     record.optional(written(dates.updated()).as_deref());
     record.optional(details.excerpt.as_ref().map(Excerpt::as_str));
     record.optional(details.featured_image.as_ref().map(FeaturedImage::as_str));
+    record.optional(details.template.as_ref().map(TemplateName::as_str));
     match &item.item {
         ContentItem::Post(post) => record.byte(u8::from(post.sticky())),
         ContentItem::Page(page) => record.optional(page.parent().map(ContentPath::as_str)),
@@ -170,6 +173,8 @@ pub fn decode_item(bytes: &[u8], types: &ContentTypes) -> Result<IndexedItem, In
         .map(FeaturedImage::parse)
         .transpose()
         .map_err(invalid)?;
+    let template = reader.optional()?.map(TemplateName::new);
+    let template = template.transpose().map_err(invalid)?;
     // The assignments come after the kind-specific part and the visibility; they are read into
     // `details` only once those are read, so `Post::new` and `Page::new` check the rest first.
     let details = Details {
@@ -181,6 +186,7 @@ pub fn decode_item(bytes: &[u8], types: &ContentTypes) -> Result<IndexedItem, In
         dates,
         excerpt,
         featured_image,
+        template,
         terms: Assignments::default(),
     };
     let item = if hierarchical {
@@ -358,6 +364,10 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     record.byte(permalinks.per_page.get());
     record.optional(permalinks.search.as_ref().map(Segment::as_str));
     record.optional(permalinks.feeds.as_ref().map(Segment::as_str));
+    let front = permalinks.front.as_ref();
+    let (page, posts) = (front.map(FrontPage::page), front.and_then(FrontPage::posts));
+    record.optional(page.as_ref().map(|page| page.path().as_str()));
+    record.optional(posts.as_ref().map(|page| page.path().as_str()));
     record.optional(build.language.as_ref().map(Language::as_str));
     record.0.extend_from_slice(build.redirects.as_bytes());
     record.0.extend_from_slice(build.html.as_bytes());
@@ -1051,6 +1061,7 @@ impl<'a> Reader<'a> {
         let per_page = PerPage::new(u64::from(self.byte()?)).map_err(invalid)?;
         let search = self.segment()?;
         let feeds = self.segment()?;
+        let front = self.front()?;
         Ok(Permalinks {
             posts,
             category_base,
@@ -1061,7 +1072,21 @@ impl<'a> Reader<'a> {
             per_page,
             search,
             feeds,
+            front,
         })
+    }
+
+    /// The front page, whose two pages are never the same.
+    fn front(&mut self) -> Result<Option<FrontPage>, IndexError> {
+        let mut path = || {
+            let path = self.optional()?.map(ContentPath::new);
+            path.transpose().map_err(invalid)
+        };
+        let (page, posts) = (path()?, path()?);
+        page.map(|page| {
+            FrontPage::new(page, posts).ok_or_else(|| damaged("a page is at two addresses"))
+        })
+        .transpose()
     }
 
     /// A base that must be given.

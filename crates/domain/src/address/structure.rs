@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use super::FrontPage;
 use crate::configuration::InvalidValue;
 use crate::content::{ContentKind, ContentTypes, Taxonomies, TaxonomySlug};
 
@@ -319,6 +320,9 @@ pub struct Permalinks {
     /// The segment after a page's address that names its feed; `None` when the site has no feeds
     /// (specs/031-feeds data-model.md). It is written as `[feeds]`.
     pub feeds: Option<Segment>,
+    /// The pages at the home address and at that of the latest posts, if the site names them
+    /// (specs/032-default-theme data-model.md). It is written as `[front_page]`.
+    pub front: Option<FrontPage>,
 }
 
 impl Default for Permalinks {
@@ -336,6 +340,7 @@ impl Default for Permalinks {
             per_page: PerPage::default(),
             search: Some(segment("search")),
             feeds: Some(segment("feed")),
+            front: None,
         }
     }
 }

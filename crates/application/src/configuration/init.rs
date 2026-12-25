@@ -8,8 +8,8 @@ use domain::configuration::{
 };
 
 use super::{
-    ConfigurationFiles, InitializeError, Prepared, RepositoryInitializer, WriteError,
-    WriteErrorKind,
+    AddThemeError, ConfigurationFiles, InitializeError, Prepared, RepositoryInitializer,
+    ThemeAdded, WriteError, WriteErrorKind,
 };
 use crate::policy::{
     IDENTITIES_FILE, Identities, POLICY_DIRECTORY, ROLES_FILE, SIGNERS_FILE, default_roles,
@@ -45,6 +45,8 @@ pub struct CreatedSite {
     pub policy: PathBuf,
     /// The local instance settings file.
     pub settings: PathBuf,
+    /// What was done to have a theme in it, if it is to have one.
+    pub theme: Option<ThemeAdded>,
     /// Whether the site directory was created, rather than found empty.
     pub created_directory: bool,
 }
@@ -73,12 +75,16 @@ pub enum InitError {
     /// The repository could not be created.
     #[error("the site could not be created")]
     Repository(#[source] InitializeError),
+    /// The theme could not be put in it.
+    #[error("the site could not be created")]
+    Theme(#[source] AddThemeError),
 }
 
 /// Creates the site `request` describes, in this order: check that no settings file exists;
 /// prepare the site directory; create `repository/` in it; create the repository; write
 /// `site.toml`; write `policy/roles.toml` with the default roles, `policy/identities.toml`, and
-/// `policy/signers.toml` with the default signer rules; write the settings file. If a step fails, everything created so far is removed.
+/// `policy/signers.toml` with the default signer rules; put a theme in the repository, which `theme` does,
+/// if there is to be one; write the settings file. If a step fails, everything created so far is removed.
 ///
 /// # Errors
 ///
@@ -87,6 +93,7 @@ pub fn init(
     files: &impl ConfigurationFiles,
     repositories: &impl RepositoryInitializer,
     request: &NewSite,
+    theme: impl FnOnce(&Path) -> Result<Option<ThemeAdded>, AddThemeError>,
 ) -> Result<CreatedSite, InitError> {
     if files.exists(&request.settings_path) {
         return Err(InitError::SettingsExist {
@@ -127,18 +134,21 @@ pub fn init(
                 .write_signers(&policy.join(SIGNERS_FILE), &default_signers())
                 .map_err(InitError::Write)
         })
-        .and_then(|()| {
+        .and_then(|()| theme(&repository).map_err(InitError::Theme))
+        .and_then(|theme| {
             files
                 .write_settings(&request.settings_path, &settings)
                 .map_err(InitError::Write)
+                .map(|()| theme)
         });
     match created {
-        Ok(()) => Ok(CreatedSite {
+        Ok(theme) => Ok(CreatedSite {
             site_directory: request.directory.clone(),
             repository,
             site_configuration,
             policy,
             settings: request.settings_path.clone(),
+            theme,
             created_directory: prepared == Prepared::Created,
         }),
         Err(error) => {

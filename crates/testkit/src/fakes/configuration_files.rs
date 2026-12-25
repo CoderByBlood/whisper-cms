@@ -51,7 +51,16 @@ struct State {
     documents: BTreeMap<String, Node>,
     flat: bool,
     failing: BTreeSet<Step>,
+    refusing: BTreeSet<PathBuf>,
     calls: Vec<String>,
+}
+
+impl State {
+    /// The document that `text` is, if the fake knows it.
+    fn document(&self, text: &str) -> Option<Node> {
+        let flat = || (self.flat && text.contains(" = ")).then(|| document(text));
+        self.documents.get(text).cloned().or_else(flat)
+    }
 }
 
 /// Files and directories in memory. Written configurations read back as documents that validate
@@ -149,6 +158,14 @@ impl FakeConfigurationFiles {
         self
     }
 
+    /// Makes the next `write_text` or `replace_text` of the file at `path` fail with an input or output
+    /// error.
+    #[must_use]
+    pub fn fail_at(self, path: &Path) -> Self {
+        self.lock().refusing.insert(path.to_path_buf());
+        self
+    }
+
     /// Every path that exists, in order.
     #[must_use]
     pub fn paths(&self) -> Vec<PathBuf> {
@@ -180,8 +197,27 @@ impl FakeConfigurationFiles {
         }
     }
 
-    /// Writes a new file at `path` whose parent is a directory.
+    /// Records a call of `name` on `path`, and fails it if the file was set to refuse it.
+    fn call_at(&self, name: &str, path: &Path) -> Result<(), WriteError> {
+        self.record(name, path);
+        if self.lock().refusing.remove(path) {
+            Err(io_error(path))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Writes a new document at `path` whose parent is a directory.
     fn write(&self, path: &Path, root: Node, create_parents: bool) -> Result<(), WriteError> {
+        let file = SourceFile {
+            path: path.to_path_buf(),
+            root,
+        };
+        self.enter(path, Entry::File(Ok(file)), create_parents)
+    }
+
+    /// Makes `entry` a new file at `path` whose parent is a directory.
+    fn enter(&self, path: &Path, entry: Entry, create_parents: bool) -> Result<(), WriteError> {
         let mut state = self.lock();
         let parent = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
         if state.entries.contains_key(path) {
@@ -200,13 +236,7 @@ impl FakeConfigurationFiles {
         } else if !matches!(state.entries.get(&parent), Some(Entry::Directory)) {
             return Err(error(path, WriteErrorKind::NotADirectory));
         }
-        let file = SourceFile {
-            path: path.to_path_buf(),
-            root,
-        };
-        state
-            .entries
-            .insert(path.to_path_buf(), Entry::File(Ok(file)));
+        state.entries.insert(path.to_path_buf(), entry);
         Ok(())
     }
 
@@ -229,11 +259,19 @@ impl ConfigurationFiles for FakeConfigurationFiles {
         if links == Links::Refused && state.links.contains(path) {
             return Err(ReadError::IsLink);
         }
+        let no_document = || ReadError::Unreadable {
+            reason: "it is not a configuration document".to_owned(),
+        };
         match state.entries.get(path) {
             Some(Entry::File(result)) => result.clone(),
-            Some(Entry::Directory | Entry::Text(_)) => Err(ReadError::Unreadable {
-                reason: "it is not a configuration document".to_owned(),
-            }),
+            Some(Entry::Text(text)) => state
+                .document(text)
+                .map(|root| SourceFile {
+                    path: path.to_path_buf(),
+                    root,
+                })
+                .ok_or_else(no_document),
+            Some(Entry::Directory) => Err(no_document()),
             None => Err(ReadError::NotFound),
         }
     }
@@ -255,9 +293,7 @@ impl ConfigurationFiles for FakeConfigurationFiles {
 
     fn parse(&self, path: &Path, bytes: &[u8]) -> Result<SourceFile, ReadError> {
         self.parse_text(bytes).and_then(|text| {
-            let state = self.lock();
-            let flat = || (state.flat && text.contains(" = ")).then(|| document(&text));
-            let root = state.documents.get(&text).cloned().or_else(flat);
+            let root = self.lock().document(&text);
             root.map(|root| SourceFile {
                 path: path.to_path_buf(),
                 root,
@@ -365,6 +401,17 @@ impl ConfigurationFiles for FakeConfigurationFiles {
     fn write_signers(&self, path: &Path, rules: &[SignerRule]) -> Result<(), WriteError> {
         self.call("write_signers", Step::WriteSigners, path)?;
         self.write(path, signers_document(rules), true)
+    }
+
+    fn write_text(&self, path: &Path, text: &str) -> Result<(), WriteError> {
+        self.call_at("write_text", path)?;
+        self.enter(path, Entry::Text(text.to_owned()), true)
+    }
+
+    fn replace_text(&self, path: &Path, text: &str) -> Result<(), WriteError> {
+        self.call_at("replace_text", path)?;
+        self.remove(path, false)?;
+        self.enter(path, Entry::Text(text.to_owned()), false)
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), WriteError> {

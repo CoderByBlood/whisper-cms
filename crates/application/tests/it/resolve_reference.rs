@@ -5,7 +5,9 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use application::index::{IndexBuild, IndexStore, IndexedItem, IndexedTerm};
+use domain::address::{FrontPage, Permalinks};
 use domain::configuration::BaseAddress;
+use domain::content::ContentPath;
 use domain::redirect::{RedirectReason, StoredRedirect};
 use testkit::content::sample_permalinks;
 use testkit::fakes::FakeIndexStore;
@@ -51,6 +53,46 @@ fn the_sample_site_resolves_as_the_model_under_every_structure() {
             Ok(()),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn sites_with_a_front_page_resolve_as_the_model_at_every_moment() {
+    let path = |text: &str| ContentPath::new(text).unwrap();
+    // A page that is always there, one with a date, scheduled ones, a draft, and one below it; `news` is
+    // there from 2026 on.
+    for (page, posts) in [
+        ("about", Some("news")),
+        ("about", None),
+        ("about", Some("events")),
+        ("news", Some("about/team")),
+        ("events", Some("news")),
+        ("events/launch", Some("docs")),
+        ("docs", Some("news")),
+        ("docs/guide", Some("about")),
+        ("missing", Some("news")),
+    ] {
+        for (name, permalinks) in sample_permalinks() {
+            let permalinks = Permalinks {
+                front: FrontPage::new(path(page), posts.map(path)),
+                ..permalinks
+            };
+            let (build, items, terms) = generated_site(permalinks, &[]);
+            let redirects = redirects(&build, &items, &terms);
+            let index = FakeIndexStore::default()
+                .with_terms_index(build.clone(), &items, &terms)
+                .with_redirects(&redirects)
+                .open()
+                .unwrap();
+            let site = Site {
+                build: &build,
+                items: &items,
+                terms: &terms,
+                redirects: &redirects,
+            };
+            let found = resolves_as_model(&index, &site, &base(), &moments(&items, 6));
+            assert_eq!(found, Ok(()), "{page}, {posts:?}, {name}");
+        }
     }
 }
 

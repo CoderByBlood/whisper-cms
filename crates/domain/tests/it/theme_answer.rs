@@ -2,10 +2,10 @@
 //! contracts/http.md, contracts/host-interface.md).
 
 use domain::html::RenderedContent;
-use domain::template::{CleanedHtml, Decimal, Value};
+use domain::template::{CleanedHtml, Decimal, TemplateName, Value};
 use domain::theme::{
-    AnswerLimits, AnswerProblem, HeaderProblem, PageHeader, PageStatus, SitePath, ThemeAnswer,
-    ValuePath, ValueRoot, to_json,
+    AnswerLimits, AnswerProblem, Choice, HeaderProblem, PageHeader, PageStatus, SitePath,
+    ThemeAnswer, ValuePath, ValueRoot, to_json,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -100,7 +100,8 @@ fn a_page_has_a_template_and_may_have_a_status_headers_and_a_context() {
             ("vary", "Origin")
         ]
     );
-    assert_eq!(template.as_str(), "partials/post");
+    let expected = TemplateName::new("partials/post").unwrap();
+    assert_eq!(template, Choice::Named(expected));
     assert_eq!(context.len(), 1);
 
     let least = parse(&json!({"template": "post"})).unwrap();
@@ -599,5 +600,39 @@ proptest! {
         number in any::<u64>().prop_map(f64::from_bits).prop_filter("finite", |one| one.is_finite())
     ) {
         prop_assert_eq!(arriving(number).map(f64::to_bits), Some(number.to_bits()));
+    }
+}
+
+/// specs/032-default-theme contracts/host-interface.md, *An answer*.
+#[test]
+fn a_page_may_leave_the_choice_of_its_template_to_the_host() {
+    let answer = parse(&json!({"hierarchy": true, "status": 404, "context": {"a": 1}})).unwrap();
+    let ThemeAnswer::Page {
+        status,
+        template,
+        context,
+        ..
+    } = answer
+    else {
+        panic!("not a page")
+    };
+    assert_eq!(
+        (status, template),
+        (PageStatus::new(404), Choice::Hierarchy)
+    );
+    assert_eq!(context.len(), 1);
+    for wrong in [json!(false), json!("true"), json!(1), json!(null)] {
+        let expected = AnswerProblem::Field {
+            field: "hierarchy",
+            expected: "`true`",
+        };
+        assert_eq!(parse(&json!({"hierarchy": wrong})), Err(expected));
+    }
+    for both in [
+        json!({"hierarchy": true, "template": "post"}),
+        json!({"hierarchy": true, "redirect": "/"}),
+        json!({"hierarchy": true, "template": "post", "redirect": "/"}),
+    ] {
+        assert_eq!(parse(&both), Err(AnswerProblem::UnknownField), "{both}");
     }
 }

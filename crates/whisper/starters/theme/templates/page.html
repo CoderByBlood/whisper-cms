@@ -1,13 +1,6 @@
+{#- A page, with those above and below it. #}
 {% extends "layout" %}
 
-{% block title %}{{ item.title }} – {{ site.title }}{% endblock %}
-
 {% block main %}
-<article>
-{%- if item.parent %}
-<p><a href="{{ item.parent.address }}">{{ item.parent.title }}</a></p>
-{%- endif %}
-<h1>{{ item.title }}</h1>
-{{ item.body }}
-</article>
+{% include "parts/item" %}
 {% endblock %}

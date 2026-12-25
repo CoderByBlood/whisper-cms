@@ -91,6 +91,7 @@ fn item(
         dates: Dates::new(date, date).ok()?,
         excerpt: excerpt.map(Excerpt::new).transpose().ok()?,
         featured_image: image.map(FeaturedImage::parse).transpose().ok()?,
+        template: None,
         terms: Assignments::default(),
     };
     let path = ContentPath::new("folder/item").ok()?;

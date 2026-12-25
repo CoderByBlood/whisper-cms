@@ -1,4 +1,5 @@
-# Every kind of page, as a server would show it at this moment: `whisper extension test` runs it.
+# Every kind of page, as a server would show it at this moment: `whisper extension test` runs it. `tried` has the
+# templates that would show the page before the one that does, if the theme had them.
 format = 1
 site = "site"
 
@@ -10,94 +11,149 @@ moment = 2026-12-21T09:00:00Z
 get = "/"
 [test.step.expect]
 outcome = "completed"
-route = "home"
+route = "fallback"
 template = "home"
-page = ["<h1>Sea &amp; Salt</h1>", ">Third</a>", "Page 1 of 2", "Next page"]
-page-without = [">First</a>"]
+tried = ["front-page", "home"]
+page = ["<title>Sea &amp; Salt</title>", "<h1>Sea &amp; Salt</h1>", "Boats, and what to eat on them", ">Third</a>", "19 December 2026", "by bo", "The third one.", "Page 1 of 4", "Next page", "Last page", "<a href=\"/recipes/\">Recipes</a>", "<a href=\"/about/\">About</a>"]
+page-without = [">First</a>", "Previous page", "First page"]
 
+[[test.step]]
+get = "/page/3/"
+[test.step.expect]
+page = ["<title>Sea &amp; Salt (3/4)</title>", "Previous page", "Page 3 of 4", "Next page", ">Tides, and how to work them out</a>"]
+
+# A post: its details, its picture, its text, and its terms.
 [[test.step]]
 get = "/2026/12/17/first/"
 [test.step.expect]
-route = "post"
-template = "post"
+template = "single"
+tried = ["single-post-first", "single-post", "single"]
 context = { "item.title" = "First" }
-page = ["<title>First – Sea &amp; Salt</title>", "17 December 2026", "The <em>first</em> one.", ">Boats</a>", ">wood</a>"]
+page = ["<title>First – Sea &amp; Salt</title>", "<h1>First</h1>", "17 December 2026", "ana", "src=\"/media/boat.svg\"", "The <em>first</em> one.", "<p id=\"terms-categories\">In</p>", ">Boats</a>", ">wood</a>", "<a href=\"/author/ana/\" rel=\"author\">ana</a>", "Newer: <a href=\"/2026/12/18/second/\" rel=\"next\">Second</a>", "Older: <a href=\""]
+
+[[test.step]]
+get = "/2026/12/11/right-to-left/"
+[test.step.expect]
+page = ["Updated <time datetime=\"2026-12-15T00:00:00Z\">15 December 2026</time>"]
+
+# A term of a taxonomy that only some sites have.
+[[test.step]]
+get = "/2026/12/12/wide/"
+[test.step.expect]
+page = ["<p id=\"terms-topics\">topics</p>", ">weather</a>", "<table>"]
 
 [[test.step]]
 get = "/about/team/"
 [test.step.expect]
-route = "page"
 template = "page"
-page = ["<h1>Team</h1>", ">About</a>"]
+tried = ["page-team", "page"]
+page = ["<h1>Team</h1>", "Ana and Bo.", "<ol class=\"path\">\n<li><a href=\"/about/\">About</a></li>\n</ol>"]
+page-without = ["More to read"]
+
+# The pages below one.
+[[test.step]]
+get = "/about/"
+[test.step.expect]
+page = ["Pages below this one</h2>\n<ul>\n<li><a href=\"/about/team/\">Team</a></li>\n</ul>"]
+
+# A page that asks for a template that the theme offers.
+[[test.step]]
+get = "/sail-with-us/"
+[test.step.expect]
+tried = ["landing"]
+page = ["<title>Sail with us – Sea &amp; Salt</title>", "<h1 class=\"hidden\">Sail with us</h1>", ">A day on the water</h2>"]
+page-without = ["10 December 2026"]
 
 [[test.step]]
 get = "/category/boats/"
 [test.step.expect]
-route = "archive:categories"
 template = "archive"
-page = ["<h1>Boats</h1>", "What floats", ">Second</a>", ">First</a>"]
+tried = ["category-boats", "category", "archive"]
+page = ["<title>Boats – Sea &amp; Salt</title>", "<h1>Boats</h1>", "What floats", ">Second</a>", ">First</a>"]
+
+# What is above it.
+[[test.step]]
+get = "/category/boats/sails/"
+[test.step.expect]
+tried = ["category-boats/sails", "category-sails", "category", "archive"]
+page = ["<h1>Sails</h1>", "<li><a href=\"/category/boats/\">Boats</a></li>"]
 
 [[test.step]]
 get = "/tag/wood/"
 [test.step.expect]
-route = "archive:tags"
+template = "archive"
+tried = ["tag-wood", "tag", "archive"]
 page = ["<h1>wood</h1>", ">First</a>"]
+
+[[test.step]]
+get = "/topics/weather/"
+[test.step.expect]
+template = "archive"
+tried = ["taxonomy-topics-weather", "taxonomy-topics", "taxonomy", "archive"]
+page = ["<h1>weather</h1>", ">Tides, and how to work them out</a>"]
 
 [[test.step]]
 get = "/author/bo/"
 [test.step.expect]
-route = "author-archive"
-page = ["<h1>By bo</h1>", ">Third</a>"]
+template = "archive"
+tried = ["author-bo", "author", "archive"]
+page = ["<title>bo – Sea &amp; Salt</title>", "<h1>By bo</h1>", ">Third</a>"]
 
 [[test.step]]
 get = "/2026/12/18/"
 [test.step.expect]
-route = "date-archive"
+template = "archive"
+tried = ["date", "archive"]
 page = ["<h1>2026-12-18</h1>", ">Second</a>"]
 
 # An item and a listing of a type of content that only some sites have.
 [[test.step]]
 get = "/recipes/soup/"
 [test.step.expect]
-route = "fallback"
-template = "post"
+template = "single"
+tried = ["single-recipes-soup", "single-recipes", "single"]
 page = ["<h1>Soup</h1>"]
 
 [[test.step]]
 get = "/recipes/"
 [test.step.expect]
-route = "fallback"
 template = "archive"
-page = ["<h1>recipes</h1>", ">Soup</a>"]
+tried = ["archive-recipes", "archive"]
+page = ["<h1>Recipes</h1>", ">Soup</a>"]
 
 # A search, and its second page; what was typed is only text.
 [[test.step]]
 get = "/search/?q=one"
 [test.step.expect]
-route = "search"
 template = "search"
+tried = ["search"]
 context = { "list.search" = "one" }
-page = ["<h1>Search</h1>", "3 results for “one”", "value=\"one\"", "Page 1 of 2", "/search/page/2/?q=one"]
+page = ["<title>one – Sea &amp; Salt</title>", "<h1>Search</h1>", "3 results for “one”", "value=\"one\"", "Page 1 of 2", "/search/page/2/?q=one"]
+
+[[test.step]]
+get = "/search/?q=soup"
+[test.step.expect]
+page = ["1 result for “soup”"]
 
 [[test.step]]
 get = "/search/?q=%3Cb%3E"
 [test.step.expect]
-page = ["Nothing was found for “&lt;b&gt;”."]
+page = ["Nothing was found for “&lt;b&gt;”"]
 page-without = ["<b>"]
 
 [[test.step]]
 get = "/search/"
 [test.step.expect]
 page = ["<form role=\"search\" action=\"/search/\">"]
-page-without = ["Nothing was found"]
+page-without = ["Nothing was found", "nothing here"]
 
 [[test.step]]
 get = "/nothing/"
 [test.step.expect]
-route = "not-found"
 status = 404
-template = "not-found"
-page = ["<h1>Not found</h1>"]
+template = "404"
+tried = ["404"]
+page = ["<title>404 – Sea &amp; Salt</title>", "<h1>Not found</h1>", "<a href=\"/\">the front page</a>"]
 
 [[test]]
 name = "a page has the light and the dark mode"
@@ -115,10 +171,10 @@ moment = 2026-12-21T09:00:00Z
 [[test.step]]
 get = "/"
 [test.step.expect]
-page = ["type=\"application/rss+xml\" title=\"Sea &amp; Salt\" href=\"/feed/\"", "type=\"application/atom+xml\" title=\"Sea &amp; Salt\" href=\"/feed/atom/\""]
+page = ["type=\"application/rss+xml\" title=\"Sea &amp; Salt\" href=\"/feed/\"", "type=\"application/atom+xml\" title=\"Sea &amp; Salt\" href=\"/feed/atom/\"", "<a href=\"/feed/\">Feed: Sea &amp; Salt</a>"]
 page-without = [" – Sea &amp; Salt\""]
 
 [[test.step]]
 get = "/tag/wood/"
 [test.step.expect]
-page = ["href=\"/feed/\"", "title=\"wood – Sea &amp; Salt\" href=\"/tag/wood/feed/\"", "href=\"/tag/wood/feed/atom/\""]
+page = ["href=\"/feed/\"", "title=\"wood – Sea &amp; Salt\" href=\"/tag/wood/feed/\"", "href=\"/tag/wood/feed/atom/\"", "Feed: wood"]

@@ -241,3 +241,39 @@ fn a_denied_lookup_is_told_to_both_languages() {
         test_report(&shop, &args, 0);
     }
 }
+
+/// The posts page, and the posts where they are then (specs/032-default-theme FR-015).
+#[test]
+fn both_languages_know_the_front_page_and_the_posts_page() {
+    let shop = Shop::new();
+    let folder = shop.work().join("with-a-front-page");
+    for (path, bytes) in files_of(&example()) {
+        let path = folder.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let site = folder.join("site.toml");
+    let text = fs::read_to_string(&site).unwrap();
+    let front = "\n[front_page]\npage = \"about\"\nposts = \"team\"\n";
+    fs::write(&site, text + front).unwrap();
+    let text = format!(
+        "format = 1\nsite = {}\n\n[[test]]\nname = \"front\"\nmoment = 2026-12-21T09:00:00Z\n\n\
+         [[test.step]]\nget = \"/\"\n\
+         expect.page = [\"\\nfound.kind=page\\nfound.front=true\\n\"]\n\n\
+         [[test.step]]\nget = \"/about/team/\"\n\
+         expect.page = [\"\\nfound.kind=home\\nfound.front=false\\n\", \
+         \"\\nlisting.last=/about/team/page/2/\\n\", \"\\nlisting.posts_page.title=Team\\n\
+         listing.posts_page.address=/about/team/\\nlisting.posts_page.body=true\\n\"]\n\n\
+         [[test.step]]\nget = \"/about/team/page/2/\"\n\
+         expect.page = [\"\\nlisting.first=/about/team/\\n\", \"\\nlisting.posts_page.body=false\\n\"]\n\n\
+         [[test.step]]\nget = \"/ask/links/\"\n\
+         expect.page = [\"\\nlistings.name=Team\\nlistings.address=/about/team/\\n\"]\n",
+        serde_json::to_string(&folder.display().to_string()).unwrap()
+    );
+    let project = tests_project(&shop, "front", &[("front.toml", &text)]);
+    for language in LANGUAGES {
+        let (package, _) = parity(&shop, language);
+        let args = [&arg(&project), "--package", &arg(&package)];
+        test_report(&shop, &args, 0);
+    }
+}

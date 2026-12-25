@@ -136,6 +136,26 @@ pub fn theme(
     activated(package, engine, base)
 }
 
+/// `served` through a theme that leaves the choice to the host, with `routes`, one template for each of
+/// `templates`, which shows its own name, and `more` at the end of its manifest.
+pub fn choosing(served: Served, routes: &[&str], templates: &[&str], more: &str) -> Served {
+    let answer = says(r#"{"hierarchy":true}"#);
+    let sandbox = FakeSandbox::default().running(&theme_module(), [answer]);
+    let package = Package::theme(PLAIN, "1.0.0")
+        .manifest_with("\"^0.3\"", "\"^0.3.9\"")
+        .routing(routes, &theme_module())
+        .without("templates/post.html")
+        .stating(more);
+    let package = templates.iter().fold(package, |package, name| {
+        package.with(&format!("templates/{name}.html"), name.as_bytes())
+    });
+    let mut served = served;
+    let base = served.site.base_address();
+    served.themes.active = Some(activated(package, &served.themes.engine, base));
+    served.themes.sandbox = sandbox;
+    served
+}
+
 /// The theme in `package`, whose id is [`PLAIN`].
 pub fn activated(
     package: Package,

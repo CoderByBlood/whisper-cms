@@ -2,6 +2,7 @@
 //! each item, archive, listing, and numbered page, and request addresses checked and compared with
 //! them (specs/014-permalinks-url-resolution). Pure functions only.
 
+mod front;
 mod path;
 mod pattern;
 mod request;
@@ -10,6 +11,7 @@ mod site;
 mod structure;
 mod target;
 
+pub use front::{FrontPage, InForce};
 pub use path::{Address, AddressKey, HEALTH_ADDRESS, MAX_REQUEST};
 pub(crate) use path::{checked, encode, fold};
 pub use pattern::{Matched, Pattern};

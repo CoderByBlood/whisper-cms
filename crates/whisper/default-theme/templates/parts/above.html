@@ -1,0 +1,11 @@
+{#- The links to the pages above `item`, the highest first. #}
+{%- if item.parents %}
+<nav aria-labelledby="above">
+<h2 id="above" class="hidden">{% with word = "above" %}{% include "parts/say" %}{% endwith %}</h2>
+<ol class="path">
+{%- for one in item.parents %}
+<li><a href="{{ one.address }}">{{ one.title }}</a></li>
+{%- endfor %}
+</ol>
+</nav>
+{%- endif %}

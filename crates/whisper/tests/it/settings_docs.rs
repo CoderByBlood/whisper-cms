@@ -21,7 +21,13 @@ fn built(docs: &'static str, kind: &str, language: &str, ending: &str) -> String
     let shop = Shop::new();
     let folder = project(&shop, kind, language);
     // What the documentation says to replace.
-    for name in ["hello.toml", "hello.rs", "pages.toml", "pages.rs"] {
+    for name in [
+        "hello.toml",
+        "hello.rs",
+        "pages.toml",
+        "front-page.toml",
+        "pages.rs",
+    ] {
         let _ = fs::remove_file(folder.join("tests").join(name));
     }
     write(docs, "settings", language, &folder);

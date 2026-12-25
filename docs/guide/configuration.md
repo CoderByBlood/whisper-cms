@@ -86,7 +86,7 @@ kinds = ["posts"]
 | `site.default_category` | string | no | — | The path of a category, such as `uncategorized` or `news/general`: 1–10 slugs separated by `/`. Posts that list no category are filed under it, and `content/taxonomies/categories.toml` must define it. |
 | `site.theme` | string | no | — | The name of a theme, `publisher/name`: the one [extension](extensions.md) that shows the site. Without it, or when it cannot be loaded, the site is shown on WhisperCMS's built-in pages. |
 | `site.plugin_order` | array of strings | no | — | The names of [plugins](extensions.md), `publisher/name`, that run before all others, in this order: at most 1,000, each once. Plugins that it does not name follow by their full names. When two plugins want the same, the first wins. |
-| `taxonomies` | table | no | — | At most 32 entries, each a [custom taxonomy](#custom-taxonomies) keyed by its slug: 1–32 lowercase letters, digits, and `-`. A slug may not be `categories` or `tags`, which are built in, nor a front-matter field (`title`, `slug`, `status`, `author`, `date`, `updated`, `excerpt`, `featured_image`, `sticky`, `parent`). |
+| `taxonomies` | table | no | — | At most 32 entries, each a [custom taxonomy](#custom-taxonomies) keyed by its slug: 1–32 lowercase letters, digits, and `-`. A slug may not be `categories` or `tags`, which are built in, nor a front-matter field (`title`, `slug`, `status`, `author`, `date`, `updated`, `excerpt`, `featured_image`, `template`, `sticky`, `parent`). |
 | `types` | table | no | — | At most 32 entries, each a [custom content type](#custom-content-types) keyed by its slug: 1–32 lowercase ASCII letters, digits, and `-`. A slug may not be `posts`, `pages`, or `taxonomies`, which are folders of `content/` already, nor a taxonomy's slug. |
 | `fields` | table | no | — | The [custom fields](#custom-fields) of each kind: a table keyed by `posts`, `pages`, or a declared type's slug, each holding at most 64 fields keyed by name, 8 of them queryable. |
 | `permalinks.posts` | string | no | `"/{year}/{month}/{day}/{slug}/"` | A [structure](#permalinks) of tokens and words; `{category}` may be used. |
@@ -104,6 +104,8 @@ kinds = ["posts"]
 | `feeds.base` | string | no | `"feed"` | A [base](#permalinks): the feed of a page is at its address and `<base>/`. |
 | `feeds.entries` | integer | no | `10` | 1–100. |
 | `feeds.text` | string | no | `"full"` | `full` or `summary`: what a [feed](#feeds) has of each item. |
+| `front_page.page` | string | no | — | The path of the [page at the home address](#the-front-page), such as `welcome` for `content/pages/welcome.md`. The latest posts are there without it. |
+| `front_page.posts` | string | no | — | The path of the page at whose address the latest posts are then. |
 | `redirects` | array of tables | no | — | At most 10,000 [redirects](#redirects), each a `[[redirects]]` table. |
 | `html.attributes` | array of strings | no | — | At most 100 attributes that every element [content may hold](#html-in-content) may have, such as `class`. |
 | `html.elements` | table | no | — | At most 100 [elements](#html-in-content) that content may also hold, or that get more attributes, each with a list of at most 100 attributes. |
@@ -459,6 +461,27 @@ People follow a feed at its address, and their programs remember which entries t
 A theme can [make feeds itself](themes.md#feeds), such as for a podcast, and plugins can [add to them](extensions.md#additions-to-feeds). When one of
 them fails, readers get the feed that WhisperCMS makes.
 
+## The front page
+
+The latest posts are at the home address, also when there are none yet. To have a page there, as WordPress's
+*Your homepage displays* does, name it, and another one for the posts:
+
+```toml
+[front_page]
+page = "welcome"   # content/pages/welcome.md is at /
+posts = "news"     # the latest posts are at /news/, the address of content/pages/news.md
+```
+
+The title of the posts page stands above the posts, and its text above those of the first page. Without `posts`, no page
+lists the posts, and visitors reach them by their categories, tags, authors, dates, search, and feed, which all stay where they are.
+
+- The front page's own address, `/welcome/`, leads to `/`, and `/page/2/` to `/news/page/2/`. Links in content follow by themselves.
+- Pages below either keep their addresses.
+- While visitors do not see the front page, because it is a draft, private, scheduled, or below such a page, everything is as if
+  the table was not there. `whisper validate` says so. A front page with a date in the future appears by itself, and the posts move then.
+
+`whisper validate` reports a page that does not exist, and one that is named for both.
+
 ## Redirects
 
 A `[[redirects]]` table sends visitors of an old address to another one:
@@ -690,6 +713,7 @@ redirect leads from, so reports are safe to share. At most 50 problems are liste
 | `redirect-loop` | Redirects lead back to one another, or more than 10 follow one another. |
 | `duplicate-redirect` | Two redirects lead from one address. |
 | `bad-redirect` | A redirect's `from` or `to` is an address it may not have. |
+| `unknown-page` | `[front_page]` names a page that is not there. |
 | `redirect-hides-content` | A redirect leads from the address of an item, a term archive, or a listing, which visitors see instead. |
 
 The policy files in `policy/` are checked with the same rules, and have problem codes of their

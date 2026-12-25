@@ -56,8 +56,8 @@ pub enum AnswerProblem {
     /// It has a field that answers do not have, or fields of a page and of a redirect.
     #[error("the answer has a field that it may not have")]
     UnknownField,
-    /// It has neither a template nor a redirect.
-    #[error("the answer has neither `template` nor `redirect`")]
+    /// It has neither a template, nor asks for one, nor is a redirect.
+    #[error("the answer has none of `template`, `hierarchy`, and `redirect`")]
     Neither,
     /// One of its fields is not what it has to be.
     #[error("`{field}` of the answer must be {expected}")]
@@ -95,6 +95,19 @@ pub enum AnswerProblem {
     /// A page is answered with a template of XML.
     #[error("a template whose name ends in `.xml` makes a feed, and this route answers with pages")]
     PageTemplate,
+    /// It leaves the choice of the template to the host, and the manifest does not say that it may.
+    #[error(
+        "the answer has `hierarchy`, and the manifest has no `hierarchy = true` in `[templates]`"
+    )]
+    NoHierarchy,
+    /// It leaves the choice of the template to the host for a feed, or for an address of the theme's own.
+    #[error(
+        "only a page of the site has a template hierarchy, and no feed or address of the theme's own"
+    )]
+    NoStep,
+    /// No template of the theme fits the page.
+    #[error("no-template: the theme has none of the templates that fit the page, not even `index`")]
+    NoTemplate,
     /// A redirect leads to an address that is not below the site's base address.
     #[error("the redirect leads away from the site")]
     Elsewhere,
@@ -357,6 +370,15 @@ fn resolve_fields<'a>(
         .collect())
 }
 
+/// Which template a page is rendered from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// The one that the handler names.
+    Named(TemplateName),
+    /// The most specific one of the theme that fits the page (specs/032-default-theme).
+    Hierarchy,
+}
+
 /// What the handler of a route answers.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ThemeAnswer {
@@ -367,7 +389,7 @@ pub enum ThemeAnswer {
         /// The headers that the theme sets, at most one of a name that may be there once.
         headers: Vec<PageHeader>,
         /// The template that it is rendered from.
-        template: TemplateName,
+        template: Choice,
         /// What the template is rendered with.
         context: BTreeMap<String, ContextValue>,
     },
@@ -402,9 +424,11 @@ impl ThemeAnswer {
         let Ok(Json::Object(mut fields)) = serde_json::from_slice(bytes) else {
             return Err(AnswerProblem::NotJson);
         };
-        let answer = match (fields.remove("template"), fields.remove("redirect")) {
-            (Some(template), None) => page(&template, &mut fields)?,
-            (None, Some(redirect)) => {
+        let template = fields.remove("template").map(|json| named(&json));
+        let hierarchy = fields.remove("hierarchy").map(|json| hierarchy(&json));
+        let answer = match (template, hierarchy, fields.remove("redirect")) {
+            (Some(choice), None, None) | (None, Some(choice), None) => page(choice?, &mut fields)?,
+            (None, None, Some(redirect)) => {
                 let to = redirect.as_str().and_then(SitePath::new);
                 Self::Redirect {
                     to: to.ok_or(AnswerProblem::Field {
@@ -417,8 +441,8 @@ impl ThemeAnswer {
                     .unwrap_or(false),
                 }
             }
-            (Some(_), Some(_)) => return Err(AnswerProblem::UnknownField),
-            (None, None) => return Err(AnswerProblem::Neither),
+            (None, None, None) => return Err(AnswerProblem::Neither),
+            _ => return Err(AnswerProblem::UnknownField),
         };
         if fields.is_empty() {
             Ok(answer)
@@ -465,15 +489,29 @@ fn take<T>(
         .transpose()
 }
 
-/// Reads the answer that is a page of `template`, with the other `fields`.
-fn page(template: &Json, fields: &mut Map<String, Json>) -> Result<ThemeAnswer, AnswerProblem> {
-    let template = template
-        .as_str()
+/// The template that `json` names.
+fn named(json: &Json) -> Result<Choice, AnswerProblem> {
+    json.as_str()
         .and_then(|name| TemplateName::new(name).ok())
+        .map(Choice::Named)
         .ok_or(AnswerProblem::Field {
             field: "template",
             expected: "the name of a template",
-        })?;
+        })
+}
+
+/// The choice of the host, which `json` asks for if it is `true`.
+fn hierarchy(json: &Json) -> Result<Choice, AnswerProblem> {
+    let asks = json.as_bool() == Some(true);
+    asks.then_some(Choice::Hierarchy)
+        .ok_or(AnswerProblem::Field {
+            field: "hierarchy",
+            expected: "`true`",
+        })
+}
+
+/// Reads the answer that is a page of `template`, with the other `fields`.
+fn page(template: Choice, fields: &mut Map<String, Json>) -> Result<ThemeAnswer, AnswerProblem> {
     let status = take(fields, "status", "200 to 203, or 400 to 599", |json| {
         json.as_u64()
             .and_then(|status| u16::try_from(status).ok())

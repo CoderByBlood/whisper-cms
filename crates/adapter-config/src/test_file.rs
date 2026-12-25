@@ -136,10 +136,11 @@ const EVENT_KEYS: [&str; 5] = [
     "refused_calls",
 ];
 /// What only a step that asks for an address expects as well.
-const ANSWER_KEYS: [&str; 11] = [
+const ANSWER_KEYS: [&str; 12] = [
     "route",
     "status",
     "template",
+    "tried",
     "headers",
     "context",
     "page",
@@ -1246,10 +1247,12 @@ where
         };
         let (page, page_without) = (texts("page"), texts("page-without"));
         let listed = get(entries, "entries").map(|_| texts("entries"));
+        let tried = get(entries, "tried").map(|_| texts("tried"));
         ExpectedAnswer {
             route,
             status: get(entries, "status").map(|node| self.status(node)),
             template,
+            tried,
             headers: get(entries, "headers").map_or_default(|node| self.headers(node)),
             context: get(entries, "context").map_or_default(|node| self.context(node)),
             page,

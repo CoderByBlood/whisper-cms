@@ -24,6 +24,7 @@ fn details(slug: &str, author: &str) -> Result<Details, InvalidValue> {
         dates: Dates::default(),
         excerpt: None,
         featured_image: None,
+        template: None,
         terms: Assignments::default(),
     })
 }

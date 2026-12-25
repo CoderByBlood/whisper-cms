@@ -190,9 +190,9 @@ fn custom_items_are_indexed_counted_and_reported_by_kind() {
         ),
         "{report}"
     );
-    assert!(report.contains("(schema 12)"), "{report}");
+    assert!(report.contains("(schema 13)"), "{report}");
     let report = json(&rebuild(&site, &["--format", "json"]));
-    assert_eq!(report["schema_version"], 12);
+    assert_eq!(report["schema_version"], 13);
     assert_eq!(
         report["custom"],
         serde_json::json!({ "docs": 2, "recipes": 2 })
@@ -215,13 +215,13 @@ fn custom_items_are_indexed_counted_and_reported_by_kind() {
     );
     let intro = ContentPath::new("intro").unwrap();
     assert_eq!(
-        index.children(docs, Some(&intro)).unwrap(),
+        index.children(docs, Some(&intro), None).unwrap(),
         [ContentId::new(
             docs,
             ContentPath::new("intro/start").unwrap()
         )]
     );
-    assert_eq!(index.children(ContentKind::Page, None).unwrap(), []);
+    assert_eq!(index.children(ContentKind::Page, None, None).unwrap(), []);
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn the_built_index_answers_queries() {
         ]
     );
     assert_eq!(
-        index.children(ContentKind::Page, None).unwrap(),
+        index.children(ContentKind::Page, None, None).unwrap(),
         [id(ContentKind::Page, "about")]
     );
     let about = index

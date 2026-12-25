@@ -1,5 +1,5 @@
 /**
- * The functions of host interface 0.3.8 that a plugin or a theme imports (docs/guide/extensions.md,
+ * The functions of host interface 0.3.9 that a plugin or a theme imports (docs/guide/extensions.md,
  * *Functions*). Only the SDK calls them.
  */
 

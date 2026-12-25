@@ -42,6 +42,7 @@ fn details(slug: &str) -> Details {
         dates: domain::content::Dates::default(),
         excerpt: None,
         featured_image: None,
+        template: None,
         terms: domain::content::Assignments::default(),
     }
 }

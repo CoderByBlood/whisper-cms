@@ -299,3 +299,47 @@ pub fn check_policy_writes(
         ],
     )
 }
+
+/// Checks `write_text` and `replace_text` through the port only, below `root`, an existing directory in
+/// which there is no `texts`: a new text is written with its missing parent, never in the place of
+/// another, and reads back; and only a text that is there is replaced.
+///
+/// # Errors
+///
+/// A message naming each part of the contract that does not hold.
+pub fn check_texts(files: &impl ConfigurationFiles, root: &Path) -> Result<(), String> {
+    let path = root.join("texts").join("policy.toml");
+    let missing = root.join("texts").join("missing.toml");
+    let kind = |e: application::configuration::WriteError| e.kind;
+    let text = |path: &Path| files.read_text(path, Links::Refused).ok();
+    let written = files.write_text(&path, "# one\n") == Ok(());
+    let reads = text(&path).as_deref() == Some("# one\n");
+    let kept = files.write_text(&path, "# two\n").map_err(kind)
+        == Err(WriteErrorKind::AlreadyExists)
+        && text(&path).as_deref() == Some("# one\n");
+    let replaced =
+        files.replace_text(&path, "# two\n") == Ok(()) && text(&path).as_deref() == Some("# two\n");
+    let nothing = files.replace_text(&missing, "# one\n").is_err() && !files.exists(&missing);
+    verdict(
+        "ConfigurationFiles",
+        [
+            (
+                written,
+                "writing a new text must create a missing parent directory",
+            ),
+            (reads, "a written text must read back"),
+            (
+                kept,
+                "writing over a text must fail with AlreadyExists, and leave it",
+            ),
+            (
+                replaced,
+                "a text that is there must be replaced by the new one",
+            ),
+            (
+                nothing,
+                "replacing what is not there must fail, and create nothing",
+            ),
+        ],
+    )
+}

@@ -17,3 +17,6 @@ serde = { version = "1", features = ["derive"] }
 id = "fixtures/theme-parity"
 name = "Parity theme"
 optional = ["read-content"]
+
+[package.metadata.whispercms.templates]
+hierarchy = true

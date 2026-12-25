@@ -232,8 +232,10 @@ button is accepted only if an admin's SSH key signed it.
 ## Publishers file
 
 A site accepts only extensions whose publisher it trusts ([extensions](extensions.md)). A new site
-trusts none, so `whisper init` writes no such file. An administrator adds a publisher's key here
-before the first install; no command does it for them.
+trusts one, the WhisperCMS project, for the [default theme](default-theme.md#whom-the-site-trusts-and-how-to-take-it-back):
+`whisper init` and `whisper theme add` write its key to `policy/whispercms-publisher.toml`, and with
+`--no-theme` the first does not. An administrator adds the key of any other publisher here before the first
+install; no command does it for them.
 
 ```toml
 schema = 1
@@ -261,8 +263,8 @@ Releases of WhisperCMS before this kind of file was added refuse a policy that h
 ## Grants file
 
 An extension can use a part of WhisperCMS only if it asks for that capability in its manifest and the
-site grants it here ([extensions](extensions.md#capabilities)). A new site grants nothing, so
-`whisper init` writes no such file. `whisper extension install` and `whisper extension validate`
+site grants it here ([extensions](extensions.md#capabilities)). A new site grants
+the default theme what it needs, in `policy/whispercms-grants.toml`, and nothing to anybody else. `whisper extension install` and `whisper extension validate`
 show what an extension asks for, and the lines to add; no command adds them.
 
 ```toml

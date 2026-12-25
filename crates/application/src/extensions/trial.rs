@@ -8,6 +8,7 @@
 //! what the test says (specs/028-outbound-network contracts/test-file.md). A test gives settings, and with
 //! any that a server refuses it has no steps (specs/029-extension-configuration contracts/test-file.md).
 
+mod names;
 mod request;
 mod services;
 
@@ -32,6 +33,7 @@ use domain::setting::Settings;
 use domain::template::Value;
 use domain::theme::{Assets, PageKind, RouteMethod};
 use jiff::Timestamp;
+pub use names::{Addressed, page_names};
 use request::{Asking, Refused};
 use services::{Handled, Played};
 
@@ -51,14 +53,16 @@ use crate::configuration::{ConfigurationFiles, Invalid, ReadError};
 use crate::feeds::FeedMarkup;
 use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
-use crate::places::CostlyPlaces;
+use crate::places::{CostlyPlaces, Turn};
 use crate::proposals::{Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing};
 use crate::serving::{
     AboutSite, AnswerError, Reader, RenderedItems, Searching, SiteView, without_content,
 };
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
-use crate::themes::{self, ActiveTheme, BuiltInPages, Shown, SitePage, Themes, answer_watched};
+use crate::themes::{
+    self, ActiveTheme, BuiltInPages, Chosen, Shown, SitePage, Themes, answer_watched,
+};
 use crate::visibility::Visitors;
 
 /// What loading a package for its tests needs.
@@ -107,6 +111,34 @@ pub struct TrialSite<'a, E, I, K, P> {
     pub built_in: &'a [(&'a str, &'a str)],
     /// Its media files, each by its path, such as `media/logo.png`.
     pub media: &'a BTreeSet<String>,
+}
+
+impl<E, I, K, P> TrialSite<'_, E, I, K, P> {
+    /// Whether `request` names one of its media files.
+    fn has_media(&self, request: &RequestPath) -> bool {
+        let asked = MediaPath::of(request).map(|path| path.to_string());
+        let has = |asked: String| self.media.iter().any(|written| same_name(written, &asked));
+        asked.is_some_and(has)
+    }
+
+    /// It, as a visitor sees it at `moment`, with everything counted in `metrics` and searches at `turn`.
+    const fn view<'a, M>(
+        &'a self,
+        about: &'a AboutSite,
+        (metrics, turn, moment): (&'a M, Turn<'a>, Timestamp),
+    ) -> SiteView<'a, I, K, P, M> {
+        SiteView {
+            index: self.index,
+            site: self.site,
+            about,
+            rendered: self.rendered,
+            markup: self.markup,
+            metrics,
+            turn,
+            moment,
+            reader: Reader::Visitor,
+        }
+    }
 }
 
 /// A built package, checked as a server checks it, but for its list of files and signature, and
@@ -222,8 +254,9 @@ where
     let (contents, _, found) =
         read_presentation(ports.files, folder, others).map_err(CheckError::Refused)?;
     problems.extend(found);
-    let (templates, found) = compile_templates(ports.templates, Some(&manifest), &contents, folder);
-    problems.extend(found);
+    let compiled = compile_templates(ports.templates, Some(&manifest), &contents, folder);
+    let templates = compiled.templates;
+    problems.extend(compiled.problems);
     if !problems.is_empty() {
         return Err(CheckError::Refused(Invalid::new(problems)));
     }
@@ -416,9 +449,7 @@ where
     let (Some(theme), Ok(request)) = (theme, RequestPath::parse(path, base)) else {
         return Ok(None);
     };
-    let media = MediaPath::of(&request).map(|path| path.to_string());
-    let has = |asked: &String| site.media.iter().any(|written| same_name(written, asked));
-    if media.as_ref().is_some_and(has) || theme.asset(&request).is_some() {
+    if site.has_media(&request) || theme.asset(&request).is_some() {
         return Ok(None);
     }
     let resolution = Visitors::new(site.index, moment).resolve(&request)?;
@@ -432,17 +463,8 @@ where
     };
     // One request after the other: no search ever waits.
     let places = CostlyPlaces::with(1, 0, Duration::ZERO);
-    let view = SiteView {
-        index: site.index,
-        site: site.site,
-        about: &AboutSite::default(),
-        rendered: site.rendered,
-        markup: site.markup,
-        metrics: ports.metrics,
-        turn: places.turn(),
-        moment,
-        reader: Reader::Visitor,
-    };
+    let about = AboutSite::default();
+    let view = site.view(&about, (ports.metrics, places.turn(), moment));
     let searched = searched(&view, &resolution, query)?;
     let wanted = match &resolution {
         Resolution::Found { target, .. } => match &searched {
@@ -478,9 +500,7 @@ where
     let answer = match watched.shown {
         Shown::Page(mut page) => {
             settle(Made::Page(&mut page));
-            let template = watched.template;
-            let template = template.map(|(name, context)| (name.to_string(), context));
-            Some(sent(route, page, template, base))
+            Some(sent(route, page, watched.template, base))
         }
         Shown::Redirect { to, permanent, .. } => {
             settle(Made::Detour(Some(&route)));
@@ -509,15 +529,20 @@ where
 fn sent(
     route: String,
     page: SitePage,
-    template: Option<(String, Value)>,
+    template: Option<(Chosen, Value)>,
     base: &BaseAddress,
 ) -> Answered {
+    let tried = template.as_ref().map_or_default(|(chosen, _)| {
+        let names = chosen.tried.iter();
+        names.map(ToString::to_string).collect()
+    });
     Answered {
         route,
         status: page.status,
         headers: joined(page.sent_headers()),
         built_in: template.is_none(),
-        template,
+        template: template.map(|(chosen, context)| (chosen.template.to_string(), context)),
+        tried,
         entries: page.feed.as_ref().map(|feed| feed.addresses(base)),
         page: Some(page.html),
         redirect: None,
@@ -549,6 +574,7 @@ const fn moved(route: String, to: String, permanent: bool) -> Answered {
         status: if permanent { 301 } else { 302 },
         headers: BTreeMap::new(),
         template: None,
+        tried: Vec::new(),
         page: None,
         redirect: Some(to),
         built_in: false,

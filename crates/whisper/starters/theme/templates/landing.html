@@ -1,0 +1,12 @@
+{#- A page that says all in its own text: authors choose it with `template = "landing"`. Only screen readers are
+    told its title. The pages above and below it are linked, as nothing else may lead there. #}
+{% extends "layout" %}
+
+{% block main %}
+{% include "parts/above" %}
+<article>
+<h1 class="hidden">{{ item.title }}</h1>
+<div class="text">{{ item.body }}</div>
+</article>
+{% include "parts/below" %}
+{% endblock %}

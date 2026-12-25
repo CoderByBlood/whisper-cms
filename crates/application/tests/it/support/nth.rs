@@ -78,8 +78,13 @@ impl<I: ContentIndex> ContentIndex for Nth<I> {
         self.read()?.newest_first(kind, offset, limit)
     }
 
-    fn children(&self, kind: ContentKind, parent: Option<&ContentPath>) -> Ids {
-        self.read()?.children(kind, parent)
+    fn children(
+        &self,
+        kind: ContentKind,
+        parent: Option<&ContentPath>,
+        at: Option<Timestamp>,
+    ) -> Ids {
+        self.read()?.children(kind, parent, at)
     }
 
     fn visible(
@@ -153,6 +158,14 @@ impl<I: ContentIndex> ContentIndex for Nth<I> {
 
     fn by_address(&self, key: &AddressKey) -> Result<Option<Target>, IndexError> {
         self.read()?.by_address(key)
+    }
+
+    fn around(
+        &self,
+        moment: Timestamp,
+        id: &domain::content::ContentId,
+    ) -> Result<application::index::Around, application::index::IndexError> {
+        self.read()?.around(moment, id)
     }
 
     fn between(

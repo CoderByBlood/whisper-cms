@@ -421,7 +421,7 @@ fn tree(index: &impl ContentIndex, kind: ContentKind) -> Result<Vec<Children>, I
     let mut seen = BTreeSet::new();
     let mut next = vec![None];
     while let Some(parent) = next.pop() {
-        let children = index.children(kind, parent.as_ref())?;
+        let children = index.children(kind, parent.as_ref(), None)?;
         let new: Vec<ContentPath> = children
             .iter()
             .filter(|child| child.kind() == kind && seen.insert(child.path().clone()))

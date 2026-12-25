@@ -143,6 +143,7 @@ fn every_permalink_setting_is_read() {
             per_page: PerPage::new(25).unwrap(),
             search: Some(segment("search")),
             feeds: Some(segment("feed")),
+            front: None,
         }
     );
     let recipes = ContentKind::Custom(TypeSlug::new("recipes").unwrap());

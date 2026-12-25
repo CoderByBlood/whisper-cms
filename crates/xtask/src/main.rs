@@ -7,9 +7,9 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use xtask::{
-    BANNED_CORE_CRATES, BenchmarksError, GuardrailName, Part, ProcessRunner, REQUIRED_CHECKS_FILE,
-    ScheduledJob, benchmarks_command, check_with, coverage_export_command, coverage_merge_command,
-    required_checks_command, scheduled_command,
+    BANNED_CORE_CRATES, BenchmarksError, DefaultTheme, GuardrailName, Part, ProcessRunner,
+    REQUIRED_CHECKS_FILE, ScheduledJob, benchmarks_command, check_with, coverage_export_command,
+    coverage_merge_command, default_theme_command, required_checks_command, scheduled_command,
 };
 
 /// WhisperCMS development tasks.
@@ -51,6 +51,15 @@ enum Command {
     /// Export or merge coverage across platforms.
     #[command(subcommand)]
     Coverage(Coverage),
+    /// Make the package of the default theme from the starter of themes, or check it.
+    DefaultTheme {
+        /// `build` makes it anew, for its publisher to sign; `check` runs what the merge gates run of it.
+        #[arg(value_enum)]
+        action: ThemeAction,
+        /// The workspace; defaults to this repository.
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
     /// Run a scheduled job against this checkout and keep its tracking issue.
     Scheduled {
         /// The job to run.
@@ -78,6 +87,12 @@ enum Command {
         #[arg(long, default_value = REQUIRED_CHECKS_FILE)]
         file: PathBuf,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ThemeAction {
+    Build,
+    Check,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -152,6 +167,17 @@ fn main() -> ExitCode {
             dry_run,
             &ProcessRunner,
         )),
+        Command::DefaultTheme { action, workspace } => {
+            let what = match action {
+                ThemeAction::Build => DefaultTheme::Build,
+                ThemeAction::Check => DefaultTheme::Check,
+            };
+            finish(default_theme_command(
+                &workspace.unwrap_or_else(repository_root),
+                what,
+                &ProcessRunner,
+            ))
+        }
         Command::RequiredChecks {
             action,
             dry_run,

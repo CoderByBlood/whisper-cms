@@ -64,6 +64,14 @@ const FEATURED_IMAGE: Field = Field {
     summary: "Its image: a path inside `media/`, or an `https://` address.",
 };
 
+const TEMPLATE: Field = Field {
+    name: "template",
+    kind: FieldKind::String,
+    required: false,
+    default: None,
+    summary: "The template to show it with: one that the site's theme offers for its kind, such as `landing`.",
+};
+
 const FIELDS: Field = Field {
     name: "fields",
     kind: FieldKind::Table,
@@ -88,6 +96,7 @@ pub const POST_SCHEMA: &[Field] = &[
     UPDATED,
     EXCERPT,
     FEATURED_IMAGE,
+    TEMPLATE,
     Field {
         name: "sticky",
         kind: FieldKind::Boolean,
@@ -128,6 +137,7 @@ pub const PAGE_SCHEMA: &[Field] = &[
     UPDATED,
     EXCERPT,
     FEATURED_IMAGE,
+    TEMPLATE,
     Field {
         name: "parent",
         kind: FieldKind::String,

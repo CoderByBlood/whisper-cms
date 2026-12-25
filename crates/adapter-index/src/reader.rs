@@ -1,9 +1,9 @@
 //! A reader: one committed state, which stays as it is while later rebuilds commit.
 
 use application::index::{
-    Among, Condition, ContentIndex, Direction, FieldQuery, IndexBuild, IndexError, IndexedItem,
-    IndexedTerm, Matches, Search, StoredContent, Test, decode_build, decode_content, decode_item,
-    decode_redirect, decode_target, decode_term,
+    Among, Around, Condition, ContentIndex, Direction, FieldQuery, IndexBuild, IndexError,
+    IndexedItem, IndexedTerm, Matches, Search, StoredContent, Test, decode_build, decode_content,
+    decode_item, decode_redirect, decode_target, decode_term,
 };
 use domain::address::{AddressKey, Target};
 use domain::content::{
@@ -17,7 +17,7 @@ use crate::layout::{
     Range, Record, addressed_item, all_range, ascending, author_range, between_range,
     children_range, damaged, date_range, entry_parts, item_key, record_key, redirects_after,
     schedule_after, scheduled_instant, seen, slug_range, sorted_tags, sticky_range, taxonomy_range,
-    term_key, term_range, term_tag, test_range,
+    term_key, term_range, term_tag, test_range, visible_entries,
 };
 use crate::lists::{Lists, Window};
 use crate::search::{Asked, Kind};
@@ -187,11 +187,17 @@ impl ContentIndex for SiteReader {
         &self,
         kind: ContentKind,
         parent: Option<&ContentPath>,
+        at: Option<Timestamp>,
     ) -> Result<Vec<ContentId>, IndexError> {
         // A dated kind's items are listed as if at its top, and are no one's children.
         let limit = if self.dated(kind) { 0 } else { u64::MAX };
         let range = children_range(kind, parent);
-        self.listed(kind, &range, EVER, Window::new(0, limit))
+        self.listed(
+            kind,
+            &range,
+            at.map_or(EVER, ascending),
+            Window::new(0, limit),
+        )
     }
 
     fn visible(
@@ -323,6 +329,30 @@ impl ContentIndex for SiteReader {
                     .map(|record| decode_target(&record, &self.build.types))
                     .transpose()
             })
+    }
+
+    fn around(&self, moment: Timestamp, id: &ContentId) -> Result<Around, IndexError> {
+        let kind = id.kind();
+        let found = if self.dated(kind) {
+            self.get(id)
+        } else {
+            Ok(None)
+        };
+        found.and_then(|found| {
+            let Some(item) = found.filter(|item| item.visible_from.at(moment)) else {
+                return Ok(Around::default());
+            };
+            let (place, _) = visible_entries(&item, &[]);
+            let range = seen(all_range(kind), moment);
+            let beside = |direction| {
+                let entry = self.lists.beside(&range, &place, direction);
+                let ids = Self::ids(kind, entry.map(|entry| entry.into_iter().collect()));
+                ids.map(|ids| ids.into_iter().next())
+            };
+            beside(Direction::Ascending).and_then(|older| {
+                beside(Direction::Descending).map(|newer| Around { older, newer })
+            })
+        })
     }
 
     fn between(

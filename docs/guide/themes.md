@@ -8,7 +8,9 @@ in a sandbox, renders the template, and sends the page.
 Exactly one theme shows a site, the **active** theme, which `site.toml` names. Without one, or when it fails, visitors
 get the site's content on WhisperCMS's [built-in pages](#the-built-in-pages).
 
-- To use a theme: [Choose a theme](#choose-a-theme).
+A new site has the [default theme](default-theme.md), which is also what you start from when you write one.
+
+- To use another theme: [Choose a theme](#choose-a-theme).
 - To write one: [Write a theme](#write-a-theme), in Rust or in AssemblyScript.
 
 ## Choose a theme
@@ -47,13 +49,17 @@ With `--language assemblyscript`, run `npm install` before you build. The new pr
 
 | Files | What they are |
 | ----- | ------------- |
-| `src/lib.rs`, or `assembly/index.ts` | A handler for each kind of page. |
-| `templates/` | The pages. `layout.html` is what is around each of them. |
+| `src/lib.rs`, or `assembly/index.ts` | One handler for every kind of page, which leaves the choice of the template to WhisperCMS. |
+| `templates/` | The pages, each named after what it shows. `layout.html` is what is around each of them, and `parts/words.html` has every word of the theme's own. |
 | `assets/` | The style sheet, and the script of the [light and dark modes](#light-and-dark-modes). |
 | `tests/pages.toml` | A test that asks for every kind of page. |
+| `tests/front-page.toml`, `tests/front-page/` | A test of a site with a page as its front page, and that site. |
 | `tests/site/` | The small site that the tests show. |
 
 Change the templates and the style sheet for another look. For that alone you need no line of Rust or AssemblyScript.
+
+A project from an earlier version of `whisper` goes on as it is: it names each template in its code. To have WhisperCMS choose instead, add
+`templates = { hierarchy = true }` to its settings, answer with `hierarchy()`, and name the templates as [the table](#which-template-shows-a-page) does.
 
 ### See it on your site
 
@@ -72,7 +78,7 @@ After a change, build, seal, sign, and install again with `--replace`, commit, a
 
 A handler gets the request, and gives an **answer**. This theme shows posts with others of the same author, has
 addresses of its own, `/topics/<name>/`, and shows everything else with one template. In the new project, put it in the
-place of the starter's handlers, and delete the starter's tests, `tests/pages.toml` and, in Rust, `tests/pages.rs`.
+place of the starter's handler, and delete the starter's tests: `tests/pages.toml`, `tests/front-page.toml`, and, in Rust, `tests/pages.rs`.
 
 In Rust, `src/lib.rs`:
 
@@ -84,7 +90,7 @@ use whispercms::theme::{Answer, Items, Request, Site};
 
 /// A post, and at most five of its author's.
 fn post(_: &Request, site: &impl Site) -> Answer {
-    let answer = Answer::page("post").value("item", "found.item");
+    let answer = Answer::page("single").value("item", "found.item");
     let author = site.found().item().map(|item| item.author);
     let latest = Items::of("post").author(&author.unwrap_or_default());
     match site.items(&latest.per_page(5)) {
@@ -103,7 +109,7 @@ fn topic(request: &Request, site: &impl Site) -> Answer {
             .with("total", list.total)
             .value("posts", "lookup.1.items")
             .header("cache-control", "max-age=300"),
-        _ => Answer::page("not-found")
+        _ => Answer::page("404")
             .status(404)
             .with("heading", "No such topic"),
     }
@@ -131,7 +137,7 @@ import { Answer, Items, Request, site } from "@whispercms/sdk";
 
 /** A post, and at most five of its author's. */
 export function post(request: Request): Answer {
-  const answer = Answer.page("post").value("item", "found.item");
+  const answer = Answer.page("single").value("item", "found.item");
   const item = site.found().item;
   const latest = Items.of("post").author(item != null ? item.author : "");
   // Without the capability `read-content`, there is no list.
@@ -145,7 +151,7 @@ export function topic(request: Request): Answer {
   const name = segment != null ? segment : "";
   const list = site.items(Items.of("post").term("categories", name));
   if (list == null || list.total == 0) {
-    return Answer.page("not-found").status(404).with("heading", "No such topic");
+    return Answer.page("404").status(404).with("heading", "No such topic");
   }
   return Answer.page("topic")
     .with("heading", name)
@@ -240,8 +246,8 @@ route = "/topics/{name}/"
 status = 200
 template = "topic"
 headers = { cache-control = "max-age=300" }
-context = { heading = "boats", total = 2 }
-page = ["<h1>boats: 2</h1>", ">First</a>"]
+context = { heading = "boats", total = 3 }
+page = ["<h1>boats: 3</h1>", ">First</a>"]
 page-without = ["Third"]
 
 [[test.step]]
@@ -279,6 +285,7 @@ These keys come beside those of [plugins' tests](extensions.md#test):
 | `expect.route` | text | What the route answers, without its method: `post`, `item:recipes`, `/topics/{name}/`, `fallback`. |
 | `expect.status` | integer | The status of the answer. |
 | `expect.template` | text | The template that was rendered. |
+| `expect.tried` | array of texts | The names of templates that were tried, in order; the last one is the template that was rendered. See [which template shows a page](#which-template-shows-a-page). |
 | `expect.headers` | table of texts | Headers of the answer; two of one name are joined with `, `. |
 | `expect.context` | table | Values that the template got, by their paths, such as `"item.title"`: texts, numbers, and booleans. |
 | `expect.page` | array of texts | Texts that the page has. |
@@ -298,7 +305,7 @@ one, with the outcome `not-called`. A feed that breaks a rule is a `bad-answer`,
 line, and the column.
 
 In Rust, `whispercms-test` has the same: `Plugin::build(…).test(…).site(…).moment(…).send(Step::get(…))`, with
-`Expect::route`, `status`, `template`, `header`, `context`, `page`, `page_without`, `redirect`, `built_in`, `entry`, and `decision`, and
+`Expect::route`, `status`, `template`, `tried`, `header`, `context`, `page`, `page_without`, `redirect`, `built_in`, `entry`, and `decision`, and
 `Step::proposal`.
 
 ### Add a search
@@ -309,13 +316,12 @@ it a box and a page. A new theme has both; to add them to another, take these th
 1. **The box.** `site.search` is the address of the search page, and is missing if the site has none. Put this where the box
    should be, best in the layout. It works without a script, and the name `q` is what the search page reads:
 
-<!-- part: theme/templates/layout.html -->
 ```html
 {%- if site.search %}
 <form role="search" action="{{ site.search }}">
 <label for="search">Search</label>
 <input type="search" id="search" name="q" value="{{ list.search }}" maxlength="200">
-<button type="submit">Search</button>
+<button type="submit">Find</button>
 </form>
 {%- endif %}
 ```
@@ -323,49 +329,27 @@ it a box and a page. A new theme has both; to add them to another, take these th
    `list.search` is what was typed, so that the box still has it on the page of results. It is empty where `list` is not
    what a search found.
 
-2. **The page.** `templates/search.html` shows what was found. This one builds on the starter's `archive.html`, which shows the
-   items of any list and the links to other pages of it:
+2. **The page.** `templates/search.html` shows what was found:
 
-<!-- part: theme/templates/search.html -->
+<!-- example: both templates/search.html -->
 ```html
-{% extends "archive" %}
+{% extends "layout" %}
 
-{% block title %}{% if list.search %}{{ list.search }} – {% endif %}Search – {{ site.title }}{% endblock %}
-
-{% block about %}
-{%- if list.total %}
-<p role="status">{{ list.total }} {% if list.total == 1 %}result{% else %}results{% endif %} for “{{ list.search }}”</p>
-{%- endif %}
-{%- endblock %}
-
-{% block empty %}
+{% block main %}
+<h1>Search</h1>
 {%- if list.search %}
-<p role="status">Nothing was found for “{{ list.search }}”.</p>
+<p role="status">{{ list.total }} found for “{{ list.search }}”</p>
 {%- endif %}
-{%- endblock %}
+{%- for item in list.items %}
+<p><a href="{{ item.address }}">{{ item.title }}</a></p>
+{%- endfor %}
+{% endblock %}
 ```
 
-3. **The route.** A handler for `search` names the template. In Rust, beside `search: search,` in `theme!`:
-
-<!-- part: rust-theme/src/lib.rs -->
-```rust
-/// The page of a search. The host found the results, and `list.search` is what was typed.
-fn search(_: &Request, _: &impl Site) -> Answer {
-    Answer::page("search")
-        .with("heading", "Search")
-        .value("list", "found")
-}
-```
-
-   In AssemblyScript, the name of the function is enough:
-
-<!-- part: assemblyscript-theme/assembly/index.ts -->
-```ts
-/** The page of a search. The host found the results, and `list.search` is what was typed. */
-export function search(request: Request): Answer {
-  return Answer.page("search").with("heading", "Search").value("list", "found");
-}
-```
+3. **The answer.** In a theme that leaves the choice to WhisperCMS, as a new one does, the name of the file is enough. In
+   another, a handler for the route `search` names it: `Answer::page("search").value("list", "found")` in Rust, with
+   `search: search,` in `theme!`; in AssemblyScript, `Answer.page("search").value("list", "found")` in an exported function
+   `search`.
 
 Without the route, `fallback` gets the searches, with `found.kind` `search`. A test asks for the page as for any other:
 `get = "/search/?q=boats"`. The words are a stranger's text: templates escape them, so never give them to a script. To show items
@@ -449,10 +433,12 @@ shows nothing for it, Rust has `None`, and AssemblyScript `null`.
 | `date` | when it was published, if it is dated |
 | `updated` | when it was last updated, if it says so |
 | `author` | its author |
+| `author_address` (`authorAddress` in AssemblyScript) | the address of its author's posts, if there are any; only on its own page |
 | `excerpt` | its excerpt, or the first 55 words of its text |
 | `sticky` | whether it stays at the top of listings, if it is dated |
 | `image` | the address of its featured image, if it has one |
 | `parent` | the `title` and `address` of the page above it, if visitors see that |
+| `parents` | the `title` and `address` of every page above it, the highest first; only on its own page |
 | `terms` | its terms by taxonomy, such as `terms.categories`: each with `name`, `slug`, `path`, and `address` |
 | `fields` | the values of its declared fields, such as `fields.servings`; a reference to an item has `title` and `address` |
 | `body` | its body, as cleaned HTML; not in listings |
@@ -467,9 +453,12 @@ The kinds of listings and archives have their values in `found` itself:
 | `page` | the number of this page, from 1 |
 | `pages` | how many pages there are |
 | `total` | how many items there are on all pages |
+| `first` | the address of the first page, if this is another one |
 | `previous` | the address of the page before, if there is one |
 | `next` | the address of the page after, if there is one |
+| `last` | the address of the last page, if this is another one |
 | `type` | the type of the items, of `home` and `listing` |
+| `posts_page` (`postsPage` in AssemblyScript) | the `title`, `address`, and, on the first page, `body` of the [page that shows the posts](configuration.md#the-front-page), if the site has one |
 | `term` | the term of an `archive`: `taxonomy`, `name`, `slug`, `path`, `description` if there is one, `address`, and `parents`, the highest first |
 | `author` | the author, of an `author-archive` |
 | `date` | the `year`, `month`, and `day` of a `date-archive`, as far as it has them |
@@ -490,13 +479,16 @@ writes into the manifest when the module uses it, and which a site grants or not
 | `.date("2026-12")` | the same | only those of a year, a month, or a day |
 | `.field("servings", Test::AtLeast, 4)` | `.field("servings", ">=", 4)` | only those with such a value; also `Is` `=`, `AtMost` `<=`, and `Contains` `contains`; at most 8 |
 | `.ascending("price")`, `.descending("price")` | the same | in the order of a field |
+| `.below("/about/")` | the same | only those directly below an item, in the order of their addresses; below `/`, those at the top. For pages, and for types whose items are below each other |
 | `.words("boats")` | the same | only those that a [search](configuration.md#search) for these words finds, the best matches first |
 | `site.items(&Items::all().words("boats"))` | `site.items(Items.all().words("boats"))` | the same in every type, but for those that the site leaves out of its search |
 | `.newest()` | the same | with words: the newest first |
 | `.page(2)`, `.per_page(10)` | `.page(2)`, `.perPage(10)` | another page, and its size: the site's own without it |
 | `.with_bodies()` | `.withBodies()` | with the bodies |
+| `site.around("/2026/12/17/first/")` | the same | the items published before and after one, as `older` and `newer`; nothing for a page, or where there is no item |
+| `site.listings()` | the same | the `name`, `type`, and `address` of the listing of the posts, and of each type that has one |
 
-One lookup uses one of `term`, `author`, `date`, and fields, with words or without; `all` needs words, and has no fields. The site must declare the fields
+One lookup uses one of `term`, `author`, `date`, `below`, and fields, all but `below` with words or without; `all` needs words, and has no fields. The site must declare the fields
 [`queryable`](configuration.md). What visitors do not see is not found, as if it did not exist.
 What the first lookup gave is in the answer's paths as `lookup.1`, such as `lookup.1.items`, that of the second as `lookup.2`, and so
 on. When a lookup is not granted, or was one too many, asks for words on a site without a search, or is
@@ -508,6 +500,7 @@ reason in `site.lastError`.
 | Rust and AssemblyScript | What it does |
 | ----------------------- | ------------ |
 | `Answer::page("post")`, `Answer.page("post")` | shows the template `post` |
+| `Answer::hierarchy()`, `Answer.hierarchy()` | shows the most specific template that fits the page, by its name |
 | `Answer::feed("feed.xml")`, `Answer.feed("feed.xml")` | makes a [feed](#make-a-feed) with an XML template |
 | `.with("heading", value)` | gives the template a value of the handler's own: text, a number, a boolean, a list, or fields |
 | `.value("item", "found.item")` | gives it a value of WhisperCMS, by its path in `found` or `lookup.<n>` |
@@ -522,6 +515,51 @@ handler gives a value of that name.
 A handler that fails, takes too long, or gives an answer that cannot be used fails alone. The visitor gets the
 [built-in page](#the-built-in-pages) of what they asked for, whole, or a short error page (500) at an address of the theme's
 own. The log says why, with the route, and the failure counts towards [quarantine](extensions.md#quarantine).
+
+### Which template shows a page
+
+With `hierarchy = true` in the [table `[templates]`](extensions.md#the-manifest) and the answer `hierarchy()`, WhisperCMS shows a page with the most specific
+template that fits it, by the name of its file. So adding `templates/category-news.html` changes how the category `news` looks, and
+nothing else, without a change of code. These are the names, tried from left to right:
+
+| Page | Names |
+| ---- | ----- |
+| The front page | `front-page`, then those of what it shows: `home` for the latest posts, or those of the page |
+| The latest posts | `home`, `index` |
+| A post | `single-post-<slug>`, `single-post`, `single`, `singular`, `index` |
+| An item of a type | `single-<type>-<slug>`, `single-<type>`, `single`, `singular`, `index` |
+| A page | `page-<slug>`, `page`, `singular`, `index` |
+| A category | `category-<slug>`, `category`, `archive`, `index` |
+| A tag | `tag-<slug>`, `tag`, `archive`, `index` |
+| A term of a taxonomy | `taxonomy-<taxonomy>-<slug>`, `taxonomy-<taxonomy>`, `taxonomy`, `archive`, `index` |
+| The listing of a type | `archive-<type>`, `archive`, `index` |
+| The posts of an author | `author-<name>`, `author`, `archive`, `index` |
+| The posts of a year, month, or day | `date`, `archive`, `index` |
+| The search | `search`, `index` |
+| Nothing there | `404`, `index` |
+
+- A theme that leaves the choice to WhisperCMS must have `index`, which fits every page.
+- A term below others has a name with its whole path first: `category-boats/sails` is `templates/category-boats/sails.html`.
+- A slug with other letters than `a` to `z` is written as domain names are: `xn--` and more. `whisper theme names` shows it.
+- A template that the theme offers, and that the item names with [`template`](content.md#fields-of-a-post), comes before all of these but `front-page`.
+- A feed is not chosen this way: its handler names the template.
+- The names are those of WordPress, with `.html` in the place of `.php`. There are none with a number, such as `category-6`: use the slug. There are
+  none for attachments and embeds, as WhisperCMS has no pages for them. `sidebar`, `header`, and `footer` are partials of your own.
+- `whisper extension build` and `whisper extension validate` warn of a template that no page can ever have, as `template-never-used`.
+
+To see why a page looks as it does, ask for the names of its address. This one is on a site with the default theme:
+
+```console
+$ whisper theme names /category/boats/ --site path/to/site
+-      category-boats
+-      category
+used   archive
+there  index
+```
+
+`used` is the one that shows the page, `there` is one that the theme also has, and `-` is one that you could add. `--format json` gives
+[the same for programs](../schemas/theme-names.schema.json). `whisper serve --development` says it in the header
+[`X-Whisper-Template`](extensions.md#see-what-plugins-do) of each page, and a test expects it with [`expect.tried`](#test-it).
 
 ### Headers
 
@@ -655,7 +693,7 @@ export function rss(request: Request): Answer {
 }
 ```
 
-and `"feed:rss": "rss"` in the `routes` of `package.json`. The template is `templates/rss.xml`. The picture, the category, and the name of the show
+and `"routes": { "feed:rss": "rss" }` in the `whispercms` of `package.json`. The template is `templates/rss.xml`. The picture, the category, and the name of the show
 are its owner's to change:
 
 <!-- podcast: both templates/rss.xml -->
@@ -720,7 +758,15 @@ page = [
 [[test.step]]
 get = "/feed/"
 [test.step.expect]
-entries = ["/2026/12/19/third/", "/2026/12/18/second/", "/2026/12/17/first/"]
+entries = [
+    "/2026/12/19/third/",
+    "/2026/12/18/second/",
+    "/2026/12/17/first/",
+    "/2026/12/14/long-title/",
+    "/2026/12/13/a-hundred-tags/",
+    "/2026/12/12/wide/",
+    "/2026/12/11/right-to-left/",
+]
 page-without = ["itunes:image", "<enclosure"]
 
 [[test.step]]
@@ -754,7 +800,7 @@ A theme can leave to the site what differs between sites, such as a colour or a 
 does not grant `read-settings`, `settings` is missing, and so are its values.
 
 This theme has a colour for its links, and says how many columns there are. In a [new project](#start), put it in the place of the starter's
-handlers, and delete the starter's tests, `tests/pages.toml` and, in Rust, `tests/pages.rs`. In Rust, `src/lib.rs`:
+handlers, and delete the starter's tests: `tests/pages.toml`, `tests/front-page.toml`, and, in Rust, `tests/pages.rs`. In Rust, `src/lib.rs`:
 
 <!-- settings: rust src/lib.rs -->
 ```rust
@@ -790,7 +836,15 @@ whispercms::theme! {
 }
 ```
 
-In AssemblyScript, `package.json` declares them. The theme has no other handler, so nothing is left in `routes`:
+This theme looks nothing up, so its settings no longer name `read-content` among what it can do without. In `Cargo.toml`:
+
+<!-- settings: rust Cargo.toml -->
+```toml
+[package.metadata.whispercms]
+optional = ["log"]
+```
+
+In AssemblyScript, `package.json` says the same, and declares the settings. The theme has no other handler, so nothing is left in `routes`:
 
 <!-- settings: assemblyscript package.json -->
 ```json
@@ -798,6 +852,7 @@ In AssemblyScript, `package.json` declares them. The theme has no other handler,
   "whispercms": {
     "kind": "theme",
     "routes": {},
+    "optional": ["log"],
     "settings": {
       "accent": {
         "type": "color",
@@ -938,7 +993,7 @@ whatever the answer says, and nothing tells what is really there. If the handler
 [built-in page](#the-built-in-pages).
 
 This theme lets no plugin write above its pages, and says when something is gone for good. In a [new project](#start), put it in the place of the
-starter's handlers, templates, and tests. In Rust, `src/lib.rs`:
+starter's handlers, templates, and tests, and take what the starter offers, `templates.offers`, out of its settings. In Rust, `src/lib.rs`:
 
 <!-- proposals: rust src/lib.rs -->
 ```rust
@@ -947,7 +1002,7 @@ starter's handlers, templates, and tests. In Rust, `src/lib.rs`:
 use whispercms::theme::{Answer, Request, Site};
 
 fn any(request: &Request, _: &impl Site) -> Answer {
-    Answer::page("any")
+    Answer::hierarchy()
         .value("found", "found")
         .with("gone", request.status == Some(410))
 }
@@ -965,7 +1020,7 @@ In AssemblyScript, `assembly/index.ts`:
 import { Answer, Request } from "@whispercms/sdk";
 
 export function fallback(request: Request): Answer {
-  return Answer.page("any").value("found", "found").with("gone", request.status == 410);
+  return Answer.hierarchy().value("found", "found").with("gone", request.status == 410);
 }
 ```
 
@@ -974,25 +1029,26 @@ In `Cargo.toml`, the theme's table gets one more line:
 <!-- proposals: rust Cargo.toml -->
 ```toml
 [package.metadata.whispercms]
+optional = ["log"]
 accepts = { body_start = false }
 ```
 
-In `package.json`, its settings get the same, and no routes but `fallback`:
+In `package.json`, its settings get the same:
 
 <!-- proposals: assemblyscript package.json -->
 ```json
 {
   "whispercms": {
     "kind": "theme",
-    "routes": {},
+    "optional": ["log"],
     "accepts": { "body_start": false }
   }
 }
 ```
 
-`templates/any.html`:
+`templates/index.html`, which shows every page, as there is no other:
 
-<!-- proposals: both templates/any.html -->
+<!-- proposals: both templates/index.html -->
 ```html
 <!DOCTYPE html>
 <html lang="en">

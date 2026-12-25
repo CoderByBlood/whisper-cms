@@ -25,7 +25,7 @@ Inputs: `platform`, `runner`, and `parts`, the numbers of the parts as a JSON li
 | Job | Runs on | Steps |
 | --- | ------- | ----- |
 | `tests <part>` — matrix, `fail-fast: false`, timeout 45 min | the platform's runner | `cargo xtask check --only tests --part <part>/<parts>`; `cargo xtask coverage export`; upload artifact `coverage-<platform>-<part>` |
-| `guardrails`, timeout 45 min | the platform's runner | install the Miri toolchain only if `allowlist.toml` has `[[unsafe]]`; `cargo xtask check --except tests coverage timing benchmarks` |
+| `guardrails`, timeout 45 min | the platform's runner | install the Miri toolchain only if `allowlist.toml` has `[[unsafe]]`; `cargo xtask check --except tests coverage timing benchmarks`; on macOS also without `accessibility`, whose Chromium Linux keeps in a build cache (specs/032-default-theme research R14) |
 | `coverage`, `needs: tests` | `ubuntu-latest` | `cargo xtask coverage merge` of the export of each part, named one by one so that a missing one fails: 100 % on this platform alone |
 
 `.github/actions/check` sets a runner up for the first two and runs the command: the pinned toolchain; rust-cache

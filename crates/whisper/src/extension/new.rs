@@ -160,10 +160,14 @@ const TEMPLATES: [(ExtensionKind, Language, &str, &str); 22] = [
 ];
 
 /// The templates that a theme has in every language: each path and text.
-const THEME: [(&str, &str); 18] = [
+const THEME: [(&str, &str); 43] = [
     (
         "templates/layout.html",
         include_str!("../../starters/theme/templates/layout.html"),
+    ),
+    (
+        "templates/index.html",
+        include_str!("../../starters/theme/templates/index.html"),
     ),
     (
         "templates/home.html",
@@ -178,16 +182,64 @@ const THEME: [(&str, &str); 18] = [
         include_str!("../../starters/theme/templates/search.html"),
     ),
     (
-        "templates/post.html",
-        include_str!("../../starters/theme/templates/post.html"),
+        "templates/404.html",
+        include_str!("../../starters/theme/templates/404.html"),
+    ),
+    (
+        "templates/single.html",
+        include_str!("../../starters/theme/templates/single.html"),
     ),
     (
         "templates/page.html",
         include_str!("../../starters/theme/templates/page.html"),
     ),
     (
-        "templates/not-found.html",
-        include_str!("../../starters/theme/templates/not-found.html"),
+        "templates/landing.html",
+        include_str!("../../starters/theme/templates/landing.html"),
+    ),
+    (
+        "templates/parts/say.html",
+        include_str!("../../starters/theme/templates/parts/say.html"),
+    ),
+    (
+        "templates/parts/words.html",
+        include_str!("../../starters/theme/templates/parts/words.html"),
+    ),
+    (
+        "templates/parts/above.html",
+        include_str!("../../starters/theme/templates/parts/above.html"),
+    ),
+    (
+        "templates/parts/below.html",
+        include_str!("../../starters/theme/templates/parts/below.html"),
+    ),
+    (
+        "templates/parts/date.html",
+        include_str!("../../starters/theme/templates/parts/date.html"),
+    ),
+    (
+        "templates/parts/entry.html",
+        include_str!("../../starters/theme/templates/parts/entry.html"),
+    ),
+    (
+        "templates/parts/list.html",
+        include_str!("../../starters/theme/templates/parts/list.html"),
+    ),
+    (
+        "templates/parts/pages.html",
+        include_str!("../../starters/theme/templates/parts/pages.html"),
+    ),
+    (
+        "templates/parts/item.html",
+        include_str!("../../starters/theme/templates/parts/item.html"),
+    ),
+    (
+        "templates/parts/missing.html",
+        include_str!("../../starters/theme/templates/parts/missing.html"),
+    ),
+    (
+        "templates/parts/footer.html",
+        include_str!("../../starters/theme/templates/parts/footer.html"),
     ),
     (
         "assets/site.css",
@@ -206,6 +258,10 @@ const THEME: [(&str, &str); 18] = [
         include_str!("../../starters/theme/tests/site/site.toml"),
     ),
     (
+        "tests/site/media/boat.svg",
+        include_str!("../../starters/theme/tests/site/media/boat.svg"),
+    ),
+    (
         "tests/site/content/posts/first.md",
         include_str!("../../starters/theme/tests/site/content/posts/first.md"),
     ),
@@ -218,6 +274,22 @@ const THEME: [(&str, &str); 18] = [
         include_str!("../../starters/theme/tests/site/content/posts/third.md"),
     ),
     (
+        "tests/site/content/posts/long-title.md",
+        include_str!("../../starters/theme/tests/site/content/posts/long-title.md"),
+    ),
+    (
+        "tests/site/content/posts/a-hundred-tags.md",
+        include_str!("../../starters/theme/tests/site/content/posts/a-hundred-tags.md"),
+    ),
+    (
+        "tests/site/content/posts/wide.md",
+        include_str!("../../starters/theme/tests/site/content/posts/wide.md"),
+    ),
+    (
+        "tests/site/content/posts/right-to-left.md",
+        include_str!("../../starters/theme/tests/site/content/posts/right-to-left.md"),
+    ),
+    (
         "tests/site/content/pages/about.md",
         include_str!("../../starters/theme/tests/site/content/pages/about.md"),
     ),
@@ -226,12 +298,40 @@ const THEME: [(&str, &str); 18] = [
         include_str!("../../starters/theme/tests/site/content/pages/team.md"),
     ),
     (
+        "tests/site/content/pages/sail-with-us.md",
+        include_str!("../../starters/theme/tests/site/content/pages/sail-with-us.md"),
+    ),
+    (
         "tests/site/content/recipes/soup.md",
         include_str!("../../starters/theme/tests/site/content/recipes/soup.md"),
     ),
     (
         "tests/site/content/taxonomies/categories.toml",
         include_str!("../../starters/theme/tests/site/content/taxonomies/categories.toml"),
+    ),
+    (
+        "tests/front-page.toml",
+        include_str!("../../starters/theme/tests/front-page.toml"),
+    ),
+    (
+        "tests/front-page/site.toml",
+        include_str!("../../starters/theme/tests/front-page/site.toml"),
+    ),
+    (
+        "tests/front-page/content/pages/welcome.md",
+        include_str!("../../starters/theme/tests/front-page/content/pages/welcome.md"),
+    ),
+    (
+        "tests/front-page/content/pages/news.md",
+        include_str!("../../starters/theme/tests/front-page/content/pages/news.md"),
+    ),
+    (
+        "tests/front-page/content/posts/older.md",
+        include_str!("../../starters/theme/tests/front-page/content/posts/older.md"),
+    ),
+    (
+        "tests/front-page/content/posts/newer.md",
+        include_str!("../../starters/theme/tests/front-page/content/posts/newer.md"),
     ),
 ];
 

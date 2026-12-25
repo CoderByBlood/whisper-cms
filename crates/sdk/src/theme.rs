@@ -40,7 +40,9 @@ use crate::dispatch::Failed;
 
 pub use answer::Answer;
 pub use feed::{Feed, Feeds};
-pub use found::{FieldValue, Found, Html, Item, Link, Listing, Period, Term};
+pub use found::{
+    Around, FieldValue, Found, Html, Item, Link, Listing, ListingLink, Period, PostsPage, Term,
+};
 pub use request::{Request, SiteFacts};
 #[doc(hidden)]
 pub use section::{section, section_len};

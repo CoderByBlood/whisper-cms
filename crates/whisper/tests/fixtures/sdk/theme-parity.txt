@@ -30,6 +30,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=home
+found.front=true
 found.search=null
 found.feeds.rss=/feed/
 found.feeds.atom=/feed/atom/
@@ -76,16 +77,17 @@ listing.items.body=false
 listing.page=1
 listing.pages=2
 listing.total=3
+listing.first=null
 listing.previous=null
 listing.next=/page/2/
+listing.last=/page/2/
 listing.type=post
 listing.author=null
 </pre>
-<h1>1 of 2, 3, , /page/2/, post, , , --</h1>
+<h1>1 of 2, 3, , , /page/2/, /page/2/, post, , , --</h1>
 <p>Second</p>
 <p>Third</p>
 <p>home</p>
-
 ######## /page/2/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -118,6 +120,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=home
+found.front=false
 found.search=null
 found.feeds.rss=/feed/
 found.feeds.atom=/feed/atom/
@@ -144,15 +147,16 @@ listing.items.body=false
 listing.page=2
 listing.pages=2
 listing.total=3
+listing.first=/
 listing.previous=/
 listing.next=null
+listing.last=null
 listing.type=post
 listing.author=null
 </pre>
-<h1>2 of 2, 3, /, , post, , , --</h1>
+<h1>2 of 2, 3, /, /, , , post, , , --</h1>
 <p>First &amp; &lt;best&gt;</p>
 <p>home</p>
-
 ######## /2026/12/first/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -185,6 +189,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=post
+found.front=false
 found.search=null
 found.feeds.rss=null
 found.feeds.atom=null
@@ -196,6 +201,7 @@ item.slug=first
 item.date=2026-12-17T00:00:00Z
 item.updated=null
 item.author=ana
+item.author_address=/author/ana/
 item.excerpt=How it &quot;began&quot;
 item.sticky=false
 item.image=/media/logo.svg
@@ -209,13 +215,12 @@ item.terms.categories.description=null
 item.terms.categories.address=/category/guides/boats/
 item.body=true
 </pre>
-<h1>First &amp; &lt;best&gt;, /2026/12/first/, False, </h1>
+<h1>First &amp; &lt;best&gt;, /2026/12/first/, False, , /author/ana/</h1>
 <p>Boats &amp; sails, guides/boats, /category/guides/boats/, </p>
 <p>, , , </p>
 <div><p>The <em>first</em> one, with <a href="/2026/12/second/">the second</a></p>
 </div>
 <p>post</p>
-
 ######## /2026/12/second/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -248,6 +253,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=post
+found.front=false
 found.search=null
 found.feeds.rss=null
 found.feeds.atom=null
@@ -259,6 +265,7 @@ item.slug=second
 item.date=2026-12-18T00:00:00Z
 item.updated=2026-12-19T00:00:00Z
 item.author=ana
+item.author_address=/author/ana/
 item.excerpt=The second one
 item.sticky=true
 item.image=null
@@ -278,13 +285,12 @@ item.terms.tags.description=null
 item.terms.tags.address=/tag/release/
 item.body=true
 </pre>
-<h1>Second, /2026/12/second/, True, </h1>
+<h1>Second, /2026/12/second/, True, , /author/ana/</h1>
 <p>Guides, guides, /category/guides/, </p>
 <p>, , , </p>
 <div><p>The second one</p>
 </div>
 <p>post</p>
-
 ######## /about/team/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -317,6 +323,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=page
+found.front=false
 found.search=null
 found.feeds.rss=null
 found.feeds.atom=null
@@ -333,14 +340,15 @@ item.sticky=false
 item.image=null
 item.parent.title=About
 item.parent.address=/about/
+item.parents.title=About
+item.parents.address=/about/
 item.body=true
 </pre>
-<h1>Team, /about/team/, , About</h1>
+<h1>Team, /about/team/, , About, below About, </h1>
 <p>, , , </p>
 <div><p>Ana and Bo</p>
 </div>
 <p>page</p>
-
 ######## /recipes/soup/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -373,6 +381,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=item
+found.front=false
 found.search=null
 found.feeds.rss=null
 found.feeds.atom=null
@@ -384,6 +393,7 @@ item.slug=soup
 item.date=2026-12-10T00:00:00Z
 item.updated=null
 item.author=ana
+item.author_address=/author/ana/
 item.excerpt=Hot
 item.sticky=false
 item.image=null
@@ -400,12 +410,11 @@ item.fields.steps=Cook &amp; &lt;stir&gt;
 item.fields.vegetarian=true
 item.body=true
 </pre>
-<h1>Soup, /recipes/soup/, False, </h1>
+<h1>Soup, /recipes/soup/, False, , /author/ana/</h1>
 <p>4, 9.5, True, Bread, Cut, Cook &amp; &lt;stir&gt;</p>
 <div><p>Hot</p>
 </div>
 <p>item</p>
-
 ######## /recipes/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -438,6 +447,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=listing
+found.front=false
 found.search=null
 found.feeds.rss=/recipes/feed/
 found.feeds.atom=/recipes/feed/atom/
@@ -480,16 +490,17 @@ listing.items.body=false
 listing.page=1
 listing.pages=2
 listing.total=3
+listing.first=null
 listing.previous=null
 listing.next=/recipes/page/2/
+listing.last=/recipes/page/2/
 listing.type=recipes
 listing.author=null
 </pre>
-<h1>1 of 2, 3, , /recipes/page/2/, recipes, , , --</h1>
+<h1>1 of 2, 3, , , /recipes/page/2/, /recipes/page/2/, recipes, , , --</h1>
 <p>Stew</p>
 <p>Bread</p>
 <p>listing</p>
-
 ######## /category/guides/boats/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -522,6 +533,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=archive
+found.front=false
 found.search=null
 found.feeds.rss=/category/guides/boats/feed/
 found.feeds.atom=/category/guides/boats/feed/atom/
@@ -548,8 +560,10 @@ listing.items.body=false
 listing.page=1
 listing.pages=1
 listing.total=1
+listing.first=null
 listing.previous=null
 listing.next=null
+listing.last=null
 listing.type=null
 listing.term.taxonomy=categories
 listing.term.name=Boats &amp; sails
@@ -565,10 +579,9 @@ listing.term.parent.description=null
 listing.term.parent.address=/category/guides/
 listing.author=null
 </pre>
-<h1>1 of 1, 1, , , , Boats &amp; sails, , --</h1>
+<h1>1 of 1, 1, , , , , , Boats &amp; sails, , --</h1>
 <p>First &amp; &lt;best&gt;</p>
 <p>archive</p>
-
 ######## /author/ana/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -601,6 +614,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=author-archive
+found.front=false
 found.search=null
 found.feeds.rss=/author/ana/feed/
 found.feeds.atom=/author/ana/feed/atom/
@@ -653,16 +667,17 @@ listing.items.body=false
 listing.page=1
 listing.pages=1
 listing.total=2
+listing.first=null
 listing.previous=null
 listing.next=null
+listing.last=null
 listing.type=null
 listing.author=ana
 </pre>
-<h1>1 of 1, 2, , , , , ana, --</h1>
+<h1>1 of 1, 2, , , , , , , ana, --</h1>
 <p>Second</p>
 <p>First &amp; &lt;best&gt;</p>
 <p>author-archive</p>
-
 ######## /2026/12/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -695,6 +710,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=date-archive
+found.front=false
 found.search=null
 found.feeds.rss=null
 found.feeds.atom=null
@@ -741,19 +757,20 @@ listing.items.body=false
 listing.page=1
 listing.pages=2
 listing.total=3
+listing.first=null
 listing.previous=null
 listing.next=/2026/12/page/2/
+listing.last=/2026/12/page/2/
 listing.type=null
 listing.author=null
 listing.date.year=2026
 listing.date.month=12
 listing.date.day=0
 </pre>
-<h1>1 of 2, 3, , /2026/12/page/2/, , , , 2026-12-</h1>
+<h1>1 of 2, 3, , , /2026/12/page/2/, /2026/12/page/2/, , , , 2026-12-</h1>
 <p>Third</p>
 <p>Second</p>
 <p>date-archive</p>
-
 ######## /search/?q=the+Soup 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -787,6 +804,7 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=search
+found.front=false
 found.search=the Soup
 found.feeds.rss=null
 found.feeds.atom=null
@@ -816,15 +834,16 @@ listing.items.body=false
 listing.page=1
 listing.pages=1
 listing.total=1
+listing.first=null
 listing.previous=null
 listing.next=null
+listing.last=null
 listing.type=null
 listing.author=null
 </pre>
-<h1>1 of 1, 1, , , , , , --</h1>
+<h1>1 of 1, 1, , , , , , , , --</h1>
 <p>Soup</p>
 <p>search</p>
-
 ######## /search/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -857,20 +876,22 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=search
+found.front=false
 found.search=null
 found.feeds.rss=null
 found.feeds.atom=null
 listing.page=1
 listing.pages=0
 listing.total=0
+listing.first=null
 listing.previous=null
 listing.next=null
+listing.last=null
 listing.type=null
 listing.author=null
 </pre>
-<h1>1 of 0, 0, , , , , , --</h1>
+<h1>1 of 0, 0, , , , , , , , --</h1>
 <p>search</p>
-
 ######## /nothing/?q=a&q=b 404
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -904,12 +925,12 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=not-found
+found.front=false
 found.search=null
 found.feeds.rss=null
 found.feeds.atom=null
 </pre>
 <p>not-found</p>
-
 ######## /2099/01/later/ 404
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -942,12 +963,12 @@ site.search=/search/
 site.feeds.rss=/feed/
 site.feeds.atom=/feed/atom/
 found.kind=not-found
+found.front=false
 found.search=null
 found.feeds.rss=null
 found.feeds.atom=null
 </pre>
 <p>not-found</p>
-
 ######## /category/guides/boats/feed/atom/ 200
 <?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
@@ -1043,7 +1064,6 @@ feed.items.summary=true
 </content>
 </entry>
 </feed>
-
 ######## /author/ana/feed/atom/ 200
 <?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
@@ -1164,7 +1184,6 @@ feed.items.summary=true
 </content>
 </entry>
 </feed>
-
 ######## /recipes/feed/atom/ 200
 <?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
@@ -1309,7 +1328,6 @@ feed.items.summary=true
 </content>
 </entry>
 </feed>
-
 ######## /ask/item/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -1345,12 +1363,11 @@ missing=true
 asset=/assets/site.css?v=de6cb7267e179e9c
 no asset=null
 </pre>
-<h1>Second, /2026/12/second/, True, </h1>
+<h1>Second, /2026/12/second/, True, , </h1>
 <p>Guides, guides, /category/guides/, </p>
 <p>, , , </p>
 <div><p>The second one</p>
 </div>
-
 ######## /ask/items/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -1382,8 +1399,10 @@ fields.items.body=false
 fields.page=1
 fields.pages=1
 fields.total=1
+fields.first=null
 fields.previous=null
 fields.next=null
+fields.last=null
 fields.type=recipes
 fields.author=null
 contains.items.kind=item
@@ -1430,8 +1449,10 @@ contains.items.body=false
 contains.page=1
 contains.pages=1
 contains.total=2
+contains.first=null
 contains.previous=null
 contains.next=null
+contains.last=null
 contains.type=recipes
 contains.author=null
 least.items.kind=item
@@ -1478,8 +1499,10 @@ least.items.body=false
 least.page=1
 least.pages=2
 least.total=3
+least.first=null
 least.previous=null
 least.next=null
+least.last=null
 least.type=recipes
 least.author=null
 most.items.kind=item
@@ -1508,8 +1531,10 @@ most.items.body=false
 most.page=2
 most.pages=3
 most.total=3
+most.first=null
 most.previous=null
 most.next=null
+most.last=null
 most.type=recipes
 most.author=null
 author.items.kind=post
@@ -1561,8 +1586,10 @@ author.items.body=false
 author.page=1
 author.pages=1
 author.total=2
+author.first=null
 author.previous=null
 author.next=null
+author.last=null
 author.type=post
 author.author=null
 date.items.kind=post
@@ -1608,8 +1635,10 @@ date.items.body=false
 date.page=1
 date.pages=2
 date.total=3
+date.first=null
 date.previous=null
 date.next=null
+date.last=null
 date.type=post
 date.author=null
 bodies.items.kind=post
@@ -1661,15 +1690,19 @@ bodies.items.body=true
 bodies.page=1
 bodies.pages=1
 bodies.total=2
+bodies.first=null
 bodies.previous=null
 bodies.next=null
+bodies.last=null
 bodies.type=post
 bodies.author=null
 unknown.page=0
 unknown.pages=0
 unknown.total=0
+unknown.first=null
 unknown.previous=null
 unknown.next=null
+unknown.last=null
 unknown.type=null
 unknown.author=null
 </pre>
@@ -1677,7 +1710,6 @@ unknown.author=null
 </div>
 <div><p>The <em>first</em> one, with <a href="/2026/12/second/">the second</a></p>
 </div>
-
 ######## /ask/words/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -1726,8 +1758,10 @@ best.items.body=false
 best.page=1
 best.pages=2
 best.total=3
+best.first=null
 best.previous=null
 best.next=null
+best.last=null
 best.type=post
 best.author=null
 newest.items.kind=post
@@ -1773,8 +1807,10 @@ newest.items.body=false
 newest.page=1
 newest.pages=2
 newest.total=3
+newest.first=null
 newest.previous=null
 newest.next=null
+newest.last=null
 newest.type=post
 newest.author=null
 all.items.kind=post
@@ -1800,8 +1836,10 @@ all.items.body=false
 all.page=2
 all.pages=2
 all.total=2
+all.first=null
 all.previous=null
 all.next=null
+all.last=null
 all.type=null
 all.author=null
 in term.items.kind=post
@@ -1853,8 +1891,10 @@ in term.items.body=false
 in term.page=1
 in term.pages=1
 in term.total=2
+in term.first=null
 in term.previous=null
 in term.next=null
+in term.last=null
 in term.type=post
 in term.author=null
 by author.items.kind=post
@@ -1906,8 +1946,10 @@ by author.items.body=false
 by author.page=1
 by author.pages=1
 by author.total=2
+by author.first=null
 by author.previous=null
 by author.next=null
+by author.last=null
 by author.type=post
 by author.author=null
 in time.items.kind=post
@@ -1953,8 +1995,10 @@ in time.items.body=false
 in time.page=1
 in time.pages=2
 in time.total=3
+in time.first=null
 in time.previous=null
 in time.next=null
+in time.last=null
 in time.type=null
 in time.author=null
 with fields.items.kind=item
@@ -1983,21 +2027,133 @@ with fields.items.body=true
 with fields.page=1
 with fields.pages=1
 with fields.total=1
+with fields.first=null
 with fields.previous=null
 with fields.next=null
+with fields.last=null
 with fields.type=recipes
 with fields.author=null
 nothing.page=1
 nothing.pages=0
 nothing.total=0
+nothing.first=null
 nothing.previous=null
 nothing.next=null
+nothing.last=null
 nothing.type=null
 nothing.author=null
 </pre>
 <div><p>Hot</p>
 </div>
-
+######## /ask/links/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+around.older.kind=post
+around.older.type=post
+around.older.title=First &amp; &lt;best&gt;
+around.older.address=/2026/12/first/
+around.older.slug=first
+around.older.date=2026-12-17T00:00:00Z
+around.older.updated=null
+around.older.author=ana
+around.older.excerpt=How it &quot;began&quot;
+around.older.sticky=false
+around.older.image=/media/logo.svg
+around.older.parent.title=null
+around.older.parent.address=null
+around.older.terms.categories.taxonomy=null
+around.older.terms.categories.name=Boats &amp; sails
+around.older.terms.categories.slug=boats
+around.older.terms.categories.path=guides/boats
+around.older.terms.categories.description=null
+around.older.terms.categories.address=/category/guides/boats/
+around.older.body=false
+around.newer.kind=post
+around.newer.type=post
+around.newer.title=Third
+around.newer.address=/2026/12/third/
+around.newer.slug=third
+around.newer.date=2026-12-19T00:00:00Z
+around.newer.updated=null
+around.newer.author=bo
+around.newer.excerpt=The third one
+around.newer.sticky=false
+around.newer.image=null
+around.newer.parent.title=null
+around.newer.parent.address=null
+around.newer.body=false
+no item=true
+no date=true
+listings.type=post
+listings.name=Posts
+listings.address=/
+listings.type=recipes
+listings.name=Recipes
+listings.address=/recipes/
+top.items.kind=page
+top.items.type=page
+top.items.title=About
+top.items.address=/about/
+top.items.slug=about
+top.items.date=null
+top.items.updated=null
+top.items.author=ana
+top.items.excerpt=Who we are
+top.items.sticky=false
+top.items.image=null
+top.items.parent.title=null
+top.items.parent.address=null
+top.items.body=false
+top.page=1
+top.pages=1
+top.total=1
+top.first=null
+top.previous=null
+top.next=null
+top.last=null
+top.type=page
+top.author=null
+below.items.kind=page
+below.items.type=page
+below.items.title=Team
+below.items.address=/about/team/
+below.items.slug=team
+below.items.date=null
+below.items.updated=null
+below.items.author=bo
+below.items.excerpt=Ana and Bo
+below.items.sticky=false
+below.items.image=null
+below.items.parent.title=About
+below.items.parent.address=/about/
+below.items.body=false
+below.page=1
+below.pages=1
+below.total=1
+below.first=null
+below.previous=null
+below.next=null
+below.last=null
+below.type=page
+below.author=null
+below nothing.page=0
+below nothing.pages=0
+below nothing.total=0
+below nothing.first=null
+below nothing.previous=null
+below nothing.next=null
+below nothing.last=null
+below nothing.type=null
+below nothing.author=null
+</pre>
+<h1>First &amp; &lt;best&gt;, /2026/12/first/, False, , </h1>
+<p>Boats &amp; sails, guides/boats, /category/guides/boats/, </p>
+<p>, , , </p>
+<div></div>
+<p>post, Posts, /</p>
+<p>recipes, Recipes, /recipes/</p>
 ######## /ask/many/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -2005,7 +2161,6 @@ nothing.author=null
 <pre>
 refused=the handler looked up as much as it may
 </pre>
-
 ######## /ask/values/ 200
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
@@ -2014,16 +2169,15 @@ refused=the handler looked up as much as it may
 </pre>
 <p>&lt;b&gt;||True|-9007199254740991|0.25|Sea &amp; Salt|a &quot;quoted&quot; \ text|two
 lines|😀 é|&quot;&quot;&quot;&quot;\\\\    !!!!####[[[[]]]]~~~~éééé😀aaa😀aaa😀aaa😀</p>
-
 ######## /ask/status/ 410
 <!DOCTYPE html>
 <title>Sea &amp; Salt</title>
 <link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
 <pre>
 </pre>
-
 ######## /ask/redirect/ 302 /about/
 
 ######## /ask/permanent/ 301 /about/
 
 ######## /old/ 301 /about/
+

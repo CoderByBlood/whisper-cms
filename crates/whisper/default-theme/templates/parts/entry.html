@@ -1,0 +1,10 @@
+{#- The item `one` in a list. #}
+<article>
+<h2>{% if one.address %}<a href="{{ one.address }}">{{ one.title }}</a>{% else %}{{ one.title }}{% endif %}</h2>
+<p class="quiet">
+{%- if one.date %}{% with day = one.date %}{% include "parts/date" %}{% endwith %} {% endif %}
+{%- with word = "by" %}{% include "parts/say" %}{% endwith %} {{ one.author }}</p>
+{%- if one.excerpt %}
+<p>{{ one.excerpt }}</p>
+{%- endif %}
+</article>

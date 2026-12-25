@@ -7,7 +7,7 @@
 {%- endfor %}
 </pre>
 {%- if item %}
-<h1>{{ item.title }}, {{ item.address }}, {{ item.sticky }}, {{ item.parent.title }}</h1>
+<h1>{{ item.title }}, {{ item.address }}, {{ item.sticky }}, {{ item.parent.title }}{% for one in item.parents %}, below {{ one.title }}{% endfor %}, {{ item.author_address }}</h1>
 {%- for term in item.terms.categories %}
 <p>{{ term.name }}, {{ term.path }}, {{ term.address }}, {{ term.description }}{% for parent in term.parents %}, below {{ parent.name }}{% endfor %}</p>
 {%- endfor %}
@@ -15,11 +15,14 @@
 <div>{{ item.body }}</div>
 {%- endif %}
 {%- if list %}
-<h1>{{ list.page }} of {{ list.pages }}, {{ list.total }}, {{ list.previous }}, {{ list.next }}, {{ list.type }}, {{ list.term.name }}, {{ list.author }}, {{ list.date.year }}-{{ list.date.month }}-{{ list.date.day }}</h1>
+<h1>{{ list.page }} of {{ list.pages }}, {{ list.total }}, {{ list.first }}, {{ list.previous }}, {{ list.next }}, {{ list.last }}, {{ list.type }}, {{ list.term.name }}, {{ list.author }}, {{ list.date.year }}-{{ list.date.month }}-{{ list.date.day }}</h1>
 {%- for one in list.items %}
 <p>{{ one.title }}</p>
 {%- endfor %}
 {%- endif %}
+{%- for one in listings %}
+<p>{{ one.type }}, {{ one.name }}, {{ one.address }}</p>
+{%- endfor %}
 {%- if values %}
 <p>{{ values.text }}|{{ values.nothing }}|{{ values.yes }}|{{ values.whole }}|{{ values.part }}|{{ values.site.title }}{% for one in values.list %}|{{ one }}{% endfor %}</p>
 {%- endif %}

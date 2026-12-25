@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use domain::configuration::{InstanceSettings, SiteConfiguration};
-use domain::policy::{Role, SignerRule};
+use domain::policy::{ExtensionId, Role, SignerRule};
 
 use super::{Position, SourceFile};
 use crate::policy::Identities;
@@ -192,6 +192,21 @@ pub trait ConfigurationFiles {
     /// As [`ConfigurationFiles::write_site_configuration`].
     fn write_signers(&self, path: &Path, rules: &[SignerRule]) -> Result<(), WriteError>;
 
+    /// Writes `text` as a new file at `path`, creating a missing parent directory.
+    ///
+    /// # Errors
+    ///
+    /// As [`ConfigurationFiles::write_site_configuration`].
+    fn write_text(&self, path: &Path, text: &str) -> Result<(), WriteError>;
+
+    /// Puts `text` in the place of what the file at `path` has, all at once: whoever reads it gets the
+    /// old text or the new one.
+    ///
+    /// # Errors
+    ///
+    /// A [`WriteError`] when it cannot be written; the file then has its old text.
+    fn replace_text(&self, path: &Path, text: &str) -> Result<(), WriteError>;
+
     /// Removes the file at `path`.
     ///
     /// # Errors
@@ -205,6 +220,28 @@ pub trait ConfigurationFiles {
     ///
     /// A [`WriteError`] when it cannot be removed.
     fn remove_directory(&self, path: &Path) -> Result<(), WriteError>;
+}
+
+/// Why the setting `theme` was not added to a site configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NotAdded {
+    /// The site names a theme already.
+    #[error("it names a theme already")]
+    Named,
+    /// There is no line `[site]` after which the setting could be written.
+    #[error("it has no line `[site]`")]
+    NoTable,
+}
+
+/// Adds the setting `theme` to the text of a site configuration (specs/032-default-theme research R13).
+pub trait ThemeSettingFile {
+    /// `text`, a valid site configuration, with one more line, that names the theme `id`. Every other byte
+    /// is as it was, comments and line ends too; and all other settings have the values that they had.
+    ///
+    /// # Errors
+    ///
+    /// [`NotAdded`].
+    fn with_theme(&self, text: &str, id: &ExtensionId) -> Result<String, NotAdded>;
 }
 
 /// Why a repository could not be created.

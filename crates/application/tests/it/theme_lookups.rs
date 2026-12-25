@@ -4,6 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use std::sync::Barrier;
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
@@ -43,7 +44,17 @@ fn reply(served: Served, lookup: &str) -> String {
 
 /// The titles of the items in `json`, in order.
 fn titles(json: &str) -> Vec<String> {
-    json.split("\"title\":\"")
+    named(json, "title")
+}
+
+/// The slugs of the items in `json`, in order.
+fn slugs(json: &str) -> Vec<String> {
+    named(json, "slug")
+}
+
+/// The texts called `name` in `json`, in order.
+fn named(json: &str, name: &str) -> Vec<String> {
+    json.split(&format!("\"{name}\":\""))
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
         .map(str::to_owned)
@@ -221,6 +232,115 @@ fn a_condition_that_a_field_cannot_have_ends_the_call() {
     assert_eq!(found, Err(LookupRefusal::Bad(LookupProblem::NoWords)));
 }
 
+/// Posts of which the third is hidden and the fourth sticky, with pages below others.
+fn neighbours(hidden: bool) -> Served {
+    let draft = |text: &str| text.replace("published", "draft");
+    let third = draft(&post("Third", 3, "", "Text\n"));
+    let about = published("", "Us\n").replace("\"T\"", "\"About\"");
+    let below = |title: &str, parent: &str| {
+        published(&format!("parent = \"{parent}\""), "Text\n")
+            .replace("\"T\"", &format!("\"{title}\""))
+    };
+    let secret = draft(&below("Secret", "about"));
+    let mut files = vec![
+        ("content/posts/first.md", post("First", 1, "", "Text\n")),
+        ("content/posts/second.md", post("Second", 2, "", "Text\n")),
+        (
+            "content/posts/fourth.md",
+            post("Fourth", 4, "sticky = true", "Text\n"),
+        ),
+        ("content/pages/about.md", about),
+        ("content/pages/team.md", below("Team", "about")),
+        ("content/pages/jobs.md", below("Jobs", "about")),
+        ("content/pages/ana.md", below("Ana", "team")),
+    ];
+    if hidden {
+        files.push(("content/posts/third.md", third));
+        files.push(("content/pages/secret.md", secret));
+        files.push((
+            "content/recipes/soup.md",
+            draft(&post("Soup", 2, "", "Hi\n")),
+        ));
+    }
+    let files: Vec<(&str, &str)> = { files.iter() }
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    site(&files)
+}
+
+#[test]
+fn the_items_around_one_are_those_that_visitors_see() {
+    let around = |address: &str, hidden| {
+        let lookup = format!(r#"{{"around":"{address}"}}"#);
+        reply(neighbours(hidden), &lookup)
+    };
+    let second = around("/2026/01/02/second/", true);
+    assert_eq!(titles(&second), ["Fourth", "First"]);
+    assert!(second.starts_with(r#"{"newer":{"#), "{second}");
+    assert!(second.contains(r#""older":{"#), "{second}");
+    assert!(!second.contains("body"), "{second}");
+    // A sticky item is where its date puts it.
+    let fourth = around("/2026/01/04/fourth/", true);
+    assert_eq!(titles(&fourth), ["Second"]);
+    assert!(fourth.starts_with(r#"{"older":{"#), "{fourth}");
+    let first = around("/2026/01/01/first/", true);
+    assert_eq!(titles(&first), ["Second"]);
+    assert!(first.starts_with(r#"{"newer":{"#), "{first}");
+    // Nothing tells that a hidden item exists: not beside it, and not at its address.
+    for address in [
+        "/2026/01/02/second/",
+        "/2026/01/04/fourth/",
+        "/2026/01/03/third/",
+        "/about/",
+        "/",
+        "/no/",
+    ] {
+        assert_eq!(around(address, true), around(address, false), "{address}");
+    }
+    for nothing in ["/2026/01/03/third/", "/about/", "/", "/no/", "/a//b"] {
+        assert_eq!(around(nothing, true), "null", "{nothing}");
+    }
+}
+
+#[test]
+fn a_listing_can_be_of_what_is_below_a_page() {
+    let below = |more: &str| {
+        let lookup = format!(r#"{{"items":"page","below":{more}}}"#);
+        reply(neighbours(true), &lookup)
+    };
+    let about = below(r#""/about/""#);
+    assert_eq!(slugs(&about), ["jobs", "team"]);
+    let end = r#""page":1,"pages":1,"total":2,"type":"page"}"#;
+    assert!(about.ends_with(end), "{about}");
+    let second = below(r#""/about/","per_page":1,"page":2"#);
+    assert_eq!(slugs(&second), ["team"]);
+    let end = r#""page":2,"pages":2,"total":2,"type":"page"}"#;
+    assert!(second.ends_with(end), "{second}");
+    assert_eq!(slugs(&below(r#""/about/team/ana/""#)), [""; 0]);
+    let top = below(r#""/""#);
+    assert!(slugs(&top).contains(&"about".to_owned()), "{top}");
+    assert!(!slugs(&top).contains(&"team".to_owned()), "{top}");
+    for nothing in ["/about/secret/", "/2026/01/02/second/", "/no/", "/a//b"] {
+        assert_eq!(below(&format!("\"{nothing}\"")), "null", "{nothing}");
+    }
+    // Recipes have dates, and are not below others.
+    let lookup = r#"{"items":"recipes","below":"/"}"#;
+    assert_eq!(
+        replies(neighbours(true), &[lookup]),
+        [Err(LookupRefusal::Bad(LookupProblem::BELOW))]
+    );
+}
+
+#[test]
+fn the_listings_are_those_that_visitors_see() {
+    let listings = |served| reply(served, r#"{"listings":true}"#);
+    let posts = r#"{"address":"/","name":"Posts","type":"post"}"#;
+    assert_eq!(listings(neighbours(true)), format!("[{posts}]"));
+    let shown = listings(recipes());
+    assert!(shown.starts_with(&format!("[{posts},{{")), "{shown}");
+    assert!(shown.contains(r#"{"address":"/recipes/","#), "{shown}");
+}
+
 #[test]
 fn a_call_has_at_most_20_lookups() {
     let found = replies(recipes(), &[r#"{"item":"/no/"}"#; 22]);
@@ -282,6 +402,26 @@ fn a_site_that_cannot_be_read_is_not_the_theme_s_fault() {
         assert!(matches!(error, AnswerError::Index(_)), "{error:?}");
     }
     assert_eq!(served.themes.sandbox.calls().len(), 10);
+}
+
+#[test]
+fn every_read_of_a_lookup_that_fails_fails_the_answer() {
+    for (lookup, reads) in [
+        (r#"{"around":"/2026/01/02/second/"}"#, 3),
+        (r#"{"listings":true}"#, 1),
+        (r#"{"items":"page","below":"/about/"}"#, 3),
+        (r#"{"items":"page","below":"/"}"#, 1),
+    ] {
+        let failed = (0..1_000).find(|nth| {
+            let served = asking(neighbours(false), &[lookup]);
+            served.index.left.store(*nth, Ordering::Relaxed);
+            let answer = ask(&served, "/nothing/", now());
+            let error = answer.as_ref().err();
+            assert!(error.is_none_or(|error| matches!(error, AnswerError::Index(_))));
+            answer.is_ok()
+        });
+        assert!(failed.unwrap() >= reads, "{lookup}: {failed:?}");
+    }
 }
 
 #[test]

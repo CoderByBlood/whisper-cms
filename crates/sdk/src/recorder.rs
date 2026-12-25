@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::plugin_event::{Values, judge};
 use crate::service::RecordedCall;
-use crate::theme::{Found, Item, Listing, Request, Site};
+use crate::theme::{Around, Found, Item, Listing, ListingLink, Request, Site};
 use crate::{
     CallFailure, CallRefusal, EmitError, Event, Host, Level, Listed, Outcome, PluginEvent,
     Proposal, ProposeError, Service, ServiceAnswer, Setting, SettingError, SettingKey,
@@ -48,6 +48,10 @@ pub struct Recorder {
     /// The items by address, and by kind; `None` when the site does not grant `read-content`.
     at: BTreeMap<String, Item>,
     kinds: BTreeMap<String, Vec<Item>>,
+    /// The items around others, by the address of these, and those below others, by theirs.
+    around: BTreeMap<String, Around>,
+    below: BTreeMap<String, Vec<Item>>,
+    listings: Vec<ListingLink>,
     refusing: Option<i32>,
     /// What it says to lookups by words, if it refuses them.
     unsearched: Option<i32>,
@@ -137,6 +141,28 @@ impl Recorder {
     #[must_use]
     pub fn with_items(mut self, kind: &str, items: Vec<Item>) -> Self {
         self.kinds.insert(kind.to_owned(), items);
+        self
+    }
+
+    /// The same host, where `around` is around the item at `address`.
+    #[must_use]
+    pub fn with_around(mut self, address: &str, around: Around) -> Self {
+        self.around.insert(address.to_owned(), around);
+        self
+    }
+
+    /// The same host, where `items` are directly below the item at `address`, or at the top for `/`. A
+    /// lookup of the items below any other finds none.
+    #[must_use]
+    pub fn with_below(mut self, address: &str, items: Vec<Item>) -> Self {
+        self.below.insert(address.to_owned(), items);
+        self
+    }
+
+    /// The same host, of a site with these listings.
+    #[must_use]
+    pub fn with_listings(mut self, listings: Vec<ListingLink>) -> Self {
+        self.listings = listings;
         self
     }
 
@@ -424,6 +450,9 @@ impl Host for Recorder {
 struct Asked {
     item: Option<String>,
     items: Option<String>,
+    around: Option<String>,
+    listings: bool,
+    below: Option<String>,
     words: Option<String>,
     page: Option<u32>,
     per_page: Option<u8>,
@@ -466,17 +495,20 @@ impl Site for Recorder {
         if let Some(refused) = self.unsearched.filter(|_| asked.words.is_some()) {
             return refused;
         }
-        let found = asked.item.as_ref().map_or_else(
-            || {
-                let items = asked.items.as_ref().map_or_else(
-                    || Some(self.kinds.values().flatten().cloned().collect()),
-                    |kind| self.kinds.get(kind).cloned(),
-                );
-                let listing = items.map(|items: Vec<_>| Self::listing(&items, &asked));
-                serde_json::to_vec(&listing)
-            },
-            |address| serde_json::to_vec(&self.at.get(address)),
-        );
+        let found = if let Some(address) = &asked.item {
+            serde_json::to_vec(&self.at.get(address))
+        } else if let Some(address) = &asked.around {
+            serde_json::to_vec(&self.around.get(address))
+        } else if asked.listings {
+            serde_json::to_vec(&self.listings)
+        } else {
+            let items = match (&asked.below, &asked.items) {
+                (Some(address), _) => self.below.get(address).cloned(),
+                (None, Some(kind)) => self.kinds.get(kind).cloned(),
+                (None, None) => Some(self.kinds.values().flatten().cloned().collect()),
+            };
+            serde_json::to_vec(&items.map(|items| Self::listing(&items, &asked)))
+        };
         let mut last = self.lookup.borrow_mut();
         *last = found.unwrap_or_default();
         i32::try_from(last.len()).unwrap_or(i32::MAX)

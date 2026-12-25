@@ -5,11 +5,11 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexedItem};
-use domain::address::{Address, AddressKey, RequestPath, Target};
+use domain::address::{Address, AddressKey, FrontPage, InForce, RequestPath, Target};
 use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::content::{
-    ContentId, ContentItem, ContentSet, MAX_PAGE_LEVELS, TaxonomySlug, Term, TermId, TermPath,
-    TermSet, VisibleFrom,
+    ContentId, ContentItem, ContentKind, ContentSet, MAX_PAGE_LEVELS, TaxonomySlug, Term, TermId,
+    TermPath, TermSet, VisibleFrom,
 };
 use domain::redirect::Holder;
 use domain::repository::CommitId;
@@ -126,19 +126,33 @@ impl PastSite {
     /// host.
     fn seen_before(&self, moment: Timestamp) -> Vec<(Target, String)> {
         let build = self.build();
-        let addresses = build.addresses();
+        let items = self.items(&build);
+        let page = |id: &ContentId| {
+            let page = items.iter().find(|item| item.item.id() == *id)?;
+            let own = page.address.clone();
+            own.filter(|_| before(page.visible_from, moment))
+        };
+        let named = build.permalinks.front.as_ref();
+        let front = named.filter(|named| page(&named.page()).is_some());
+        let front = front.map(|named| InForce {
+            page: named.page(),
+            posts: named.posts().and_then(|posts| page(&posts)),
+        });
+        let addresses = build.addresses().at_front(front.as_ref());
+        let posts = Target::Listing(ContentKind::Post);
+        let home = front
+            .iter()
+            .map(|front| (Target::Item(front.page.clone()), Address::home()));
+        let home: Vec<(Target, Address)> = home.collect();
         let mut seen: BTreeMap<Target, Option<Address>> = self
             .defined()
             .into_iter()
             .map(|term| (Target::Term(term.clone()), Some(addresses.term(&term))))
             .collect();
-        for indexed in self.items(&build) {
-            let visible = match indexed.visible_from {
-                VisibleFrom::Always => true,
-                VisibleFrom::From(instant) => instant < moment,
-                VisibleFrom::Never => false,
-            };
-            if visible {
+        // It is there also before the first post.
+        seen.insert(posts, addresses.listing(ContentKind::Post));
+        for indexed in items {
+            if before(indexed.visible_from, moment) {
                 let kind = indexed.item.kind();
                 seen.insert(Target::Listing(kind), addresses.listing(kind));
                 for term in with_above(&indexed.terms) {
@@ -148,9 +162,10 @@ impl PastSite {
             }
         }
         seen.into_iter()
-            .filter_map(|(target, address)| {
-                address.map(|address| (target, on_host(&address, self.settings.base_address())))
-            })
+            .filter_map(|(target, address)| address.map(|address| (target, address)))
+            // The front page has its own address too, which led home.
+            .chain(home)
+            .map(|(target, address)| (target, on_host(&address, self.settings.base_address())))
             .collect()
     }
 
@@ -160,6 +175,15 @@ impl PastSite {
         let build = self.build();
         let addresses = build.addresses();
         let items = self.items(&build);
+        // Where the listing of the posts is at every moment.
+        let page = |id: ContentId| {
+            let page = items.iter().find(|item| item.item.id() == id)?;
+            let own = page.address.clone();
+            own.filter(|_| page.visible_from == VisibleFrom::Always)
+        };
+        let front = build.permalinks.front.as_ref();
+        let front = front.filter(|front| page(front.page()).is_some());
+        let posts = front.and_then(FrontPage::posts).and_then(page);
         let terms = self.defined().into_iter().chain(
             items
                 .iter()
@@ -171,15 +195,24 @@ impl PastSite {
                 (Target::Term(term), Some(key))
             })
             .chain(build.types.kinds().filter_map(|kind| {
-                addresses
-                    .listing(kind)
-                    .map(|listing| (Target::Listing(kind), Some(listing.key())))
+                let posts = posts.clone().filter(|_| kind == ContentKind::Post);
+                let listing = posts.or_else(|| addresses.listing(kind));
+                listing.map(|listing| (Target::Listing(kind), Some(listing.key())))
             }))
             .chain(items.iter().map(|indexed| {
                 let key = indexed.address.as_ref().map(Address::key);
                 (Target::Item(indexed.item.id()), key)
             }))
             .collect()
+    }
+}
+
+/// Whether visitors saw what they see from `visible` on just before `moment`.
+fn before(visible: VisibleFrom, moment: Timestamp) -> bool {
+    match visible {
+        VisibleFrom::Always => true,
+        VisibleFrom::From(instant) => instant < moment,
+        VisibleFrom::Never => false,
     }
 }
 

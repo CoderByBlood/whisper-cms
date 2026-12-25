@@ -5,9 +5,11 @@
 //! port, so the file format stays in its adapter (research R1). Problems never contain setting
 //! values (research R2).
 
+mod add_theme;
 mod document;
 mod feeds;
 pub(crate) mod fields;
+mod front_page;
 mod html;
 mod ingress;
 mod init;
@@ -25,6 +27,7 @@ pub(crate) mod validate;
 pub(crate) mod walk;
 mod way;
 
+pub use add_theme::{AddThemeError, Change, NewTheme, ThemeAdded, add_theme};
 pub use document::{Key, Node, Position, SourceFile, Value};
 pub use init::{CreatedSite, InitError, NewSite, init, starter_title};
 pub use load::{
@@ -33,8 +36,8 @@ pub use load::{
 };
 pub use outbound::{OutboundProxy, ProxyOrigin, ProxyWarning, outbound_proxy};
 pub use ports::{
-    ConfigurationFiles, InitializeError, Links, Prepared, ReadError, RepositoryInitializer,
-    WriteError, WriteErrorKind,
+    ConfigurationFiles, InitializeError, Links, NotAdded, Prepared, ReadError,
+    RepositoryInitializer, ThemeSettingFile, WriteError, WriteErrorKind,
 };
 pub use problem::{COMMAND_LINE, Invalid, MAX_PROBLEMS_PER_FILE, Problem, ProblemCode, Problems};
 pub use schema::{

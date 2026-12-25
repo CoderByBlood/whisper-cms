@@ -2,13 +2,15 @@
 
 use application::serving::Answer;
 use application::themes::{ActiveTheme, SitePage};
+use domain::template::TemplateName;
 use domain::template::Value;
 use testkit::fakes::{FakeSandbox, site_page};
 
-use crate::history::published;
+use crate::history::{SITE, published};
 use crate::served::{BLOG, Served, ask};
 use crate::themed::{
-    called, now, post, rendered, says, site, site_at, theme_module, themed, with_context,
+    called, choosing, now, post, rendered, says, site, site_at, site_with, theme_module, themed,
+    with_context,
 };
 
 fn files() -> [(&'static str, String); 4] {
@@ -232,4 +234,161 @@ fn a_context_without_names_is_no_answer() {
     let sandbox = FakeSandbox::default().running(&theme_module(), [with_context("[]")]);
     let served = themed(site(&[]), &["GET fallback"], sandbox);
     assert!(matches!(ask(&served, "/", now()), Ok(Answer::BuiltIn(_))));
+}
+
+/// specs/032-default-theme US3, contracts/host-interface.md, *Names*.
+const HIERARCHY: &str = "[templates]\nhierarchy = true\n";
+
+/// The site of these tests, through a theme with `templates` that leaves the choice to the host.
+fn hierarchy(templates: &[&str]) -> Served {
+    let files = files();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    choosing(site(&files), &["GET fallback"], templates, HIERARCHY)
+}
+
+#[test]
+fn the_most_specific_template_that_the_theme_has_shows_the_page() {
+    let pages = [
+        ("/", &["home"][..]),
+        (
+            "/2026/01/02/a/",
+            &["single-post-a", "single-post", "single", "singular"],
+        ),
+        ("/about/", &["page-about", "page", "singular"]),
+        (
+            "/recipes/soup/",
+            &[
+                "single-recipes-soup",
+                "single-recipes",
+                "single",
+                "singular",
+            ],
+        ),
+        ("/recipes/", &["archive-recipes", "archive"]),
+        ("/category/news/", &["category-news", "category", "archive"]),
+        ("/author/ana/", &["author-ana", "author", "archive"]),
+        ("/2026/", &["date", "archive"]),
+        ("/search/?q=soup", &["search"]),
+        ("/nothing/", &["404"]),
+    ];
+    for (address, names) in pages {
+        // Each time without the one that was used before.
+        for from in 0..=names.len() {
+            let expected = names.get(from).copied().unwrap_or("index");
+            let templates: Vec<&str> = names.iter().skip(from).copied().chain(["index"]).collect();
+            let shown = page(ask(&hierarchy(&templates), address, now()).unwrap());
+            assert_eq!(shown.html, expected, "{address}");
+            let status = if address == "/nothing/" { 404 } else { 200 };
+            assert_eq!(shown.status, status);
+        }
+    }
+}
+
+/// The page `about` of a site whose settings end with `more` asks for `template`, as does the item `soup`,
+/// and so does the post.
+fn asking_for(template: &str, more: &str, templates: &[&str], offers: &str) -> Served {
+    let ask = format!("template = \"{template}\"");
+    let files = [
+        ("content/posts/a.md", post("A", 2, &ask, "Hi\n")),
+        ("content/pages/about.md", published(&ask, "Us\n")),
+        ("content/recipes/soup.md", post("Soup", 3, &ask, "Hot\n")),
+    ];
+    let files: Vec<_> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let manifest = format!("{HIERARCHY}{offers}");
+    choosing(
+        site_with(SITE, more, &files),
+        &["GET fallback"],
+        templates,
+        &manifest,
+    )
+}
+
+/// specs/032-default-theme FR-037: authors choose from what the theme offers, and only for such items.
+#[test]
+fn an_item_is_shown_with_the_template_that_it_asks_for_if_it_is_offered() {
+    let offered = |kinds: &str| {
+        format!("[templates.offers.landing]\nname = \"Landing\"\nkinds = [{kinds}]\n")
+    };
+    let named = [
+        "index",
+        "landing",
+        "page-about",
+        "single-post-a",
+        "single-recipes-soup",
+    ];
+    let shown = |template: &str, offers: &str| {
+        let served = asking_for(template, "", &named, offers);
+        ["/about/", "/2026/01/02/a/", "/recipes/soup/"]
+            .map(|address| page(ask(&served, address, now()).unwrap()).html)
+    };
+    let own = ["page-about", "single-post-a", "single-recipes-soup"];
+    assert_eq!(
+        shown("landing", &offered("\"page\"")),
+        ["landing", own[1], own[2]]
+    );
+    assert_eq!(
+        shown("landing", &offered("\"post\"")),
+        [own[0], "landing", own[2]]
+    );
+    assert_eq!(
+        shown("landing", &offered("\"item\"")),
+        [own[0], own[1], "landing"]
+    );
+    let recipes = offered("\"page\", \"item:recipes\"");
+    assert_eq!(shown("landing", &recipes), ["landing", own[1], "landing"]);
+    assert_eq!(shown("landing", &offered("\"item:docs\"")), own);
+    // The theme has the template and does not offer it, or was changed for one without it.
+    assert_eq!(shown("index", &offered("\"page\"")), own);
+    assert_eq!(shown("landing", ""), own);
+    assert_eq!(shown("gone", &offered("\"page\"")), own);
+    // At the home address, the template of the front page is before it.
+    let front = "[front_page]\npage = \"about\"\n";
+    let page_only = offered("\"page\"");
+    for (templates, expected) in [
+        (&["index", "landing", "front-page"][..], "front-page"),
+        (&["index", "landing", "page-about"], "landing"),
+    ] {
+        let served = asking_for("landing", front, templates, &page_only);
+        assert_eq!(page(ask(&served, "/", now()).unwrap()).html, expected);
+    }
+}
+
+#[test]
+fn a_theme_leaves_the_choice_only_where_there_is_one() {
+    // The manifest does not say that it does.
+    let answer = r#"{"hierarchy":true}"#;
+    let served = answering(&["GET fallback"], answer);
+    assert!(matches!(ask(&served, "/", now()), Ok(Answer::BuiltIn(_))));
+    // It has a template for other pages only. What it lost, a check would have told.
+    let served = choosing(
+        site(&[]),
+        &["GET fallback", "GET /own/"],
+        &["index"],
+        HIERARCHY,
+    );
+    assert_eq!(page(ask(&served, "/no/", now()).unwrap()).html, "index");
+    // An address of the theme's own has no step.
+    let own = ask(&served, "/own/", now()).unwrap();
+    assert!(!matches!(own, Answer::Page(_)), "{own:?}");
+}
+
+/// FR-021: what the check of a package would have refused is a failure of the theme, as any other.
+#[test]
+fn a_page_that_no_template_fits_is_shown_as_the_built_in_one() {
+    let mut served = hierarchy(&["index"]);
+    let index = TemplateName::new("index").unwrap();
+    served.themes.engine = served.themes.engine.forgetting(&index);
+    for _ in 0..5 {
+        assert!(matches!(ask(&served, "/", now()), Ok(Answer::BuiltIn(_))));
+    }
+    assert_eq!(served.themes.sandbox.calls().len(), 5);
+    // The failures count.
+    assert!(matches!(ask(&served, "/", now()), Ok(Answer::BuiltIn(_))));
+    assert_eq!(served.themes.sandbox.calls().len(), 5);
 }

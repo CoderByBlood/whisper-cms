@@ -66,7 +66,7 @@ impl Shop {
     pub fn new() -> Self {
         let sandbox = Sandbox::new().unwrap();
         let output = sandbox
-            .run(&["init", "--admin", "ana", "site"], &[])
+            .run(&["init", "--admin", "ana", "--no-theme", "site"], &[])
             .unwrap();
         assert_status(&output, 0);
         let shop = Self { sandbox };

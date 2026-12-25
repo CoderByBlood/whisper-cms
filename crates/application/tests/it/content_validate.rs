@@ -284,12 +284,46 @@ fn only_fields_that_differ_from_their_defaults_are_written() {
             "updated",
             "excerpt",
             "featured_image",
+            "template",
             "sticky"
         ]
     );
     assert_eq!(names(&items[1]), ["title", "author"]);
     assert_eq!(names(&items[2]), ["title", "slug", "author", "parent"]);
-    assert_eq!(fields(&items[0])[8].1, FieldValue::Boolean(true));
+    assert_eq!(fields(&items[0])[9].1, FieldValue::Boolean(true));
+}
+
+#[test]
+fn an_item_of_any_kind_can_ask_for_a_template() {
+    let ask = |kind, template| {
+        let entries = vec![
+            entry(1, "title", text("T")),
+            entry(2, "author", text("ana")),
+            entry(3, "template", template),
+        ];
+        validate(&id(kind, "p"), FrontMatterFormat::Toml, entries, "UTC")
+    };
+    for kind in [ContentKind::Post, ContentKind::Page] {
+        let file = ask(kind, text("parts/wide")).unwrap();
+        let template = file.item.details().template.as_ref();
+        assert_eq!(
+            template.map(domain::template::TemplateName::as_str),
+            Some("parts/wide")
+        );
+        for (wrong, code) in [
+            (text("../secrets"), "invalid-value"),
+            (text(""), "invalid-value"),
+            // It makes a feed, and no page.
+            (text("feed.xml"), "invalid-value"),
+            (Value::Integer(1), "wrong-type"),
+        ] {
+            let invalid = ask(kind, wrong).unwrap_err();
+            let problems: Vec<_> = invalid.files[0].1.iter().collect();
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert_eq!(problems[0].code.as_str(), code);
+            assert_eq!(problems[0].setting.as_deref(), Some("template"));
+        }
+    }
 }
 
 /// The problems of `entries` as the front matter of a post.

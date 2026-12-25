@@ -468,6 +468,7 @@ fn a_feed_is_the_themes_or_the_built_in_one() {
     let own = Expect::outcome(Outcome::Completed)
         .route("feed:rss")
         .template("mine.xml")
+        .tried(&["mine.xml"])
         .built_in(false)
         .page("<title>Mine: ");
     let lie = Expect::outcome(Outcome::BadAnswer).fault("breaks a rule at line 10, column 1");

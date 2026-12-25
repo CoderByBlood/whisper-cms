@@ -2,13 +2,17 @@
 //! (specs/020-extension-packages/contracts/manifest.md).
 
 use application::configuration::{Problem, ProblemCode};
-use application::extensions::{CAPABILITY_SCHEMA, MANIFEST_SCHEMA, RESERVED_MANIFEST_SETTINGS};
+use application::extensions::{
+    CAPABILITY_SCHEMA, MANIFEST_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS,
+};
 use std::collections::BTreeSet;
 
-use domain::extension::{Capability, EventName, ExtensionKind, HomePage, Need, Requests};
+use domain::extension::{
+    Capability, EventName, ExtensionKind, HomePage, Need, Requests, Templates,
+};
 use domain::proposal::{AcceptanceRule, AcceptanceRules};
-use domain::template::TemplateLanguage;
-use domain::theme::Routes;
+use domain::template::{TemplateLanguage, TemplateName};
+use domain::theme::{OfferedFor, Routes};
 use testkit::packages::{Package, modules};
 
 use crate::support::packages::{Shop, concluding, place, problems, serving, signed};
@@ -1059,4 +1063,192 @@ fn a_theme_has_no_services() {
         .collect();
     assert_eq!(settings, [("services", ProblemCode::Service)]);
     assert!(found[0].message.contains("only plugins"), "{found:?}");
+}
+
+/// The manifest of a theme that ends with `more`, checked.
+fn theme_that_says(more: &str) -> Result<Templates, Vec<Problem>> {
+    let package = Package::theme("acme/plain", "1.0.0")
+        .manifest_with("\"^0.3\"", "\"^0.3.9\"")
+        .with("templates/index.html", b"index")
+        .with("templates/feed.xml", b"<rss/>")
+        .routing(&["GET fallback", "GET feed"], &modules::theme())
+        .stating(more);
+    let checked = Shop::with(&signed(package)).check(None, None);
+    match checked {
+        Ok(checked) => Ok(checked.manifest().templates.clone()),
+        refused => Err(problems(refused)),
+    }
+}
+
+/// specs/032-default-theme contracts/configuration.md, *A theme's manifest*.
+#[test]
+fn what_a_theme_says_about_templates_is_read() {
+    let read = theme_that_says("").unwrap();
+    assert!(!read.hierarchy && read.offers.all().is_empty() && !read.is_used());
+    let read = theme_that_says(
+        "[templates]\nhierarchy = true\n[templates.offers.post]\nname = \"Wide\"\nkinds = [\"page\"]\n",
+    )
+    .unwrap();
+    assert!(read.hierarchy && read.is_used());
+    let offers: Vec<_> = read.offers.all().iter().collect();
+    let [(name, offer)] = offers.as_slice() else {
+        panic!("{offers:?}");
+    };
+    assert_eq!((name.as_str(), offer.name().as_str()), ("post", "Wide"));
+    assert_eq!(offer.kinds().collect::<Vec<_>>(), [OfferedFor::Page]);
+}
+
+#[test]
+fn every_problem_of_what_is_said_about_templates_is_reported_where_it_is() {
+    let found = |more: &str| -> Vec<(String, ProblemCode, Option<u32>)> {
+        let found = theme_that_says(more).unwrap_err().into_iter();
+        let found = found.map(|problem| {
+            let line = problem.position.map(|at| at.line);
+            (problem.setting.unwrap_or_default(), problem.code, line)
+        });
+        found.collect()
+    };
+    let one = |more: &str| {
+        let found = found(more);
+        let [(setting, code, _)] = found.as_slice() else {
+            panic!("{more}: {found:?}");
+        };
+        (setting.clone(), *code)
+    };
+    let wide = "[templates.offers.wide]\n";
+    let is = |setting: &str, code| (setting.to_owned(), code);
+    let typed = ProblemCode::WrongType;
+    let value = ProblemCode::InvalidValue;
+    let offer = |part: &str| format!("templates.offers.\"wide\"{part}");
+    assert_eq!(
+        one("[templates]\nhierarchy = 1\n"),
+        is("templates.hierarchy", typed)
+    );
+    assert_eq!(
+        one("[templates]\nfallback = 1\n"),
+        is("templates.fallback", ProblemCode::UnknownSetting)
+    );
+    assert_eq!(
+        one("[templates]\noffers = 1\n"),
+        is("templates.offers", typed)
+    );
+    assert_eq!(one("[templates.offers]\nwide = 1\n"), is(&offer(""), typed));
+    let missing = ProblemCode::MissingSetting;
+    assert_eq!(
+        one(&format!("{wide}name = \"W\"\n")),
+        is(&offer(".kinds"), missing)
+    );
+    let kinds = |kinds: &str| one(&format!("{wide}name = \"W\"\nkinds = {kinds}\n"));
+    assert_eq!(kinds("1"), is(&offer(".kinds"), typed));
+    assert_eq!(kinds("[1]"), is(&offer(".kinds"), typed));
+    assert_eq!(kinds("[\"home\"]"), is(&offer(".kinds"), value));
+    assert_eq!(kinds("[]"), is(&offer(".kinds"), value));
+    let name = |name: &str| one(&format!("{wide}name = {name}\nkinds = [\"page\"]\n"));
+    assert_eq!(name("1"), is(&offer(".name"), typed));
+    assert_eq!(name("\"\""), is(&offer(".name"), value));
+    let odd = one("[templates.offers.\"a b\"]\nname = \"W\"\nkinds = [\"page\"]\n");
+    assert_eq!(odd, is("templates.offers.\"a b\"", value));
+    let many =
+        (0..51).map(|at| format!("[templates.offers.t{at}]\nname = \"W\"\nkinds = [\"page\"]\n"));
+    let many = many.collect::<Vec<_>>().concat();
+    assert_eq!(one(&many), is("templates.offers", value));
+    // What is not there, or makes a feed, cannot be offered.
+    for template in ["wide", "\"feed.xml\""] {
+        let more = format!("[templates.offers.{template}]\nname = \"W\"\nkinds = [\"page\"]\n");
+        let place = format!("templates.offers.\"{}\"", template.trim_matches('"'));
+        assert_eq!(one(&more), is(&place, ProblemCode::OfferWithoutTemplate));
+    }
+    // A plugin has no templates, whatever it says.
+    for more in ["[templates]\n", "[templates]\nhierarchy = true\n"] {
+        let problems = with(more);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].code, ProblemCode::PluginTemplates);
+    }
+}
+
+/// What is told of the names of the templates of a theme with `templates` and `more` in its manifest, of
+/// which others include `part`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn told_of_names(templates: &[&str], part: &str, more: &str) -> Vec<(String, String)> {
+    let package = Package::theme("acme/plain", "1.0.0")
+        .manifest_with("\"^0.3\"", "\"^0.3.9\"")
+        .without("templates/post.html")
+        .stating(more);
+    let package = templates.iter().fold(package, |package, name| {
+        package.with(&format!("templates/{name}.html"), b"x")
+    });
+    let mut shop = Shop::with(&signed(package));
+    shop.templates = shop.templates.including(&TemplateName::new(part).unwrap());
+    let package = shop.check(None, None).unwrap();
+    let told = package.notices().iter().map(|notice| {
+        assert_eq!(notice.code, NoticeCode::TemplateNeverUsed);
+        let file = notice.file.strip_prefix("/p/templates").unwrap();
+        let meant = notice.help.split('`').nth(1).unwrap();
+        (file.to_str().unwrap().to_owned(), meant.to_owned())
+    });
+    told.collect()
+}
+
+/// specs/032-default-theme FR-019.
+#[test]
+fn a_template_that_is_never_chosen_is_worth_a_notice() {
+    let all = [
+        "index",
+        "page",
+        "categry-news",
+        "category-Boats",
+        "serach",
+        "tags",
+        "landing",
+        "parts/serach",
+        "single-genres",
+        "taxonomy-genres-jazz",
+    ];
+    let hierarchy = "[templates]\nhierarchy = true\n";
+    let expected = [
+        ("category-Boats.html", "category-boats"),
+        ("categry-news.html", "category-news"),
+        ("serach.html", "search"),
+    ]
+    .map(|(file, meant)| (file.to_owned(), meant.to_owned()));
+    // One that others include is a part, however it is called.
+    assert_eq!(told_of_names(&all, "tags", hierarchy), expected);
+    // Authors choose this one, and a theme that names its templates itself may name them as it likes.
+    let offer = format!("{hierarchy}[templates.offers.serach]\nname = \"S\"\nkinds = [\"page\"]\n");
+    assert_eq!(told_of_names(&all, "tags", &offer), expected[..2]);
+    assert_eq!(told_of_names(&all, "tags", ""), []);
+}
+
+#[test]
+fn the_hierarchy_needs_an_index_and_the_host_interface_that_has_it() {
+    let found = |host: &str, index: bool, more: &str| {
+        let mut package = Package::theme("acme/plain", "1.0.0")
+            .manifest_with("\"^0.3\"", &format!("\"{host}\""))
+            .stating(more);
+        if index {
+            package = package.with("templates/index.html", b"index");
+        }
+        let checked = Shop::with(&signed(package)).check(None, None);
+        let found = checked.err().map(|refused| problems(Err::<(), _>(refused)));
+        let found = found.unwrap_or_default().into_iter();
+        found
+            .map(|one| (one.code, one.help.unwrap_or_default()))
+            .collect::<Vec<_>>()
+    };
+    let hierarchy = "[templates]\nhierarchy = true\n";
+    let offer = "[templates.offers.post]\nname = \"W\"\nkinds = [\"page\"]\n";
+    assert_eq!(found("^0.3.9", true, hierarchy), []);
+    assert_eq!(found("^0.3", false, "[templates]\nhierarchy = false\n"), []);
+    let lost = found("^0.3.9", false, hierarchy);
+    assert_eq!(lost[0].0, ProblemCode::HierarchyWithoutIndex);
+    for more in [hierarchy, offer] {
+        for host in ["^0.3", "^0.3.8"] {
+            let early = found(host, true, more);
+            let help = "write `host_interface = \"^0.3.9\"`".to_owned();
+            assert_eq!(early, [(ProblemCode::IncompatibleHost, help)]);
+        }
+    }
 }
