@@ -203,9 +203,19 @@ fn other(added: &ThemeAdded) -> String {
     }
 }
 
+/// The exit status of a refusal that is not 1. A table, as not every system can be made to give each of them.
+const STATUSES: [(&str, ExitStatus); 2] = [
+    ("no-site", ExitStatus::NoInput),
+    ("unwritable", ExitStatus::CannotCreate),
+];
+
 /// What is said of `error`, for the site at `site`.
 fn refusal(site: &Path, error: AddThemeError) -> Refusal {
     let (reason, message) = (error.reason(), error.to_string());
+    let status = STATUSES
+        .iter()
+        .find(|(of, _)| *of == reason)
+        .map_or(ExitStatus::Failure, |(_, status)| *status);
     match error {
         AddThemeError::Site(invalid) => {
             Refusal::invalid_site(reason, invalid, "the site configuration")
@@ -214,11 +224,10 @@ fn refusal(site: &Path, error: AddThemeError) -> Refusal {
             Refusal::invalid_site(reason, invalid, "the policy of the site")
         }
         AddThemeError::Install(error) => install_refusal(Path::new(PACKAGE), error),
-        AddThemeError::Write(_) => Refusal::new(ExitStatus::CannotCreate, reason, message),
         AddThemeError::NoSite(why) => {
             let message = format!("{}: {why}", site.display());
-            Refusal::new(ExitStatus::NoInput, reason, message)
+            Refusal::new(status, reason, message)
         }
-        _ => Refusal::new(ExitStatus::Failure, reason, message),
+        _ => Refusal::new(status, reason, message),
     }
 }
