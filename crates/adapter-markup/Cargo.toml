@@ -14,6 +14,7 @@ application = { path = "../application" }
 comrak.workspace = true
 domain = { path = "../domain" }
 html5ever.workspace = true
+roxmltree.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

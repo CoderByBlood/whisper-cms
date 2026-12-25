@@ -7,7 +7,7 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::Duration;
 
-use application::search::SearchPlaces;
+use application::places::CostlyPlaces;
 use application::serving::{Answer, Answers as _, Place};
 use application::themes::{Shown, Wanted, answer};
 use domain::address::{PageNumber, Paged, Target};
@@ -158,7 +158,7 @@ fn a_search_as_wordpress_writes_it_leads_to_the_search_page() {
 #[test]
 fn too_many_searches_are_asked_to_come_back() {
     let mut served = boats("https://example.com/");
-    served.searches = SearchPlaces::with(1, 0, Duration::ZERO);
+    served.places = CostlyPlaces::with(1, 0, Duration::ZERO);
     served.index.gates = Some([Barrier::new(2), Barrier::new(2)]);
     let [entered, leave] = served.index.gates.as_ref().unwrap();
     thread::scope(|scope| {

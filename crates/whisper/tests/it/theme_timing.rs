@@ -34,11 +34,11 @@ fn named() -> String {
 
 /// Installs `package`, signed, as the theme [`THEME`] of `site`.
 fn install(site: &Site, package: &Package) {
-    install_as(site, THEME, package);
+    install_as(site, THEME, package, "\"log\"");
 }
 
-/// Installs `package`, signed, as the theme `id` of `site`.
-fn install_as(site: &Site, id: &str, package: &Package) {
+/// Installs `package`, signed, as the theme `id` of `site`, which has the capabilities `granted`.
+pub fn install_as(site: &Site, id: &str, package: &Package, granted: &str) {
     // The posts were imported past the working copy, whose files the next commit has.
     let origin = &site.origin;
     site.git
@@ -46,7 +46,7 @@ fn install_as(site: &Site, id: &str, package: &Package) {
         .unwrap();
     let trusted = publishers(&[(id.split_once('/').unwrap().0, &acme())]);
     let grants =
-        format!("schema = 1\nkind = \"grants\"\n\n[grants.\"{id}\"]\ncapabilities = [\"log\"]\n");
+        format!("schema = 1\nkind = \"grants\"\n\n[grants.\"{id}\"]\ncapabilities = [{granted}]\n");
     let files = package.files().iter();
     let files: Vec<(String, &[u8])> = files
         .map(|(path, bytes)| (format!("extensions/{id}/{path}"), bytes.as_slice()))
@@ -69,7 +69,7 @@ fn fifty_visitors_are_shown_the_pages_of_the_starters_theme_in_fifty_millisecond
     build(&shop, &folder);
     let id = "fixtures/starter-rust";
     let site = site_with(&naming(id), 10_000, 10);
-    install_as(&site, id, &signed(&folder.join("package")));
+    install_as(&site, id, &signed(&folder.join("package")), "\"log\"");
     let server = Serving::start(&site, &[]);
     for address in ["/", "/2026/01/01/p1/", "/tag/t1/"] {
         let page = server.get(address).text();

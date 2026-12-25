@@ -4,7 +4,8 @@
 
 use serde::Serialize;
 use whispercms::theme::{
-    Answer, FieldValue, Item, Items, Link, Listing, LookupError, Request, Site, SiteFacts, Term, Test,
+    Answer, Feed, Feeds, FieldValue, Item, Items, Link, Listing, LookupError, Request, Site,
+    SiteFacts, Term, Test,
 };
 
 /// Values of each kind that a template can get.
@@ -91,6 +92,10 @@ impl Said {
             self.field(&format!("{name}.fields.{field}"), value);
         }
         self.say(&format!("{name}.body"), item.body.is_some());
+        if let Some(identity) = &item.identity {
+            self.say(&format!("{name}.identity"), identity);
+            self.say(&format!("{name}.summary"), item.summary.is_some());
+        }
     }
 
     fn listing(&mut self, name: &str, listing: &Listing) {
@@ -111,6 +116,30 @@ impl Said {
             self.say(&format!("{name}.date.year"), date.year);
             self.say(&format!("{name}.date.month"), date.month.unwrap_or(0));
             self.say(&format!("{name}.date.day"), date.day.unwrap_or(0));
+        }
+    }
+
+    fn feeds(&mut self, name: &str, feeds: Option<&Feeds>) {
+        self.optional(&format!("{name}.rss"), feeds.map(|feeds| &feeds.rss));
+        self.optional(&format!("{name}.atom"), feeds.map(|feeds| &feeds.atom));
+    }
+
+    fn feed(&mut self, feed: &Feed) {
+        self.say("feed.format", feed.format.as_str());
+        self.say("feed.of", &feed.of);
+        self.optional("feed.title", feed.title.as_deref());
+        self.say("feed.description", feed.description.is_some());
+        self.optional("feed.address", feed.address.as_deref());
+        self.say("feed.self", &feed.own_address);
+        self.say("feed.identity", &feed.identity);
+        self.optional("feed.updated", feed.updated.as_deref());
+        self.optional("feed.type", feed.type_name.as_deref());
+        if let Some(term) = &feed.term {
+            self.term("feed.term", term);
+        }
+        self.optional("feed.author", feed.author.as_deref());
+        for item in &feed.items {
+            self.item("feed.items", item);
         }
     }
 
@@ -153,6 +182,7 @@ impl Said {
         self.say("site.time_zone", &request.site.time_zone);
         self.optional("site.language", request.site.language.as_deref());
         self.optional("site.search", request.site.search.as_deref());
+        self.feeds("site.feeds", request.site.feeds.as_ref());
     }
 
     /// What `items` gives, and whether it may be looked up.
@@ -178,6 +208,7 @@ fn show(request: &Request, site: &impl Site) -> Answer {
     let found = site.found();
     said.say("found.kind", found.kind());
     said.optional("found.search", found.search());
+    said.feeds("found.feeds", found.feeds());
     let mut answer = Answer::page("page").value("found", "found");
     if let Some(item) = found.clone().item() {
         said.item("item", &item);
@@ -188,6 +219,22 @@ fn show(request: &Request, site: &impl Site) -> Answer {
         answer = answer.with("list", &listing);
     }
     answer.with("said", said.0)
+}
+
+/// Shows the request and the feed that was found, in a feed.
+fn atom(request: &Request, site: &impl Site) -> Answer {
+    let mut said = Said::default();
+    said.request(request);
+    let found = site.found();
+    said.say("found.kind", found.kind());
+    said.feeds("found.feeds", found.feeds());
+    let feed = found.feed();
+    if let Some(feed) = &feed {
+        said.feed(feed);
+    }
+    Answer::feed("atom.xml")
+        .with("feed", &feed)
+        .with("said", said.0)
 }
 
 /// Characters that an SDK writes in another way, and those next to them, each after none to three others:
@@ -315,5 +362,6 @@ whispercms::theme! {
     item("recipes"): show,
     listing("recipes"): show,
     archive("categories"): show,
+    feed("atom"): atom,
     address("/ask/{what}/"): ask,
 }

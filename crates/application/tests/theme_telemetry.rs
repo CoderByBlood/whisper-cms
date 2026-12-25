@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 
 use application::extensions::Invocation;
 use domain::extension::Ending;
-use testkit::fakes::FakeSandbox;
+use domain::template::TemplateName;
+use testkit::fakes::{FakeSandbox, FakeTemplates};
+use testkit::packages::Package;
 use testkit::telemetry::{Captured, capture};
 
 #[expect(dead_code, reason = "this test uses only part of the sites")]
@@ -26,7 +28,7 @@ mod support;
 mod themed;
 
 use served::{Served, ask};
-use themed::{now, post, says, site, theme_module, themed as with_theme};
+use themed::{PLAIN, activated, now, post, says, site, theme_module, themed as with_theme};
 
 const ROUTES: [&str; 2] = ["GET fallback", "GET /own/{name}/"];
 
@@ -142,6 +144,57 @@ fn a_failure_is_in_the_log_with_the_theme_the_route_and_the_reason() {
         counted(&captured, "whisper.theme.answers"),
         sums([("failed", 5.0), ("quarantined", 1.0)])
     );
+}
+
+/// Feeds are traced and counted as pages are, with a route that says so (specs/031-feeds
+/// contracts/http.md), without what they are of.
+#[test]
+fn a_feed_is_recorded_as_a_page_of_its_own_route() {
+    let served = shown(&[], Vec::new());
+    let requests = ["/feed/", "/author/ana/feed/atom/", "/author/nobody/feed/"];
+    let captured = recorded(&served, &requests[..2]);
+    let span = ["feed", "no-route", ""].map(str::to_owned);
+    assert_eq!(spans(&captured), [span.clone(), span]);
+    let answers = counted(&captured, "whisper.theme.answers");
+    assert_eq!(answers, sums([("no-route", 2.0)]));
+    let text = format!("{captured:?}");
+    assert!(!text.contains("ana") && !text.contains("Hidden"), "{text}");
+    let without = site(&[]);
+    let captured = recorded(&without, &["/feed/"]);
+    let answers = counted(&captured, "whisper.theme.answers");
+    assert_eq!(answers, sums([("no-theme", 1.0)]));
+    // One that is not there is a page that is not there.
+    let captured = recorded(&served, &requests[2..]);
+    assert_eq!(spans(&captured)[0][0], "fallback");
+}
+
+/// The author of a theme finds what is wrong with its feed in the log: the rule, the line, and the column.
+#[test]
+fn a_feed_that_breaks_a_rule_is_in_the_log_with_its_place() {
+    let mut served = shown(&[], Vec::new());
+    let name = TemplateName::new("feed.xml").unwrap();
+    served.themes.engine = FakeTemplates::default().rendering(&name, "<rss>\n<Hidden-element>");
+    let package = Package::theme(PLAIN, "1.0.0")
+        .routing(&["GET fallback", "GET feed:rss"], &theme_module())
+        .manifest_with("\"^0.3\"", "\"^0.3.8\"")
+        .with("templates/feed.xml", b"feed");
+    let theme = activated(package, &served.themes.engine, served.site.base_address());
+    served.themes.active = Some(theme);
+    let answer = says(r#"{"template":"feed.xml"}"#);
+    served.themes.sandbox = FakeSandbox::default().running(&theme_module(), [answer]);
+    let captured = recorded(&served, &["/feed/"]);
+    let answers = counted(&captured, "whisper.theme.answers");
+    assert_eq!(answers, sums([("failed", 1.0)]));
+    let mut events = captured.events.iter();
+    let warning = events.find(|event| event.message == "a theme failed to answer");
+    let fields = &warning.unwrap().fields;
+    assert_eq!(fields.get("route").unwrap(), "feed:rss");
+    let reason = fields.get("reason").unwrap();
+    assert!(
+        reason.contains("the feed breaks a rule at line ") && reason.contains(", column "),
+        "{reason}"
+    );
+    assert!(!format!("{captured:?}").contains("Hidden"));
 }
 
 #[test]

@@ -4,6 +4,7 @@
 use super::path::{MAX_REQUEST, checked, fold};
 use super::{Address, AddressKey, PageNumber, Segment};
 use crate::configuration::{BaseAddress, InvalidValue};
+use crate::feed::FeedFormat;
 
 /// Why a request names nothing before any lookup (FR-010).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
@@ -149,6 +150,43 @@ impl RequestPath {
         }
     }
 
+    /// Splits off the ending of a feed, with `base` the segment of feeds: `<base>/` for RSS and
+    /// `<base>/atom/` for Atom, or `<base>/rss2/`, `<base>/rss/`, or `<base>/rdf/`, by which other
+    /// systems name an RSS feed. Gives the request for the page before it, the format, and whether the
+    /// ending is written as the site writes it; `None` when the request does not end like a feed
+    /// (specs/031-feeds research R1).
+    ///
+    /// ```
+    /// # use domain::address::{RequestPath, Segment};
+    /// # use domain::configuration::{BaseAddress, InvalidValue};
+    /// # use domain::feed::FeedFormat;
+    /// let (site, base) = (BaseAddress::parse("https://example.com/")?, Segment::new("feed")?);
+    /// let request = RequestPath::parse("/tag/rust/feed/atom/", &site).map_err(|_| InvalidValue::Empty)?;
+    /// let (page, format, canonical) = request.split_feed(&base).ok_or(InvalidValue::Empty)?;
+    /// assert_eq!(page.segments(), ["tag", "rust"]);
+    /// assert_eq!((format, canonical), (FeedFormat::Atom, true));
+    /// # Ok::<(), InvalidValue>(())
+    /// ```
+    #[must_use]
+    pub fn split_feed(&self, base: &Segment) -> Option<(Self, FeedFormat, bool)> {
+        let named = match self.segments.as_slice() {
+            [rest @ .., word, last] => named(last).map(|format| (rest, word, format)),
+            _ => None,
+        };
+        let plain = self.segments.split_last();
+        let plain = plain.map(|(word, rest)| (rest, word, (FeedFormat::Rss, true)));
+        let (rest, word, (format, usual)) = [named, plain]
+            .into_iter()
+            .flatten()
+            .find(|(_, word, _)| fold(word) == base.as_str())?;
+        let page = Self {
+            segments: rest.to_vec(),
+            canonical: self.canonical,
+            slash: self.slash,
+        };
+        Some((page, format, usual && word == base.as_str()))
+    }
+
     /// Whether it names `address` written exactly as `address` is.
     #[must_use]
     pub fn is_written_as(&self, address: &Address) -> bool {
@@ -179,6 +217,13 @@ impl Address {
     pub fn below(&self, base: &BaseAddress) -> Option<Self> {
         below(self.segments(), &base_path(base)).map(|rest| Self::of(rest.to_vec()))
     }
+}
+
+/// The format of a feed that `last` names after the segment of feeds, and whether this is how the
+/// site writes it.
+fn named(last: &str) -> Option<(FeedFormat, bool)> {
+    let name = fold(last);
+    FeedFormat::named(&name).map(|(format, usual)| (format, usual && name == last))
 }
 
 /// What `segments` have after those of `base`, compared as keys are; `None` when they do not start

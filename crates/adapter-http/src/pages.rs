@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use domain::proposal::ErrorStatus;
 use hyper::body::Bytes;
 use hyper::header::{
     ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName,
@@ -234,6 +235,29 @@ pub(crate) fn search_busy(wait: Duration) -> Page {
         "Many people are searching at the moment. Please try again in a moment.",
     );
     after(page, wait)
+}
+
+/// The answer to a request for a feed while too many others are asked for, which may be asked for again
+/// after `wait`.
+pub(crate) fn feed_busy(wait: Duration) -> Page {
+    let page = short(
+        StatusCode::SERVICE_UNAVAILABLE,
+        NO_STORE,
+        "Too many feeds",
+        "Many readers are asking for feeds at the moment. Please try again in a moment.",
+    );
+    after(page, wait)
+}
+
+/// The answer where a plugin says that a feed has only this `status`, which readers understand by it.
+pub(crate) fn no_feed(status: ErrorStatus) -> Page {
+    let status = StatusCode::from_u16(status.get()).unwrap_or(StatusCode::NOT_FOUND);
+    short(
+        status,
+        NO_CACHE,
+        "No feed",
+        "There is no feed at this address.",
+    )
 }
 
 /// The answer to a request that failed, with the `reference` that the log has too.

@@ -3,7 +3,7 @@
 use domain::proposal::AcceptanceRule;
 use testkit::packages::Package;
 
-use crate::extensions::Shop;
+use crate::extensions::{Shop, acme};
 use crate::process::text;
 use crate::proposals::{
     ContentResolved, RequestReceived, insert, page_theme, plugin, script, site_of, themed,
@@ -159,7 +159,15 @@ fn reports_say_what_a_theme_accepts_and_whom_it_never_listens_to() {
     let refused = AcceptanceRule::ALL
         .iter()
         .map(|rule| format!("{} = false\n", rule.key()));
-    let deaf = page_theme(&format!("\n[accepts]\n{}", refused.collect::<String>()));
+    let refused: String = refused.collect();
+    let feeds = AcceptanceRule::FEEDS
+        .iter()
+        .map(|rule| format!("{} = false\n", rule.key()));
+    let feeds: String = feeds.collect();
+    let deaf = page_theme(&format!("\n[accepts]\n{refused}\n[accepts.feeds]\n{feeds}"))
+        .manifest_with("\"^0.3\"", "\"^0.3.8\"")
+        .signed(&acme())
+        .unwrap();
     let some = page_theme("\n[accepts]\nscripts = false\nbody_start = false\n");
     let folder = shop.offer("some", &some);
     let (output, _) = shop.run(&["validate", &folder], 0);
@@ -168,6 +176,15 @@ fn reports_say_what_a_theme_accepts_and_whom_it_never_listens_to() {
     let report = shop.report(&["validate", &folder], 0);
     let keys = &report["extension"]["not_accepted"];
     assert_eq!(*keys, serde_json::json!(["scripts", "body_start"]));
+    // For feeds it says nothing else, so what both have holds for both (specs/031-feeds).
+    assert_eq!(
+        report["extension"]["not_accepted_in_feeds"],
+        serde_json::json!([])
+    );
+    let (output, _) = shop.run(&["validate", &shop.offer("deaf", &deaf)], 0);
+    let line = "does not accept from plugins for feeds\n  status, redirect, headers, content_policy, feed, entry, \
+                entry_text_start, entry_text_end\n";
+    assert!(output.contains(line), "{output}");
     let plugin = plugin("acme/adds", &[(RequestReceived, &script())]);
     for (name, package) in [("deaf", &deaf), ("adds", &plugin)] {
         let folder = shop.offer(name, package);

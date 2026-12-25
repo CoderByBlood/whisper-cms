@@ -1,6 +1,7 @@
 //! What was found and what lookups give, as the host writes it (specs/025-theme-runtime
 //! data-model.md *The data that a theme gets*).
 
+use whispercms::feed::Format;
 use whispercms::theme::{
     Answer, FieldValue, Found, Html, Item, Items, Link, Listing, LookupError, Period, Request,
     Site, Term, route,
@@ -226,6 +227,81 @@ fn a_search_has_what_was_typed_and_a_listing() {
     let given = Found::of_search(Some("boats"), Listing::default());
     let site = Recorder::new().with_found(&given);
     assert_eq!(site.found(), given);
+}
+
+/// specs/031-feeds FR-019.
+#[test]
+fn a_listing_names_its_feeds_if_it_has_any() {
+    let one = found(
+        r#"{"items":[],"kind":"archive","feeds":{"rss":"/tag/a/feed/","atom":"/tag/a/feed/atom/"}}"#,
+    );
+    let feeds = one.feeds().unwrap();
+    assert_eq!(feeds.rss, "/tag/a/feed/");
+    assert_eq!(feeds.atom, "/tag/a/feed/atom/");
+    let site = Recorder::new().with_found(&one);
+    assert_eq!(site.found(), one);
+    assert_eq!(found(r#"{"items":[],"kind":"date-archive"}"#).feeds(), None);
+}
+
+/// specs/031-feeds contracts/host-interface.md.
+#[test]
+fn a_feed_has_everything_that_the_host_gives() {
+    let one = found(
+        r#"{"kind":"feed","format":"atom","of":"term","title":"Wood","new":1,
+        "description":{"$value":"found.description"},"address":"https://example.com/tag/wood/",
+        "self":"https://example.com/tag/wood/feed/atom/","identity":"urn:uuid:1",
+        "feeds":{"rss":"https://example.com/tag/wood/feed/","atom":"https://example.com/tag/wood/feed/atom/"},
+        "updated":"2026-01-05T00:00:00Z","term":{"name":"Wood","path":"wood"},"items":[{"title":"Raft",
+        "identity":"urn:uuid:2","summary":{"$value":"found.items.0.summary"},
+        "body":{"$value":"found.items.0.body"}},{"title":"Boat"}]}"#,
+    );
+    assert_eq!(one.kind(), "feed");
+    assert_eq!((one.clone().item(), one.clone().listing()), (None, None));
+    assert!(one.feeds().is_some());
+    let feed = one.clone().feed().unwrap();
+    assert_eq!((feed.format, feed.of.as_str()), (Format::Atom, "term"));
+    assert_eq!(
+        (Format::Rss.as_str(), feed.format.as_str()),
+        ("rss", "atom")
+    );
+    assert_eq!(feed.title.as_deref(), Some("Wood"));
+    assert_eq!(feed.description, Some(Html::example("found.description")));
+    assert_eq!(
+        feed.address.as_deref(),
+        Some("https://example.com/tag/wood/")
+    );
+    assert_eq!(feed.own_address, "https://example.com/tag/wood/feed/atom/");
+    assert_eq!(feed.identity, "urn:uuid:1");
+    assert_eq!(feed.updated.as_deref(), Some("2026-01-05T00:00:00Z"));
+    assert_eq!(feed.term.map(|term| term.path).as_deref(), Some("wood"));
+    assert_eq!((feed.type_name, feed.author), (None, None));
+    let raft = &feed.items[0];
+    assert_eq!(raft.identity.as_deref(), Some("urn:uuid:2"));
+    assert_eq!(raft.summary, Some(Html::example("found.items.0.summary")));
+    assert_eq!(raft.body, Some(Html::example("found.items.0.body")));
+    assert_eq!(
+        (&feed.items[1].identity, &feed.items[1].body),
+        (&None, &None)
+    );
+    // As a native test gives it.
+    let site = Recorder::new().with_found(&one);
+    assert_eq!(site.found(), one);
+    let made = Found::of_feed(one.clone().feed().unwrap());
+    assert_eq!((made.kind(), made.feeds()), ("feed", None));
+    let feeds = one.feeds().unwrap().clone();
+    assert_eq!(made.with_feeds(feeds), one);
+    // Without what every feed has, it is none, and there is a page as if nothing was found.
+    let broken = Given(r#"{"kind":"feed","format":"json"}"#, Recorder::new());
+    assert_eq!(broken.found().feed(), None);
+    // One of the theme's own lists nothing.
+    let own = found(
+        r#"{"kind":"feed","format":"rss","of":"address","self":"https://example.com/podcast/","identity":"urn:uuid:3"}"#,
+    );
+    let own = own.feed().unwrap();
+    assert_eq!(
+        (own.format, own.items.len(), own.title),
+        (Format::Rss, 0, None)
+    );
 }
 
 /// An item goes back to the host as it came, its body by name.

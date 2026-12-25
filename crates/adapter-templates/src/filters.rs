@@ -32,6 +32,12 @@ pub(crate) fn register(environment: &mut Environment<'_>) {
     environment.add_filter("last", |value: &Value| end(value, false));
     environment.add_filter("items", items);
     environment.add_filter("date", date);
+    environment.add_filter("rss_date", |state: &State<'_, '_>, value: &Value| {
+        utc(state, value, "%a, %d %b %Y %H:%M:%S +0000")
+    });
+    environment.add_filter("atom_date", |state: &State<'_, '_>, value: &Value| {
+        utc(state, value, "%Y-%m-%dT%H:%M:%SZ")
+    });
     environment.add_filter("number", number);
     environment.add_filter("urlencode", |state: &State<'_, '_>, value: &Value| {
         changed(state, value, |text| percent(text, b"-._~"))
@@ -171,7 +177,27 @@ fn items(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
     charge(state, 64 * pairs.len()).map(|()| Value::from(pairs))
 }
 
+/// The date `value` with `format` in the site's time zone.
 fn date(state: &State<'_, '_>, value: &Value, format: &str) -> Result<Value, Error> {
+    let zone = state
+        .lookup(ZONE)
+        .and_then(|zone| zone.downcast_object::<Zone>())
+        .map_or(jiff::tz::TimeZone::UTC, |zone: Arc<Zone>| zone.0.clone());
+    dated(state, value, format, zone)
+}
+
+/// The date `value` with `format` in UTC, as formats that machines read need it.
+fn utc(state: &State<'_, '_>, value: &Value, format: &str) -> Result<Value, Error> {
+    dated(state, value, format, jiff::tz::TimeZone::UTC)
+}
+
+/// The date `value` with `format` in `zone`; nothing for a missing one.
+fn dated(
+    state: &State<'_, '_>,
+    value: &Value,
+    format: &str,
+    zone: jiff::tz::TimeZone,
+) -> Result<Value, Error> {
     if value.is_undefined() || value.is_none() {
         return Ok(Value::from(""));
     }
@@ -179,10 +205,6 @@ fn date(state: &State<'_, '_>, value: &Value, format: &str) -> Result<Value, Err
     let moment: jiff::Timestamp = written
         .parse()
         .map_err(|_| wrong("a date that is not RFC 3339"))?;
-    let zone = state
-        .lookup(ZONE)
-        .and_then(|zone| zone.downcast_object::<Zone>())
-        .map_or(jiff::tz::TimeZone::UTC, |zone: Arc<Zone>| zone.0.clone());
     let shown = jiff::fmt::strtime::format(format, &moment.to_zoned_datetime(zone))
         .map_err(|_| wrong("a format of `date`"))?;
     charge(state, shown.len()).map(|()| Value::from(shown))

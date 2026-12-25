@@ -11,6 +11,7 @@ pub mod configuration;
 pub mod content;
 pub mod endpoint;
 pub mod extension;
+pub mod feed;
 pub mod html;
 pub mod ingress;
 pub mod media;

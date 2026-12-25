@@ -3,6 +3,8 @@
 use domain::html::PermittedHtml;
 use domain::proposal::Place;
 
+use crate::feeds::FeedMarkup;
+
 /// Where the places of a page are, as byte offsets of its HTML. One that the page does not have, as
 /// its template leaves out the tag, is `None`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,13 +28,15 @@ impl PagePlaces {
             Place::HeadEnd => self.head_end,
             Place::BodyStart => self.body_start,
             Place::BodyEnd => self.body_end,
+            Place::Feed(_) => None,
         }
     }
 }
 
-/// HTML that is put into a page: what may be, and where. Both methods are pure: the same arguments
-/// give the same result, and neither reads or keeps anything else.
-pub trait InsertionMarkup {
+/// HTML that is put into a page: what may be, and where. What is put into a feed is said by [`FeedMarkup`].
+/// Both methods are pure: the same arguments give the same result, and neither reads or keeps anything
+/// else.
+pub trait InsertionMarkup: FeedMarkup {
     /// `html` as it can be put into the body of any page: whole by itself, so that what is open is
     /// closed and what closes nothing is left out, and without comments. Given its own result, it
     /// gives the same. `None` when it has an element, an attribute, or an address that `permitted`

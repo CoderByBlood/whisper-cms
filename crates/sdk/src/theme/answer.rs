@@ -5,7 +5,8 @@ use std::fmt;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-/// What a handler answers: a page that is rendered from one of the theme's templates, or a redirect.
+/// What a handler answers: a page or a feed that is rendered from one of the theme's templates, or a
+/// redirect.
 ///
 /// The host checks it, and a page that it refuses is the theme's failure. What a handler gives as
 /// text is escaped wherever a template shows it.
@@ -30,9 +31,12 @@ pub struct Answer {
     headers: Vec<Value>,
     /// What the template gets.
     context: Map<String, Value>,
-    /// The values that could not be written, each with why.
+    /// What is wrong with it already, such as each value that could not be written.
     refused: Vec<String>,
 }
+
+/// How the name of a template of XML ends.
+const XML: &str = ".xml";
 
 impl Answer {
     fn new(name: &str, value: &str) -> Self {
@@ -49,7 +53,35 @@ impl Answer {
     /// for what was not found, and otherwise 200.
     #[must_use]
     pub fn page(template: &str) -> Self {
-        Self::new("template", template)
+        let mut answer = Self::new("template", template);
+        if template.ends_with(XML) {
+            let why = format!("`{template}` makes a feed: answer with `Answer::feed`");
+            answer.refused.push(why);
+        }
+        answer
+    }
+
+    /// A feed rendered from `template`, a template of XML such as `feed.xml` for `templates/feed.xml`. Only
+    /// the entry `feed` of [`theme!`](crate::theme!) answers with one.
+    ///
+    /// The host checks the feed before it sends it: each entry has an identity that the host gave, among
+    /// others. If anything is wrong, readers get the feed that WhisperCMS makes.
+    ///
+    /// ```
+    /// use whispercms::theme::Answer;
+    ///
+    /// let feed = Answer::feed("feed.xml").value("feed", "found");
+    /// assert_ne!(feed, Answer::feed("podcast.xml").value("feed", "found"));
+    /// ```
+    #[must_use]
+    pub fn feed(template: &str) -> Self {
+        let mut answer = Self::new("template", template);
+        if !template.ends_with(XML) {
+            let why =
+                format!("a feed needs a template of XML, and `{template}` does not end in `.xml`");
+            answer.refused.push(why);
+        }
+        answer
     }
 
     /// Another address of the site to ask at, such as `/projects/`, for now.

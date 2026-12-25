@@ -212,6 +212,62 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         default: Some("true"),
         summary: "Whether the theme accepts what plugins insert at the end of the body.",
     },
+    Field {
+        name: "accepts.feeds.status",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: None,
+        summary: "Whether the theme accepts the statuses that plugins suggest for feeds; if it does not say so, as for pages.",
+    },
+    Field {
+        name: "accepts.feeds.redirect",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: None,
+        summary: "Whether the theme accepts the redirects that plugins suggest for feeds; if it does not say so, as for pages.",
+    },
+    Field {
+        name: "accepts.feeds.headers",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: None,
+        summary: "Whether the theme accepts the headers that plugins add to feeds, but for content policies; if it does not say so, as for pages.",
+    },
+    Field {
+        name: "accepts.feeds.content_policy",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: None,
+        summary: "Whether the theme accepts the content policies that plugins add to feeds; if it does not say so, as for pages.",
+    },
+    Field {
+        name: "accepts.feeds.feed",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts the elements that plugins add to what a feed says about itself.",
+    },
+    Field {
+        name: "accepts.feeds.entry",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts the elements that plugins add to the entries of feeds.",
+    },
+    Field {
+        name: "accepts.feeds.entry_text_start",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts what plugins insert before the texts of entries of feeds.",
+    },
+    Field {
+        name: "accepts.feeds.entry_text_end",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts what plugins insert after the texts of entries of feeds.",
+    },
 ];
 
 /// Settings that later versions of WhisperCMS will support. A manifest that has one is refused, as

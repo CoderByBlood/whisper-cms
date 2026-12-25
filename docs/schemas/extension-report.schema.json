@@ -542,6 +542,7 @@
         "templates",
         "routes",
         "not_accepted",
+        "not_accepted_in_feeds",
         "events",
         "emits",
         "listens",
@@ -683,6 +684,13 @@
         },
         "not_accepted": {
           "description": "What a theme does not accept of what plugins propose, as `[accepts]` of its manifest names it. Empty for one that accepts everything, and for a plugin.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "not_accepted_in_feeds": {
+          "description": "The same for feeds, as `[accepts.feeds]` names it, with what a theme does not accept for pages either unless it says otherwise there.",
           "type": "array",
           "items": {
             "type": "string"

@@ -26,7 +26,8 @@
         { "$ref": "#/$defs/listing" },
         { "$ref": "#/$defs/date" },
         { "$ref": "#/$defs/author" },
-        { "$ref": "#/$defs/search" }
+        { "$ref": "#/$defs/search" },
+        { "$ref": "#/$defs/feed" }
       ]
     },
     "page": {
@@ -114,6 +115,24 @@
       "additionalProperties": false,
       "properties": {
         "type": { "const": "search" }
+      }
+    },
+    "feed": {
+      "description": "A feed of a listing or an archive (specs/031-feeds).",
+      "type": "object",
+      "required": ["type", "format", "of"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "feed" },
+        "format": { "enum": ["rss", "atom"] },
+        "of": {
+          "description": "The page whose items it has.",
+          "oneOf": [
+            { "$ref": "#/$defs/term" },
+            { "$ref": "#/$defs/listing" },
+            { "$ref": "#/$defs/author" }
+          ]
+        }
       }
     }
   }

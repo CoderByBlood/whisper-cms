@@ -114,8 +114,8 @@ pub fn log_access(granted: bool) -> Access {
 #[must_use]
 pub fn events() -> [Event; 2] {
     [
-        Event::request("GET", "/", None, &[]),
-        Event::request("GET", &"/a".repeat(1_500), None, &[]),
+        Event::request("GET", "/", None, None, &[]),
+        Event::request("GET", &"/a".repeat(1_500), None, None, &[]),
     ]
 }
 

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::ReadError;
+use crate::feed::Format;
 
 mod sealed {
     /// Only the SDK's own event types are events.
@@ -131,6 +132,8 @@ pub struct RequestReceived {
     pub path: String,
     /// The query, without `?`, if there is one.
     pub query: Option<String>,
+    /// The format of the feed that is at the address, if it is one.
+    pub feed: Option<Format>,
     /// The headers that the host passes.
     pub headers: RequestHeaders,
     /// The values that the host cut or changed, such as `path` or `headers.user-agent`.
@@ -169,6 +172,8 @@ pub struct ContentResolved {
 pub struct ResponseAnswering {
     /// The status, such as `200`.
     pub status: u16,
+    /// The format of the feed that is at the address, if it is one.
+    pub feed: Option<Format>,
     /// The headers that the host passes.
     pub headers: ResponseHeaders,
     /// The values that the host cut or changed.
@@ -189,6 +194,8 @@ pub struct ResponseAnswering {
 pub struct ResponseSent {
     /// The status.
     pub status: u16,
+    /// The format of the feed that is at the address, if it is one.
+    pub feed: Option<Format>,
     /// The bytes of the body that were sent.
     pub bytes: u64,
     /// Whether the body was sent to its end.
@@ -299,6 +306,16 @@ impl Object {
             .ok_or_else(|| malformed(name, "is not true or false"))
     }
 
+    /// The format of the feed, if it is one. A host of before feeds does not say.
+    fn feed(&self) -> Result<Option<Format>, ReadError> {
+        match self.0.get("feed") {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => Format::deserialize(value)
+                .map(Some)
+                .or(Err(malformed("feed", "is not a format of feeds"))),
+        }
+    }
+
     /// The headers, each a text when it is there.
     fn headers(&self) -> Result<Headers<'_>, ReadError> {
         match self.value("headers")? {
@@ -376,6 +393,7 @@ impl Event for RequestReceived {
             method,
             path,
             query,
+            feed: object.feed()?,
             headers: RequestHeaders {
                 accept: headers.get("accept")?,
                 accept_language: headers.get("accept-language")?,
@@ -424,6 +442,7 @@ impl Event for ResponseAnswering {
         let headers = object.headers()?;
         Ok(Self {
             status,
+            feed: object.feed()?,
             headers: ResponseHeaders {
                 cache_control: headers.get("cache-control")?,
                 content_length: headers.get("content-length")?,
@@ -449,6 +468,7 @@ impl Event for ResponseSent {
         let object = Object::parse(data)?;
         Ok(Self {
             status: object.status()?,
+            feed: object.feed()?,
             bytes: object.number("bytes")?,
             complete: object.boolean("complete")?,
             milliseconds: object.number("milliseconds")?,

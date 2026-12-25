@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use application::configuration::ProblemCode;
-use domain::template::TemplateLimits;
+use domain::template::{TemplateLimits, TemplateName};
 
 use crate::parse::Found;
 
@@ -46,7 +46,7 @@ struct Vertex<'a> {
 }
 
 struct Search<'a> {
-    names: &'a [&'a str],
+    names: &'a [&'a TemplateName],
     vertices: Vec<Vertex<'a>>,
     path: Vec<usize>,
     found: Vec<(usize, Found)>,
@@ -54,12 +54,16 @@ struct Search<'a> {
 
 /// Checks the edges of the templates `names`: every problem, by the index of its template, and the
 /// links of each.
-pub(crate) fn graph(names: &[&str], edges: &[Vec<Edge>]) -> (Vec<(usize, Found)>, Vec<Links>) {
+pub(crate) fn graph(
+    names: &[&TemplateName],
+    edges: &[Vec<Edge>],
+) -> (Vec<(usize, Found)>, Vec<Links>) {
     let index: BTreeMap<&str, usize> = names
         .iter()
         .enumerate()
-        .map(|(at, name)| (*name, at))
+        .map(|(at, name)| (name.as_str(), at))
         .collect();
+    let is_xml = |at: usize| names.get(at).is_some_and(|name| name.is_xml());
     let mut found = Vec::new();
     let mut vertices: Vec<Vertex<'_>> = edges
         .iter()
@@ -68,9 +72,11 @@ pub(crate) fn graph(names: &[&str], edges: &[Vec<Edge>]) -> (Vec<(usize, Found)>
             edges: edges
                 .iter()
                 .map(|edge| {
-                    let target = index.get(edge.target.as_str()).copied();
+                    let there = index.get(edge.target.as_str()).copied();
+                    let target = there.filter(|there| is_xml(*there) == is_xml(from));
                     if target.is_none() {
-                        found.push((from, missing(edge)));
+                        let problem = there.map_or_else(|| missing(edge), |_| mixed(edge));
+                        found.push((from, problem));
                     }
                     (edge, target, false)
                 })
@@ -111,7 +117,20 @@ fn missing(edge: &Edge) -> Found {
         ProblemCode::TemplateMissing,
         edge.at,
         format!("the theme has no template `{}`", edge.target),
-        "check the name: it is the path below `templates/` without `.html`",
+        "check the name: it is the path below `templates/` without `.html`, or with `.xml`",
+    )
+}
+
+/// The problem of an XML template that names one of HTML, or the other way round.
+fn mixed(edge: &Edge) -> Found {
+    Found::new(
+        ProblemCode::TemplateMissing,
+        edge.at,
+        format!(
+            "`{}` is not of the same format: XML templates and HTML ones do not mix",
+            edge.target
+        ),
+        "name a template whose file ends as this one does, in `.xml` or in `.html`",
     )
 }
 
@@ -178,7 +197,11 @@ impl Search<'_> {
             .iter()
             .skip(begin)
             .chain([&target])
-            .map(|step| format!("`{}`", self.names.get(*step).copied().unwrap_or_default()))
+            .map(|step| {
+                self.names
+                    .get(*step)
+                    .map_or_else(String::new, |name| format!("`{name}`"))
+            })
             .collect();
         self.found.push((
             from,

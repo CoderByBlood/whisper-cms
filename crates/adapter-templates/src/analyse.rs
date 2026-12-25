@@ -1,13 +1,14 @@
-//! Walks a template's tree through the HTML, choosing the escaper of each output and finding the
+//! Walks a template's tree through the HTML or XML, choosing the escaper of each output and finding the
 //! places where none is safe (research R3).
 
 use std::collections::BTreeMap;
 
 use application::configuration::ProblemCode;
 
-use crate::html::{Place, State};
+use crate::html::Place;
 use crate::lex::Delimited;
 use crate::parse::{Found, Node, ends_in_css};
+use crate::state::State;
 
 /// What the walk of one template found.
 #[derive(Debug, Default)]
@@ -21,6 +22,8 @@ pub(crate) struct Analysis {
 }
 
 struct Walk<'a> {
+    /// The name of the format, for problems.
+    format: &'static str,
     analysis: Analysis,
     found: &'a mut Vec<Found>,
     /// The blocks of the layout, for a template that builds on one.
@@ -31,14 +34,17 @@ struct Walk<'a> {
     own: BTreeMap<String, usize>,
 }
 
-/// Walks `nodes` from the text of a document; `layout` holds the blocks of the layout that the
+/// Walks `nodes` from the `start` of a document; `layout` holds the blocks of the layout that the
 /// template builds on.
 pub(crate) fn analyse(
     nodes: &[Node<'_>],
+    start: State,
     layout: Option<&BTreeMap<String, State>>,
     found: &mut Vec<Found>,
 ) -> Analysis {
+    let format = start.format();
     let mut walk = Walk {
+        format,
         analysis: Analysis {
             blocks: layout.cloned().unwrap_or_default(),
             ..Analysis::default()
@@ -48,10 +54,19 @@ pub(crate) fn analyse(
         within: Vec::new(),
         own: BTreeMap::new(),
     };
-    let mut end = walk.nodes(nodes, State::text());
+    let mut end = walk.nodes(nodes, start);
     end.normalize();
     walk.analysis.end = Some(end);
     walk.analysis
+}
+
+/// Where a partial of `format` may be included.
+fn included(format: &str) -> &'static str {
+    if format == "HTML" {
+        "a partial is included only where HTML text is, outside tags, `<svg>`, and `<math>`"
+    } else {
+        "a partial is included only where XML text is, outside tags, comments, and CDATA"
+    }
 }
 
 impl Walk<'_> {
@@ -61,7 +76,9 @@ impl Walk<'_> {
         self.layout.is_some() && self.within.is_empty()
     }
 
+    /// Reports a problem, whose `message` has `{}` for the name of the format.
     fn problem(&mut self, code: ProblemCode, at: usize, message: &str, help: &str) {
+        let message = message.replace("{}", self.format);
         self.found.push(Found::new(code, at, message, help));
     }
 
@@ -118,7 +135,7 @@ impl Walk<'_> {
                 self.joined(
                     &ends,
                     *at,
-                    "the branches of this `if` end in different places of the HTML",
+                    "the branches of this `if` end in different places of the {}",
                 )
                 .unwrap_or(state)
             }
@@ -132,7 +149,7 @@ impl Walk<'_> {
                 self.joined(
                     &[state.clone(), end],
                     *at,
-                    "`{% with %}` ends in another place of the HTML than it begins",
+                    "`{% with %}` ends in another place of the {} than it begins",
                 )
                 .unwrap_or(state)
             }
@@ -145,7 +162,7 @@ impl Walk<'_> {
                     self.problem(
                         ProblemCode::TemplateUnsafePlace,
                         *at,
-                        "a partial is included only where HTML text is, outside tags, `<svg>`, and `<math>`",
+                        included(self.format),
                         "move the include out of the tag or element",
                     );
                 }
@@ -163,7 +180,7 @@ impl Walk<'_> {
                     Some("`super()` is used in a template that builds on no layout")
                 }
                 Some(begun) if begun != state => {
-                    Some("`super()` is used in another place of the HTML than its block begins")
+                    Some("`super()` is used in another place of the {} than its block begins")
                 }
                 _ => None,
             };
@@ -222,7 +239,7 @@ impl Walk<'_> {
         otherwise: Option<&[Node<'_>]>,
         state: State,
     ) -> State {
-        let message = "the body of this `for` ends in another place of the HTML than it begins";
+        let message = "the body of this `for` ends in another place of the {} than it begins";
         let before = self.found.len();
         let end = self.nodes(body, state.clone());
         let mut looped = self.joined(&[state.clone(), end], at, message);
@@ -276,7 +293,7 @@ impl Walk<'_> {
             self.problem(
                 ProblemCode::TemplateBranches,
                 at,
-                "this block ends in another place of the HTML than it begins",
+                "this block ends in another place of the {} than it begins",
                 "close every tag, attribute, and element in the block where it is opened",
             );
         }

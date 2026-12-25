@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use domain::address::{RequestPath, Resolution, Target};
-use domain::configuration::SiteConfiguration;
+use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::extension::trial::{
     Answered, Difference, Get, Inputs, Level, Line, Outcome, RefusedSetting, Sent, Step,
     StepResult, TestFile, Trial, Unsettled,
@@ -29,7 +29,8 @@ use domain::extension::{
 use domain::media::{MediaPath, same_name};
 use domain::proposal::{Decision, Detour};
 use domain::setting::Settings;
-use domain::theme::{Assets, RouteMethod};
+use domain::template::Value;
+use domain::theme::{Assets, PageKind, RouteMethod};
 use jiff::Timestamp;
 use request::{Asking, Refused};
 use services::{Handled, Played};
@@ -47,14 +48,17 @@ use super::{
 };
 use crate::configuration::load::read_problems;
 use crate::configuration::{ConfigurationFiles, Invalid, ReadError};
+use crate::feeds::FeedMarkup;
 use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
+use crate::places::CostlyPlaces;
 use crate::proposals::{Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing};
-use crate::search::SearchPlaces;
-use crate::serving::{AnswerError, RenderedItems, Searching, SiteView, without_content};
+use crate::serving::{
+    AboutSite, AnswerError, Reader, RenderedItems, Searching, SiteView, without_content,
+};
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
-use crate::themes::{self, ActiveTheme, Shown, Themes, answer_watched};
+use crate::themes::{self, ActiveTheme, BuiltInPages, Shown, SitePage, Themes, answer_watched};
 use crate::visibility::Visitors;
 
 /// What loading a package for its tests needs.
@@ -98,6 +102,9 @@ pub struct TrialSite<'a, E, I, K, P> {
     pub rendered: &'a K,
     /// Reads the bodies of its items.
     pub markup: &'a P,
+    /// The templates of the built-in pages, for the feeds that the theme does not make: each its name and
+    /// its text.
+    pub built_in: &'a [(&'a str, &'a str)],
     /// Its media files, each by its path, such as `media/logo.png`.
     pub media: &'a BTreeSet<String>,
 }
@@ -270,7 +277,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup,
+    P: ContentMarkup + FeedMarkup,
 {
     run_with(ports, package, file, |run, get, moment| {
         ask_with_proposals(ports, package, site, run, get, moment)
@@ -313,7 +320,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup,
+    P: ContentMarkup + FeedMarkup,
 {
     let mut collected = Collected::default();
     for (at, (plugin, proposal)) in get.proposals.iter().enumerate() {
@@ -359,6 +366,21 @@ fn facts(get: &Get) -> RequestFacts {
     }
 }
 
+/// What a visitor gets of `detour` without a page, for a `feed` or for a page: of a feed only the status.
+fn detoured(detour: &Detour, feed: bool) -> Option<Answered> {
+    match detour {
+        Detour::Redirect { to, permanent } => {
+            Some(moved(String::new(), to.as_str().to_owned(), *permanent))
+        }
+        Detour::Status(status) if feed => Some(Answered {
+            status: status.get(),
+            redirect: None,
+            ..moved(String::new(), String::new(), false)
+        }),
+        Detour::Status(_) => None,
+    }
+}
+
 /// What the theme in `package` answers to a request at a moment, or a plugin instead of it, with those
 /// of `collected` that are accepted; `None` where the host answers itself.
 fn ask<S, T, M, X, N, E, I, K, P>(
@@ -379,7 +401,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup,
+    P: ContentMarkup + FeedMarkup,
 {
     let base = site.site.base_address();
     let (path, query) = get.parts();
@@ -399,25 +421,27 @@ where
     if media.as_ref().is_some_and(has) || theme.asset(&request).is_some() {
         return Ok(None);
     }
+    let resolution = Visitors::new(site.index, moment).resolve(&request)?;
     let themes = Themes {
         sandbox: ports.sandbox,
         states: run.states,
         engine: site.engine,
+        built_in: built_in(site, &theme, &resolution),
         active: Some(theme),
-        built_in: None,
         began: run.began,
     };
-    let resolution = Visitors::new(site.index, moment).resolve(&request)?;
     // One request after the other: no search ever waits.
-    let places = SearchPlaces::with(1, 0, Duration::ZERO);
+    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
     let view = SiteView {
         index: site.index,
         site: site.site,
+        about: &AboutSite::default(),
         rendered: site.rendered,
         markup: site.markup,
         metrics: ports.metrics,
-        searches: &places,
+        turn: places.turn(),
         moment,
+        reader: Reader::Visitor,
     };
     let searched = searched(&view, &resolution, query)?;
     let wanted = match &resolution {
@@ -435,16 +459,18 @@ where
             }
         }
     };
-    let instead = match collected.detour(ports.proposing.rules.as_ref()) {
-        Some(Detour::Redirect { to, permanent }) => {
-            collected.settle(ports.proposing, path, &mut Made::Detour(None));
-            return Ok(Some(StepResult {
-                answer: Some(moved(String::new(), to.as_str().to_owned(), permanent)),
-                ..StepResult::not_run(Outcome::NotCalled)
-            }));
-        }
+    let feed = wanted.feed().is_some();
+    let detour = collected.detour(ports.proposing.rules.as_ref(), feed);
+    if let Some(answer) = detour.as_ref().and_then(|one| detoured(one, feed)) {
+        collected.settle(ports.proposing, path, &mut Made::Detour(None));
+        return Ok(Some(StepResult {
+            answer: Some(answer),
+            ..StepResult::not_run(Outcome::NotCalled)
+        }));
+    }
+    let instead = match detour {
         Some(Detour::Status(status)) => Some(status),
-        None => None,
+        _ => None,
     };
     let watched = answer_watched(&themes, &view, &wanted, &facts(get), instead)?;
     let route = watched.route.map_or_default(ToString::to_string);
@@ -452,35 +478,67 @@ where
     let answer = match watched.shown {
         Shown::Page(mut page) => {
             settle(Made::Page(&mut page));
-            Some(Answered {
-                route,
-                status: page.status,
-                headers: joined(page.sent_headers()),
-                template: watched
-                    .template
-                    .map(|(name, context)| (name.to_string(), context)),
-                page: Some(page.html),
-                redirect: None,
-            })
+            let template = watched.template;
+            let template = template.map(|(name, context)| (name.to_string(), context));
+            Some(sent(route, page, template, base))
         }
         Shown::Redirect { to, permanent, .. } => {
             settle(Made::Detour(Some(&route)));
             Some(moved(route, to, permanent))
         }
+        // A feed that the theme has no route for.
+        Shown::BuiltIn { mut page, .. } => {
+            settle(page.made());
+            Some(sent(route, page, None, base))
+        }
         // A test never takes a page that is not the theme's for its own.
-        Shown::BuiltIn { .. } | Shown::Failed { .. } | Shown::Unavailable { .. } => {
+        Shown::Failed { .. } | Shown::Unavailable { .. } => {
             settle(Made::Other);
             None
         }
     };
-    // Only an extension in quarantine is not run.
-    Ok(Some(watched.invocation.map_or_else(
-        || StepResult::not_run(Outcome::Quarantined),
-        |invocation| StepResult {
-            answer,
-            ..result(Some(&invocation))
-        },
-    )))
+    // Besides one without a route, only an extension in quarantine is not run.
+    let result = match &watched.invocation {
+        None if answer.is_some() => StepResult::not_run(Outcome::NotCalled),
+        invocation => result(invocation.as_ref()),
+    };
+    Ok(Some(StepResult { answer, ..result }))
+}
+
+/// The answer `page` of `route`, made of `template`, on the site at `base`.
+fn sent(
+    route: String,
+    page: SitePage,
+    template: Option<(String, Value)>,
+    base: &BaseAddress,
+) -> Answered {
+    Answered {
+        route,
+        status: page.status,
+        headers: joined(page.sent_headers()),
+        built_in: template.is_none(),
+        template,
+        entries: page.feed.as_ref().map(|feed| feed.addresses(base)),
+        page: Some(page.html),
+        redirect: None,
+    }
+}
+
+/// The built-in pages, if `resolution` is a feed that `theme` has no route for.
+fn built_in<E: TemplateEngine, I, K, P, L>(
+    site: &TrialSite<'_, E, I, K, P>,
+    theme: &ActiveTheme<L, E::Templates>,
+    resolution: &Resolution,
+) -> Option<BuiltInPages<E::Templates>> {
+    let Resolution::Found { target, .. } = resolution else {
+        return None;
+    };
+    let Target::Feed(feed) = &target.target else {
+        return None;
+    };
+    let kind = PageKind::Feed(feed.format);
+    let none = theme.routes().choose(&kind).is_none();
+    none.then(|| BuiltInPages::compile(&site.engine, site.built_in))?
 }
 
 /// The answer that sends a visitor on to `to`, as `route` of the theme says, or a plugin when that is
@@ -493,6 +551,8 @@ const fn moved(route: String, to: String, permanent: bool) -> Answered {
         template: None,
         page: None,
         redirect: Some(to),
+        built_in: false,
+        entries: None,
     }
 }
 

@@ -353,7 +353,7 @@ fn toml_string(text: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-fn term_id(taxonomy: &str, path: &str) -> Option<TermId> {
+pub(crate) fn term_id(taxonomy: &str, path: &str) -> Option<TermId> {
     TaxonomySlug::new(taxonomy)
         .ok()
         .zip(TermPath::new(path).ok())

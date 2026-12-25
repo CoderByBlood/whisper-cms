@@ -26,8 +26,9 @@ use super::{FieldQuery, Matches, Search};
 /// (specs/014-permalinks-url-resolution research R4, R8); version 6 keeps many items of a term's
 /// archive in one row (docs/arc42 AD-053); version 7 adds redirects (specs/015-redirects research
 /// R7); version 8 adds the digest of what the index holds (specs/018-server-runtime research R5);
-/// version 10 is an index of `tantivy` (specs/030-site-search research R15).
-pub const INDEX_SCHEMA_VERSION: u32 = 10;
+/// version 10 is an index of `tantivy` (specs/030-site-search research R15); version 11 keeps the
+/// segment of feeds in its build record (specs/031-feeds research R3).
+pub const INDEX_SCHEMA_VERSION: u32 = 11;
 
 /// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
 /// moment (specs/030-site-search research R17).

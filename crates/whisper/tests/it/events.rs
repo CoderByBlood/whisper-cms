@@ -170,7 +170,10 @@ fn a_plugin_hears_every_event_of_requests_and_of_the_server() {
             status
         );
         // What was sent is heard after the answer, so the next request waits for it.
-        terminal.wait_for_times(&format!(r#"\"status\":{status},\"bytes\""#), times);
+        terminal.wait_for_times(
+            &format!(r#"\"status\":{status},\"feed\":null,\"bytes\""#),
+            times,
+        );
     }
     terminal.type_keys(CTRL_C);
     let (succeeded, shown) = terminal.finish();
@@ -178,13 +181,13 @@ fn a_plugin_hears_every_event_of_requests_and_of_the_server() {
     let commit = format!("{{\"commit\":\"{}\"}}", site.head("main"));
     let received = |path: &str, query: &str| {
         format!(
-            "{{\"method\":\"GET\",\"path\":\"{path}\",\"query\":{query},\
+            "{{\"method\":\"GET\",\"path\":\"{path}\",\"query\":{query},\"feed\":null,\
              \"headers\":{{\"user-agent\":\"tester\"}},\"cut\":[]}}"
         )
     };
     let sent = |status: u16, bytes: usize| {
         format!(
-            "{{\"status\":{status},\"bytes\":{bytes},\"complete\":true,\"milliseconds\":0,\"cut\":[]}}"
+            "{{\"status\":{status},\"feed\":null,\"bytes\":{bytes},\"complete\":true,\"milliseconds\":0,\"cut\":[]}}"
         )
     };
     // The handler calls every host function for each event; none of them dispatches another
@@ -192,11 +195,11 @@ fn a_plugin_hears_every_event_of_requests_and_of_the_server() {
     let said: Vec<String> = said(&shown).iter().map(|text| timeless(text)).collect();
     let answering = |at: usize| said.get(at).map_or("", String::as_str);
     assert!(
-        answering(3).starts_with("{\"status\":200,\"headers\":{"),
+        answering(3).starts_with("{\"status\":200,\"feed\":null,\"headers\":{"),
         "{said:?}"
     );
     assert!(
-        answering(9).starts_with("{\"status\":200,\"headers\":{"),
+        answering(9).starts_with("{\"status\":200,\"feed\":null,\"headers\":{"),
         "{said:?}"
     );
     let page = answering(3)
@@ -213,7 +216,7 @@ fn a_plugin_hears_every_event_of_requests_and_of_the_server() {
         answering(3).to_owned(),
         sent(200, page),
         received("/old/", "null"),
-        "{\"status\":301,\"headers\":{\"cache-control\":\"max-age=3600\",\"content-length\":\"0\",\
+        "{\"status\":301,\"feed\":null,\"headers\":{\"cache-control\":\"max-age=3600\",\"content-length\":\"0\",\
          \"location\":\"/about/\"},\"cut\":[]}"
             .to_owned(),
         sent(301, 0),
@@ -561,7 +564,7 @@ fn the_documented_examples_run_as_they_say() {
     let (succeeded, shown) = terminal.finish();
     assert!(succeeded, "{shown}");
     let request = "{\"method\":\"GET\",\"path\":\"/old/\",\"query\":null,\
-                   \"headers\":{\"user-agent\":\"reader\"},\"cut\":[]}";
+                   \"feed\":null,\"headers\":{\"user-agent\":\"reader\"},\"cut\":[]}";
     assert_eq!(
         by_whom(&shown),
         [

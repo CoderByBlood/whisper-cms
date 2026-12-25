@@ -350,6 +350,9 @@ impl Manifest {
         let mut refused = self.accepts.refused().peekable();
         let accepts = refused.peek().map(|_| "\n[accepts]\n".to_owned());
         let refused = refused.map(|rule| format!("{} = false\n", rule.key()));
+        let mut said = self.accepts.of_feeds().peekable();
+        let feeds = said.peek().map(|_| "\n[accepts.feeds]\n".to_owned());
+        let said = said.map(|(rule, accepts)| format!("{} = {accepts}\n", rule.key()));
         std::iter::once(format!("schema = {MANIFEST_SCHEMA}\n"))
             .chain(settings)
             .chain(tables)
@@ -359,6 +362,7 @@ impl Manifest {
             .chain(services)
             .chain(declared)
             .chain(accepts.into_iter().chain(refused))
+            .chain(feeds.into_iter().chain(said))
             .collect()
     }
 }

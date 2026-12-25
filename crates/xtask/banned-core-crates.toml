@@ -158,6 +158,11 @@ category = "markup"
 name = "html5ever"
 category = "markup"
 
+# Finished feeds are read there too (feature 31, AD-126).
+[[crate]]
+name = "roxmltree"
+category = "markup"
+
 # Models are called only by `adapter-models`, never while answering a request: no crate of
 # request-path.toml may reach these either (Principle VI, AD-067).
 [[crate]]

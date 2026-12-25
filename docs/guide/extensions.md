@@ -146,7 +146,7 @@ for the log, `observe-requests` when it handles the events of requests, `emit-ev
 [calls services](#calling-services). Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. A plugin that only listens to other plugins requests
 `observe-requests` as optional. `optional` may also name an event of another plugin. `host_interface` is
-the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, `^0.3.6` for one with settings, and `^0.3.7` for a theme with the route `search`. `optional` naming something that the module does not use is
+the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, `^0.3.6` for one with settings, `^0.3.7` for a theme with the route `search`, and `^0.3.8` for a theme with a route for feeds. `optional` naming something that the module does not use is
 refused. `scripts` are the addresses that a plugin that adds scripts wants them from, and `accepts` is what a theme
 [accepts of plugins](themes.md#what-plugins-propose).
 
@@ -213,6 +213,7 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `[test.start]` | expectations | none | What `start` must give, when the plugin has one. |
 | `[[test.step]]` `send` | event | required | The event to send, such as `request.received`. |
 | `method`, `path`, `query`, `headers` | text, text, text, table of texts | `"GET"`, `"/"`, none, none | The request, for `request.received`. Only the headers that the host passes reach the plugin. |
+| `feed` | `rss` or `atom` | none | That the request is for a [feed](themes.md#feeds) of this format, for `request.received`, `response.answering`, and `response.sent`. |
 | `kind`, `address` | text, text | `"post"`, `"/"` | The content, for `content.resolved`: `post`, `page`, or a declared type. |
 | `status`, `headers` | integer, table of texts | `200`, none | The answer, for `response.answering`. |
 | `status`, `bytes`, `complete`, `milliseconds` | integer, integer, boolean, integer | `200`, `0`, `true`, `0` | What was sent, for `response.sent`. |
@@ -881,6 +882,7 @@ expect = { outcome = "completed", denied = { add-scripts = 1 } }
 | `meta` | `Meta::name(name, content)`, `Meta::property(…)` | `propose.meta(place, name, content)`, `propose.property(…)` | `{"insert":"head-end","meta":{"name":"description","content":"Boats"}}` | `propose-responses` |
 | `link` | `Link::new(rel, href)` | `propose.link(place, rel, href)` | `{"insert":"head-end","link":{"rel":"canonical","href":"https://example.com/a/"}}` | `propose-responses` |
 | `html` | `Html::new(html)` | `propose.html(place, html)` | `{"insert":"body-end","html":"<p>Closed.</p>"}` | `propose-responses` |
+| `element` | `Element::ttl(60)`, … | `Element.ttl(60)`, … | `{"insert":"feed","element":"ttl","text":"60"}` | `propose-responses` |
 | `script` | `Script::new(address)` | `propose.script(place, script)` | `{"insert":"body-end","script":"https://stats.example/js/s.js"}` | `add-scripts` |
 
 In Rust, `host.propose(…)` makes a proposal, and `host.add_script(…)` one of a script; `Insert::body_end(…)` and its siblings say where an
@@ -955,6 +957,149 @@ An insertion can have **conditions**, and is for every page without them. All th
 | --------- | ---- | -------------- | ------- |
 | the page is of one of these [kinds](themes.md#routes), at most 20 | `.on_kind("post")` | `new When().onKind("post")` | `"when":{"kinds":["post"]}` |
 | the visitor's path starts with this | `.below("/blog/")` | `new When().below("/blog/")` | `"when":{"path":"/blog/"}` |
+
+### Additions to feeds
+
+A plugin can add to the site's [feeds](configuration.md#feeds) as it does to pages, whether a theme makes them or WhisperCMS. What it adds to pages is
+never in a feed, and what it adds to feeds is never on a page. There are four places:
+
+| Place | Where | Rust | AssemblyScript |
+| ----- | ----- | ---- | -------------- |
+| `feed` | elements among what the feed says about itself | `Insert::feed(element)` | `propose.feed(element)` |
+| `entry` | elements in each entry | `Insert::entry(element)` | `propose.entry(element)` |
+| `entry-text-start` | HTML before the text of each entry | `Insert::entry_text_start(html)` | `propose.entryText(TextPlace.Start, html)` |
+| `entry-text-end` | HTML after the text of each entry | `Insert::entry_text_end(html)` | `propose.entryText(TextPlace.End, html)` |
+
+This plugin puts a line below the text of each post in a feed, and says who may copy it. In a [new project](#start-a-project), it takes the place of the
+starter's plugin and tests. In Rust, `src/lib.rs`:
+
+<!-- feeds: rust src/lib.rs -->
+```rust
+//! Says below each post in a feed where it is from, and who may copy it.
+
+use whispercms::{Element, Host, Html, Insert, RequestReceived};
+
+fn on_request(request: &RequestReceived, host: &impl Host) {
+    if request.feed.is_none() {
+        return;
+    }
+    let line = Html::new("<p>First published on <a href=\"/\">Sea &amp; Salt</a>.</p>");
+    let added = [
+        host.propose(Insert::entry_text_end(line).on_kind("post")),
+        host.propose(Insert::entry(Element::rights("CC BY 4.0")).on_kind("post")),
+    ];
+    for refused in added.into_iter().filter_map(Result::err) {
+        let _ = host.warning(&refused.to_string());
+    }
+}
+
+whispercms::plugin! {
+    request_received: on_request,
+}
+```
+
+In AssemblyScript, `assembly/index.ts`:
+
+<!-- feeds: assemblyscript assembly/index.ts -->
+```ts
+// Says below each post in a feed where it is from, and who may copy it.
+import { Element, Proposed, RequestReceived, TextPlace, When, log, propose } from "@whispercms/sdk";
+
+export function requestReceived(request: RequestReceived): void {
+  if (request.feed == null) return;
+  const line = "<p>First published on <a href=\"/\">Sea &amp; Salt</a>.</p>";
+  const posts = new When().onKind("post");
+  const below = propose.entryText(TextPlace.End, line, posts);
+  const rights = propose.entry(Element.rights("CC BY 4.0"), posts);
+  if (below != Proposed.Taken || rights != Proposed.Taken) log.warning("an addition was refused");
+}
+```
+
+Its test, `tests/feeds.toml`:
+
+<!-- feeds: both tests/feeds.toml -->
+```toml
+format = 1
+
+[[test]]
+name = "adds to feeds, and to nothing else"
+
+[[test.step]]
+send = "request.received"
+path = "/feed/"
+feed = "rss"
+[test.step.expect]
+proposals = [
+    { insert = "entry-text-end", html = "<p>First published on <a href=\"/\">Sea &amp; Salt</a>.</p>", when = { kinds = ["post"] } },
+    { insert = "entry", element = "dc:rights", text = "CC BY 4.0", when = { kinds = ["post"] } },
+]
+
+[[test.step]]
+send = "request.received"
+path = "/"
+expect = { proposals = [] }
+```
+
+- **Conditions** are those of pages, and one more: `.only(Format::Rss)`, `new When().only("rss")`, or `"when":{"format":"rss"}` for feeds of one format. In an entry, a
+  condition on the kind or the path is about the entry's own page; for the feed, about the page that the feed belongs to.
+- **HTML** is as on pages. Addresses in it, and in elements, begin with `/` or `https://`, and WhisperCMS makes them whole. Scripts and `meta` have no place in a feed.
+- A **status**, a **redirect**, and a **header** of a handler that sees every request are for feeds too. `feed` in the event says whether it is one.
+- What is there already stays: an element that is there at most once is in `conflict` with the feed's own, or with that of a plugin before it.
+- All copies in all entries count towards the 128 KiB of a page. What is over it is left out (`too-large`), and so is everything that would break the feed.
+- A server older than host interface 0.3.8 refuses these proposals, and the plugin goes on.
+
+These are the elements. Each has a function in both SDKs, named as it is without `dc:` and `sy:`, such as `Element::itunes_image(…)` and
+`Element.itunesImage(…)`, which takes the text and the needed attributes; `hub` makes a `link` to a hub, and `itunes_subcategory` a category in another.
+`.attribute(name, value)` sets an optional one.
+
+| Element | Where | How many | Format | Text | Attributes |
+| ------- | ----- | -------- | ------ | ---- | ---------- |
+| `link` | feed | any | both | none | `rel` (`alternate`, `related`, `license`, `payment`, `via`, `hub`), `href` (address), `type` (optional; media type), `title` (optional; short words), `hreflang` (optional; language, such as `de`) |
+| `link` | entry | any | both | none | `rel` (`alternate`, `related`, `license`, `payment`, `via`), `href` (address), `type` (optional; media type), `title` (optional; short words), `hreflang` (optional; language, such as `de`) |
+| `category` | feed, entry | any | both | words | none |
+| `copyright` | feed | one | both | text | none |
+| `image` | feed | one | both | none | `url` (address) |
+| `enclosure` | entry | one | both | none | `url` (address), `length` (number), `type` (media type) |
+| `ttl` | feed | one | RSS | number from 1 | none |
+| `dc:creator` | feed, entry | any | both | text | none |
+| `dc:subject` | feed, entry | any | both | text | none |
+| `dc:rights` | feed, entry | any | both | text | none |
+| `sy:updatePeriod` | feed | one | both | `hourly`, `daily`, `weekly`, `monthly`, `yearly` | none |
+| `sy:updateFrequency` | feed | one | both | number from 1 | none |
+| `media:content` | entry | any | both | none | `url` (address), `type` (optional; media type), `medium` (optional; `image`, `audio`, `video`, `document`, `executable`), `width` (optional; number from 1), `height` (optional; number from 1), `duration` (optional; number) |
+| `media:thumbnail` | entry | any | both | none | `url` (address), `width` (optional; number from 1), `height` (optional; number from 1) |
+| `media:description` | entry | one | both | text | none |
+| `media:credit` | entry | one | both | text | none |
+| `itunes:author` | feed, entry | one | RSS | text | none |
+| `itunes:title` | feed, entry | one | RSS | text | none |
+| `itunes:subtitle` | feed, entry | one | RSS | text | none |
+| `itunes:summary` | feed, entry | one | RSS | text | none |
+| `itunes:image` | feed, entry | one | RSS | none | `href` (address) |
+| `itunes:category` | feed | any | RSS | none | `text` (short words) |
+| `itunes:explicit` | feed, entry | one | RSS | `true`, `false` | none |
+| `itunes:type` | feed | one | RSS | `episodic`, `serial` | none |
+| `itunes:new-feed-url` | feed | one | RSS | address | none |
+| `itunes:block` | feed, entry | one | RSS | `Yes` | none |
+| `itunes:complete` | feed | one | RSS | `Yes` | none |
+| `itunes:duration` | entry | one | RSS | seconds, or `1:02:03` | none |
+| `itunes:episode` | entry | one | RSS | number from 1 | none |
+| `itunes:season` | entry | one | RSS | number from 1 | none |
+| `itunes:episodeType` | entry | one | RSS | `full`, `trailer`, `bonus` | none |
+| `podcast:guid` | feed | one | RSS | UUID | none |
+| `podcast:locked` | feed | one | RSS | `yes`, `no` | none |
+| `podcast:medium` | feed | one | RSS | `podcast`, `music`, `video`, `film`, `audiobook`, `newsletter`, `blog`, `course` | none |
+| `podcast:funding` | feed, entry | any | RSS | short words | `url` (address) |
+| `podcast:person` | feed, entry | any | RSS | short words | `role` (optional; short words), `group` (optional; short words), `img` (optional; address), `href` (optional; address) |
+| `podcast:location` | feed, entry | any | RSS | short words | `rel` (optional; `subject`, `creator`), `geo` (optional; short words), `osm` (optional; short words), `country` (optional; short words) |
+| `podcast:license` | feed, entry | one | RSS | short words | `url` (optional; address) |
+| `podcast:txt` | feed, entry | any | RSS | text | `purpose` (optional; short words) |
+| `podcast:transcript` | entry | any | RSS | none | `url` (address), `type` (media type), `language` (optional; language, such as `de`), `rel` (optional; `captions`) |
+| `podcast:chapters` | entry | one | RSS | none | `url` (address), `type` (media type) |
+| `podcast:season` | entry | one | RSS | number | `name` (optional; short words) |
+| `podcast:episode` | entry | one | RSS | number, such as `3.5` | `display` (optional; words, at most 32 characters) |
+
+A text has at most 4,000 characters. Words are one line of as many, and short words one of at most 128. In Atom, `copyright` is written as `rights`, `image` as `logo`, and `enclosure` as a link; in
+RSS, `link` is written as `atom:link`. `itunes:category` can have one more inside it.
 
 ### Limits of proposals
 
@@ -2220,6 +2365,14 @@ homepage = "https://acme.example/gallery"
 | `accepts.head_end` | boolean | no | true | Whether the theme accepts what plugins insert at the end of the head. |
 | `accepts.body_start` | boolean | no | true | Whether the theme accepts what plugins insert at the start of the body. |
 | `accepts.body_end` | boolean | no | true | Whether the theme accepts what plugins insert at the end of the body. |
+| `accepts.feeds.status` | boolean | no | — | Whether the theme accepts the statuses that plugins suggest for feeds; if it does not say so, as for pages. |
+| `accepts.feeds.redirect` | boolean | no | — | Whether the theme accepts the redirects that plugins suggest for feeds; if it does not say so, as for pages. |
+| `accepts.feeds.headers` | boolean | no | — | Whether the theme accepts the headers that plugins add to feeds, but for content policies; if it does not say so, as for pages. |
+| `accepts.feeds.content_policy` | boolean | no | — | Whether the theme accepts the content policies that plugins add to feeds; if it does not say so, as for pages. |
+| `accepts.feeds.feed` | boolean | no | true | Whether the theme accepts the elements that plugins add to what a feed says about itself. |
+| `accepts.feeds.entry` | boolean | no | true | Whether the theme accepts the elements that plugins add to the entries of feeds. |
+| `accepts.feeds.entry_text_start` | boolean | no | true | Whether the theme accepts what plugins insert before the texts of entries of feeds. |
+| `accepts.feeds.entry_text_end` | boolean | no | true | Whether the theme accepts what plugins insert after the texts of entries of feeds. |
 
 The name before the `/` in `id` is the publisher's name in the site's policy. It and the
 extension's name are also names of folders, so the rules for files' names hold for them too.
@@ -2271,7 +2424,7 @@ support it.
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.7` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.8` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -2284,7 +2437,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.7. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.8. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -2461,16 +2614,16 @@ The data is JSON in UTF-8, without spaces, with the keys in the order below:
 
 | Event | Data |
 | ----- | ---- |
-| `request.received` | `method`, `path`, `query` (or `null`), `headers`, `cut` |
+| `request.received` | `method`, `path`, `query` (or `null`), `feed` (`rss`, `atom`, or `null`), `headers`, `cut` |
 | `content.resolved` | `kind` (`post`, `page`, or the name of a declared type), `address`, `cut` |
-| `response.answering` | `status`, `headers`, `cut` |
-| `response.sent` | `status`, `bytes` (of the body that was sent), `complete` (whether it was sent to its end), `milliseconds` (from the request to the end), `cut` |
+| `response.answering` | `status`, `feed`, `headers`, `cut` |
+| `response.sent` | `status`, `feed`, `bytes` (of the body that was sent), `complete` (whether it was sent to its end), `milliseconds` (from the request to the end), `cut` |
 | `system.started`, `system.stopping` | `commit` (the commit that the site is served from) |
 
 For example:
 
 ```json
-{"method":"GET","path":"/blog/","query":"page=2","headers":{"accept":"text/html","user-agent":"Browser/1.0"},"cut":[]}
+{"method":"GET","path":"/blog/","query":"page=2","feed":null,"headers":{"accept":"text/html","user-agent":"Browser/1.0"},"cut":[]}
 ```
 
 An event of another plugin has its full name, and the values that `listens` names for it, in the order of their names; one that is missing is

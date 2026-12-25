@@ -8,6 +8,7 @@ use domain::extension::{
     PackageFingerprint, PackagePath,
 };
 use domain::policy::{ExtensionId, KeyFingerprint, PolicySet, SigningKey};
+use domain::theme::Routes;
 use tracing::Span;
 
 use super::contents::{Contents, at, changed, limit, read_contents, read_list};
@@ -121,11 +122,12 @@ const BEFORE_MANIFEST: [ProblemCode; 15] = [
 ];
 
 /// The problems after those of the manifest, in the order of the checks.
-const AFTER_MANIFEST: [ProblemCode; 30] = [
+const AFTER_MANIFEST: [ProblemCode; 31] = [
     ProblemCode::WrongPlace,
     ProblemCode::IncompatibleHost,
     ProblemCode::AssetType,
     ProblemCode::TemplateNotHtml,
+    ProblemCode::FeedTemplate,
     ProblemCode::TemplateTooMany,
     ProblemCode::TemplateTooLarge,
     ProblemCode::TemplateEncoding,
@@ -673,9 +675,31 @@ pub(super) fn describe_problems(
     let ManifestRead {
         kind,
         host,
+        manifest,
         mut problems,
         ..
     } = described;
+    let routes = manifest.iter().flat_map(|manifest| &manifest.routes);
+    let says = { manifest.iter() }.any(|manifest| manifest.accepts.of_feeds().next().is_some());
+    let feeds = says || { routes.flat_map(Routes::all) }.any(|route| route.target.is_feed());
+    let early = host.as_ref().and_then(|(range, position)| {
+        let needed = Some(range.with_feeds()).filter(|needed| feeds && needed != range)?;
+        Some((range, *position, needed))
+    });
+    problems.extend(early.map(|(range, position, needed)| {
+        Problem::new(
+            ProblemCode::IncompatibleHost,
+            &at(folder, PackagePath::MANIFEST),
+            format!(
+                "the theme has a route for feeds or says what it accepts for them, which came with host \
+                 interface 0.3.8, but \
+                 `host_interface` is {range}"
+            ),
+        )
+        .at(position)
+        .setting("host_interface")
+        .help(Some(format!("write `host_interface = \"{needed}\"`")))
+    }));
     let offered = HostInterface::CURRENT;
     let refused = host.and_then(|(range, position)| {
         range

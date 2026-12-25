@@ -181,6 +181,20 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
     )
     .unwrap_err();
     assert_eq!(refused, ListError::OtherConfiguration);
+    // The segment of feeds is part of what the index was built with (specs/031-feeds).
+    let other = Permalinks {
+        feeds: None,
+        ..Permalinks::default()
+    };
+    let refused = resolve_address(
+        &store,
+        &CommitId::from_bytes(COMMIT),
+        rules(&zone(), &other),
+        "/",
+        today(),
+    )
+    .unwrap_err();
+    assert_eq!(refused, ListError::OtherConfiguration);
     let redirects = domain::redirect::Redirects::new(false, Vec::new()).unwrap();
     let zone = zone();
     let refused = resolve_address(

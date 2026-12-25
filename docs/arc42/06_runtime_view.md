@@ -156,6 +156,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
    - A file of `media/` at the served commit comes before anything else at its address (AD-064). Its first visitor has it written out of Git to `cache/media/` in the site directory, named by its blob; from there it is sent in pieces of 64 KiB, whole or in part.
    - `/_whisper/` below the server's root, whatever the base address, is the server's own: `/_whisper/health` says whether it accepts requests, and no content, redirect, or base address may use it.
    - The search address, `/search/` unless the site says otherwise, reads the search `q` from the query. The search takes one of its places or waits for one (AD-122), then the index finds which items are visible, and among them those with the words; the domain scores them, and one page of them is what the theme's route `search` or the built-in page shows. When there is no place in time, the answer is 503 with `Retry-After`. `/?s=` leads there.
+   - An address that ends in the word for feeds, `/feed/` unless the site says otherwise, names the feed of the page before it (6.12).
    - Server queries the content index for relevant content, metadata, and taxonomies.
    - Content events are dispatched to the plugins.
    - Where content refers to visitor data by pseudonymous identifier (for example an approved comment), display data is joined from the operational store.
@@ -470,7 +471,31 @@ The `whisper secret` commands find the instance and load its configuration as `w
 
 [The contract](../../specs/028-outbound-network/contracts/services.md) has every rule and limit.
 
-## 6.12 Summary
+## 6.12 A Feed
+**Summary:** A reader asks for a feed of the site. The theme can make it, plugins can add to it, and there is always one of WhisperCMS's own. Nothing that is not a correct feed is sent.
+
+### **Actors**
+- **Reader**: a program that asks for the feed again and again
+- **Web Server**
+- **Event Bus**, with the handlers of plugins
+- **Application** (`application::feeds`)
+- **Theme** in the sandbox
+
+### **Sequence**
+
+![WhisperCMS Feed](../diagrams/WhisperCMS-Flow-Server-Feed.svg)
+
+1. **The address.** The ending is taken off, and the rest is resolved as for a page (AD-124). The home address, the listing of a type, a term, and an author have a feed as long as visitors see their page; the site's own is always there. Where a redirect leads to such a page, the feed's address leads to its feed.
+2. **The events** are those of a page, and say which format it is. A status or a redirect of a plugin that the theme accepts is the answer, and no feed is made.
+3. **A place.** Feeds and searches share the places for costly requests (AD-129). Without one in time, the answer is 503 with `Retry-After`.
+4. **The items.** The newest visible items with a date are read. Their HTML comes from the index (AD-123), and its addresses become whole ones, as readers show it elsewhere.
+5. **The theme.** If it has a route for this feed, its handler names a template of XML (AD-127). The finished feed is read as a whole and checked (AD-126). Any failure counts towards quarantine, and the reader gets the built-in feed; at an address of the theme's own, there is none, and the answer is 500.
+6. **Additions of plugins** go into the theme's feed, and into the built-in one while the theme works. The feed is then checked again. If it were wrong with them, it is sent without them, and the log says so.
+7. **The answer** has the type of its format and an `ETag`, so a reader who has it already gets 304 without a body.
+
+[The contract](../../specs/031-feeds/contracts/http.md) lists every answer.
+
+## 6.13 Summary
 **Summary:** WhisperCMS runtime flows are deterministic, observable, and safe.
 
 - **Startup Flow:** Deterministic initialization, signer and signature verification, and safe registration; content updates re-ingested, configuration updates applied by blue-green swap.

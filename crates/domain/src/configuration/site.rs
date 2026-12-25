@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
+use super::{FeedSettings, InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
 use crate::address::{Address, Addresses, Permalinks};
 use crate::content::{ContentKind, ContentTypes, Taxonomies};
 use crate::extension::{MANIFEST_SCHEMA, PluginOrder};
@@ -466,6 +466,7 @@ pub struct SiteConfiguration {
     plugin_order: PluginOrder,
     language: Option<Language>,
     search_leaves_out: BTreeSet<ContentKind>,
+    feeds: FeedSettings,
 }
 
 impl SiteConfiguration {
@@ -496,6 +497,7 @@ impl SiteConfiguration {
             plugin_order: PluginOrder::default(),
             language: None,
             search_leaves_out: BTreeSet::new(),
+            feeds: FeedSettings::default(),
         }
     }
 
@@ -619,6 +621,19 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn search_leaves_out(&self) -> &BTreeSet<ContentKind> {
         &self.search_leaves_out
+    }
+
+    /// The same configuration whose feeds are made by `feeds` (specs/031-feeds data-model.md).
+    #[must_use]
+    pub fn with_feeds(self, feeds: FeedSettings) -> Self {
+        Self { feeds, ..self }
+    }
+
+    /// How the site's feeds are made. Where they are, and whether there are any, is in
+    /// [`Self::permalinks`].
+    #[must_use]
+    pub const fn feeds(&self) -> &FeedSettings {
+        &self.feeds
     }
 
     /// The site's permalink settings.

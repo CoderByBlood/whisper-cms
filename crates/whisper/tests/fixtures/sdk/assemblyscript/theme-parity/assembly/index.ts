@@ -4,6 +4,8 @@
 
 import {
   Answer,
+  Feed,
+  Feeds,
   FieldValue,
   Fields,
   Found,
@@ -94,6 +96,10 @@ class Said {
     }
     const body: Html | null = item.body;
     this.say(name + ".body", (body != null).toString());
+    if (item.identity != null) {
+      this.optional(name + ".identity", item.identity);
+      this.say(name + ".summary", (item.summary != null).toString());
+    }
   }
 
   listing(name: string, listing: Listing): void {
@@ -114,6 +120,29 @@ class Said {
       this.say(name + ".date.year", date.year.toString());
       this.say(name + ".date.month", date.month.toString());
       this.say(name + ".date.day", date.day.toString());
+    }
+  }
+
+  feeds(name: string, feeds: Feeds | null): void {
+    this.optional(name + ".rss", feeds != null ? feeds.rss : null);
+    this.optional(name + ".atom", feeds != null ? feeds.atom : null);
+  }
+
+  feed(feed: Feed): void {
+    this.say("feed.format", feed.format);
+    this.say("feed.of", feed.of);
+    this.optional("feed.title", feed.title);
+    this.say("feed.description", (feed.description != null).toString());
+    this.optional("feed.address", feed.address);
+    this.say("feed.self", feed.ownAddress);
+    this.say("feed.identity", feed.identity);
+    this.optional("feed.updated", feed.updated);
+    this.optional("feed.type", feed.type);
+    const term = feed.term;
+    if (term != null) this.term("feed.term", term);
+    this.optional("feed.author", feed.author);
+    for (let index = 0; index < feed.items.length; index++) {
+      this.item("feed.items", feed.items[index]);
     }
   }
 
@@ -151,6 +180,7 @@ class Said {
     this.say("site.time_zone", facts.timeZone);
     this.optional("site.language", facts.language);
     this.optional("site.search", facts.search);
+    this.feeds("site.feeds", facts.feeds);
   }
 
   // What `items` gives.
@@ -176,6 +206,7 @@ function show(request: Request): Answer {
   const found: Found = site.found();
   said.say("found.kind", found.kind);
   said.optional("found.search", found.search);
+  said.feeds("found.feeds", found.feeds);
   const answer = Answer.page("page").value("found", "found");
   const item = found.item;
   if (item != null) {
@@ -257,6 +288,18 @@ export function ask(request: Request): Answer {
     said.say("what", "unknown");
   }
   return answer.with("said", said.lines);
+}
+
+// Shows the request and the feed that was found, in a feed.
+export function atom(request: Request): Answer {
+  const said = new Said();
+  said.request(request);
+  const found: Found = site.found();
+  said.say("found.kind", found.kind);
+  said.feeds("found.feeds", found.feeds);
+  const feed: Feed | null = found.feed;
+  if (feed != null) said.feed(feed);
+  return Answer.feed("atom.xml").with("feed", feed).with("said", said.lines);
 }
 
 // Characters that the SDK writes in another way, and those next to them, each after none to three others:

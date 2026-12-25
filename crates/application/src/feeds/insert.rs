@@ -1,0 +1,308 @@
+//! Putting what plugins add into a feed (specs/031-feeds research R12).
+
+use std::collections::BTreeMap;
+
+use domain::feed::{Element, FeedFormat, FeedLimits, FeedPlace, Writing, escape_xml};
+use domain::html::whole;
+use domain::proposal::{Decision, Inserted as What, Insertion, Place, ProposalLimits};
+
+use super::ItsPage;
+
+/// Where the elements of a feed, or of an entry of it, go, as [`FeedMarkup::feed_places`](super::FeedMarkup::feed_places)
+/// finds it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ElementPlace {
+    /// The place, in bytes.
+    pub at: usize,
+    /// The namespace of each prefix that is declared there; that without a prefix is under nothing.
+    pub namespaces: BTreeMap<String, String>,
+    /// The elements that are there: the namespace, or nothing, the name, and the attribute `rel`.
+    pub there: Vec<(String, String, Option<String>)>,
+}
+
+/// Where the text of an entry is that holds HTML.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextPlace {
+    /// Where it starts, in bytes, after the tag.
+    pub start: usize,
+    /// Where it ends, in bytes, before the tag.
+    pub end: usize,
+    /// It, as a reader finds it.
+    pub text: String,
+}
+
+/// The places of an entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EntryPlaces {
+    /// Its identity.
+    pub identity: String,
+    /// Where elements go.
+    pub elements: ElementPlace,
+    /// Its whole text, or its summary when there is none; `None` when it has neither as HTML.
+    pub text: Option<TextPlace>,
+}
+
+/// The places of a feed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FeedPlaces {
+    /// Where the elements go that say something about the feed.
+    pub feed: ElementPlace,
+    /// Its title.
+    pub title: String,
+    /// The entries, in their order.
+    pub entries: Vec<EntryPlaces>,
+}
+
+/// The feed that something is added to.
+#[derive(Clone, Copy, Debug)]
+pub struct Adding<'a> {
+    /// Its format.
+    pub format: FeedFormat,
+    /// What comes before the path in an address on the site, such as `https://example.com`.
+    pub origin: &'a str,
+    /// The page that it belongs to.
+    pub page: &'a ItsPage,
+    /// The pages of its entries, by their identities.
+    pub entries: &'a BTreeMap<String, ItsPage>,
+}
+
+impl Adding<'_> {
+    /// Whether `insertion` is for the feed or the entry that belongs to `page`.
+    fn is_for(&self, insertion: &Insertion, page: &ItsPage) -> bool {
+        let path = page.address.strip_prefix(self.origin).unwrap_or_default();
+        insertion.applies_in_feed(self.format, page.kind.as_ref(), path)
+    }
+}
+
+/// A feed with what was added.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inserted {
+    /// The feed.
+    pub text: String,
+    /// What became of each insertion, in their order.
+    pub decisions: Vec<Decision>,
+    /// The texts of entries that something was added to, as a reader finds them.
+    pub texts: Vec<String>,
+}
+
+/// What was added to the text of an entry.
+#[derive(Clone, Debug, Default)]
+struct Around {
+    before: String,
+    after: String,
+}
+
+/// Something at a place.
+type Piece = (usize, String);
+
+/// What is being put into a feed.
+struct Work<'a> {
+    adding: &'a Adding<'a>,
+    places: FeedPlaces,
+    pieces: Vec<Piece>,
+    around: Vec<Around>,
+    /// The bytes that can still be added.
+    room: usize,
+}
+
+/// `feed`, which has `places`, with what `wanted` adds to it, in that order. An element that can be there once
+/// and is there already stays as it is; that of the feed goes before all, and then the first. What does not fit
+/// into all of its places is in none.
+pub(super) fn insert(
+    feed: &str,
+    places: FeedPlaces,
+    adding: &Adding<'_>,
+    wanted: &[&Insertion],
+) -> Inserted {
+    let larger = FeedLimits::FEED.saturating_sub(feed.len());
+    let mut work = Work {
+        around: vec![Around::default(); places.entries.len()],
+        adding,
+        places,
+        pieces: Vec::new(),
+        room: ProposalLimits::INSERTIONS.min(larger),
+    };
+    let decisions = wanted.iter().map(|one| work.add(one)).collect();
+    let Work {
+        places,
+        mut pieces,
+        around,
+        ..
+    } = work;
+    let texts = around.into_iter().zip(places.entries);
+    let texts = texts.filter_map(|(Around { before, after }, entry)| {
+        let text = entry.text?.text;
+        let changed = !(before.is_empty() && after.is_empty());
+        changed.then(|| format!("{before}{text}{after}"))
+    });
+    // Stable: those at one place stay in their order.
+    pieces.sort_by_key(|(at, _)| *at);
+    Inserted {
+        text: spliced(feed, &pieces),
+        decisions,
+        texts: texts.collect(),
+    }
+}
+
+/// `text` with `pieces`, which are in the order of their places.
+pub(crate) fn spliced(text: &str, pieces: &[Piece]) -> String {
+    let more: usize = pieces.iter().map(|(_, piece)| piece.len()).sum();
+    let mut all = String::with_capacity(text.len() + more);
+    let mut done = 0;
+    for (at, piece) in pieces {
+        all.push_str(text.get(done..*at).unwrap_or_default());
+        all.push_str(piece);
+        done = *at;
+    }
+    all.push_str(text.get(done..).unwrap_or_default());
+    all
+}
+
+impl Work<'_> {
+    /// Adds what `insertion` is, if it can.
+    fn add(&mut self, insertion: &Insertion) -> Decision {
+        match (insertion.place(), insertion.inserted()) {
+            (Place::Feed(FeedPlace::Feed), What::Element(element)) => {
+                self.add_to_feed(insertion, element)
+            }
+            (Place::Feed(FeedPlace::Entry), What::Element(element)) => {
+                self.add_to_entries(insertion, element)
+            }
+            (Place::Feed(place), What::Html(html)) => {
+                self.add_to_texts(insertion, place == FeedPlace::EntryTextStart, html)
+            }
+            _ => Decision::NotHere,
+        }
+    }
+
+    fn writing(&self) -> Writing<'_> {
+        Writing {
+            format: self.adding.format,
+            origin: self.adding.origin,
+            about: (&self.places.title, &self.adding.page.address),
+        }
+    }
+
+    /// Whether `size` more bytes fit, which are then taken.
+    fn takes(&mut self, size: usize) -> bool {
+        let left = self.room.checked_sub(size);
+        self.room = left.unwrap_or(self.room);
+        left.is_some()
+    }
+
+    fn add_to_feed(&mut self, insertion: &Insertion, element: &Element) -> Decision {
+        if !self.adding.is_for(insertion, self.adding.page) {
+            return Decision::NotHere;
+        }
+        let Some(piece) = self.places.feed.piece(element, &self.writing()) else {
+            return Decision::Conflict;
+        };
+        if !self.takes(piece.1.len()) {
+            return Decision::TooLarge;
+        }
+        self.pieces.push(piece);
+        self.places.feed.note(element, self.adding.format);
+        Decision::Applied
+    }
+
+    /// The entries that `insertion` is for, with their positions and their pages.
+    fn meant(&self, insertion: &Insertion) -> Vec<(usize, &EntryPlaces, &ItsPage)> {
+        let entries = self.places.entries.iter().enumerate();
+        entries
+            .filter_map(|(number, entry)| {
+                let page = self.adding.entries.get(&entry.identity);
+                page.filter(|page| self.adding.is_for(insertion, page))
+                    .map(|page| (number, entry, page))
+            })
+            .collect()
+    }
+
+    fn add_to_entries(&mut self, insertion: &Insertion, element: &Element) -> Decision {
+        let meant = self.meant(insertion);
+        if meant.is_empty() {
+            return Decision::NotHere;
+        }
+        let writing = self.writing();
+        let pieces: Vec<(usize, Piece)> = meant
+            .into_iter()
+            .filter_map(|(number, entry, _)| {
+                let piece = entry.elements.piece(element, &writing);
+                piece.map(|piece| (number, piece))
+            })
+            .collect();
+        if pieces.is_empty() {
+            return Decision::Conflict;
+        }
+        if !self.takes(pieces.iter().map(|(_, (_, piece))| piece.len()).sum()) {
+            return Decision::TooLarge;
+        }
+        for (number, piece) in pieces {
+            self.pieces.push(piece);
+            let entry = self.places.entries.get_mut(number).into_iter();
+            entry.for_each(|entry| entry.elements.note(element, self.adding.format));
+        }
+        Decision::Applied
+    }
+
+    /// Adds `html` before or after the texts.
+    fn add_to_texts(&mut self, insertion: &Insertion, before: bool, html: &str) -> Decision {
+        let meant = self.meant(insertion);
+        if meant.is_empty() {
+            return Decision::NotHere;
+        }
+        let pieces: Vec<(usize, usize, String)> = meant
+            .into_iter()
+            .filter_map(|(number, entry, page)| {
+                let at = { entry.text.as_ref() }
+                    .map(|place| if before { place.start } else { place.end });
+                at.map(|at| (number, at, whole(html, self.adding.origin, &page.address)))
+            })
+            .collect();
+        if pieces.is_empty() {
+            return Decision::NoPlace;
+        }
+        let written: Vec<_> = { pieces.iter() }
+            .map(|(_, at, html)| (*at, escape_xml(html)))
+            .collect();
+        if !self.takes(written.iter().map(|(_, piece)| piece.len()).sum()) {
+            return Decision::TooLarge;
+        }
+        self.pieces.extend(written);
+        for (number, _, html) in pieces {
+            let around = self.around.get_mut(number).into_iter();
+            around.for_each(|around| {
+                let side = if before {
+                    &mut around.before
+                } else {
+                    &mut around.after
+                };
+                side.push_str(&html);
+            });
+        }
+        Decision::Applied
+    }
+}
+
+impl ElementPlace {
+    /// `element` as it is written here, unless it can be here once and is.
+    fn piece(&self, element: &Element, writing: &Writing<'_>) -> Option<Piece> {
+        let own = element.is(writing.format);
+        let is_there = element.rule().once
+            && self
+                .there
+                .iter()
+                .any(|(space, name, rel)| (space.as_str(), name.as_str(), rel.as_deref()) == own);
+        let declared = |prefix: &str, space: &str| {
+            let declared = self.namespaces.get(prefix).map(String::as_str);
+            declared.unwrap_or_default() == space
+        };
+        (!is_there).then(|| (self.at, element.xml(writing, declared)))
+    }
+
+    /// Notes that `element` is here now.
+    fn note(&mut self, element: &Element, format: FeedFormat) {
+        let (space, name, rel) = element.is(format);
+        let rel = rel.map(str::to_owned);
+        self.there.push((space.to_owned(), name.to_owned(), rel));
+    }
+}

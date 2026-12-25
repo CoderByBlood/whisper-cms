@@ -31,7 +31,7 @@
           "const": "rendered"
         },
         "html": {
-          "description": "The page, every value escaped for its place.",
+          "description": "The page, or the XML of a feed, every value escaped for its place.",
           "type": "string"
         }
       }

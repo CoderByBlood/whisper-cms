@@ -51,7 +51,7 @@ fn captured(gave: Invocation) -> Captured {
     let message = Proven::needless(found.endpoint, b"secret".to_vec()).unwrap();
     let asked = EndpointAsked::new(&found, &request, Timestamp::UNIX_EPOCH, message);
     let ((), mut captured) = capture(|_| {
-        let (proposed, _) = bus.propose(bus.observe(|| (request, None)));
+        let (proposed, _) = bus.propose(bus.observe(None, || (request, None)));
         let facts = |_: &EndpointOutcome| AnswerFacts {
             status: 200,
             headers: vec![],

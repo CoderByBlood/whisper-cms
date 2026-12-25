@@ -266,6 +266,7 @@ fn a_request_has_nothing_that_tells_who_asked() {
             r#"{"cut":[],"found":"not-found","headers":{"accept-language":"en"},"method":"GET","#,
             r#""moment":"2026-06-01T00:00:00Z","path":"/blog/x/","query":{"q":["boats","2"]},"#,
             r#""route":"fallback","segments":{},"site":{"address":"https://example.com/blog/","#,
+            r#""feeds":{"atom":"/blog/feed/atom/","rss":"/blog/feed/"},"#,
             r#""home":"/blog/","search":"/blog/search/","time_zone":"UTC","title":"Example"}}"#
         )
     );

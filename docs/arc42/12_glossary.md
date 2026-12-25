@@ -151,6 +151,11 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Search** | What a visitor types to find items, and the page that shows what was found, at `/search/` unless the site says otherwise. |
 | **Stem** | What forms of one word share by the published rules of a language: `boat` and `boats` have one (AD-120). |
 | **Common Word** | A word such as `the` that a search in the site's language leaves out, unless it is in quotes or there is no other. |
+| **Feed** | A file in RSS or Atom with the newest items of a page that lists some, which programs read again and again to tell what is new, at `…/feed/` and `…/feed/atom/` unless the site says otherwise (AD-124). |
+| **Entry** | One item in a feed, with its title, address, date, and text or summary. |
+| **Reader** | A program that subscribes to feeds, such as a feed reader or a podcast app; also who uses it. |
+| **Identity (of an entry)** | What a reader knows an entry by, a UUID made of the site's host and the item's file (AD-125). It is no identity of the policy. |
+| **Built-In Feed** | The feed that WhisperCMS makes itself: when the theme has no route for feeds, and when the theme's feed fails (AD-126). |
 | **Call** | What a plugin sends to a service, made by WhisperCMS after the handler that hands it over. It can take several attempts, be lost, and arrive twice. |
 | **Outcome** | What came of a call: an answer, or the kind of its failure. The plugin is told in the phase of that name. |
 | **Proof** | What shows that a message comes from who has the shared secret: a signature of the message, or a token in a header. WhisperCMS checks it (AD-107). |
@@ -177,7 +182,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Phase** | One of the steps of a request, each once and in this order: observe, propose, answer, apply, finalize; *endpoint* in the place of *answer* for a request to an endpoint; and start, system, and outcome outside requests. Each allows some host calls (AD-081). |
 | **Dispatch** | Running the handlers of one event, one after another in the order of the extensions' names, each within its share of the budget. |
 | **Response Proposal** | A suggestion a plugin makes for the response being served: a status, a redirect, a header, or an insertion. The host checks it when it is made, the theme accepts or discards it, and it never persists (AD-097). |
-| **Insertion** | A response proposal that puts an entry of the head, HTML, or a script at one of four places of a page, perhaps only under conditions (AD-097). |
+| **Insertion** | A response proposal that puts an entry of the head, HTML, or a script at one of four places of a page, or an element or HTML into a feed (AD-128), perhaps only under conditions (AD-097). |
 | **Acceptance Rules** | The table `accepts` of a theme's manifest, which says what the theme refuses of plugins' response proposals (AD-098). |
 | **Development Mode** | `whisper serve --development`: answers show in headers which plugins ran and what became of their proposals; with `--dry-run`, none is applied. |
 | **Change Proposal** | A request to change content, configuration, or stored data, submitted to the core by extension code — a plugin, a theme handling visitor input, or an agent. The core validates and records it in the operational store, and the policy engine decides it. |

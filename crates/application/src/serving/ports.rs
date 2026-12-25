@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use domain::address::{Address, Paged, RequestPath, Target};
 use domain::content::{ContentId, ContentKind, VisibleFrom};
+use domain::feed::FeedFormat;
 use domain::html::RenderedContent;
 use domain::media::{MediaType, ServedPath};
-use domain::proposal::Detour;
+use domain::proposal::{Detour, ErrorStatus};
 use domain::redirect::Destination;
 use domain::repository::BlobId;
 use jiff::Timestamp;
@@ -193,6 +194,8 @@ pub struct FoundItem {
 pub struct Finding {
     /// The item, when it is one, and not a listing or an archive.
     pub item: Option<FoundItem>,
+    /// The format of the feed that is there, if it is one, also at an address of the theme's own.
+    pub feed: Option<FeedFormat>,
     /// What is there.
     pub place: Place,
 }
@@ -219,6 +222,13 @@ pub enum Place {
         /// Whether it is for good.
         permanent: bool,
     },
+    /// Another address of the site to ask at, which the query names.
+    Elsewhere {
+        /// The path, with the query that it is asked with if there is one.
+        location: String,
+        /// Whether it is for good.
+        permanent: bool,
+    },
     /// A file, as [`Answer::Media`].
     Media {
         /// The file, to be opened.
@@ -235,12 +245,17 @@ pub enum Place {
 }
 
 /// What a visitor gets at an address.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
-    /// A page of the theme.
+    /// A page of the theme, or a feed: the theme's, or without a route the built-in one.
     Page(SitePage),
     /// A built-in page, as the theme shows none.
     BuiltIn(SitePage),
+    /// Not the feed that was asked for, but only this status, as a plugin says.
+    NoFeed {
+        /// The status.
+        status: ErrorStatus,
+    },
     /// An address of the theme's own, whose handler failed, or a built-in page that cannot be made.
     ThemeFailed {
         /// Why, for the log and never for a visitor.
@@ -248,6 +263,11 @@ pub enum Answer {
     },
     /// The search page, while too many others are searching.
     SearchBusy {
+        /// How long to wait before asking again.
+        retry: Duration,
+    },
+    /// A feed, while too many others are asked for.
+    FeedBusy {
         /// How long to wait before asking again.
         retry: Duration,
     },

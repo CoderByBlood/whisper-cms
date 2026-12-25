@@ -4,6 +4,7 @@ use std::fmt;
 
 use super::{PageKind, RoutePattern};
 use crate::address::{Matched, RequestPath};
+use crate::feed::FeedFormat;
 
 /// The method of a route.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -32,6 +33,41 @@ pub enum RouteTarget {
     Fallback,
     /// An address of the theme's own.
     Address(RoutePattern),
+    /// The feeds of the site, in one format or in both (specs/031-feeds research R9).
+    Feed(Option<FeedFormat>),
+    /// A feed in this format at an address of the theme's own.
+    OwnFeed(FeedFormat, RoutePattern),
+}
+
+impl RouteTarget {
+    /// The addresses of the theme's own that it answers, if any.
+    #[must_use]
+    pub const fn pattern(&self) -> Option<&RoutePattern> {
+        match self {
+            Self::Address(pattern) | Self::OwnFeed(_, pattern) => Some(pattern),
+            Self::Kind(_) | Self::Fallback | Self::Feed(_) => None,
+        }
+    }
+
+    /// Whether it answers feeds, which only an XML template can make.
+    #[must_use]
+    pub const fn is_feed(&self) -> bool {
+        matches!(self, Self::Feed(_) | Self::OwnFeed(..))
+    }
+
+    /// Whether it answers pages of `kind`, and how closely: 1 for a route of the kind itself, and 0 for
+    /// one of others too.
+    fn answers(&self, kind: &PageKind) -> Option<u8> {
+        match (self, kind) {
+            (Self::Feed(None), PageKind::Feed(_)) => Some(0),
+            (Self::Feed(Some(own)), PageKind::Feed(format)) => (own == format).then_some(1),
+            // Whatever a theme does for all other pages makes no feed.
+            (_, PageKind::Feed(_)) => None,
+            (Self::Kind(own), kind) => (own == kind).then_some(1),
+            (Self::Fallback, _) => Some(0),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for RouteTarget {
@@ -40,6 +76,9 @@ impl fmt::Display for RouteTarget {
             Self::Kind(kind) => kind.fmt(f),
             Self::Fallback => f.write_str("fallback"),
             Self::Address(pattern) => pattern.fmt(f),
+            Self::Feed(None) => f.write_str("feed"),
+            Self::Feed(Some(format)) => write!(f, "feed:{format}"),
+            Self::OwnFeed(format, pattern) => write!(f, "feed:{format} {pattern}"),
         }
     }
 }
@@ -68,8 +107,8 @@ pub enum RouteProblem {
     /// It names no page kind, or one with a name that no type or taxonomy can have.
     #[error(
         "there is no such page kind; there are `home`, `post`, `page`, `item:<type>`, \
-         `listing:<type>`, `archive:<taxonomy>`, `author-archive`, `date-archive`, `not-found`, \
-         `fallback`, and addresses, which begin with `/`"
+         `listing:<type>`, `archive:<taxonomy>`, `author-archive`, `date-archive`, `search`, \
+         `not-found`, `fallback`, `feed`, `feed:rss`, `feed:atom`, and addresses, which begin with `/`"
     )]
     Kind,
     /// It is below an address that is the host's.
@@ -113,6 +152,7 @@ impl Route {
     /// assert_eq!(Route::parse("GET post").map(|one| one.to_string()), Ok("GET post".to_owned()));
     /// assert_eq!(Route::parse("POST post"), Err(RouteProblem::Method));
     /// assert_eq!(Route::parse("GET posts"), Err(RouteProblem::Kind));
+    /// assert!(Route::parse("GET feed:rss /podcast/").is_ok());
     /// ```
     ///
     /// # Errors
@@ -138,6 +178,21 @@ fn parse_target(text: &str) -> Result<RouteTarget, RouteProblem> {
     if text == "fallback" {
         return Ok(RouteTarget::Fallback);
     }
+    if text == "feed" {
+        return Ok(RouteTarget::Feed(None));
+    }
+    if let Some(feed) = text.strip_prefix("feed:") {
+        let (format, address) = feed
+            .split_once(' ')
+            .map_or((feed, None), |(format, address)| (format, Some(address)));
+        let format = FeedFormat::parse(format).ok_or(RouteProblem::Kind)?;
+        return match address {
+            None => Ok(RouteTarget::Feed(Some(format))),
+            Some(address) => {
+                RoutePattern::parse(address).map(|address| RouteTarget::OwnFeed(format, address))
+            }
+        };
+    }
     PageKind::parse(text)
         .map(RouteTarget::Kind)
         .ok_or(RouteProblem::Kind)
@@ -154,7 +209,6 @@ impl fmt::Display for Route {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Routes {
     routes: Vec<Route>,
-    fallback: usize,
 }
 
 /// A problem of a list of routes.
@@ -206,17 +260,17 @@ impl Routes {
         let mut problems: Vec<_> = conflicts.collect();
         let fallback = routes
             .iter()
-            .position(|route| route.target == RouteTarget::Fallback);
-        match fallback {
-            Some(fallback) if problems.is_empty() => Ok(Self { routes, fallback }),
-            Some(_) => Err(problems),
-            None => {
-                problems.push(RoutesProblem {
-                    at: None,
-                    problem: RouteProblem::NoFallback,
-                });
-                Err(problems)
-            }
+            .any(|route| route.target == RouteTarget::Fallback);
+        if !fallback {
+            problems.push(RoutesProblem {
+                at: None,
+                problem: RouteProblem::NoFallback,
+            });
+        }
+        if problems.is_empty() {
+            Ok(Self { routes })
+        } else {
+            Err(problems)
         }
     }
 
@@ -227,30 +281,27 @@ impl Routes {
     }
 
     /// The number and the target of the route that answers pages of `kind`: its own, or the
-    /// fallback.
+    /// fallback. The fallback answers no feeds, so a theme without a route for those has none; one for both
+    /// formats gives way to one for `kind`'s.
     #[must_use]
-    pub fn choose(&self, kind: &PageKind) -> (usize, &RouteTarget) {
-        self.routes
-            .iter()
-            .map(|route| &route.target)
-            .enumerate()
-            .find(|(_, target)| matches!(target, RouteTarget::Kind(own) if own == kind))
-            .unwrap_or((self.fallback, &RouteTarget::Fallback))
+    pub fn choose(&self, kind: &PageKind) -> Option<(usize, &RouteTarget)> {
+        let targets = self.routes.iter().map(|route| &route.target).enumerate();
+        let answering = targets.filter_map(|(number, target)| {
+            let closeness = target.answers(kind)?;
+            Some((closeness, number, target))
+        });
+        let closest = answering.max_by_key(|(closeness, ..)| *closeness);
+        closest.map(|(_, number, target)| (number, target))
     }
 
     /// The number and the target of the route whose address `request` is at, if there is one, and
     /// what it matched.
     #[must_use]
     pub fn address(&self, request: &RequestPath) -> Option<(usize, &RouteTarget, Matched)> {
-        self.routes
-            .iter()
-            .enumerate()
-            .find_map(|(number, route)| match &route.target {
-                RouteTarget::Address(pattern) => pattern
-                    .matches(request)
-                    .map(|matched| (number, &route.target, matched)),
-                RouteTarget::Kind(_) | RouteTarget::Fallback => None,
-            })
+        self.routes.iter().enumerate().find_map(|(number, route)| {
+            let matched = route.target.pattern()?.matches(request)?;
+            Some((number, &route.target, matched))
+        })
     }
 }
 
@@ -261,12 +312,8 @@ fn conflict(first: &Route, route: &Route) -> Option<RouteProblem> {
             first: first.clone(),
         });
     }
-    match (&first.target, &route.target) {
-        (RouteTarget::Address(one), RouteTarget::Address(another)) if one.overlaps(another) => {
-            Some(RouteProblem::Overlap {
-                first: first.clone(),
-            })
-        }
-        _ => None,
-    }
+    let (one, another) = (first.target.pattern()?, route.target.pattern()?);
+    one.overlaps(another).then(|| RouteProblem::Overlap {
+        first: first.clone(),
+    })
 }

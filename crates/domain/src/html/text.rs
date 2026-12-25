@@ -140,7 +140,7 @@ fn description(tag: &str) -> Option<&str> {
 }
 
 /// The length of the tag that `html` begins with: to the first `>` outside a quoted value.
-fn tag(html: &str) -> usize {
+pub(super) fn tag(html: &str) -> usize {
     let mut quoted = false;
     html.find(|character| {
         quoted ^= character == '"';

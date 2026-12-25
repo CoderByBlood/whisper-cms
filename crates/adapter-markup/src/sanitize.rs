@@ -4,9 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use ammonia::{Builder, UrlRelative};
-use domain::html::{AddressUse, OutlineEntry, PermittedHtml};
+use domain::html::{AddressUse, OutlineEntry, PermittedHtml, candidates};
 
-use crate::finish::{NOWHERE, candidates, contained, tidy};
+use crate::finish::{NOWHERE, contained, tidy};
 use crate::tags::{Token, read, write};
 
 /// The elements removed with their content, which is not text for a reader.

@@ -18,6 +18,7 @@ use application::extensions::ModuleReader;
 use domain::content::ContentKind;
 use domain::extension::trial::Inputs;
 use domain::extension::{EventName, HostInterface};
+use domain::feed::FeedFormat;
 use domain::repository::CommitId;
 use serde_json::Value;
 use wasmi::{Caller, Engine, Extern, Linker, Module, Store};
@@ -132,10 +133,16 @@ fn headers(headers: &BTreeMap<String, String>) -> String {
     format!("{{ {} }}", pairs.join(", "))
 }
 
+/// The line of a step about a feed of `format`.
+fn of_feed(format: Option<FeedFormat>) -> String {
+    format.map_or_else(String::new, |format| format!("feed = \"{format}\""))
+}
+
 /// The step of a test file that sends `inputs`.
 fn step(inputs: &Inputs) -> String {
     let body = match inputs {
         Inputs::Request {
+            feed,
             method,
             path,
             query,
@@ -145,10 +152,11 @@ fn step(inputs: &Inputs) -> String {
                 .as_ref()
                 .map_or_else(String::new, |query| format!("query = {}\n", quoted(query)));
             format!(
-                "method = {}\npath = {}\n{query}headers = {}",
+                "method = {}\npath = {}\n{query}headers = {}\n{}",
                 quoted(method),
                 quoted(path),
-                headers(sent)
+                headers(sent),
+                of_feed(*feed)
             )
         }
         Inputs::Content { kind, address } => {
@@ -159,18 +167,25 @@ fn step(inputs: &Inputs) -> String {
             )
         }
         Inputs::Answering {
+            feed,
             status,
             headers: sent,
         } => {
-            format!("status = {status}\nheaders = {}", headers(sent))
+            format!(
+                "status = {status}\nheaders = {}\n{}",
+                headers(sent),
+                of_feed(*feed)
+            )
         }
         Inputs::Sent {
+            feed,
             status,
             bytes,
             complete,
             milliseconds,
         } => format!(
-            "status = {status}\nbytes = {bytes}\ncomplete = {complete}\nmilliseconds = {milliseconds}"
+            "status = {status}\nbytes = {bytes}\ncomplete = {complete}\nmilliseconds = {milliseconds}\n{}",
+            of_feed(*feed)
         ),
         Inputs::Started { commit } | Inputs::Stopping { commit } => {
             format!("commit = {}", quoted(commit.as_str()))
@@ -209,12 +224,14 @@ fn every_value_of_every_event_reaches_the_plugin_as_the_host_sent_it() {
     // The examples of docs/guide/extensions.md, and values that the host cuts or changes.
     let inputs = [
         Inputs::Request {
+            feed: None,
             method: "GET".to_owned(),
             path: "/blog/".to_owned(),
             query: Some("page=2".to_owned()),
             headers: pairs(&[("accept", "text/html"), ("user-agent", "Browser/1.0")]),
         },
         Inputs::Request {
+            feed: Some(FeedFormat::Rss),
             method: "POST".to_owned(),
             path: format!("/{}", "a".repeat(5000)),
             query: None,
@@ -225,10 +242,12 @@ fn every_value_of_every_event_reaches_the_plugin_as_the_host_sent_it() {
             address: "/blog/hello/".to_owned(),
         },
         Inputs::Answering {
+            feed: Some(FeedFormat::Atom),
             status: 404,
             headers: pairs(&[("content-type", "text/html"), ("etag", "\"x1\"")]),
         },
         Inputs::Sent {
+            feed: Some(FeedFormat::Rss),
             status: 200,
             bytes: 1234,
             complete: false,
@@ -294,6 +313,7 @@ fn reading_and_handling_the_largest_request_costs_at_most_two_million_units_of_w
         .map(|name| (*name, long.as_str()))
         .collect();
     let largest = Inputs::Request {
+        feed: None,
         method: "GET".to_owned(),
         path: format!("/{}", "p".repeat(5000)),
         query: Some("q".repeat(5000)),
@@ -416,7 +436,7 @@ fn unknown_fields_are_ignored_and_a_missing_value_is_named_before_the_handler_st
         let texts: Vec<&str> = lines.iter().map(|(_, text)| text.as_str()).collect();
         assert_eq!(
             texts,
-            ["method=GET\npath=/x\nquery=null\nheaders.accept=a\ncut="],
+            ["method=GET\npath=/x\nquery=null\nfeed=null\nheaders.accept=a\ncut="],
             "{language}"
         );
         let (ended, lines) = handled(&module, missing);

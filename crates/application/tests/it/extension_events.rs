@@ -193,7 +193,7 @@ fn answer() -> AnswerFacts {
 
 /// A request up to the moment before it is sent: with an item, or without.
 fn up_to_sending(bus: &Bus, item: bool) -> Applied<RequestEvents> {
-    let (proposed, _) = bus.propose(bus.observe(|| facts(item)));
+    let (proposed, _) = bus.propose(bus.observe(None, || facts(item)));
     let (answered, ()) = bus.answer(proposed, || (), |()| answer());
     bus.apply(answered, Made::Other).0
 }
@@ -208,7 +208,7 @@ const SENT: SentFacts = SentFacts {
 #[test]
 fn each_phase_runs_its_handlers_in_order_with_their_shares() {
     let bus = bus(site());
-    let observed = bus.observe(|| facts(true));
+    let observed = bus.observe(None, || facts(true));
     let (proposed, _) = bus.propose(observed);
     let share = (10_000_000, Duration::from_micros(12_500));
     let event = |id: &str, event: &str, (work, time): (u64, Duration)| {
@@ -250,11 +250,11 @@ fn each_phase_runs_its_handlers_in_order_with_their_shares() {
     assert_eq!(
         data,
         [
-            r#"{"method":"GET","path":"/2026/hello/","query":"a=1","headers":{"user-agent":"Browser"},"cut":[]}"#,
-            r#"{"method":"GET","path":"/2026/hello/","query":"a=1","headers":{"user-agent":"Browser"},"cut":[]}"#,
+            r#"{"method":"GET","path":"/2026/hello/","query":"a=1","feed":null,"headers":{"user-agent":"Browser"},"cut":[]}"#,
+            r#"{"method":"GET","path":"/2026/hello/","query":"a=1","feed":null,"headers":{"user-agent":"Browser"},"cut":[]}"#,
             r#"{"kind":"post","address":"/2026/hello/","cut":[]}"#,
-            r#"{"status":200,"headers":{"content-type":"text/html"},"cut":[]}"#,
-            r#"{"status":200,"bytes":1234,"complete":true,"milliseconds":7,"cut":[]}"#,
+            r#"{"status":200,"feed":null,"headers":{"content-type":"text/html"},"cut":[]}"#,
+            r#"{"status":200,"feed":null,"bytes":1234,"complete":true,"milliseconds":7,"cut":[]}"#,
         ]
     );
 }
@@ -320,7 +320,7 @@ fn without_subscriptions_nothing_is_gathered_or_run() {
     assert!(bus.subscriptions().is_empty());
     assert_eq!(bus.extensions().loaded.len(), 1);
     let asked = Cell::new(false);
-    let observed = bus.observe(|| {
+    let observed = bus.observe(None, || {
         asked.set(true);
         facts(true)
     });
@@ -348,7 +348,7 @@ fn only_what_was_sent_is_heard_without_handlers_before_the_answer() {
     )];
     let bus = bus(load(&packages, &grants(&["acme/a"], &["acme/a"])));
     let asked = Cell::new(false);
-    let observed = bus.observe(|| {
+    let observed = bus.observe(None, || {
         asked.set(true);
         facts(true)
     });
@@ -371,7 +371,7 @@ fn only_what_was_sent_is_heard_without_handlers_before_the_answer() {
 fn nothing_of_one_request_reaches_the_handlers_of_the_next() {
     let bus = bus(site());
     let first = up_to_sending(&bus, true);
-    let second = bus.observe(|| {
+    let second = bus.observe(None, || {
         let (mut request, item) = facts(false);
         request.path = "/other/".to_owned();
         request.query = None;
@@ -404,11 +404,11 @@ fn nothing_of_one_request_reaches_the_handlers_of_the_next() {
     assert_eq!(
         data,
         [
-            r#"{"method":"GET","path":"/other/","query":null,"headers":{},"cut":[]}"#,
-            r#"{"method":"GET","path":"/other/","query":null,"headers":{},"cut":[]}"#,
-            r#"{"status":404,"headers":{},"cut":[]}"#,
-            r#"{"status":200,"bytes":1234,"complete":true,"milliseconds":7,"cut":[]}"#,
-            r#"{"status":404,"bytes":1234,"complete":true,"milliseconds":7,"cut":[]}"#,
+            r#"{"method":"GET","path":"/other/","query":null,"feed":null,"headers":{},"cut":[]}"#,
+            r#"{"method":"GET","path":"/other/","query":null,"feed":null,"headers":{},"cut":[]}"#,
+            r#"{"status":404,"feed":null,"headers":{},"cut":[]}"#,
+            r#"{"status":200,"feed":null,"bytes":1234,"complete":true,"milliseconds":7,"cut":[]}"#,
+            r#"{"status":404,"feed":null,"bytes":1234,"complete":true,"milliseconds":7,"cut":[]}"#,
         ]
     );
 }

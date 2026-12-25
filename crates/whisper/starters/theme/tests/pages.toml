@@ -107,3 +107,18 @@ moment = 2026-12-21T09:00:00Z
 get = "/about/"
 [test.step.expect]
 page = ["<script src=\"/assets/mode.js?v=", "<link rel=\"stylesheet\" href=\"/assets/site.css?v=", "id=\"mode\""]
+
+[[test]]
+name = "a page names its feeds"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+get = "/"
+[test.step.expect]
+page = ["type=\"application/rss+xml\" title=\"Sea &amp; Salt\" href=\"/feed/\"", "type=\"application/atom+xml\" title=\"Sea &amp; Salt\" href=\"/feed/atom/\""]
+page-without = [" – Sea &amp; Salt\""]
+
+[[test.step]]
+get = "/tag/wood/"
+[test.step.expect]
+page = ["href=\"/feed/\"", "title=\"wood – Sea &amp; Salt\" href=\"/tag/wood/feed/\"", "href=\"/tag/wood/feed/atom/\""]

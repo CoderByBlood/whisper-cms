@@ -40,6 +40,9 @@ whispercms::theme! {
     archive("categories"): any,
     archive("tags"): broken,
     address("/projects/{name}/"): any,
+    feed: any,
+    feed("rss"): any,
+    feed("atom", "/news/{name}/"): any,
 }
 
 /// Has the route `number` answered by a site that was asked for `/a/` and found a post.
@@ -57,7 +60,7 @@ fn answered(number: i32, length: i32) -> (bool, Recorder) {
 
 #[test]
 fn each_route_calls_its_handler_by_its_number() {
-    assert_eq!(__whispercms_routes::<Recorder>().len(), 13);
+    assert_eq!(__whispercms_routes::<Recorder>().len(), 16);
     let answer = |number, length| {
         let (good, site) = answered(number, length);
         assert!(good, "{:?}", site.lines());
@@ -88,7 +91,7 @@ fn what_cannot_be_answered_fails_and_says_why() {
             })
             .collect::<String>()
     };
-    for number in [-1, 13] {
+    for number in [-1, 16] {
         let expected = format!("route {number} could not be answered: the theme has no such route");
         assert_eq!(told(answered(number, 0)), expected);
     }
@@ -112,7 +115,8 @@ fn a_request_is_read_as_the_host_writes_it_and_what_is_not_known_is_ignored() {
     let data = br#"{"route":"post","method":"GET","path":"/2026/12/hello/","query":{"q":["boats","b"],
         "e":[]},"segments":{"name":"boat"},"headers":{"accept-language":"en","x-new":"1"},
         "cut":["query"],"moment":"2026-12-21T09:00:00Z","site":{"title":"Example",
-        "address":"https://example.com/","home":"/","time_zone":"UTC","language":"pt-BR","search":"/busca/","more":1},"found":"post","new":{}}"#;
+        "address":"https://example.com/","home":"/","time_zone":"UTC","language":"pt-BR","search":"/busca/",
+        "feeds":{"rss":"/feed/","atom":"/feed/atom/"},"more":1},"found":"post","new":{}}"#;
     let request: Request = serde_json::from_slice(data).unwrap();
     assert_eq!(
         (request.query("q"), request.query("e")),
@@ -131,6 +135,12 @@ fn a_request_is_read_as_the_host_writes_it_and_what_is_not_known_is_ignored() {
     assert_eq!(language.as_deref(), Some("pt-BR"));
     assert_eq!(search.as_deref(), Some("/busca/"));
     assert_eq!(example.site.search, None);
+    let feeds = request.site.feeds.unwrap();
+    assert_eq!(
+        (feeds.rss.as_str(), feeds.atom.as_str()),
+        ("/feed/", "/feed/atom/")
+    );
+    assert_eq!(example.site.feeds, None);
     assert_eq!(
         (request.found.as_str(), request.cut),
         ("post", vec!["query".to_owned()])
@@ -144,6 +154,8 @@ fn the_section_has_the_routes_in_their_order() {
         ("fallback", ""),
         ("item", "recipes"),
         ("address", "/projects/{name}/"),
+        ("feed", ""),
+        ("feed", "rss /podcast/"),
     ];
     const LENGTH: usize = section_len(ROUTES, &[]);
     assert_eq!(section_len(std::hint::black_box(ROUTES), &[]), LENGTH);
@@ -151,7 +163,7 @@ fn the_section_has_the_routes_in_their_order() {
     assert_eq!(
         String::from_utf8_lossy(&written),
         "host-interface=^0.3.1\nkind=theme\nGET author-archive\nGET fallback\nGET item:recipes\n\
-         GET /projects/{name}/\n"
+         GET /projects/{name}/\nGET feed\nGET feed:rss /podcast/\n"
     );
     assert_eq!(
         &section::<4>(ROUTES, &[]),

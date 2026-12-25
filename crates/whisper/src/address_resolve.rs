@@ -7,6 +7,7 @@ use application::visibility::{AddressReport, resolve_address};
 use domain::address::{Paged, Resolution, Target};
 use domain::configuration::BaseAddress;
 use domain::content::ContentKind;
+use domain::feed::FeedFormat;
 
 use crate::cli::AddressResolveArgs;
 use crate::content_list::{Refusal, listed};
@@ -56,7 +57,17 @@ fn item_kind(kind: &ContentKind) -> &str {
 
 /// `target`, in words.
 fn described(target: &Paged) -> String {
-    let named = match &target.target {
+    let named = named(&target.target);
+    if target.page.get() == 1 {
+        named
+    } else {
+        format!("{named}, page {}", target.page.get())
+    }
+}
+
+/// `target`, in words, without its page.
+fn named(target: &Target) -> String {
+    match target {
         Target::Item(id) => format!("{} {}", item_kind(&id.kind()), id.path().as_str()),
         Target::Term(term) => {
             let taxonomy = match term.taxonomy().as_str() {
@@ -81,11 +92,13 @@ fn described(target: &Paged) -> String {
             format!("{} of {period}", kind.folder())
         }
         Target::Author { kind, name } => format!("{} by {}", kind.folder(), name.as_str()),
-    };
-    if target.page.get() == 1 {
-        named
-    } else {
-        format!("{named}, page {}", target.page.get())
+        Target::Feed(feed) => {
+            let format = match feed.format {
+                FeedFormat::Rss => "RSS",
+                FeedFormat::Atom => "Atom",
+            };
+            format!("{format} feed of {}", named(&feed.of.page()))
+        }
     }
 }
 
@@ -125,6 +138,9 @@ fn target_json(target: &Target) -> serde_json::Value {
             "type": "term", "taxonomy": term.taxonomy().as_str(), "path": term.path().as_str(),
         }),
         Target::Search => serde_json::json!({ "type": "search" }),
+        Target::Feed(feed) => serde_json::json!({
+            "type": "feed", "format": feed.format.as_str(), "of": target_json(&feed.of.page()),
+        }),
         Target::Listing(kind) => serde_json::json!({ "type": "listing", "kind": kind.folder() }),
         Target::Date { kind, date } => serde_json::Value::Object(
             [

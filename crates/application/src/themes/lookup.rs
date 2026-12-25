@@ -6,6 +6,7 @@ use domain::content::{
     ContentDate, ContentType, Decimal, FieldText, FieldType, FieldValue, TaxonomySlug, TermId,
     TermPath, WrittenDate,
 };
+use domain::feed::Identity;
 use domain::search::{SearchTerms, Typed};
 use domain::template::Value;
 use domain::theme::{
@@ -20,7 +21,7 @@ use crate::index::{
 };
 use crate::markup::ContentMarkup;
 use crate::search::{SearchError, SearchQuestion, search};
-use crate::serving::{AnswerError, RenderedItems, SiteView};
+use crate::serving::{AnswerError, Reader, RenderedItems, SiteView};
 use crate::telemetry::catalogue::THEME_LOOKUPS;
 use crate::telemetry::{Label, Metrics};
 
@@ -30,6 +31,8 @@ pub(super) struct Asking<'a, I, K, P, M> {
     assets: &'a AssetAddresses,
     /// What each lookup gave, if anything.
     pub(super) lookups: Vec<Option<Value>>,
+    /// The identities of the items in them, for a feed.
+    pub(super) entries: Vec<Identity>,
     /// The last of them, as JSON.
     json: String,
     /// The bytes that all of them have, bodies included.
@@ -117,6 +120,7 @@ where
             view,
             assets,
             lookups: Vec::new(),
+            entries: Vec::new(),
             json: String::new(),
             spent: 0,
             failed: None,
@@ -172,8 +176,14 @@ where
             .iter()
             .filter_map(|id| view.visitors().item(id).transpose());
         seen.map(|item| {
-            let (value, size) = view.item(&item?, bodies)?;
-            self.spent += size;
+            let mut room = usize::MAX;
+            let item = item?;
+            let value = view.item(&item, bodies.then_some(&mut room))?;
+            if view.reader == Reader::Subscriber {
+                let base = view.site.base_address();
+                self.entries.push(Identity::of_item(base, &item.item.id()));
+            }
+            self.spent += usize::MAX - room;
             self.enough(false).map(|()| value)
         })
         .collect()
@@ -288,7 +298,7 @@ where
             size,
             hurried: true,
         };
-        let found = search(&view.visitors(), &question, view.searches, view.metrics);
+        let found = search(&view.visitors(), &question, view.turn, view.metrics);
         let found = found.map_err(|error| match error {
             SearchError::Off => Stop::Refused(LookupRefusal::NoSearch),
             SearchError::Busy => Stop::Refused(LookupRefusal::Busy),

@@ -54,6 +54,26 @@ fn a_test_that_holds_passes() {
 }
 
 #[test]
+fn an_event_can_be_about_a_feed() {
+    let plugin = built("rust", "feeds");
+    let expect = Expect::outcome(Outcome::Completed);
+    let refusal = "the proposal is refused: it must lead to another address of the site, or in a feed begin with \
+                   `/` or `https://`";
+    let request = { expect.clone() }
+        .line(Level::Info, "request=atom")
+        .line(Level::Info, refusal);
+    let test = plugin
+        .test("feeds")
+        .send(Step::request("GET", "/feed/").feed("atom").expect(request))
+        .send(
+            { Step::answering(200).feed("rss") }
+                .expect(expect.clone().line(Level::Info, "answering=rss")),
+        )
+        .send(Step::sent(200, 5).expect(expect.line(Level::Info, "sent=null")));
+    run(&test).assert_passed();
+}
+
+#[test]
 fn grants_decide_whether_the_plugin_is_loaded() {
     let plugin = built("rust", "hello");
     let not_loaded = || Step::request("GET", "/").expect(Expect::outcome(Outcome::NotLoaded));
@@ -355,6 +375,8 @@ fn a_theme_is_asked_for_the_addresses_of_a_site() {
             headers: BTreeMap::new(),
             template: Some("page".to_owned()),
             redirect: None,
+            built_in: false,
+            entries: None,
         }
     );
     assert_eq!(moved.answer, None);
@@ -431,6 +453,54 @@ fn what_a_plugin_proposes_is_expected_and_reported() {
         );
     let report = run(&elsewhere);
     report.assert_passed();
+}
+
+/// specs/031-feeds/contracts/test-file.md.
+#[test]
+fn a_feed_is_the_themes_or_the_built_in_one() {
+    let entries = |expect: Expect| {
+        ["third", "second", "first"]
+            .iter()
+            .fold(expect, |expect, name| {
+                expect.entry(&format!("/2026/12/{name}/"))
+            })
+    };
+    let own = Expect::outcome(Outcome::Completed)
+        .route("feed:rss")
+        .template("mine.xml")
+        .built_in(false)
+        .page("<title>Mine: ");
+    let lie = Expect::outcome(Outcome::BadAnswer).fault("breaks a rule at line 10, column 1");
+    let test = built("rust", "theme-feeds")
+        .test("feeds")
+        .site(SITE)
+        .moment(MOMENT)
+        .send(Step::get("/feed/").expect(entries(own)))
+        .send(Step::get("/feed/?do=lie").expect(lie));
+    run(&test).assert_passed();
+    let built_in = entries(Expect::outcome(Outcome::NotCalled).built_in(true));
+    let test = built("rust", "theme-small")
+        .test("no feeds")
+        .site(SITE)
+        .moment(MOMENT)
+        .send(Step::get("/feed/").expect(built_in))
+        .send(Step::get("/feed/").expect(Expect::nothing().no_entries()));
+    let report = run(&test);
+    let [feed, wrong] = report.steps() else {
+        panic!("{:?}", report.steps());
+    };
+    assert_eq!(feed.differences, []);
+    assert_eq!(
+        feed.answer
+            .as_ref()
+            .unwrap()
+            .entries
+            .as_ref()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(wrong.differences[0].field, "entries");
 }
 
 #[test]

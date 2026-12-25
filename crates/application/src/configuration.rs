@@ -6,6 +6,7 @@
 //! values (research R2).
 
 mod document;
+mod feeds;
 pub(crate) mod fields;
 mod html;
 mod ingress;

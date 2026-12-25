@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use application::markup::LinkAnswer;
-use domain::html::{AddressUse, Anchor, OutlineEntry, PermittedHtml};
+use domain::html::{AddressUse, Anchor, OutlineEntry, PermittedHtml, candidates};
 
 use crate::tags::{Pair, Token};
 
@@ -22,31 +22,6 @@ pub(crate) fn value<'a>(attributes: &'a [Pair], name: &str) -> Option<&'a str> {
         .iter()
         .find(|(found, _)| found == name)
         .map(|(_, value)| value.as_str())
-}
-
-/// The addresses in a `srcset`, each with the size written after it.
-pub(crate) fn candidates(srcset: &str) -> Vec<(&str, &str)> {
-    let mut found = Vec::new();
-    let mut rest = srcset;
-    loop {
-        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
-        if rest.is_empty() {
-            return found;
-        }
-        let end = rest
-            .find(|c: char| c.is_ascii_whitespace())
-            .unwrap_or(rest.len());
-        let (address, after) = rest.split_at(end);
-        let alone = address.trim_end_matches(',');
-        if alone.len() < address.len() {
-            found.push((alone, ""));
-            rest = after;
-        } else {
-            let (size, after) = after.split_once(',').unwrap_or((after, ""));
-            found.push((address, size.trim()));
-            rest = after;
-        }
-    }
 }
 
 /// Whether the `input` with `attributes` is one that is permitted: the box of a task in a list,

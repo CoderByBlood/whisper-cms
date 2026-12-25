@@ -11,6 +11,7 @@ use application::extensions::{
 };
 use application::proposals::Made;
 use application::serving::FoundItem;
+use domain::feed::FeedFormat;
 use domain::proposal::{AddedHeader, Detour};
 
 use super::Gate;
@@ -25,6 +26,8 @@ pub enum Driven {
         request: RequestFacts,
         /// What was found.
         item: Option<FoundItem>,
+        /// The format of the feed that it is for.
+        feed: Option<FeedFormat>,
     },
     /// Request number `0` was proposed.
     Proposed(usize),
@@ -160,14 +163,22 @@ impl FakeRequestPhases {
 impl RequestPhases for FakeRequestPhases {
     type State = usize;
 
-    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> usize {
+    fn observed(
+        &self,
+        feed: Option<FeedFormat>,
+        facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>),
+    ) -> usize {
         let (request, item) = facts();
         let mut driven = self.lock();
         let number = driven
             .iter()
             .filter(|one| matches!(one, Driven::Observed { .. }))
             .count();
-        driven.push(Driven::Observed { request, item });
+        driven.push(Driven::Observed {
+            request,
+            item,
+            feed,
+        });
         number
     }
 

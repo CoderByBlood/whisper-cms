@@ -10,6 +10,7 @@ use domain::extension::{
     Capability, Event, EventLimits, EventName, HostCall, HostInterface, InvocationLimits, Phase,
     PluginOrder, REQUEST_HEADERS, RESPONSE_HEADERS, RequestBudget, Subscriber, Subscriptions,
 };
+use domain::feed::FeedFormat;
 use domain::plugin_event::{EventShape, PluginEventName, PluginSubscription, ValueName, ValueUse};
 use domain::policy::ExtensionId;
 use domain::repository::CommitId;
@@ -100,18 +101,32 @@ fn a_request_passes_only_the_listed_headers_in_their_order() {
         ("Accept", b"second"),
         ("X-Custom", b"anything"),
     ];
-    let event = Event::request("GET", "/blog/", Some("page=2"), &headers);
+    let event = Event::request("GET", "/blog/", Some("page=2"), None, &headers);
     assert_eq!(event.name(), EventName::RequestReceived);
     assert_eq!(
         event.data(),
-        r#"{"method":"GET","path":"/blog/","query":"page=2","headers":{"accept":"text/html","user-agent":"Browser/1.0"},"cut":[]}"#
+        r#"{"method":"GET","path":"/blog/","query":"page=2","feed":null,"headers":{"accept":"text/html","user-agent":"Browser/1.0"},"cut":[]}"#
     );
     assert_eq!(event.cut(), [] as [String; 0]);
-    let none = Event::request("HEAD", "/", None, &[]);
+    let none = Event::request("HEAD", "/", None, None, &[]);
     assert_eq!(
         read(&none),
-        json!({"method": "HEAD", "path": "/", "query": null, "headers": {}, "cut": []})
+        json!({"method": "HEAD", "path": "/", "query": null, "feed": null, "headers": {}, "cut": []})
     );
+}
+
+#[test]
+fn events_say_for_which_feed_a_request_is() {
+    for format in FeedFormat::ALL {
+        let feed = Some(format);
+        for event in [
+            Event::request("GET", "/feed/", None, feed, &[]),
+            Event::answering(200, feed, &[]),
+            Event::sent(200, feed, 1, true, 1),
+        ] {
+            assert_eq!(read(&event)["feed"], format.as_str());
+        }
+    }
 }
 
 #[test]
@@ -125,7 +140,7 @@ fn every_listed_header_is_passed_and_no_other() {
         .iter()
         .map(|name| (name.as_str(), &b"v"[..]))
         .collect();
-    let data = read(&Event::request("GET", "/", None, &headers));
+    let data = read(&Event::request("GET", "/", None, None, &headers));
     let passed: Vec<String> = data["headers"]
         .as_object()
         .map_or_default(|headers| headers.keys().cloned().collect());
@@ -137,6 +152,7 @@ fn text_is_escaped_as_json() {
     let event = Event::request(
         "GET",
         "/\"quoted\"\\back\nline\rreturn\ttab\u{1}é",
+        None,
         None,
         &[],
     );
@@ -152,7 +168,7 @@ fn text_is_escaped_as_json() {
 #[test]
 fn a_header_with_bytes_that_are_not_visible_is_changed_and_named() {
     let headers: Vec<(&str, &[u8])> = vec![("user-agent", b"a\xffb\x00c d\te")];
-    let event = Event::request("GET", "/", None, &headers);
+    let event = Event::request("GET", "/", None, None, &headers);
     assert_eq!(
         read(&event)["headers"]["user-agent"],
         "a\u{fffd}b\u{fffd}c d\te"
@@ -164,7 +180,7 @@ fn a_header_with_bytes_that_are_not_visible_is_changed_and_named() {
 #[test]
 fn a_long_value_is_cut_at_a_character_and_named() {
     let path = format!("/{}", "é".repeat(5_000));
-    let event = Event::request("GET", &path, None, &[]);
+    let event = Event::request("GET", &path, None, None, &[]);
     let data = read(&event);
     let kept = data["path"].as_str().unwrap_or_default();
     assert!(path.starts_with(kept));
@@ -181,7 +197,7 @@ fn all_values_together_stay_within_the_limit_of_an_event() {
         .map(|name| (*name, long.as_slice()))
         .collect();
     let text = "y".repeat(10_000);
-    let event = Event::request(&text, &text, Some(&text), &headers);
+    let event = Event::request(&text, &text, Some(&text), None, &headers);
     assert!(
         event.data().len() <= EventLimits::EVENT,
         "{}",
@@ -222,28 +238,28 @@ fn content_answering_sent_and_system_events_carry_their_data() {
         ("Set-Cookie", b"a=b"),
         ("content-type", b"text/html"),
     ];
-    let answering = Event::answering(301, &headers);
+    let answering = Event::answering(301, None, &headers);
     assert_eq!(answering.name(), EventName::ResponseAnswering);
     assert_eq!(
         answering.data(),
-        r#"{"status":301,"headers":{"content-type":"text/html","location":"/new/"},"cut":[]}"#
+        r#"{"status":301,"feed":null,"headers":{"content-type":"text/html","location":"/new/"},"cut":[]}"#
     );
     let every: Vec<(&str, &[u8])> = RESPONSE_HEADERS
         .iter()
         .map(|name| (*name, &b"v"[..]))
         .collect();
-    let keys = read(&Event::answering(200, &every))["headers"]
+    let keys = read(&Event::answering(200, None, &every))["headers"]
         .as_object()
         .map_or_default(|headers| headers.keys().cloned().collect::<Vec<_>>());
     assert_eq!(keys, RESPONSE_HEADERS);
 
-    let sent = Event::sent(200, 1_234, false, 7);
+    let sent = Event::sent(200, None, 1_234, false, 7);
     assert_eq!(sent.name(), EventName::ResponseSent);
     assert_eq!(
         sent.data(),
-        r#"{"status":200,"bytes":1234,"complete":false,"milliseconds":7,"cut":[]}"#
+        r#"{"status":200,"feed":null,"bytes":1234,"complete":false,"milliseconds":7,"cut":[]}"#
     );
-    assert_eq!(read(&Event::sent(404, 0, true, 0))["complete"], true);
+    assert_eq!(read(&Event::sent(404, None, 0, true, 0))["complete"], true);
 
     if let Some(commit) = commit() {
         let started = Event::started(&commit);
@@ -605,7 +621,7 @@ proptest! {
         headers in proptest::collection::vec((header_name(), proptest::collection::vec(any::<u8>(), 0..6000)), 0..30),
     ) {
         let borrowed: Vec<(&str, &[u8])> = headers.iter().map(|(name, value)| (name.as_str(), value.as_slice())).collect();
-        let event = Event::request(&method, &path, query.as_deref(), &borrowed);
+        let event = Event::request(&method, &path, query.as_deref(), None, &borrowed);
         prop_assert!(event.data().len() <= EventLimits::EVENT);
         let data: Value = serde_json::from_str(event.data()).map_err(|error| TestCaseError::fail(error.to_string()))?;
         let passed: BTreeSet<String> = data["headers"].as_object().map_or_default(|one| one.keys().cloned().collect());

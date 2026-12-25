@@ -12,9 +12,8 @@ use std::time::Duration;
 
 use application::extensions::NoticeCode;
 use application::index::Among;
-use application::search::{
-    SearchError, SearchPage, SearchPlaces, SearchQuestion, review_language, search,
-};
+use application::places::CostlyPlaces;
+use application::search::{SearchError, SearchPage, SearchQuestion, review_language, search};
 use application::serving::{Answer, AnswerError, Searching};
 use application::visibility::Visitors;
 use domain::address::PageNumber;
@@ -59,7 +58,7 @@ fn page(
     served: &Served,
     typed: &str,
     page: u32,
-    places: &SearchPlaces,
+    places: &CostlyPlaces,
 ) -> Result<SearchPage, SearchError> {
     let question = SearchQuestion {
         terms: &SearchTerms::read(&Typed::new(typed), None),
@@ -71,12 +70,12 @@ fn page(
         hurried: false,
     };
     let visitors = Visitors::new(&served.index, now());
-    search(&visitors, &question, places, &FakeMetrics::default())
+    search(&visitors, &question, places.turn(), &FakeMetrics::default())
 }
 
 /// A place that nobody waits for.
-fn one() -> SearchPlaces {
-    SearchPlaces::with(1, 0, Duration::ZERO)
+fn one() -> CostlyPlaces {
+    CostlyPlaces::with(1, 0, Duration::ZERO)
 }
 
 #[test]
@@ -116,8 +115,8 @@ fn nothing_is_found_for_no_words_and_for_words_that_nothing_has() {
 #[test]
 fn half_of_the_processors_search_and_at_least_one() {
     for (processors, running) in [(1, 1), (2, 1), (3, 1), (16, 8), (64, 8)] {
-        let places = SearchPlaces::new(NonZeroUsize::new(processors).unwrap());
-        let expected = SearchPlaces::with(running, SearchPlaces::WAITING, SearchPlaces::PATIENCE);
+        let places = CostlyPlaces::new(NonZeroUsize::new(processors).unwrap());
+        let expected = CostlyPlaces::with(running, CostlyPlaces::WAITING, CostlyPlaces::PATIENCE);
         assert_eq!(format!("{places:?}"), format!("{expected:?}"));
     }
 }
@@ -131,7 +130,7 @@ fn gated() -> Served {
 
 #[test]
 fn a_search_waits_for_a_place_while_not_too_many_do() {
-    let (served, places) = (gated(), SearchPlaces::with(1, 1, Duration::from_mins(5)));
+    let (served, places) = (gated(), CostlyPlaces::with(1, 1, Duration::from_mins(5)));
     let [entered, leave] = served.index.gates.as_ref().unwrap();
     thread::scope(|scope| {
         let first = scope.spawn(|| page(&served, "boat", 1, &places));
@@ -156,7 +155,7 @@ fn a_search_waits_for_a_place_while_not_too_many_do() {
 
 #[test]
 fn places_are_given_in_the_order_in_which_searches_came() {
-    let (served, places) = (gated(), SearchPlaces::with(1, 3, Duration::from_mins(5)));
+    let (served, places) = (gated(), CostlyPlaces::with(1, 3, Duration::from_mins(5)));
     let [entered, leave] = served.index.gates.as_ref().unwrap();
     thread::scope(|scope| {
         let mut searches = Vec::new();
@@ -187,7 +186,7 @@ fn places_are_given_in_the_order_in_which_searches_came() {
 
 #[test]
 fn a_search_gives_up_waiting() {
-    let (served, places) = (gated(), SearchPlaces::with(0, 1, Duration::ZERO));
+    let (served, places) = (gated(), CostlyPlaces::with(0, 1, Duration::ZERO));
     let [entered, leave] = served.index.gates.as_ref().unwrap();
     thread::scope(|scope| {
         let first = scope.spawn(|| page(&served, "boat", 1, &places));

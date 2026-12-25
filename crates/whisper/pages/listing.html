@@ -2,6 +2,13 @@
 
 {% block title %}{% if found.kind != "home" %}{% if found.date %}{{ found.date.year }}{% if found.date.month %}-{% if found.date.month < 10 %}0{% endif %}{{ found.date.month }}{% endif %}{% if found.date.day %}-{% if found.date.day < 10 %}0{% endif %}{{ found.date.day }}{% endif %}{% else %}{{ found.term.name|default(found.author)|default(found.type) }}{% endif %} – {% endif %}{% if found.page > 1 %}Page {{ found.page }} – {% endif %}{{ super() }}{% endblock %}
 
+{% block feeds %}
+{%- if found.feeds and found.kind != "home" %}
+<link rel="alternate" type="application/rss+xml" title="{{ found.term.name|default(found.author)|default(found.type) }} – {{ site.title }}" href="{{ found.feeds.rss }}">
+<link rel="alternate" type="application/atom+xml" title="{{ found.term.name|default(found.author)|default(found.type) }} – {{ site.title }}" href="{{ found.feeds.atom }}">
+{%- endif %}
+{%- endblock %}
+
 {% block header %}
 {%- if found.kind == "home" and found.page == 1 %}
 <p class="quiet">{{ site.description }}</p>

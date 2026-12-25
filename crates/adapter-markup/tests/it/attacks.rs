@@ -47,7 +47,7 @@ const NEVER: [&str; 24] = [
     "animate",
 ];
 
-fn render(body: &str, permitted: &PermittedHtml) -> RenderedContent {
+pub fn render(body: &str, permitted: &PermittedHtml) -> RenderedContent {
     Markdown
         .render(body, permitted, |written, _| {
             LinkAnswer::Leads(written.to_owned())
@@ -353,12 +353,12 @@ fn part() -> impl Strategy<Value = String> {
     ]
 }
 
-fn body() -> impl Strategy<Value = String> {
+pub fn body() -> impl Strategy<Value = String> {
     prop::collection::vec(part(), 0..24).prop_map(|parts| parts.concat())
 }
 
 /// Additions a site may make: any part of `everything`, or all names at random.
-fn additions() -> impl Strategy<Value = PermittedHtml> {
+pub fn additions() -> impl Strategy<Value = PermittedHtml> {
     let names = |names: &'static [&'static str]| {
         prop::collection::btree_set(prop::sample::select(names), 0..4)
     };

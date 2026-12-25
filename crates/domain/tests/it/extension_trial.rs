@@ -13,6 +13,7 @@ use domain::extension::trial::{
     RefusedSetting, Replied, Sent, Step, StepResult, TestFile, Trial, Unsettled,
 };
 use domain::extension::{Capability, Ending, Event, EventName, HostCall, Need, Requests};
+use domain::feed::FeedFormat;
 use domain::html::RenderedContent;
 use domain::plugin_event::{
     Declaration, Emission, EmitRefusal, EventShape, LocalEventName, ValueName, ValueUse,
@@ -197,10 +198,10 @@ fn a_test_has_settings_unless_one_is_refused() {
 fn the_defaults_are_the_events_that_a_server_builds_from_the_same_inputs() {
     let zeroes = CommitId::from_bytes([0; 20]);
     let expected = [
-        Event::request("GET", "/", None, &[]),
+        Event::request("GET", "/", None, None, &[]),
         Event::content(&ContentKind::Post, "/"),
-        Event::answering(200, &[]),
-        Event::sent(200, 0, true, 0),
+        Event::answering(200, None, &[]),
+        Event::sent(200, None, 0, true, 0),
         Event::started(&zeroes),
         Event::stopping(&zeroes),
     ];
@@ -219,6 +220,7 @@ fn given_inputs_are_the_events_that_a_server_builds_from_them() {
     let cases = [
         (
             Inputs::Request {
+                feed: Some(FeedFormat::Atom),
                 method: text("POST"),
                 path: text("/hello"),
                 query: Some(text("a=1")),
@@ -228,6 +230,7 @@ fn given_inputs_are_the_events_that_a_server_builds_from_them() {
                 "POST",
                 "/hello",
                 Some("a=1"),
+                Some(FeedFormat::Atom),
                 &[
                     ("cookie", b"secret".as_slice()),
                     ("user-agent", long.as_bytes()),
@@ -243,19 +246,25 @@ fn given_inputs_are_the_events_that_a_server_builds_from_them() {
         ),
         (
             Inputs::Answering {
+                feed: Some(FeedFormat::Rss),
                 status: 404,
                 headers: headers(&[("content-type", "text/html")]),
             },
-            Event::answering(404, &[("content-type", b"text/html".as_slice())]),
+            Event::answering(
+                404,
+                Some(FeedFormat::Rss),
+                &[("content-type", b"text/html".as_slice())],
+            ),
         ),
         (
             Inputs::Sent {
+                feed: Some(FeedFormat::Rss),
                 status: 500,
                 bytes: 12,
                 complete: false,
                 milliseconds: 3,
             },
-            Event::sent(500, 12, false, 3),
+            Event::sent(500, Some(FeedFormat::Rss), 12, false, 3),
         ),
         (
             Inputs::Started {
@@ -274,6 +283,7 @@ fn given_inputs_are_the_events_that_a_server_builds_from_them() {
         assert_eq!(inputs.event(), event);
     }
     let request = Inputs::Request {
+        feed: None,
         method: text("GET"),
         path: text("/"),
         query: None,
@@ -550,6 +560,8 @@ fn answered() -> StepResult {
             template: Some((text("home"), context)),
             page: Some(format!("{}<h1>Soup</h1>", "é".repeat(300))),
             redirect: None,
+            built_in: false,
+            entries: Some(vec![text("/a/"), text("/b/")]),
         }),
         ..StepResult::not_run(Outcome::Completed)
     }
@@ -581,6 +593,8 @@ fn an_answer_holds_when_each_part_that_is_expected_does() {
         page: vec![text("<h1>Soup</h1>")],
         page_without: vec![text("<h2>")],
         redirect: None,
+        built_in: Some(false),
+        entries: Some(vec![text("/a/"), text("/b/")]),
     });
     assert_eq!(expected.compare(&answered()), []);
     let moved = StepResult {
@@ -591,6 +605,8 @@ fn an_answer_holds_when_each_part_that_is_expected_does() {
             template: None,
             page: None,
             redirect: Some(text("/new/")),
+            built_in: false,
+            entries: None,
         }),
         ..StepResult::not_run(Outcome::Completed)
     };
@@ -628,6 +644,8 @@ fn each_part_of_an_answer_that_differs_is_told_in_order() {
         page: vec![text("<h1>Stew</h1>"), text("Soup")],
         page_without: vec![text("Soup")],
         redirect: Some(text("/new/")),
+        built_in: Some(true),
+        entries: Some(vec![text("/b/")]),
     });
     let differences = expected.compare(&answered());
     let near = format!("\"{}<h1>Soup</h1>\"", "é".repeat(50));
@@ -649,6 +667,8 @@ fn each_part_of_an_answer_that_differs_is_told_in_order() {
             difference("page", "a page with \"<h1>Stew</h1>\"", &near),
             difference("page-without", "a page without \"Soup\"", &near_soup),
             difference("redirect", "/new/", "nothing"),
+            difference("built_in", "true", "false"),
+            difference("entries", "[\"/b/\"]", "[\"/a/\", \"/b/\"]"),
         ]
     );
 }
@@ -660,6 +680,7 @@ fn a_page_is_expected_where_there_is_none() {
         context: [(text("title"), Value::text("Soup"))].into(),
         page: vec![text("a")],
         page_without: vec![text("b")],
+        entries: Some(Vec::new()),
         ..ExpectedAnswer::default()
     });
     assert_eq!(
@@ -669,6 +690,7 @@ fn a_page_is_expected_where_there_is_none() {
             difference("context.title", "\"Soup\"", "nothing"),
             difference("page", "a page with \"a\"", "no page"),
             difference("page-without", "a page without \"b\"", "no page"),
+            difference("entries", "[]", "nothing"),
         ]
     );
 }

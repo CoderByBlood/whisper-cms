@@ -3,11 +3,15 @@
 //! R5, R7).
 
 use super::path::fold;
-use super::{Address, ArchiveDate, PageNumber, Part, Permalinks, Reserved, Segment, Target, Token};
+use super::{
+    Address, AddressKey, ArchiveDate, PageNumber, Part, Permalinks, RequestPath, Reserved, Segment,
+    Target, Token,
+};
 use crate::configuration::TimeZoneName;
 use crate::content::{
     ContentItem, ContentKind, ContentTypes, Slug, Taxonomies, TaxonomySlug, TermId, TermPath,
 };
+use crate::feed::{Feed, FeedFormat};
 use crate::policy::IdentityName;
 
 /// What an item's address needs besides the item: the slugs of the items above it, top first,
@@ -127,7 +131,7 @@ impl<'a> Addresses<'a> {
     }
 
     /// The address of `target`; `None` for an item, whose address the index keeps, and for what
-    /// [`Self::listing`] gives none.
+    /// [`Self::listing`], [`Self::search`], or [`Self::feed`] gives none.
     #[must_use]
     pub fn target(&self, target: &Target) -> Option<Address> {
         match target {
@@ -148,7 +152,53 @@ impl<'a> Addresses<'a> {
                 name.as_str().to_owned(),
             ])),
             Target::Search => self.search(),
+            Target::Feed(feed) => self.feed(feed),
         }
+    }
+
+    /// The address of `feed`: that of the page that it belongs to, then the segment of feeds, and
+    /// `atom` for Atom; `None` when the site has no feeds, or not the type that `feed` lists
+    /// (specs/031-feeds research R1).
+    #[must_use]
+    pub fn feed(&self, feed: &Feed) -> Option<Address> {
+        let base = self.permalinks.feeds.as_ref()?;
+        let format = match feed.format {
+            FeedFormat::Rss => None,
+            FeedFormat::Atom => Some("atom".to_owned()),
+        };
+        let page = self.target(&feed.of.page())?;
+        Some(page.join([base.as_str().to_owned()].into_iter().chain(format)))
+    }
+
+    /// The key of the page whose feed would have `address`, whether or not that page exists or has one;
+    /// `None` when `address` is not written like a feed's, or the site has none.
+    ///
+    /// ```
+    /// # use domain::address::{Address, Addresses, Permalinks};
+    /// # use domain::configuration::TimeZoneName;
+    /// # use domain::content::{ContentTypes, Taxonomies};
+    /// let (types, taxonomies) = (ContentTypes::default(), Taxonomies::default());
+    /// let (permalinks, zone) = (Permalinks::default(), TimeZoneName::utc());
+    /// let addresses = Addresses::new(&permalinks, &types, &taxonomies, &zone);
+    /// let page = Address::new(["tag", "rust"])?;
+    /// for feed in [&["tag", "Rust", "feed"][..], &["tag", "rust", "feed", "atom"]] {
+    ///     let feed = Address::new(feed.iter().copied())?;
+    ///     assert_eq!(addresses.feed_page(&feed), Some(page.key()));
+    /// }
+    /// assert_eq!(addresses.feed_page(&page), None);
+    /// # Ok::<(), domain::configuration::InvalidValue>(())
+    /// ```
+    #[must_use]
+    pub fn feed_page(&self, address: &Address) -> Option<AddressKey> {
+        let base = self.permalinks.feeds.as_ref()?;
+        let (page, ..) = RequestPath::of(address, true).split_feed(base)?;
+        Some(page.key())
+    }
+
+    /// The listings that have a feed: of the posts, and of each type that has one.
+    fn listings(&self) -> impl Iterator<Item = Address> + '_ {
+        let kinds = self.types.kinds();
+        kinds.filter_map(|kind| self.listing(kind))
     }
 
     /// The address of the search page; `None` when the site has no search.
@@ -179,8 +229,8 @@ impl<'a> Addresses<'a> {
     }
 
     /// Why no item may have `address`: it has the shape of a numbered page, a date archive, or
-    /// an author archive, or lies under a taxonomy's, the author, or the search base (research R7), or below `/media/`, whether or
-    /// not that archive exists.
+    /// an author archive, or lies under a taxonomy's, the author, or the search base (research R7), or below
+    /// `/media/`, or is that of a feed of a listing, whether or not that page exists.
     #[must_use]
     pub fn reserved(&self, address: &Address) -> Option<Reserved> {
         let segments = address.segments();
@@ -208,6 +258,11 @@ impl<'a> Addresses<'a> {
             Some(Reserved::DateArchive)
         } else if segments.len() > 1 && first.as_deref() == Some("media") {
             Some(Reserved::Media)
+        } else if self
+            .feed_page(address)
+            .is_some_and(|page| self.listings().any(|listing| listing.key() == page))
+        {
+            Some(Reserved::Feed)
         } else {
             None
         }
@@ -234,9 +289,16 @@ impl<'a> Addresses<'a> {
             let kinds = self.types.kinds();
             kinds.filter_map(move |kind| self.target(&Target::Date { kind, date }))
         });
+        let feeds = self.permalinks.feeds.iter().flat_map(|base| {
+            // Without the last segment, it is the other feed.
+            let ending = move || [base.as_str().to_owned(), "atom".to_owned()];
+            let feeds = self.listings().map(move |listing| listing.join(ending()));
+            feeds.map(|feed| feed.segments().to_vec())
+        });
         firsts
             .map(|first| vec![first.to_owned()])
             .chain(days.map(|day| day.segments().to_vec()))
+            .chain(feeds)
             .chain(numbered)
             .collect()
     }

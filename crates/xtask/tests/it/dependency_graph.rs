@@ -271,6 +271,7 @@ fn the_shipped_banned_list_bans_the_markup_libraries() -> Result<(), String> {
         "markdown",
         "ammonia",
         "html5ever",
+        "roxmltree",
     ] {
         assert_eq!(banned.category(name), Some(Category::Markup), "{name}");
     }

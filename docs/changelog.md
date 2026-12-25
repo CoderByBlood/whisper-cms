@@ -353,6 +353,17 @@
 - Themes have the route `search`, `site.search` and `site.language` in every template, and lookups by words: `Items::of("post").words("boats")`. New themes have a search box and page. See *Add a search* in `docs/guide/themes.md`.
 - The host interface is 0.3.7, with `words` and `order = "match"` in lookups of `whispercms:content`. Extensions made before run unchanged.
 - New metrics: `whisper.search.searches` and `whisper.search.duration`. What visitors search for is never logged.
+- **Sites have feeds**, in RSS at `/feed/` and in Atom at `/feed/atom/`: of the newest posts, and below the address of each term, author, and content type, of what is listed there. They have the full text, or only summaries, and nothing
+  that visitors may not see. Readers see an entry as new only once, whatever becomes of its address. Pages name their feeds, so that readers find them.
+- `[feeds]` in `site.toml` changes the address (`base`), the number of entries (`entries`), and what they show (`text`), or turns feeds off (`enabled = false`). **`/feed/` and `…/feed/` are now addresses of the site's own**: `whisper validate`
+  names content that is in the way. The endings of WordPress, such as `/feed/rss2/` and `/?feed=rss2`, lead there.
+- Themes can make feeds: routes `feed`, `feed:rss`, and `feed:atom`, also at addresses of their own, such as a podcast's, with templates that end in `.xml` and the filters `rss_date` and `atom_date`. WhisperCMS checks every such feed, and sends
+  its own when it is wrong. All templates have `site.feeds`, and pages that list items `found.feeds`. See *Feeds* in `docs/guide/themes.md`.
+- Plugins can add to feeds: 43 elements, those of podcasts among them, for the feed or for its entries, and HTML at the start or the end of texts. `[accepts.feeds]` says what a theme accepts there. See *Additions to feeds* in `docs/guide/extensions.md`.
+- Events of requests and answers say in `feed` which format is asked for, and nothing for a page.
+- `whisper address resolve` names feeds, `whisper theme render` renders templates of XML, and test files expect the `entries` of a feed.
+- The host interface is 0.3.8. Extensions made before run unchanged. The index has schema version 11: run `whisper rebuild-index`, or start the server.
+- `roxmltree` reads finished feeds.
 
 ## v0.0.1
 

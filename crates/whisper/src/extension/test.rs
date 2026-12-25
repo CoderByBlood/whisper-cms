@@ -237,6 +237,7 @@ fn run_file<M: Metrics>(
         site: &site,
         rendered: &MemoryItems::new(RENDERED_BYTES),
         markup: &Markdown,
+        built_in: &crate::serve::PAGES,
         media: &media(&place),
     };
     let accepts = package.manifest().accepts.clone();
@@ -524,5 +525,7 @@ fn answer_json(answer: &Answered) -> Value {
         "headers": answer.headers,
         "template": answer.template.as_ref().map(|(name, _)| name),
         "redirect": answer.redirect,
+        "built_in": answer.built_in,
+        "entries": answer.entries,
     })
 }

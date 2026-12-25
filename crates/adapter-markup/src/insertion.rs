@@ -3,7 +3,9 @@
 
 use std::cell::{Cell, RefCell};
 
+use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRules};
 use application::proposals::{InsertionMarkup, PagePlaces};
+use domain::feed::FeedFormat;
 use domain::html::PermittedHtml;
 use html5ever::buffer_queue::BufferQueue;
 use html5ever::tendril::StrTendril;
@@ -11,6 +13,7 @@ use html5ever::tokenizer::{
     TagKind, Token as Read, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
 
+use crate::feed::Feeds;
 use crate::finish::permits_input;
 use crate::tags::{Pair, Token, raw_kind, read, scan, tag_end};
 use crate::{limits, sanitize};
@@ -37,6 +40,17 @@ pub struct Insertions;
 /// The most attributes on one tag of a page that is read: the tokenizer compares each with all
 /// others of its tag.
 const MAX_ATTRIBUTES: usize = 1_000;
+
+/// What is put into feeds, as [`Feeds`] does it.
+impl FeedMarkup for Insertions {
+    fn check(&self, text: String, rules: &FeedRules<'_>) -> Result<CheckedFeed, FeedFault> {
+        Feeds.check(text, rules)
+    }
+
+    fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
+        Feeds.feed_places(feed, format)
+    }
+}
 
 impl InsertionMarkup for Insertions {
     fn snippet(&self, html: &str, permitted: &PermittedHtml) -> Option<String> {

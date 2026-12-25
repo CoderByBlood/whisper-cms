@@ -6,12 +6,14 @@ mod anchor;
 mod names;
 mod permitted;
 mod text;
+mod whole;
 
-pub use address::AddressUse;
+pub use address::{AddressUse, candidates};
 pub(crate) use address::{absolute, plain};
 pub use anchor::Anchor;
 pub use names::{AttributeName, ElementName};
 pub use permitted::{MAX_ADDITIONS, PermittedHtml};
+pub use whole::whole;
 
 /// A heading of an item, for a table of contents.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

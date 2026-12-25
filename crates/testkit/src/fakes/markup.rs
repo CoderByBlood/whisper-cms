@@ -3,12 +3,16 @@
 use std::collections::BTreeSet;
 
 use application::configuration::Position;
+use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRules};
 use application::markup::{
     ContentMarkup, Excess, FoundLink, LinkAnswer, MarkupReport, Refused, RefusedHtml,
 };
+use domain::feed::FeedFormat;
 use domain::html::{
     AddressUse, Anchor, AttributeName, ElementName, OutlineEntry, PermittedHtml, RenderedContent,
 };
+
+use super::FakeFeedMarkup;
 
 /// Reads a small part of Markdown, one thing on each line: `[text](address)`, `![text](address)`,
 /// `# heading` (one to six `#`), an element as `<name attribute="value">text</name>`, and any other
@@ -129,6 +133,17 @@ fn lines(body: &str) -> (Vec<(u32, Line)>, Option<Excess>) {
         })
         .collect();
     (read, (deepest > 100).then_some(Excess::Nesting))
+}
+
+/// What makes pages also checks feeds, as [`FakeFeedMarkup`] does.
+impl FeedMarkup for FakeMarkup {
+    fn check(&self, text: String, rules: &FeedRules<'_>) -> Result<CheckedFeed, FeedFault> {
+        FakeFeedMarkup.check(text, rules)
+    }
+
+    fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
+        FakeFeedMarkup.feed_places(feed, format)
+    }
 }
 
 impl ContentMarkup for FakeMarkup {

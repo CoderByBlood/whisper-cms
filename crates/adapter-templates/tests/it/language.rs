@@ -320,6 +320,27 @@ fn blocks_and_layouts_that_do_not_fit_are_problems() {
     );
 }
 
+/// Whatever a partial is included in, it has to end where text can be.
+#[test]
+fn a_partial_that_ends_inside_a_tag_says_what_it_is() {
+    for (name, format) in [("part", "HTML"), ("part.xml", "XML")] {
+        let layout = name.replace("part", "page");
+        let including = format!("{{% include \"{name}\" %}}");
+        let named = [(layout.as_str(), including.as_str()), (name, "<a")];
+        let named = named.map(|(name, text)| (TemplateName::new(name).unwrap(), text));
+        let file = PathBuf::from("templates/part");
+        let sources = named.each_ref().map(|(name, text)| TemplateSource {
+            name,
+            file: &file,
+            text: text.as_bytes(),
+        });
+        let problems = Templates.compile(TemplateLanguage::Jinja, &sources, &[]);
+        let told = format!("{:?}", problems.err().unwrap());
+        let text = format!("is included where {format} text is");
+        assert!(told.contains(&text), "{told}");
+    }
+}
+
 #[test]
 fn filters_and_tests_take_the_kinds_of_values_they_name() {
     let wrong = |line, column| Stopped(RenderReason::WrongKind, "page".to_owned(), line, column);

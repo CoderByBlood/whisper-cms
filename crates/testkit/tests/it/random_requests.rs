@@ -11,6 +11,7 @@ fn received(seed: u64) -> (String, Vec<String>, Vec<String>) {
         request.method,
         &request.path,
         request.query.as_deref(),
+        None,
         &request.headers(),
     );
     (
@@ -46,9 +47,15 @@ fn a_request_is_the_same_for_the_same_seed_and_holds_what_it_says() {
     }
     let names = requests.iter().flat_map(|one| &one.headers);
     assert!(names.clone().any(|(name, _)| mixed(name)));
-    let passed = requests
-        .iter()
-        .map(|one| Event::request(one.method, &one.path, one.query.as_deref(), &one.headers()));
+    let passed = requests.iter().map(|one| {
+        Event::request(
+            one.method,
+            &one.path,
+            one.query.as_deref(),
+            None,
+            &one.headers(),
+        )
+    });
     assert!(
         passed
             .into_iter()

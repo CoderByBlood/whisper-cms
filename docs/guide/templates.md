@@ -11,10 +11,10 @@ visitors, and with which values: [Themes](themes.md).
 
 ## Templates in a theme
 
-- Templates are the files in `templates/` whose names end in `.html`. Every other file there is a
-  problem (`template-not-html`).
+- Templates are the files in `templates/` whose names end in `.html`, for pages, or in `.xml`, for
+  [feeds](#xml-templates). Every other file there is a problem (`template-not-html`).
 - A template's **name** is its path in `templates/` without `.html`: `templates/parts/nav.html` is
-  `parts/nav`.
+  `parts/nav`. The name of an XML template keeps its ending: `templates/feed.xml` is `feed.xml`.
 - The manifest names the language they are written in, with `template_language = "jinja"`. A theme
   with templates must name it; a plugin names none.
 - A theme has at most 1,000 templates, each of at most 1 MiB of UTF-8 text.
@@ -104,6 +104,8 @@ problems.
 | `last` | the last item |
 | `items` | the fields as a list of `key` and `value`, in the order of their names |
 | `date(format)` | a date in RFC 3339 shown with `strftime` codes in the site's time zone |
+| `rss_date` | a date in RFC 3339 as an RSS feed writes it, in UTC |
+| `atom_date` | a date in RFC 3339 as an Atom feed writes it, in UTC |
 | `number(decimals)` | the number with `decimals` digits after `.` |
 | `urlencode` | the text encoded for the query of an address |
 | `css` | a colour or a number for a style, and nothing for a missing value; anything else stops the rendering |
@@ -172,6 +174,19 @@ the HTML: a branch that opens a tag or an attribute closes it (`template-branche
 Work is counted, not timed, so every machine stops a rendering at the same point. An ordinary page
 takes less than a hundredth of it.
 
+## XML templates
+
+A template whose name ends in `.xml` makes a [feed](themes.md#make-a-feed). It has the same language, with these differences:
+
+- Every value is escaped as XML, in text and in attributes in quotes, which are the only places for one. A value in a tag's name, an
+  attribute without quotes, a comment, a CDATA section, or a processing instruction is a problem (`template-unsafe-place`).
+- HTML, such as `{{ item.body }}`, is written as the text that readers turn into HTML again: `&lt;p&gt;`. Never put it in CDATA.
+- `rss_date` and `atom_date` write a date as each format has it: `Thu, 17 Dec 2026 08:30:00 +0000` and `2026-12-17T08:30:00Z`.
+- An XML template can include and extend only XML templates, and one for pages only those for pages.
+- A theme with an XML template has a route for feeds, and one with such a route has an XML template (`feed-template`).
+
+[A podcast](themes.md#a-podcast) is a whole example.
+
 ## Problems
 
 A theme whose templates have problems is refused, with every problem at its file, line, and column,
@@ -192,7 +207,8 @@ without it.
 | `template-too-large` | A template of more than 1 MiB. | Move parts of it into partials. |
 | `template-too-many` | A theme of more than 1,000 templates. | Merge templates, or delete those the theme does not use. |
 | `template-encoding` | A template that is not UTF-8. | Save it as UTF-8. |
-| `template-not-html` | A file in `templates/` whose name does not end in `.html`. | Rename it, or move it to `assets/`. |
+| `template-not-html` | A file in `templates/` whose name ends neither in `.html` nor in `.xml`. | Rename it, or move it to `assets/`. |
+| `feed-template` | A theme has a route for feeds and no template whose name ends in `.xml`, or such a template and no route for feeds. | Add what is missing, or delete the other. |
 | `template-asset-missing` | `asset("…")` names a file that the theme does not have in `assets/`. | Check the name: it is the path below `assets/`. |
 | `template-language` | A theme has templates and names no language, or one that this version does not have; or a plugin names one. | Name `jinja`, or delete `template_language` from a plugin. |
 

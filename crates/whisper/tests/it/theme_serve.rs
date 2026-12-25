@@ -111,7 +111,10 @@ fn a_page_causes_each_event_once_around_the_handler_and_other_answers_call_none(
     ] {
         assert_eq!(ask(address, "GET", target, &[]).unwrap().status, status);
         // What was sent is heard after the answer, so the next request waits for it.
-        terminal.wait_for_times(&format!(r#"\"status\":{status},\"bytes\""#), sent);
+        terminal.wait_for_times(
+            &format!(r#"\"status\":{status},\"feed\":null,\"bytes\""#),
+            sent,
+        );
     }
     terminal.type_keys(CTRL_C);
     let (_, shown) = terminal.finish();

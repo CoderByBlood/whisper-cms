@@ -50,6 +50,15 @@ class Problems {
     return value.integer;
   }
 
+  /** The format of the feed that `object` is about, if it is one. A host of before feeds does not say. */
+  feed(object: Json): string | null {
+    const value = object.get("feed");
+    if (value == null || value.kind == Kind.Null) return null;
+    const format = value.kind == Kind.String ? value.text : "";
+    if (format != "rss" && format != "atom") this.note("feed", "is not a format of feeds");
+    return format;
+  }
+
   /** The status of `object`. */
   status(object: Json): u16 {
     const status = this.number(object, "status");
@@ -175,6 +184,8 @@ export class RequestReceived {
   path: string = "";
   /** The query, without `?`, if there is one. */
   query: string | null = null;
+  /** The format of the feed that is at the address, `rss` or `atom`, if it is one. */
+  feed: string | null = null;
   /** The headers that the host passes. */
   headers: RequestHeaders = new RequestHeaders();
   /** The values that the host cut or changed, such as `path` or `headers.user-agent`. */
@@ -190,6 +201,7 @@ export class RequestReceived {
     this.method = problems.text(object, "method");
     this.path = problems.text(object, "path");
     this.query = problems.optionalText(object, "query");
+    this.feed = problems.feed(object);
     const headers = problems.headers(object);
     this.headers.accept = problems.header(headers, "accept");
     this.headers.acceptLanguage = problems.header(headers, "accept-language");
@@ -248,6 +260,8 @@ export class ResponseAnswering {
   static readonly NUMBER: i32 = 3;
   /** The status, such as `200`. */
   status: u16 = 0;
+  /** The format of the feed that is at the address, `rss` or `atom`, if it is one. */
+  feed: string | null = null;
   /** The headers that the host passes. */
   headers: ResponseHeaders = new ResponseHeaders();
   /** The values that the host cut or changed. */
@@ -261,6 +275,7 @@ export class ResponseAnswering {
   /** Reads the event from `object`, noting what cannot be read. */
   decode(object: Json, problems: Problems): void {
     this.status = problems.status(object);
+    this.feed = problems.feed(object);
     const headers = problems.headers(object);
     this.headers.cacheControl = problems.header(headers, "cache-control");
     this.headers.contentLength = problems.header(headers, "content-length");
@@ -285,6 +300,8 @@ export class ResponseSent {
   static readonly NUMBER: i32 = 4;
   /** The status. */
   status: u16 = 0;
+  /** The format of the feed that is at the address, `rss` or `atom`, if it is one. */
+  feed: string | null = null;
   /** The bytes of the body that were sent. */
   bytes: u64 = 0;
   /** Whether the body was sent to its end. */
@@ -302,6 +319,7 @@ export class ResponseSent {
   /** Reads the event from `object`, noting what cannot be read. */
   decode(object: Json, problems: Problems): void {
     this.status = problems.status(object);
+    this.feed = problems.feed(object);
     this.bytes = problems.number(object, "bytes");
     this.complete = problems.boolean(object, "complete");
     this.milliseconds = problems.number(object, "milliseconds");

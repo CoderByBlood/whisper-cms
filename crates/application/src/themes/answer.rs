@@ -4,13 +4,14 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use domain::address::{Paged, RequestPath};
+use domain::address::{Address, Paged, RequestPath, Target};
 use domain::extension::{Ending, InvocationLimits};
+use domain::feed::FeedFormat;
 use domain::proposal::{AddedHeader, ErrorStatus, Joining};
 use domain::template::{RenderFailure, TemplateName, Value};
 use domain::theme::{
     AnswerProblem, PAGE_HEADERS, PageHeader, PageKind, RouteMethod, RouteRequest, RouteTarget,
-    ThemeAnswer, to_json,
+    ThemeAnswer, feed_headers, to_json,
 };
 
 use super::lookup::Asking;
@@ -19,9 +20,11 @@ use crate::extensions::{
     Call, ExtensionStates, Invocation, InvokePorts, Judged, RequestFacts, RouteCall, Sandbox,
     invoke_judged,
 };
+use crate::feeds::{FeedMarkup, FeedSource, Found, Handed, checked};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
-use crate::serving::{AnswerError, RenderedItems, Searched, SiteView};
+use crate::proposals::Made;
+use crate::serving::{AnswerError, Reader, RenderedItems, Searched, SiteView};
 use crate::telemetry::catalogue::{THEME_ANSWER_DURATION, THEME_ANSWERS};
 use crate::telemetry::{Label, Metrics};
 use crate::templates::{RenderSettings, TemplateEngine, render};
@@ -42,29 +45,42 @@ pub enum Wanted<'a> {
         number: usize,
         /// The target of its route.
         target: &'a RouteTarget,
+        /// The address, as the route has it.
+        address: Address,
         /// The values of its named segments.
         segments: BTreeMap<String, String>,
     },
 }
 
-/// A page, all of it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A page or a feed, all of it.
+#[derive(Clone, Debug, PartialEq)]
 pub struct SitePage {
     /// Its status.
     pub status: u16,
     /// The headers that the theme set.
     pub headers: Vec<PageHeader>,
-    /// Its HTML.
+    /// Its HTML, or the XML of a feed.
     pub html: String,
     /// The route of the theme that answered; `None` for a built-in page.
     pub route: Option<String>,
-    /// The kind of the page; `None` at an address of the theme's own.
+    /// The kind of the page; `None` for a page at an address of the theme's own.
     pub kind: Option<PageKind>,
     /// The headers that plugins added, in the order in which they are sent.
     pub added: Vec<AddedHeader>,
+    /// What a feed was made from, if plugins can add to it: it is the theme's, or the theme has no route for it
+    /// and works.
+    pub feed: Option<Box<FeedSource>>,
 }
 
 impl SitePage {
+    /// This, for the proposals of plugins: none applies to a feed that they cannot add to.
+    pub const fn made(&mut self) -> Made<'_> {
+        match (&self.kind, &self.feed) {
+            (Some(PageKind::Feed(_)), None) => Made::Other,
+            _ => Made::Page(self),
+        }
+    }
+
     /// The headers that this is sent with when it is the theme's: those of every page, those that the
     /// theme set, and those that plugins added. `Cache-Control` of the theme, or else of a plugin, takes
     /// the place of the page's own.
@@ -75,7 +91,11 @@ impl SitePage {
                 .added
                 .iter()
                 .any(|one| one.joining() == Joining::Fallback);
-        let whole = PAGE_HEADERS
+        let own = match self.kind {
+            Some(PageKind::Feed(format)) => feed_headers(format),
+            _ => PAGE_HEADERS,
+        };
+        let whole = own
             .into_iter()
             .filter(move |(name, _)| !said || *name != caching);
         whole
@@ -89,6 +109,8 @@ impl SitePage {
 pub enum WithoutTheme {
     /// No theme is active.
     None,
+    /// It has no route for feeds of this format.
+    NoRoute,
     /// Its handler, its answer, or its template failed.
     Failed,
     /// It is in quarantine.
@@ -103,6 +125,7 @@ impl WithoutTheme {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::None => "no-theme",
+            Self::NoRoute => "no-route",
             Self::Failed => "failed",
             Self::Quarantined => "quarantined",
             Self::Busy => "busy",
@@ -111,7 +134,7 @@ impl WithoutTheme {
 }
 
 /// What a visitor is shown.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Shown {
     /// A page of the theme.
     Page(SitePage),
@@ -156,10 +179,13 @@ pub(crate) struct Watched<'a> {
     pub(crate) invocation: Option<Invocation>,
 }
 
+/// The template of a page of the theme, and what that got.
+type Of = Option<(TemplateName, Value)>;
+
 /// What came of asking the theme.
 enum Told {
-    /// A page or a redirect, and for a page its template and what it got.
-    Good(Shown, Option<(TemplateName, Value)>),
+    /// A page or a redirect, and what it was made from.
+    Good(Shown, Of),
     /// The site itself could not be read, for which the theme is not to blame.
     Unread(AnswerError),
     Without(WithoutTheme, Without),
@@ -199,7 +225,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup,
+    P: ContentMarkup + FeedMarkup,
     M: Metrics,
 {
     answer_watched(themes, site, wanted, asked, instead).map(|watched| watched.shown)
@@ -219,28 +245,45 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup,
+    P: ContentMarkup + FeedMarkup,
     M: Metrics,
 {
     let nothing = Wanted::Page(None);
     let of_theme = if instead.is_some() { &nothing } else { wanted };
     let kind = of_theme.kind();
     let route = route(themes.active.as_ref(), kind.as_ref(), of_theme);
-    let span = answer_span(route.map(|(_, target)| target));
+    let feed = wanted.feed().is_some();
+    let reader = if feed {
+        Reader::Subscriber
+    } else {
+        site.reader
+    };
+    let site = &SiteView { reader, ..*site };
+    let span = answer_span(route.map(|(_, target)| target), feed);
     span.in_scope(|| {
         let started = Instant::now();
+        let Found { value, feed } = found(site, kind.as_ref(), of_theme)?;
         let page = Page {
             themes,
             site,
-            about: site.about(),
-            found: found(site, kind.as_ref(), of_theme)?,
+            about: site.about.of(reader, || site.about()),
+            found: value,
+            feed,
             instead,
         };
         let (told, invocation) = if let (Some(theme), Some(route)) = (&themes.active, route) {
             page.ask(theme, route, of_theme, asked, &span)
         } else {
-            let why = Without::Reason("there is no active theme".to_owned());
-            (Told::Without(WithoutTheme::None, why), None)
+            let (why, reason) = if themes.active.is_some() {
+                (
+                    WithoutTheme::NoRoute,
+                    "the theme has no route for this feed",
+                )
+            } else {
+                (WithoutTheme::None, "there is no active theme")
+            };
+            let reason = Without::Reason(reason.to_owned());
+            (Told::Without(why, reason), None)
         };
         let outcome = match &told {
             Told::Good(Shown::Redirect { .. }, _) => "redirect",
@@ -249,15 +292,23 @@ where
             Told::Without(why, _) => why.as_str(),
         };
         let shown = match (told, wanted.kind()) {
-            (Told::Good(shown, template), _) => Ok((shown, template)),
+            (Told::Good(shown, of), _) => Ok((shown, of)),
             (Told::Unread(error), _) => Err(error),
             (Told::Without(why, _), Some(kind)) => {
                 let found = if instead.is_some() {
                     found(site, Some(&kind), wanted)
                 } else {
-                    Ok(page.found.clone())
+                    let (value, feed) = (page.found.clone(), page.feed.clone());
+                    Ok(Found { value, feed })
                 };
-                found.map(|found| (page.built_in(kind, &found, why), None))
+                found.map(|Found { value, feed }| {
+                    let works = why == WithoutTheme::NoRoute && themes.works();
+                    let source = feed.filter(|_| works).map(|handed| {
+                        let entries = handed.entries.clone();
+                        Box::new(FeedSource::new(handed, entries, vec![value.clone()]))
+                    });
+                    (page.built_in(kind, (&value, source), why), None)
+                })
             }
             (Told::Without(_, Without::Reason(reason)), None) => {
                 Ok((Shown::Failed { reason }, None))
@@ -280,11 +331,12 @@ where
     })
 }
 
-/// The span of an answer of `route`, if the active theme has one for it.
-fn answer_span(route: Option<&RouteTarget>) -> tracing::Span {
+/// The span of an answer of `route`, if the active theme has one for it; of the built-in `feed` otherwise.
+fn answer_span(route: Option<&RouteTarget>, feed: bool) -> tracing::Span {
+    let built_in = feed.then(|| "feed".to_owned());
     tracing::info_span!(
         "whisper.theme.answer",
-        route = route.map(ToString::to_string),
+        route = route.map(ToString::to_string).or(built_in),
         outcome = tracing::field::Empty,
         lookups = tracing::field::Empty,
     )
@@ -299,6 +351,21 @@ impl Wanted<'_> {
             Self::Own { .. } => None,
         }
     }
+
+    /// The format of the feed that it is, if it is one, also at an address of the theme's own.
+    pub(crate) const fn feed(&self) -> Option<FeedFormat> {
+        match self {
+            Self::Page(Some(paged)) => match &paged.target {
+                Target::Feed(feed) => Some(feed.format),
+                _ => None,
+            },
+            Self::Own {
+                target: RouteTarget::OwnFeed(format, _),
+                ..
+            } => Some(*format),
+            _ => None,
+        }
+    }
 }
 
 /// The number and the target of the route that answers `wanted`, a page of `kind` if it has one.
@@ -311,7 +378,7 @@ fn route<'a, L, C>(
         (Wanted::Own { number, target, .. }, _) => Some((*number, *target)),
         (Wanted::Page(_) | Wanted::Search(_), kind) => theme
             .zip(kind)
-            .map(|(theme, kind)| theme.routes().choose(kind)),
+            .and_then(|(theme, kind)| theme.routes().choose(kind)),
     }
 }
 
@@ -320,19 +387,27 @@ fn found<I, K, P, M>(
     site: &SiteView<'_, I, K, P, M>,
     kind: Option<&PageKind>,
     wanted: &Wanted<'_>,
-) -> Result<Value, AnswerError>
+) -> Result<Found, AnswerError>
 where
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup,
+    P: ContentMarkup + FeedMarkup,
     M: Metrics,
 {
     let only = |kind: &str| Value::fields([("kind", Value::text(kind))]);
     match (wanted, kind) {
         (Wanted::Page(Some(shown)), Some(kind)) => site.found(kind, shown),
-        (Wanted::Page(_), _) => Ok(only("not-found")),
-        (Wanted::Search(searched), _) => site.found_by(searched),
-        (Wanted::Own { .. }, _) => Ok(only("address")),
+        (Wanted::Page(_), _) => Ok(only("not-found").into()),
+        (Wanted::Search(searched), _) => site.found_by(searched).map(Found::from),
+        (
+            Wanted::Own {
+                target: RouteTarget::OwnFeed(format, _),
+                address,
+                ..
+            },
+            _,
+        ) => Ok(site.own_feed(*format, address)),
+        (Wanted::Own { .. }, _) => Ok(only("address").into()),
     }
 }
 
@@ -344,6 +419,8 @@ struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M> {
     about: Value,
     /// The value of what was found.
     found: Value,
+    /// What its feed is compared with, if it is one.
+    feed: Option<Handed>,
     /// The status that a plugin proposed.
     instead: Option<ErrorStatus>,
 }
@@ -355,7 +432,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup,
+    P: ContentMarkup + FeedMarkup,
     M: Metrics,
 {
     /// What the handler of the route `number` of `theme` says.
@@ -376,7 +453,8 @@ where
             Wanted::Own { segments, .. } => segments,
             Wanted::Page(_) | Wanted::Search(_) => &none,
         };
-        let kind = wanted.kind();
+        let own = self.feed.as_ref().map(|feed| PageKind::Feed(feed.format));
+        let kind = wanted.kind().or(own);
         let found = kind.as_ref().map(ToString::to_string);
         let route = target.to_string();
         let request = RouteRequest {
@@ -419,7 +497,7 @@ where
         );
         span.record("lookups", asking.lookups.len());
         let told = match judged {
-            Judged::Done(Ok((shown, template))) => Told::Good(shown, template),
+            Judged::Done(Ok((shown, of))) => Told::Good(shown, of),
             Judged::Done(Err(error)) => Told::Unread(error),
             Judged::Failed(ending) => {
                 failed(theme, target, &ending);
@@ -442,7 +520,7 @@ where
         result: &Invocation,
         asking: &Asking<'_, I, K, P, M>,
         (route, kind): (String, Option<PageKind>),
-    ) -> Result<(Shown, Option<(TemplateName, Value)>), String> {
+    ) -> Result<(Shown, Of), String> {
         let says = |problem: AnswerProblem| problem.to_string();
         let bytes = result.answer.as_deref();
         let answer = bytes
@@ -472,6 +550,11 @@ where
                 template,
                 ..
             } => {
+                match (&self.feed, template.is_xml()) {
+                    (Some(_), false) => return Err(says(AnswerProblem::FeedTemplate)),
+                    (None, true) => return Err(says(AnswerProblem::PageTemplate)),
+                    _ => {}
+                }
                 let templates = theme
                     .templates()
                     .ok_or_else(|| "the theme has no templates".to_owned())?;
@@ -489,7 +572,9 @@ where
                     &context,
                     &settings,
                 )
-                .map(|html| {
+                .map_err(|failure: RenderFailure| failure.to_string())
+                .and_then(|made| self.sendable(made, asking))
+                .map(|(html, feed)| {
                     let usual = kind.as_ref().map_or(200, PageKind::status);
                     let instead = self.instead.map(ErrorStatus::get);
                     let own = own.map(domain::theme::PageStatus::get);
@@ -500,16 +585,48 @@ where
                         route: Some(route),
                         kind,
                         added: Vec::new(),
+                        feed,
                     };
                     (Shown::Page(page), Some((template, context)))
                 })
-                .map_err(|failure: RenderFailure| failure.to_string())
             }
         }
     }
 
-    /// The built-in page of `kind` with what was `found`, which is shown because of `why`.
-    fn built_in(&self, kind: PageKind, found: &Value, why: WithoutTheme) -> Shown {
+    /// What a template `made`, which for a feed keeps to the rules of feeds, with what it was made from, or the
+    /// rule that it breaks.
+    fn sendable(
+        &self,
+        made: String,
+        asking: &Asking<'_, I, K, P, M>,
+    ) -> Result<(String, Option<Box<FeedSource>>), String> {
+        let Some(feed) = &self.feed else {
+            return Ok((made, None));
+        };
+        let found = asking.lookups.iter().flatten();
+        let values = || std::iter::once(&self.found).chain(found.clone());
+        let given = (asking.entries.as_slice(), values());
+        checked(self.site.markup, made, feed, given, self.site.site.html())
+            .map(|checked| {
+                let entries = checked.entries().to_vec();
+                let source = Box::new(FeedSource::new(
+                    feed.clone(),
+                    entries,
+                    values().cloned().collect(),
+                ));
+                (checked.into_text(), Some(source))
+            })
+            .map_err(|fault| format!("the feed breaks a rule at {fault}"))
+    }
+
+    /// The built-in page of `kind` with what was `found`, which is shown because of `why`. A `feed` is for one
+    /// that plugins can add to.
+    fn built_in(
+        &self,
+        kind: PageKind,
+        (found, feed): (&Value, Option<Box<FeedSource>>),
+        why: WithoutTheme,
+    ) -> Shown {
         let Some(pages) = &self.themes.built_in else {
             return Shown::Failed {
                 reason: "there are no built-in pages".to_owned(),
@@ -531,6 +648,7 @@ where
                         route: None,
                         kind: Some(kind),
                         added: Vec::new(),
+                        feed,
                     },
                     why,
                 },

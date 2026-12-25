@@ -11,12 +11,13 @@ fn json(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap_or_default()
 }
 
+thread_local!(static ANSWER: RefCell<Option<Answer>> = const { RefCell::new(None) });
+fn handler(_: &Request, _: &Recorder) -> Answer {
+    ANSWER.with_borrow(|answer| answer.clone().unwrap_or_else(|| Answer::page("none")))
+}
+
 /// The answer `answer` as the host gets it.
 fn given(answer: &Answer) -> serde_json::Value {
-    thread_local!(static ANSWER: RefCell<Option<Answer>> = const { RefCell::new(None) });
-    fn handler(_: &Request, _: &Recorder) -> Answer {
-        ANSWER.with_borrow(|answer| answer.clone().unwrap_or_else(|| Answer::page("none")))
-    }
     ANSWER.set(Some(answer.clone()));
     let site = Recorder::new().with_request(&Request::example("/"));
     assert!(route(&site, 0, 0, &[handler]).is_ok());
@@ -46,6 +47,26 @@ fn a_page_is_what_the_host_reads() {
         ))
     );
     assert_eq!(json(&format!("{answer:?}")), given);
+}
+
+/// The sort of the template says what is answered, so a mistake shows in a native test already.
+#[test]
+fn a_feed_is_answered_with_a_template_of_xml_and_a_page_with_none() {
+    let feed = Answer::feed("feed.xml").value("feed", "found");
+    let expected = r#"{"context":{"feed":{"$value":"found"}},"template":"feed.xml"}"#;
+    assert_eq!(given(&feed), json(expected));
+    for (answer, why) in [
+        (Answer::feed("feed"), "does not end in `.xml`"),
+        (Answer::page("feed.xml"), "answer with `Answer::feed`"),
+    ] {
+        ANSWER.set(Some(answer.clone()));
+        let site = Recorder::new().with_request(&Request::example("/"));
+        assert!(route(&site, 0, 0, &[handler]).is_err());
+        assert_eq!(site.answers().len(), 0);
+        let (_, line) = site.lines().remove(0);
+        assert!(line.contains(why), "{line}");
+        assert!(format!("{answer:?}").contains(why));
+    }
 }
 
 #[test]

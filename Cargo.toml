@@ -94,6 +94,8 @@ tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4
 comrak = { version = "1.4", default-features = false }
 ammonia = "4.2"
 html5ever = "0.40"
+# Feeds: the strict reader of finished ones (specs/031-feeds/plan.md, Dependency Register).
+roxmltree = "0.21"
 # Templates (specs/023-template-engine/plan.md, Dependency Register). Pinned to one minor release: an
 # update must pass the conformance suite and the documentation's checked-in bytes (research R1).
 minijinja = { version = "~3.1", default-features = false, features = ["multi_template", "fuel", "std_collections", "debug"] }

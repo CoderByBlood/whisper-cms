@@ -256,3 +256,27 @@ fn what_cannot_be_read_or_used_is_refused() {
         render(&sandbox, &args, 2);
     }
 }
+
+/// specs/031-feeds/contracts/whisper-cli.md.
+#[test]
+fn a_template_of_a_feed_is_rendered_as_xml() {
+    let sandbox = Sandbox::new().unwrap();
+    Package::theme("acme/plain", "1.0.0")
+        .manifest_with("\"^0.3\"", "\"^0.3.8\"")
+        .manifest_with("[\"GET fallback\"]", "[\"GET fallback\", \"GET feed\"]")
+        .with(
+            "templates/feed.xml",
+            b"<title>{{ title }}</title><updated>{{ at|atom_date }}</updated>",
+        )
+        .write(&sandbox.work().join("theme"))
+        .unwrap();
+    write(
+        &sandbox,
+        "c.toml",
+        "title = \"A & <b>\"\nat = 2026-12-21T09:00:00Z\n",
+    );
+    let args = ["theme", "feed.xml", "--context", "c.toml"];
+    let expected = "<title>A &amp; &lt;b&gt;</title><updated>2026-12-21T09:00:00Z</updated>";
+    assert_eq!(render(&sandbox, &args, 0).0, expected);
+    assert_eq!(report(&sandbox, &args, 0)["html"], expected);
+}

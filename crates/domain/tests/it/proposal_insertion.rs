@@ -22,7 +22,7 @@ fn insertion(proposal: Proposal) -> Insertion {
 }
 
 /// Reads an insertion for a site below `/blog/`, whose HTML may not have `<bad>`.
-fn parse(json: &Json) -> Result<Insertion, ProposalRefusal> {
+pub fn parse(json: &Json) -> Result<Insertion, ProposalRefusal> {
     let base =
         BaseAddress::parse("https://example.com/blog/").map_err(|_| ProposalRefusal::Address)?;
     let rules = ProposalRules {
@@ -53,6 +53,12 @@ fn script(json: &Json) -> Result<Insertion, ProposalRefusal> {
         &["https://stats.example/js/", "https://one.example/s.js"],
         json,
     )
+}
+
+#[test]
+fn a_script_is_never_in_a_feed() {
+    let wanted = json!({"insert": "feed", "script": "https://one.example/s.js"});
+    assert_eq!(script(&wanted), Err(ProposalRefusal::Place));
 }
 
 #[test]

@@ -89,6 +89,12 @@ pub enum AnswerProblem {
     /// A path names a lookup that the handler did not make.
     #[error("the context refers to a lookup that was not made")]
     NoLookup,
+    /// A feed is answered with a template of HTML.
+    #[error("a feed needs a template whose name ends in `.xml`")]
+    FeedTemplate,
+    /// A page is answered with a template of XML.
+    #[error("a template whose name ends in `.xml` makes a feed, and this route answers with pages")]
+    PageTemplate,
     /// A redirect leads to an address that is not below the site's base address.
     #[error("the redirect leads away from the site")]
     Elsewhere,

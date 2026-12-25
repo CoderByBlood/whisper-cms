@@ -15,6 +15,7 @@ mod tree;
 mod verify;
 mod working_copy;
 
+use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,7 @@ use domain::repository::{
 };
 
 pub use files::CommitFiles;
+use tree::LastDirectory;
 
 /// Creates, opens, and clones site repositories with `gix`.
 #[derive(Clone, Debug, Default)]
@@ -51,6 +53,7 @@ impl GixRepositories {
                 repository,
                 path: path.to_path_buf(),
                 options: self.clone(),
+                last: RefCell::default(),
             })
             .map_err(damaged)
     }
@@ -157,6 +160,8 @@ pub struct GixRepository {
     repository: gix::Repository,
     path: PathBuf,
     options: GixRepositories,
+    /// The directory of the file read last.
+    last: RefCell<Option<LastDirectory>>,
 }
 
 impl SiteRepositories for GixRepositories {
@@ -195,6 +200,7 @@ impl SiteRepositories for GixRepositories {
                 repository,
                 path: unfinished.clone(),
                 options: self.clone(),
+                last: RefCell::default(),
             })
             // Closes the clone: Windows does not move a directory with open files.
             .and_then(|clone| remote::clone_into(&clone, source, start, credentials))
@@ -308,7 +314,7 @@ impl SiteRepository for GixRepository {
         path: &RepositoryPath,
         limit: u64,
     ) -> Result<Vec<u8>, TreeReadError> {
-        tree::read(&self.repository, commit, path, limit)
+        tree::read(&self.repository, &self.last, commit, path, limit)
     }
 
     fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {

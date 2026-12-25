@@ -3,6 +3,7 @@
 
 use domain::address::{Address, Addresses, PageNumber, Paged, RequestPath, Resolution, Target};
 use domain::content::{ContentKind, TermId};
+use domain::feed::{Feed, FeedFormat, FeedOf};
 use domain::redirect::{
     Destination, MAX_CHAIN, MAX_SOURCE_SEGMENTS, RedirectReason, StoredRedirect,
 };
@@ -106,6 +107,7 @@ fn record(span: &Span, resolution: &Resolution) {
                 Target::Date { .. } => "date",
                 Target::Author { .. } => "author",
                 Target::Search => "search",
+                Target::Feed(_) => "feed",
             },
         );
     }
@@ -161,7 +163,9 @@ impl<I: ContentIndex> Visitors<'_, I> {
     ///    everything below;
     /// 3. what had the address, or the one a numbered page is of, in an earlier commit: the last
     ///    to leave it of those visitors see;
-    /// 4. a numbered page of an archive or listing written with a page base of an earlier commit.
+    /// 4. a numbered page of an archive or listing written with a page base of an earlier commit;
+    /// 5. the feed of a page that a redirect or an earlier address leads to
+    ///    (specs/031-feeds research R1).
     ///
     /// Anything else, a hidden item and an address that only led to one included, is
     /// [`Resolution::NotFound`]. A declared redirect to an address of the site is followed, so the
@@ -180,12 +184,25 @@ impl<I: ContentIndex> Visitors<'_, I> {
     /// `declared` says where it leads and whether for good.
     pub(super) fn follow(
         &self,
+        request: RequestPath,
+        declared: Option<(Destination, bool)>,
+    ) -> Result<Resolution, IndexError> {
+        self.walk(request, declared, true)
+    }
+
+    /// As [`Self::follow`], but finds no feeds unless `feeds`: what a feed belongs to is a page.
+    fn walk(
+        &self,
         mut request: RequestPath,
         mut declared: Option<(Destination, bool)>,
+        feeds: bool,
     ) -> Result<Resolution, IndexError> {
         for _ in 0..=MAX_CHAIN {
             let permanent = declared.as_ref().is_none_or(|(_, permanent)| *permanent);
-            let seen = self.present(&request)?;
+            let mut seen = self.present(&request)?;
+            if seen.is_none() && feeds {
+                seen = self.feed(&request)?;
+            }
             let next = if seen.is_none() {
                 self.declared(&request)?
             } else {
@@ -205,16 +222,16 @@ impl<I: ContentIndex> Visitors<'_, I> {
                     Some(seen) => Some(seen),
                     None => self.former(&request)?,
                 };
-                return Ok(match (found, declared) {
-                    (Some(found), None) => found.answer(&request),
-                    (Some(found), Some(_)) => leads(
+                return match (found, declared) {
+                    (Some(found), None) => Ok(found.answer(&request)),
+                    (Some(found), Some(_)) => Ok(leads(
                         Destination::site(found.address),
                         Some(found.target),
                         permanent,
-                    ),
-                    (None, Some((to, _))) => leads(to, None, permanent),
-                    (None, None) => Resolution::NotFound,
-                });
+                    )),
+                    (None, declared) if feeds => self.moved(&request, declared),
+                    (None, _) => Ok(Resolution::NotFound),
+                };
             }
         }
         Ok(Resolution::NotFound)
@@ -232,6 +249,78 @@ impl<I: ContentIndex> Visitors<'_, I> {
         let page = page.unwrap_or(PageNumber::FIRST);
         self.named(&rest)
             .and_then(|target| self.seen(target, page, RedirectReason::Canonical))
+    }
+
+    /// The feed that visitors see at `request`: that of the page that they see at the address before
+    /// its ending. A numbered page has none.
+    fn feed(&self, request: &RequestPath) -> Result<Option<Seen>, IndexError> {
+        let Some((rest, format)) = self.split_feed(request) else {
+            return Ok(None);
+        };
+        // The site has its feed also before its first post.
+        let of = match self.named(&rest)? {
+            Some(target) if target == FeedOf::Posts.page() => Some(Paged {
+                target,
+                page: PageNumber::FIRST,
+            }),
+            _ => self.present(&rest)?.map(|page| page.target),
+        };
+        self.feed_of(of.as_ref(), format, RedirectReason::Canonical)
+    }
+
+    /// The request for the page that the feed at `request` belongs to, and the format, if it is written
+    /// like one.
+    fn split_feed(&self, request: &RequestPath) -> Option<(RequestPath, FeedFormat)> {
+        let base = self.index.build().permalinks.feeds.as_ref()?;
+        let (rest, format, _) = request.split_feed(base)?;
+        Some((rest, format))
+    }
+
+    /// The feed in `format` of the page `of`, if visitors see one.
+    fn feed_of(
+        &self,
+        of: Option<&Paged>,
+        format: FeedFormat,
+        reason: RedirectReason,
+    ) -> Result<Option<Seen>, IndexError> {
+        let of = of
+            .filter(|paged| paged.page == PageNumber::FIRST)
+            .and_then(|paged| FeedOf::of(&paged.target));
+        let feed = of.map(|of| Target::Feed(Feed { of, format }));
+        self.seen(feed, PageNumber::FIRST, reason)
+    }
+
+    /// The answer when there is nothing at `request`, to which redirects led when `declared` says
+    /// so: the feed of the page that the address before its ending leads to, if it is written like a
+    /// feed. Nobody knows whether another site has one.
+    fn moved(
+        &self,
+        request: &RequestPath,
+        declared: Option<(Destination, bool)>,
+    ) -> Result<Resolution, IndexError> {
+        let mut found = None;
+        if let Some((rest, format)) = self.split_feed(request)
+            && let Resolution::Redirect {
+                target,
+                permanent,
+                reason,
+                ..
+            } = self.walk(rest, None, false)?
+        {
+            let feed = self.feed_of(target.as_ref(), format, reason)?;
+            found = feed.map(|feed| (feed, permanent));
+        }
+        let so_far = declared.as_ref().is_none_or(|(_, permanent)| *permanent);
+        Ok(match (found, declared) {
+            (Some((feed, permanent)), declared) => Resolution::Redirect {
+                to: Destination::site(feed.address),
+                target: Some(feed.target),
+                permanent: permanent && so_far,
+                reason: declared.map_or(feed.reason, |_| RedirectReason::Declared),
+            },
+            (None, Some((to, _))) => leads(to, None, so_far),
+            (None, None) => Resolution::NotFound,
+        })
     }
 
     /// What has the address of `request`, seen or not.
@@ -343,6 +432,13 @@ impl<I: ContentIndex> Visitors<'_, I> {
             }
             // Which pages it has depends on what is searched for, which is not in the address.
             Target::Search => Ok(true),
+            Target::Feed(feed) if feed.of == FeedOf::Posts => return Ok(addresses.feed(feed)),
+            // Any other feed exists while its page does.
+            Target::Feed(feed) => {
+                return self
+                    .shown(addresses, &feed.of.page(), PageNumber::FIRST)
+                    .map(|page| page.and_then(|_| addresses.feed(feed)));
+            }
         };
         holds.map(|holds| {
             holds

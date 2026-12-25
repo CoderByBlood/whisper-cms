@@ -136,6 +136,19 @@ fn every_kind_of_target_is_reported_in_words_with_its_full_address() {
             "/search/?q=x",
             "found  search  http://localhost:8080/search/\n",
         ),
+        (
+            "/feed/",
+            "found  RSS feed of listing of posts  http://localhost:8080/feed/\n",
+        ),
+        (
+            "/category/guides/feed/atom/",
+            "found  Atom feed of category guides  http://localhost:8080/category/guides/feed/atom/\n",
+        ),
+        (
+            "/author/ana/feed/rss2",
+            "redirect  canonical, permanent  RSS feed of posts by ana  http://localhost:8080/author/ana/feed/\n",
+        ),
+        ("/about/feed/", "not found\n"),
         ("/page/3/", "not found\n"),
         ("/2027/", "not found\n"),
         ("/a//b/", "not found\n"),
@@ -176,6 +189,14 @@ fn the_json_answer_follows_its_schema_for_every_target_and_outcome() {
     assert_eq!(
         target("/author/ana/"),
         serde_json::json!({"type": "author", "kind": "posts", "name": "ana"})
+    );
+    assert_eq!(
+        target("/category/guides/feed/atom/"),
+        serde_json::json!({
+            "type": "feed",
+            "format": "atom",
+            "of": {"type": "term", "taxonomy": "categories", "path": "guides"},
+        })
     );
     assert_eq!(target("/search/"), serde_json::json!({"type": "search"}));
     assert_eq!(

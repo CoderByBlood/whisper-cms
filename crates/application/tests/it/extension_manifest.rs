@@ -526,7 +526,9 @@ fn a_theme_says_what_it_accepts() {
         let language = "template_language = \"jinja\"\n";
         let theme = Package::theme("acme/plain", "1.0.0");
         let end = "routes = [\"GET fallback\"]\n";
-        let theme = theme.manifest_with(end, &format!("{end}{more}"));
+        let theme = theme
+            .manifest_with("\"^0.3\"", "\"^0.3.8\"")
+            .manifest_with(end, &format!("{end}{more}"));
         assert!(theme.text("extension.toml").contains(language));
         let checked = Shop::with(&signed(theme)).check(None, None).unwrap();
         checked.manifest().accepts.clone()
@@ -541,6 +543,18 @@ fn a_theme_says_what_it_accepts() {
         );
         let accepted = of(&format!("[accepts]\n{key} = true\n"));
         assert_eq!(accepted, AcceptanceRules::default());
+    }
+    // For feeds, what is not said is as for pages (specs/031-feeds).
+    let strict = "[accepts]\nstatus = false\nheaders = false\n";
+    let feeds = |said: &str| of(&format!("{strict}{said}"));
+    let pages = [AcceptanceRule::Status, AcceptanceRule::Headers];
+    let pages = || AcceptanceRules::refusing(pages);
+    assert_eq!(feeds("[accepts.feeds]\n"), pages());
+    for rule in AcceptanceRule::FEEDS {
+        for accepted in [false, true] {
+            let said = format!("[accepts.feeds]\n{} = {accepted}\n", rule.key());
+            assert_eq!(feeds(&said), pages().with_feeds([(*rule, accepted)]));
+        }
     }
 }
 
@@ -558,6 +572,9 @@ fn every_problem_of_what_is_accepted_is_reported_where_it_is() {
     let first = found("[accepts]\nheads = false\nheaders = \"no\"\n");
     assert!(first.contains(&wrong("accepts.heads", ProblemCode::UnknownSetting)));
     assert!(first.contains(&wrong("accepts.headers", ProblemCode::WrongType)));
+    let first = found("[accepts.feeds]\nscripts = false\nentry = \"no\"\n");
+    assert!(first.contains(&wrong("accepts.feeds.scripts", ProblemCode::UnknownSetting)));
+    assert!(first.contains(&wrong("accepts.feeds.entry", ProblemCode::WrongType)));
     // A plugin accepts nothing, whatever it says.
     for more in ["[accepts]\n", "[accepts]\nheaders = true\n"] {
         let problems = with(more);

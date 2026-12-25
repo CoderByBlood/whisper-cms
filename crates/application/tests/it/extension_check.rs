@@ -345,7 +345,7 @@ fn what_another_host_interface_needs_is_refused_with_who_must_be_updated() {
         assert_eq!(found[0].position.map(|at| at.line), Some(5));
         let message = &found[0].message;
         assert!(
-            message.contains(range) && message.contains("0.3.7"),
+            message.contains(range) && message.contains("0.3.8"),
             "{message}"
         );
         assert!(
@@ -937,6 +937,67 @@ fn a_theme_whose_templates_compile_is_still_refused_for_a_file_that_is_no_templa
             ProblemCode::TemplateNotHtml
         )]
     );
+}
+
+/// specs/031-feeds research R9.
+#[test]
+fn a_route_for_feeds_needs_a_template_of_xml_and_the_host_interface_that_has_them() {
+    use ProblemCode::{FeedTemplate, IncompatibleHost};
+    let manifest = || "extension.toml".to_owned();
+    let template = || "templates/feed.xml".to_owned();
+    for (routes, host, with_template, expected) in [
+        (&["GET fallback", "GET feed"][..], "^0.3.8", true, vec![]),
+        (
+            &["GET fallback", "GET feed:rss /podcast/"],
+            ">=0.3.8, <0.4",
+            true,
+            vec![],
+        ),
+        (
+            &["GET fallback", "GET feed:atom"],
+            "^0.3.8",
+            false,
+            vec![(manifest(), FeedTemplate)],
+        ),
+        (
+            &["GET fallback"],
+            "^0.3.8",
+            true,
+            vec![(template(), FeedTemplate)],
+        ),
+        (&["GET fallback"], "^0.3.8", false, vec![]),
+        (
+            &["GET fallback", "GET feed"],
+            "^0.3",
+            true,
+            vec![(manifest(), IncompatibleHost)],
+        ),
+        (
+            &["GET fallback", "GET feed"],
+            "^0.3.7",
+            true,
+            vec![(manifest(), IncompatibleHost)],
+        ),
+    ] {
+        let mut package = theme()
+            .routing(routes, &modules::theme())
+            .manifest_with("\"^0.3\"", &format!("\"{host}\""));
+        if with_template {
+            package = package.with("templates/feed.xml", b"<rss/>");
+        }
+        let shop = Shop::with(&signed(package));
+        let found = match shop.check(None, None) {
+            Ok(_) => Vec::new(),
+            refused => problems(refused),
+        };
+        let spots: Vec<_> = found.iter().map(place).collect();
+        assert_eq!(spots, expected, "{routes:?} {host}");
+        for problem in found.iter().filter(|one| one.code == IncompatibleHost) {
+            assert!(problem.message.contains(host), "{}", problem.message);
+            let help = problem.help.as_deref().unwrap();
+            assert!(help.contains("host_interface = \"^0.3.8\""), "{help}");
+        }
+    }
 }
 
 #[test]

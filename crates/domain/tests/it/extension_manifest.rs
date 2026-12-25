@@ -9,6 +9,7 @@ use domain::extension::{
     Capability, EventName, ExtensionKind, ExtensionVersion, HomePage, HostInterface,
     HostRequirement, Incompatible, Manifest, Need, ShownText, installed_at,
 };
+use domain::feed::FeedPlace;
 use domain::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, PluginSubscription, ValueName,
     ValueUse,
@@ -110,10 +111,10 @@ fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
 
 #[test]
 fn the_host_interface_has_a_version_of_its_own() {
-    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.7");
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.8");
     // What was made for each version before still works.
     for range in [
-        "^0.3", "^0.3.1", "^0.3.2", "^0.3.3", "^0.3.4", "^0.3.5", "^0.3.6", "^0.3.7",
+        "^0.3", "^0.3.1", "^0.3.2", "^0.3.3", "^0.3.4", "^0.3.5", "^0.3.6", "^0.3.7", "^0.3.8",
     ] {
         let given = HostRequirement::parse(range).map(|range| range.check(&HostInterface::CURRENT));
         assert_eq!(given, Ok(Ok(())), "{range}");
@@ -261,6 +262,12 @@ fn a_manifest_is_written_in_the_order_of_its_schema() -> TestResult {
         AcceptanceRule::ContentPolicy,
     ]);
     let end = "\"jinja\"\n\n[accepts]\ncontent_policy = false\nbody_start = false\n";
+    assert!(theme.to_toml().ends_with(end), "{}", theme.to_toml());
+    theme.accepts = theme.accepts.with_feeds([
+        (AcceptanceRule::Status, false),
+        (AcceptanceRule::Place(Place::Feed(FeedPlace::Entry)), true),
+    ]);
+    let end = "\n[accepts.feeds]\nstatus = false\nentry = true\n";
     assert!(theme.to_toml().ends_with(end), "{}", theme.to_toml());
     Ok(())
 }

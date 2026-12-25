@@ -10,6 +10,9 @@ use crate::configuration::{Problem, ProblemCode};
 /// The table.
 const ACCEPTS: &str = "accepts";
 
+/// The table for feeds, which says only what is not as for pages (specs/031-feeds research R13).
+const FEEDS: &str = "accepts.feeds";
+
 /// What the manifest that `walk` reads accepts, of an extension of `kind`, if that could be read.
 /// A plugin accepts nothing and refuses nothing: it does not have the table.
 pub(super) fn accepts(
@@ -30,17 +33,21 @@ pub(super) fn accepts(
         .setting(ACCEPTS)
         .help(Some("delete `[accepts]`, or make it a theme".to_owned()))
     }));
-    let refused: Vec<_> = AcceptanceRule::ALL
-        .iter()
-        .copied()
-        .filter(|rule| {
-            let leaf = walk.leaf(&format!("{ACCEPTS}.{}", rule.key()));
-            let accepted = take(leaf.map(Leaf::boolean), &mut problems);
-            accepted == Some(false)
-        })
-        .collect();
+    let mut said = |table: &str, rules: &[AcceptanceRule]| -> Vec<_> {
+        let rules = rules.iter().copied();
+        rules
+            .filter_map(|rule| {
+                let leaf = walk.leaf(&format!("{table}.{}", rule.key()));
+                let accepted = take(leaf.map(Leaf::boolean), &mut problems);
+                Some((rule, accepted?))
+            })
+            .collect()
+    };
+    let pages = said(ACCEPTS, AcceptanceRule::ALL);
+    let feeds = said(FEEDS, AcceptanceRule::FEEDS);
+    let refused = pages.into_iter().filter(|(_, accepted)| !accepted);
     if problems.is_empty() {
-        Ok(AcceptanceRules::refusing(refused))
+        Ok(AcceptanceRules::refusing(refused.map(|(rule, _)| rule)).with_feeds(feeds))
     } else {
         Err(problems)
     }

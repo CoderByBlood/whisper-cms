@@ -14,6 +14,7 @@ pub mod configured;
 pub mod content_files;
 pub mod emitting;
 pub mod extension_states;
+pub mod feed_markup;
 pub mod folder;
 pub mod front_matter;
 pub mod handler_place;

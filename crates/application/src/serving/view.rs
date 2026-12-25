@@ -2,25 +2,61 @@
 //! FR-013).
 
 use std::borrow::Borrow;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use domain::address::{PageNumber, Target};
 use domain::configuration::SiteConfiguration;
 use domain::content::{ContentId, ContentKind, VisibleFrom};
 use domain::html::RenderedContent;
 use domain::search::{SearchTerms, Typed};
+use domain::template::Value;
 use jiff::Timestamp;
 
 use super::ports::{AnswerError, Kept, RenderedItems, Validity};
 use crate::content::SiteRules;
 use crate::index::{Among, ContentIndex, IndexError, IndexedItem};
 use crate::markup::ContentMarkup;
-use crate::search::{
-    SearchError, SearchPage, SearchPlaces, SearchQuestion, search, searched_kinds,
-};
+use crate::places::Turn;
+use crate::search::{SearchError, SearchPage, SearchQuestion, search, searched_kinds};
 use crate::telemetry::catalogue::CONTENT_RENDERS;
 use crate::telemetry::{Label, Metrics};
 use crate::visibility::Visitors;
+
+/// Where what is made of a site is read, which decides how its addresses are written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reader {
+    /// On the site: addresses begin with `/`.
+    #[default]
+    Visitor,
+    /// In a feed, anywhere: addresses are whole, each item has its identity and a summary, and only as
+    /// much text as feeds have (specs/031-feeds research R7).
+    Subscriber,
+}
+
+/// What templates and handlers are told of one site as a whole. It is the same for every page, so it is made
+/// once and kept: one of these belongs to one index and one configuration.
+///
+/// ```
+/// let about = application::serving::AboutSite::default();
+/// ```
+#[derive(Debug, Default)]
+pub struct AboutSite {
+    /// For pages.
+    visitor: OnceLock<Value>,
+    /// For feeds.
+    subscriber: OnceLock<Value>,
+}
+
+impl AboutSite {
+    /// What is kept for `reader`, which `make` makes the first time.
+    pub(crate) fn of(&self, reader: Reader, make: impl FnOnce() -> Value) -> Value {
+        let kept = match reader {
+            Reader::Visitor => &self.visitor,
+            Reader::Subscriber => &self.subscriber,
+        };
+        kept.get_or_init(make).clone()
+    }
+}
 
 /// What visitors see of a site at one moment, with what helps to show it.
 #[derive(Debug)]
@@ -29,16 +65,20 @@ pub struct SiteView<'a, I, K, P, M> {
     pub index: &'a I,
     /// The configuration of the commit.
     pub site: &'a SiteConfiguration,
+    /// What is told of it as a whole.
+    pub about: &'a AboutSite,
     /// What was rendered and counted before.
     pub rendered: &'a K,
     /// Reads the bodies of items.
     pub markup: &'a P,
     /// Where everything is counted.
     pub metrics: &'a M,
-    /// The places for searches.
-    pub searches: &'a SearchPlaces,
+    /// When its searches may run.
+    pub turn: Turn<'a>,
     /// The moment.
     pub moment: Timestamp,
+    /// Where it is read.
+    pub reader: Reader,
 }
 
 /// The field of a form that holds what is searched for, on the search page.
@@ -73,6 +113,14 @@ where
     P: ContentMarkup,
     M: Metrics,
 {
+    /// `path` as it is written for who reads it.
+    pub(crate) fn written(&self, path: String) -> String {
+        match self.reader {
+            Reader::Visitor => path,
+            Reader::Subscriber => self.site.base_address().origin() + &path,
+        }
+    }
+
     /// What visitors see.
     #[must_use]
     pub const fn visitors(&self) -> Visitors<'_, I> {
@@ -186,7 +234,7 @@ where
             size: build.permalinks.per_page.get(),
             hurried: false,
         };
-        match search(&self.visitors(), &question, self.searches, self.metrics) {
+        match search(&self.visitors(), &question, self.turn, self.metrics) {
             Ok(found) if page == PageNumber::FIRST || u64::from(page.get()) <= found.pages => {
                 Ok(Searching::Page(Searched { typed, page, found }))
             }

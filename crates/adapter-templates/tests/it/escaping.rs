@@ -26,10 +26,16 @@ fn render(text: &str) -> Result<String, Vec<ProblemCode>> {
 
 /// The same with the value `x`. A rendering that stops has no codes.
 fn render_with(text: &str, x: &Value) -> Result<String, Vec<ProblemCode>> {
-    let name = TemplateName::new("page").map_err(|_| Vec::new())?;
+    render_as("page", text, x)
+}
+
+/// The same for the template called `name`.
+fn render_as(name: &str, text: &str, x: &Value) -> Result<String, Vec<ProblemCode>> {
+    let name = TemplateName::new(name).map_err(|_| Vec::new())?;
+    let file = name.file();
     let sources = [TemplateSource {
         name: &name,
-        file: Path::new("templates/page.html"),
+        file: Path::new(&file),
         text: text.as_bytes(),
     }];
     let html = CleanedHtml::from(RenderedContent {
@@ -279,6 +285,63 @@ fn tags_and_attributes_open_in_one_branch_are_refused() {
             Err(vec![ProblemCode::TemplateBranches]),
             "{template}"
         );
+    }
+}
+
+/// What a reader of XML makes of `written`: its references replaced; `None` when it has a character
+/// that would begin markup, end a value in quotes, or be changed by the reader.
+fn read_back(written: &str) -> Option<String> {
+    let mut read = String::new();
+    let mut rest = written;
+    while let Some(first) = rest.chars().next() {
+        let (one, length) = match first {
+            '<' | '>' | '"' | '\'' | '\r' => return None,
+            '&' => [
+                ("&amp;", '&'),
+                ("&lt;", '<'),
+                ("&gt;", '>'),
+                ("&quot;", '"'),
+                ("&#39;", '\''),
+                ("&#13;", '\r'),
+            ]
+            .into_iter()
+            .find(|(entity, _)| rest.starts_with(entity))
+            .map(|(entity, one)| (one, entity.len()))?,
+            other => (other, other.len_utf8()),
+        };
+        read.push(one);
+        rest = rest.get(length..)?;
+    }
+    Some(read)
+}
+
+/// Whether XML 1.0 can hold `one`: its production `Char`.
+fn in_xml(one: char) -> bool {
+    matches!(one, '\t' | '\n' | '\r' | ' '..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
+}
+
+proptest! {
+    /// A value in XML never adds markup or ends its quotes, and reads back as it was.
+    #[test]
+    fn no_value_changes_the_elements_of_xml(
+        value in prop_oneof![
+            proptest::sample::select(HOSTILE.to_vec()).prop_map(str::to_owned),
+            any::<String>(),
+            "[\\x00-\\x20&<>\"'\\]\\-\u{fffd}-\u{ffff}]{0,12}",
+        ]
+    ) {
+        let page = render_as("feed.xml", "<a b=\"{{ x }}\" c='{{ x }}'>{{ x }}</a>", &Value::text(&value))
+            .unwrap();
+        let shown = page
+            .strip_prefix("<a b=\"")
+            .and_then(|rest| rest.strip_suffix("</a>"))
+            .and_then(|rest| rest.split_once("\" c='"))
+            .and_then(|(first, rest)| rest.split_once("'>").map(|(second, third)| [first, second, third]))
+            .unwrap();
+        let wanted: String = value.chars().filter(|one| in_xml(*one)).collect();
+        for one in shown {
+            prop_assert_eq!(read_back(one), Some(wanted.clone()));
+        }
     }
 }
 

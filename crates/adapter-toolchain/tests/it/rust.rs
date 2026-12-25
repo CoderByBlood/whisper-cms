@@ -79,6 +79,14 @@ fn settings_come_from_the_cargo_manifest() -> Result<(), ToolchainError> {
         ("status".to_owned(), None),
     ];
     assert_eq!(settings.accepts, accepts);
+    let of_feeds = "[package.metadata.whispercms.accepts]\nfeeds = { entry = false, status = 1 }\n";
+    package(root.path(), of_feeds, "").map_err(|reason| ToolchainError::Refused { reason })?;
+    let settings = compilers.settings(root.path(), Language::Rust)?;
+    let accepts = [
+        ("feeds.entry".to_owned(), Some(false)),
+        ("feeds.status".to_owned(), None),
+    ];
+    assert_eq!(settings.accepts, accepts);
     let unruled = "[package.metadata.whispercms]\naccepts = true\n";
     package(root.path(), unruled, "").map_err(|reason| ToolchainError::Refused { reason })?;
     let settings = compilers.settings(root.path(), Language::Rust)?;

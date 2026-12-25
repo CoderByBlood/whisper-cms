@@ -115,6 +115,8 @@ fn a_built_in_page_that_cannot_be_made_is_a_failure() {
         ("listing", ""),
         ("search", ""),
         ("not-found", ""),
+        ("feed.rss.xml", ""),
+        ("feed.atom.xml", ""),
     ];
     served.themes.built_in = BuiltInPages::compile(&engine, &sources);
     let answer = ask(&served, "/about/", now()).unwrap();
@@ -135,6 +137,8 @@ fn built_in_pages_need_their_four_templates() {
         ("listing", ""),
         ("search", ""),
         ("not-found", ""),
+        ("feed.rss.xml", ""),
+        ("feed.atom.xml", ""),
         ("layout", ""),
     ];
     assert!(BuiltInPages::compile(&engine, &all).is_some());

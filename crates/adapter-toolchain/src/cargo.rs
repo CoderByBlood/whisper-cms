@@ -240,17 +240,22 @@ pub fn names(value: Option<&Value>) -> Vec<String> {
     })
 }
 
-/// What `value` says that a theme accepts, each by its key. A value that is not a table is a key
-/// that the check of settings does not know.
+/// What `value` says that a theme accepts, each by its key, such as `status` or `feeds.status`. A value
+/// that is not a table is a key that the check of settings does not know.
 pub fn accepted(value: Option<&Value>) -> Vec<(String, Option<bool>)> {
     value.map_or_else(Vec::new, |value| {
         value.as_object().map_or_else(
             || vec![(shown(value), None)],
             |rules| {
                 let rules = rules.iter();
-                rules
-                    .map(|(key, value)| (key.clone(), value.as_bool()))
-                    .collect()
+                let rules = rules.flat_map(|(key, value)| match value.as_object() {
+                    Some(inside) => inside
+                        .iter()
+                        .map(|(name, value)| (format!("{key}.{name}"), value.as_bool()))
+                        .collect(),
+                    None => vec![(key.clone(), value.as_bool())],
+                });
+                rules.collect()
             },
         )
     })

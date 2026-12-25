@@ -57,3 +57,38 @@ pub(crate) fn absolute(address: &str, used: AddressUse) -> Result<(), LinkError>
         Err(_) => Err(LinkError::Malformed),
     }
 }
+
+/// The addresses in a `srcset`, each with the size written after it, or `""`.
+///
+/// ```
+/// use domain::html::candidates;
+///
+/// assert_eq!(
+///     candidates("/a.png, /b,c.png 2x"),
+///     [("/a.png", ""), ("/b,c.png", "2x")]
+/// );
+/// ```
+#[must_use]
+pub fn candidates(srcset: &str) -> Vec<(&str, &str)> {
+    let mut found = Vec::new();
+    let mut rest = srcset;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        if rest.is_empty() {
+            return found;
+        }
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(rest.len());
+        let (address, after) = rest.split_at(end);
+        let alone = address.trim_end_matches(',');
+        if alone.len() < address.len() {
+            found.push((alone, ""));
+            rest = after;
+        } else {
+            let (size, after) = after.split_once(',').unwrap_or((after, ""));
+            found.push((address, size.trim()));
+            rest = after;
+        }
+    }
+}

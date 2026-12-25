@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use application::extensions::LookupRefusal;
 use application::index::Among;
-use application::search::{SearchError, SearchPlaces, SearchQuestion, search};
+use application::places::CostlyPlaces;
+use application::search::{SearchError, SearchQuestion, search};
 use application::serving::{Answer, AnswerError};
 use application::visibility::Visitors;
 use domain::address::{ArchiveDate, PageNumber, Target};
@@ -480,7 +481,7 @@ fn a_site_without_a_search_and_a_busy_one_say_so() {
             search(
                 &visitors,
                 &question,
-                &busy.searches,
+                busy.places.turn(),
                 &FakeMetrics::default(),
             )
         });
@@ -498,7 +499,7 @@ fn a_site_without_a_search_and_a_busy_one_say_so() {
 fn a_hurried_search_waits_only_a_moment() {
     let mut busy = recipes();
     busy.index.gates = Some([Barrier::new(2), Barrier::new(2)]);
-    let places = SearchPlaces::with(1, 1, Duration::from_mins(5));
+    let places = CostlyPlaces::with(1, 1, Duration::from_mins(5));
     let terms = SearchTerms::read(&Typed::new("hi"), None);
     let run = |hurried| {
         let question = SearchQuestion {
@@ -511,7 +512,7 @@ fn a_hurried_search_waits_only_a_moment() {
             hurried,
         };
         let visitors = Visitors::new(&busy.index, now());
-        search(&visitors, &question, &places, &FakeMetrics::default())
+        search(&visitors, &question, places.turn(), &FakeMetrics::default())
     };
     thread::scope(|scope| {
         scope.spawn(|| run(false));

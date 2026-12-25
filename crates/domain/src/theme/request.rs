@@ -133,7 +133,7 @@ fn query(query: &str) -> (Value, bool) {
 /// The headers of a request that events show, and which of them were cut, both exactly as in the
 /// event `request.received`.
 fn headers(headers: &[(&str, &[u8])]) -> (BTreeMap<String, String>, Vec<String>) {
-    let event = Event::request("", "", None, headers);
+    let event = Event::request("", "", None, None, headers);
     let data: Json = serde_json::from_str(event.data()).unwrap_or_default();
     let shown = data.get("headers").and_then(Json::as_object);
     let shown = shown.into_iter().flatten();

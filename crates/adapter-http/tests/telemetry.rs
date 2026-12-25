@@ -7,9 +7,12 @@ use std::time::Duration;
 use adapter_http::{IngressRules, Limits, Listening, Server};
 use application::serving::Answer;
 use application::telemetry::MetricKind;
+use application::themes::SitePage;
 use domain::configuration::BaseAddress;
+use domain::feed::FeedFormat;
 use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
 use domain::media::MediaType;
+use domain::theme::PageKind;
 use jiff::Timestamp;
 use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases, Recorded, page, site_page};
 use testkit::http::{Connection, ask, get};
@@ -17,7 +20,7 @@ use testkit::telemetry::capture_process;
 use tracing::Level;
 
 /// Requests, and how each is recorded.
-const REQUESTS: [(&str, &str, &[&str], &str); 18] = [
+const REQUESTS: [(&str, &str, &[&str], &str); 20] = [
     ("GET", "/_whisper/health", &[], "health"),
     ("GET", "/secret-post?secret=2", &[], "page"),
     ("GET", "/secret-post", &["If-None-Match: *"], "not_modified"),
@@ -25,6 +28,8 @@ const REQUESTS: [(&str, &str, &[&str], &str); 18] = [
     ("GET", "/secret-own", &[], "theme_failed"),
     ("GET", "/secret-later", &[], "theme_unavailable"),
     ("GET", "/secret-busy?q=secret", &[], "search_busy"),
+    ("GET", "/secret-feed", &[], "built_in"),
+    ("GET", "/secret-feeds-busy", &[], "feed_busy"),
     ("HEAD", "/secret-old", &[], "redirect"),
     ("GET", "/secret-file", &[], "media"),
     ("GET", "/secret-file", &["If-None-Match: *"], "not_modified"),
@@ -37,6 +42,15 @@ const REQUESTS: [(&str, &str, &[&str], &str); 18] = [
     ("GET", "/secret-damaged", &[], "failed"),
     ("GET", "/secret-panic", &[], "failed"),
 ];
+
+/// The built-in feed, which is `xml`.
+fn feed(xml: &str) -> SitePage {
+    SitePage {
+        route: None,
+        kind: Some(PageKind::Feed(FeedFormat::Rss)),
+        ..site_page(xml)
+    }
+}
 
 fn answers() -> FakeAnswers {
     FakeAnswers::default()
@@ -52,6 +66,13 @@ fn answers() -> FakeAnswers {
             "/secret-later",
             Answer::ThemeUnavailable {
                 retry: Duration::from_secs(9),
+            },
+        )
+        .with("/secret-feed", Answer::Page(feed("secret")))
+        .with(
+            "/secret-feeds-busy",
+            Answer::FeedBusy {
+                retry: Duration::from_secs(1),
             },
         )
         .searching(

@@ -23,6 +23,7 @@ use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentType, ContentTypes, MAX_PAGE_LEVELS,
     TaxonomySlug, TermId, TermPath,
 };
+use domain::feed::{Feed, FeedOf};
 use domain::redirect::{Declared, Destination, Holder, MAX_CHAIN, RedirectReason, StoredRedirect};
 use domain::repository::CommitId;
 use jiff::Timestamp;
@@ -192,7 +193,81 @@ impl<'a> Model<'a> {
     /// specs/015-redirects orders it: what visitors see there; the redirect declared from it, or
     /// from the longest address above it with everything below; what had the address; or nothing.
     /// Declared redirects are followed to the last address, at most [`MAX_CHAIN`] of them.
+    ///
+    /// The feed of a page is where the page is, also when a redirect leads to the page
+    /// (specs/031-feeds research R1).
     fn resolve(&self, request: &RequestPath, moment: Timestamp) -> Resolution {
+        let (mut last, followed) = (request.clone(), self.resolve_page(request, moment));
+        let mut for_good = true;
+        // Where redirects lead when nothing is there: perhaps to a feed.
+        if let Resolution::Redirect {
+            to: Destination::Site { address, slash },
+            target: None,
+            permanent,
+            ..
+        } = &followed
+        {
+            last = RequestPath::of(address, *slash);
+            for_good = *permanent;
+        } else if followed != Resolution::NotFound {
+            return followed;
+        }
+        let there = followed != Resolution::NotFound;
+        let split = self.site.build.permalinks.feeds.as_ref();
+        let Some((page, format, _)) = split.and_then(|base| last.split_feed(base)) else {
+            return followed;
+        };
+        let (paged, permanent, reason) = match self.resolve_page(&page, moment) {
+            Resolution::Found { target, .. } => (Some(target), true, RedirectReason::Canonical),
+            Resolution::Redirect {
+                target,
+                permanent,
+                reason,
+                ..
+            } => (target, permanent, reason),
+            // The site has its feed also before its first post.
+            Resolution::NotFound if page.address() == Address::home() => {
+                let paged = Paged {
+                    target: FeedOf::Posts.page(),
+                    page: PageNumber::FIRST,
+                };
+                (Some(paged), true, RedirectReason::Canonical)
+            }
+            Resolution::NotFound => (None, true, RedirectReason::Canonical),
+        };
+        let of = paged
+            .filter(|paged| paged.page == PageNumber::FIRST)
+            .and_then(|paged| FeedOf::of(&paged.target));
+        let target = of.map(|of| Target::Feed(Feed { of, format }));
+        let address = target
+            .as_ref()
+            .and_then(|target| self.site.build.addresses().target(target));
+        match target.zip(address) {
+            None => followed,
+            Some((target, address)) => {
+                let target = Paged {
+                    target,
+                    page: PageNumber::FIRST,
+                };
+                if !there && reason == RedirectReason::Canonical && last.is_written_as(&address) {
+                    return Resolution::Found { target, address };
+                }
+                Resolution::Redirect {
+                    to: Destination::site(address),
+                    target: Some(target),
+                    permanent: permanent && for_good,
+                    reason: if there {
+                        RedirectReason::Declared
+                    } else {
+                        reason
+                    },
+                }
+            }
+        }
+    }
+
+    /// As [`Self::resolve`], without feeds.
+    fn resolve_page(&self, request: &RequestPath, moment: Timestamp) -> Resolution {
         let mut request = request.clone();
         let mut followed: Vec<(Destination, bool)> = Vec::new();
         while followed.len() <= MAX_CHAIN {
@@ -363,7 +438,8 @@ impl<'a> Model<'a> {
                     })
             }
             Target::Listing(kind) => beyond(visible(*kind).count()),
-            Target::Search => true,
+            // Feeds are looked up through their pages, never here.
+            Target::Search | Target::Feed(_) => true,
             Target::Date { kind, date } => {
                 let (from, until) = date.range(&self.site.build.zone);
                 beyond(
@@ -399,10 +475,10 @@ fn holds_term(indexed: &IndexedItem, term: &TermId) -> bool {
     })
 }
 
-/// Requests worth asking `site` about, written under `base`: each stored address, written
-/// canonically, in capitals, without its trailing `/`, with `page/1/` to `page/3/`, also with
-/// each former page base, and with `below`; each address with a redirect, likewise; each date
-/// archive of an item's date and each author archive, likewise; and malformed requests.
+/// Requests worth asking `site` about, written under `base`: each stored address, written canonically, in
+/// capitals, without its trailing `/`, with `page/1/` to `page/3/`, also with each former page base, with
+/// `below`, and with the endings of feeds; each address with a redirect, likewise; each date archive of an
+/// item's date and each author archive, likewise; and malformed requests.
 #[must_use]
 pub fn requests(site: &Site<'_>, base: &BaseAddress) -> Vec<String> {
     let addresses = site.build.addresses();
@@ -455,6 +531,10 @@ pub fn requests(site: &Site<'_>, base: &BaseAddress) -> Vec<String> {
                 .iter()
                 .flat_map(|base| (1..=3).map(|page| format!("{written}{}/{page}/", base.as_str())))
                 .chain([format!("{written}below")])
+                .chain(
+                    ["feed/", "feed/atom/", "Feed/rss2", "feed/page/2/"]
+                        .map(|feed| format!("{written}{feed}")),
+                )
                 .collect();
             [
                 written.clone(),

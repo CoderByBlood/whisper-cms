@@ -1,5 +1,8 @@
 //! Reading an environment's files from a commit, never from the working copy (research R9).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use application::repository::TreeReadError;
 use domain::repository::{BlobId, CommitId, EntryKind, RepositoryPath, TreeEntry};
 use gix::bstr::BStr;
@@ -38,12 +41,23 @@ pub fn locate(
     path: &RepositoryPath,
     same: fn(&BStr, &str) -> bool,
 ) -> Result<(gix::ObjectId, GixKind), TreeReadError> {
+    locate_in(repository, commit, path.as_str(), same)
+}
+
+/// As [`locate`], with the path as text; the root's is empty.
+fn locate_in(
+    repository: &gix::Repository,
+    commit: &CommitId,
+    path: &str,
+    same: fn(&BStr, &str) -> bool,
+) -> Result<(gix::ObjectId, GixKind), TreeReadError> {
     let tree = repository
         .find_commit(object_id(commit))
         .and_then(|commit| commit.tree_id())
         .map_err(git)?;
-    path.components()
-        .try_fold((tree.detach(), GixKind::Tree), |(id, kind), name| {
+    path.split('/').filter(|name| !name.is_empty()).try_fold(
+        (tree.detach(), GixKind::Tree),
+        |(id, kind), name| {
             if kind != GixKind::Tree {
                 return Err(TreeReadError::NotFound);
             }
@@ -55,7 +69,8 @@ pub fn locate(
                 .find(|entry| same(entry.filename, name))
                 .map(|entry| (entry.oid.to_owned(), entry.mode.kind()))
                 .ok_or(TreeReadError::NotFound)
-        })
+        },
+    )
 }
 
 /// The entries of the directory `path` in `commit`, sorted by name.
@@ -82,15 +97,75 @@ pub fn list(
     Ok(entries)
 }
 
+/// The entries of the directory a file was last read from. A site has most of its files in a few large
+/// directories, and reads one after the other: looking each up in the tree again would take time that
+/// grows with the square of their number. A commit never changes, so neither does this.
+#[derive(Debug)]
+pub struct LastDirectory {
+    commit: CommitId,
+    path: String,
+    entries: HashMap<Vec<u8>, (gix::ObjectId, GixKind)>,
+}
+
+impl LastDirectory {
+    /// The entries of the directory `path` in `commit`; none of what is not a directory.
+    fn new(
+        repository: &gix::Repository,
+        commit: &CommitId,
+        path: &str,
+    ) -> Result<Self, TreeReadError> {
+        let (id, kind) = locate_in(repository, commit, path, exactly)?;
+        if kind != GixKind::Tree {
+            return Err(TreeReadError::NotFound);
+        }
+        let tree = repository.find_tree(id).map_err(git)?;
+        let decoded = tree.decode().map_err(git)?;
+        // Of entries with the same name, which only a damaged tree has, the first is found.
+        let entries = decoded.entries.iter().rev().map(|entry| {
+            let found = (entry.oid.to_owned(), entry.mode.kind());
+            (entry.filename.to_vec(), found)
+        });
+        Ok(Self {
+            commit: commit.clone(),
+            path: path.to_owned(),
+            entries: entries.collect(),
+        })
+    }
+
+    /// The object at `path` in `commit` and its kind, as [`locate`] finds it, with the entries that
+    /// `last` has or else will have.
+    fn locate(
+        last: &RefCell<Option<Self>>,
+        repository: &gix::Repository,
+        commit: &CommitId,
+        path: &RepositoryPath,
+    ) -> Result<(gix::ObjectId, GixKind), TreeReadError> {
+        if path.is_root() {
+            return locate(repository, commit, path, exactly);
+        }
+        let path = path.as_str();
+        let (directory, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let mut last = last.borrow_mut();
+        let known = last
+            .take()
+            .filter(|known| known.commit == *commit && known.path == directory);
+        let known = known.map_or_else(|| Self::new(repository, commit, directory), Ok)?;
+        let found = known.entries.get(name.as_bytes()).copied();
+        *last = Some(known);
+        found.ok_or(TreeReadError::NotFound)
+    }
+}
+
 /// The bytes of the file `path` in `commit`, refusing files over `limit` bytes from the object
 /// header, before the blob is read (FR-014).
 pub fn read(
     repository: &gix::Repository,
+    last: &RefCell<Option<LastDirectory>>,
     commit: &CommitId,
     path: &RepositoryPath,
     limit: u64,
 ) -> Result<Vec<u8>, TreeReadError> {
-    let (id, kind) = locate(repository, commit, path, exactly)?;
+    let (id, kind) = LastDirectory::locate(last, repository, commit, path)?;
     if !matches!(kind, GixKind::Blob | GixKind::BlobExecutable) {
         return Err(TreeReadError::NotAFile(entry_kind(kind)));
     }

@@ -75,6 +75,29 @@ export class Named<T> {
   }
 }
 
+/** The addresses of a feed in both formats, for a page to name. */
+export class Feeds {
+  /** In RSS, such as `/feed/`. */
+  rss: string = "";
+  /** In Atom, such as `/feed/atom/`. */
+  atom: string = "";
+
+  /** The addresses as JSON. */
+  json(): string {
+    return new Fields().set("rss", this.rss).set("atom", this.atom).json();
+  }
+}
+
+/** The feeds that `object` names, if it does. */
+function feeds(object: Json): Feeds | null {
+  const named = inner(object, "feeds");
+  if (named == null) return null;
+  const feeds = new Feeds();
+  feeds.rss = text(named, "rss");
+  feeds.atom = text(named, "atom");
+  return feeds;
+}
+
 /** The site that is shown. */
 export class SiteFacts {
   /** Its title. */
@@ -91,6 +114,8 @@ export class SiteFacts {
   language: string | null = null;
   /** The address of its search page, such as `/search/`, if it has one. */
   search: string | null = null;
+  /** The addresses of the feeds of its posts, if it has feeds. */
+  feeds: Feeds | null = null;
 
   /** The facts as JSON. */
   json(): string {
@@ -102,6 +127,7 @@ export class SiteFacts {
       .set("time_zone", this.timeZone)
       .set("language", this.language)
       .set("search", this.search)
+      .set("feeds", this.feeds)
       .json();
   }
 }
@@ -191,6 +217,7 @@ export function readRequest(length: i32): Request | null {
     request.site.timeZone = text(site, "time_zone");
     request.site.language = optional(site, "language");
     request.site.search = optional(site, "search");
+    request.site.feeds = feeds(site);
   }
   return request;
 }
@@ -233,6 +260,12 @@ export class Html {
   json(): string {
     return reference(this.path);
   }
+}
+
+/** The HTML that `object` has as `name`, or `null`. */
+function html(object: Json, name: string): Html | null {
+  const held = inner(object, name);
+  return held != null ? new Html(text(held, "$value")) : null;
 }
 
 /** An item or a page that something refers to. */
@@ -412,7 +445,17 @@ export class Item {
   terms: Named<Term[]> = new Named<Term[]>();
   /** The fields that the site declares for its type. */
   fields: Named<FieldValue> = new Named<FieldValue>();
-  /** Its body: that of the item at the address, and of items that were looked up with it. */
+  /**
+   * What it is known by, which never changes, whatever its address: only for a feed, where the entry of the
+   * item must have it.
+   */
+  identity: string | null = null;
+  /** Its excerpt, or its beginning, as HTML: only for a feed. */
+  summary: Html | null = null;
+  /**
+   * Its body: that of the item at the address, and of items that were looked up with it. For a feed, it is
+   * missing if the owner of the site chose summaries, or if the feed would be too large.
+   */
   body: Html | null = null;
 
   /** The item as JSON. */
@@ -440,6 +483,8 @@ export class Item {
       .set("parent", this.parent)
       .set("terms", terms)
       .set("fields", fields)
+      .set("identity", this.identity)
+      .set("summary", this.summary)
       .set("body", this.body)
       .json();
   }
@@ -474,8 +519,9 @@ export function item(object: Json): Item {
       item.fields.add(fields.names[index], new FieldValue(fields.values[index]));
     }
   }
-  const body = inner(object, "body");
-  if (body != null) item.body = new Html(text(body, "$value"));
+  item.identity = optional(object, "identity");
+  item.summary = html(object, "summary");
+  item.body = html(object, "body");
   return item;
 }
 
@@ -544,11 +590,80 @@ export function listing(object: Json): Listing {
   return listing;
 }
 
+/** The feed that is asked for. Every address in it is a whole one. */
+export class Feed {
+  /** Its format: `rss` or `atom`. */
+  format: string = "";
+  /**
+   * What it lists: `site` for the posts, `term`, `author`, `type`, or `address` for one of the theme's own,
+   * which has no items, title, or description.
+   */
+  of: string = "";
+  /** The title of what it lists. */
+  title: string | null = null;
+  /** What it is about; the title if nobody wrote more. */
+  description: Html | null = null;
+  /** The address of the page with the same items. */
+  address: string | null = null;
+  /** The address of the feed itself. */
+  ownAddress: string = "";
+  /** What the feed is known by, which never changes: the `id` of a feed in Atom must be it. */
+  identity: string = "";
+  /** When one of its items was last published or changed, if it has any. */
+  updated: string | null = null;
+  /** The type of the items, in the feed of one. */
+  type: string | null = null;
+  /** The term, in the feed of one. */
+  term: Term | null = null;
+  /** The author, in the feed of one. */
+  author: string | null = null;
+  /** The newest items, as many as the owner of the site chose. */
+  items: Item[] = [];
+
+  /** The feed as JSON. */
+  json(): string {
+    return new Fields()
+      .set("format", this.format)
+      .set("of", this.of)
+      .set("title", this.title)
+      .set("description", this.description)
+      .set("address", this.address)
+      .set("self", this.ownAddress)
+      .set("identity", this.identity)
+      .set("updated", this.updated)
+      .set("type", this.type)
+      .set("term", this.term)
+      .set("author", this.author)
+      .set("items", all<Item>(this.items))
+      .json();
+  }
+}
+
+/** The feed that `object` is. */
+function feed(object: Json): Feed {
+  const feed = new Feed();
+  feed.format = text(object, "format");
+  feed.of = text(object, "of");
+  feed.title = optional(object, "title");
+  feed.description = html(object, "description");
+  feed.address = optional(object, "address");
+  feed.ownAddress = text(object, "self");
+  feed.identity = text(object, "identity");
+  feed.updated = optional(object, "updated");
+  feed.type = optional(object, "type");
+  feed.author = optional(object, "author");
+  const about = inner(object, "term");
+  if (about != null) feed.term = term(about);
+  const items = list(object, "items");
+  for (let index = 0; index < items.length; index++) feed.items.push(item(items[index]));
+  return feed;
+}
+
 /** What was found at the address. */
 export class Found {
   /**
    * The kind of page: `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`,
-   * `date-archive`, `search`, `not-found`, or `address` for an address of the theme's own.
+   * `date-archive`, `search`, `feed`, `not-found`, or `address` for an address of the theme's own.
    */
   kind: string = "";
   /**
@@ -560,6 +675,13 @@ export class Found {
   item: Item | null = null;
   /** The listing, on a page of one. */
   listing: Listing | null = null;
+  /** The feed, at the address of one. */
+  feed: Feed | null = null;
+  /**
+   * The addresses of the feeds of what was found: of the front page, a listing, a term, and an author, if
+   * the site has feeds.
+   */
+  feeds: Feeds | null = null;
 }
 
 /** What was found, which `object` is. */
@@ -569,6 +691,8 @@ export function found(object: Json): Found {
   found.search = optional(object, "search");
   const one = inner(object, "item");
   if (one != null) found.item = item(one);
-  if (object.get("items") != null) found.listing = listing(object);
+  if (found.kind == "feed") found.feed = feed(object);
+  else if (object.get("items") != null) found.listing = listing(object);
+  found.feeds = feeds(object);
   return found;
 }

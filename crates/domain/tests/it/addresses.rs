@@ -14,6 +14,7 @@ use domain::content::{
     ContentTitle, ContentType, ContentTypes, Dates, Details, Fields, Page, Post, Slug, Taxonomies,
     Taxonomy, TaxonomySlug, TermId, TermName, TermPath, TypeSlug, WrittenDate,
 };
+use domain::feed::{Feed, FeedFormat, FeedOf};
 use domain::policy::IdentityName;
 
 type TestResult = Result<(), InvalidValue>;
@@ -324,6 +325,15 @@ fn archives_and_listings_have_their_addresses() -> TestResult {
         Some("/handbook/".to_owned())
     );
     assert_eq!(addresses.listing(kind("unknown")?), None);
+    let feed = |slug: &str| -> Result<_, InvalidValue> {
+        let feed = Feed {
+            of: FeedOf::Type(TypeSlug::new(slug)?),
+            format: FeedFormat::Atom,
+        };
+        Ok(path(addresses.feed(&feed)))
+    };
+    assert_eq!(feed("recipes")?, Some("/recipes/feed/atom/".to_owned()));
+    assert_eq!(feed("unknown")?, None);
     let target = |target: &Target| path(addresses.target(target));
     let id = ContentId::new(ContentKind::Post, ContentPath::new("x")?);
     assert_eq!(target(&Target::Item(id)), None);
@@ -468,6 +478,14 @@ fn reserved_shapes_are_found_whether_or_not_the_archive_exists() -> TestResult {
         (&["search", "page", "2"][..], Some(Reserved::NumberedPage)),
         (&["search", "tips"][..], Some(Reserved::SearchBase)),
         (&["about", "search"][..], None),
+        (&["feed"][..], Some(Reserved::Feed)),
+        (&["Feed", "atom"][..], Some(Reserved::Feed)),
+        (&["feed", "RDF"][..], Some(Reserved::Feed)),
+        (&["recipes", "feed"][..], Some(Reserved::Feed)),
+        (&["recipes", "feed", "rss2"][..], Some(Reserved::Feed)),
+        (&["tag", "x", "feed"][..], setting("permalinks.tag_base")),
+        (&["feed", "x"][..], None),
+        (&["about", "feed"][..], None),
         (&["page"][..], None),
         (&["about"][..], None),
         (&[][..], None),

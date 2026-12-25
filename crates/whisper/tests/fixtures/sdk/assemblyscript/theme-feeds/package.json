@@ -1,0 +1,17 @@
+{
+  "name": "theme-feeds",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Makes the feeds of the site, one of its own, and every mistake.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/theme-feeds",
+    "name": "Theme with feeds",
+    "kind": "theme",
+    "routes": {
+      "feed:rss": "rss",
+      "feed:rss /podcast/": "podcast"
+    },
+    "optional": []
+  }
+}

@@ -17,6 +17,8 @@ use tantivy::schema::{
     FAST, Field, INDEXED, IndexRecordOption, STORED, Schema, TextFieldIndexing, TextOptions,
 };
 
+use crate::given::GIVEN;
+
 /// The keys from the first to the second, both included.
 pub type Range = (Vec<u8>, Vec<u8>);
 
@@ -71,7 +73,7 @@ fn words(placed: bool) -> TextOptions {
         IndexRecordOption::WithFreqs
     };
     let indexing = TextFieldIndexing::default()
-        .set_tokenizer("raw")
+        .set_tokenizer(GIVEN)
         .set_fieldnorms(false)
         .set_index_option(option);
     TextOptions::default().set_indexing_options(indexing)

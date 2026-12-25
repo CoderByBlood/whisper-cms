@@ -1,0 +1,18 @@
+[package]
+name = "feeds"
+version = "0.1.0"
+edition = "2024"
+description = "Adds to feeds whatever a plugin can, and says which feed each event is about."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/feeds"
+name = "Feeds"
+optional = ["log"]

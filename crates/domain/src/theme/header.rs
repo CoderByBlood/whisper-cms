@@ -1,6 +1,7 @@
 //! The headers that a theme may set (contracts/http.md).
 
 use super::HeaderProblem;
+use crate::feed::FeedFormat;
 
 /// The names, as they are sent, and whether one may be given more than once.
 const NAMES: [(&str, bool); 10] = [
@@ -44,6 +45,20 @@ pub const PAGE_HEADERS: [(&str, &str); 3] = [
         "base-uri 'none'; object-src 'none'; frame-ancestors 'self'",
     ),
 ];
+
+/// The headers that every feed has, but for `Cache-Control` when an extension sets it. A browser runs
+/// nothing of a feed and loads nothing for it (specs/031-feeds research R14).
+#[must_use]
+pub const fn feed_headers(format: FeedFormat) -> [(&'static str, &'static str); 3] {
+    [
+        ("content-type", format.media_type()),
+        ("cache-control", "no-cache"),
+        (
+            "content-security-policy",
+            "default-src 'none'; frame-ancestors 'none'; sandbox",
+        ),
+    ]
+}
 
 /// A header that a theme sets: one of a fixed list, with a value of 1 to [`PageHeader::VALUE`]
 /// visible ASCII characters and spaces, neither first nor last a space.

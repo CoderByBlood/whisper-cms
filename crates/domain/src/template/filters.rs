@@ -70,6 +70,16 @@ pub const FILTERS: &[Filter] = &[
         gives: "a date in RFC 3339 shown with `strftime` codes in the site's time zone",
     },
     Filter {
+        name: "rss_date",
+        arguments: "",
+        gives: "a date in RFC 3339 as an RSS feed writes it, in UTC",
+    },
+    Filter {
+        name: "atom_date",
+        arguments: "",
+        gives: "a date in RFC 3339 as an Atom feed writes it, in UTC",
+    },
+    Filter {
         name: "number",
         arguments: "(decimals)",
         gives: "the number with `decimals` digits after `.`",

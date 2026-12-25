@@ -7,8 +7,8 @@ use std::path::Path;
 use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA};
 use application::policy::Identities;
 use domain::configuration::{
-    InstanceSettings, KeySourceSettings, OutboundSettings, RepositorySource, ServerSettings,
-    SiteConfiguration,
+    FeedSettings, InstanceSettings, KeySourceSettings, OutboundSettings, RepositorySource,
+    ServerSettings, SiteConfiguration,
 };
 use domain::content::{ContentKind, ContentTypes, FieldDeclaration, FieldValue};
 use domain::html::PermittedHtml;
@@ -118,6 +118,7 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     types_and_fields(&mut text, site.content_types());
     permalinks_table(&mut text, site);
     search_table(&mut text, site);
+    feeds_table(&mut text, site);
     redirect_tables(&mut text, site);
     html_table(&mut text, site.html());
     rate_limit_table(&mut text, site.rate_limit());
@@ -170,6 +171,7 @@ fn permalinks_table(text: &mut String, site: &SiteConfiguration) {
     let automatic = site.redirects().automatic();
     let defaults = Permalinks {
         search: permalinks.search.clone(),
+        feeds: permalinks.feeds.clone(),
         ..Permalinks::default()
     };
     let prefix = if permalinks == &defaults && automatic {
@@ -221,6 +223,31 @@ fn search_table(text: &mut String, site: &SiteConfiguration) {
         ("leave_out", format!("[{}]", kinds.join(", "))),
     ] {
         comment(text, SITE_SCHEMA, &format!("search.{name}"));
+        let _ = writeln!(text, "{prefix}{name} = {value}");
+    }
+}
+
+/// Appends the `[feeds]` table with every setting of `site`, commented out when all are the defaults.
+/// When the site has no feeds, there is no segment to show but the default one.
+fn feeds_table(text: &mut String, site: &SiteConfiguration) {
+    let default = Permalinks::default().feeds;
+    let feeds = &site.permalinks().feeds;
+    let settings = site.feeds();
+    let prefix = if *feeds == default && *settings == FeedSettings::default() {
+        "# "
+    } else {
+        ""
+    };
+    let base = feeds.as_ref().or(default.as_ref());
+    let base = base.map_or_default(|base| quote(base.as_str()));
+    let _ = write!(text, "\n# The RSS and Atom feeds.\n{prefix}[feeds]\n");
+    for (name, value) in [
+        ("enabled", feeds.is_some().to_string()),
+        ("base", base),
+        ("entries", settings.entries.get().to_string()),
+        ("text", quote(settings.text.as_str())),
+    ] {
+        comment(text, SITE_SCHEMA, &format!("feeds.{name}"));
         let _ = writeln!(text, "{prefix}{name} = {value}");
     }
 }

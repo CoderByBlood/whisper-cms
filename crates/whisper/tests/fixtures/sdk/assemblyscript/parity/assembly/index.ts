@@ -117,6 +117,7 @@ export function requestReceived(event: RequestReceived): void {
   values.say("method", event.method);
   values.say("path", event.path);
   values.optional("query", event.query);
+  values.optional("feed", event.feed);
   requestHeaders(values, event.headers);
   values.cut(event.cut, event.cut.length == 0 || event.wasCut(event.cut[0]));
   values.write();
@@ -133,6 +134,7 @@ export function contentResolved(event: ContentResolved): void {
 export function responseAnswering(event: ResponseAnswering): void {
   const values = new Values();
   values.say("status", event.status.toString());
+  values.optional("feed", event.feed);
   responseHeaders(values, event.headers);
   values.cut(event.cut, event.cut.length == 0 || event.wasCut(event.cut[0]));
   values.write();
@@ -141,6 +143,7 @@ export function responseAnswering(event: ResponseAnswering): void {
 export function responseSent(event: ResponseSent): void {
   const values = new Values();
   values.say("status", event.status.toString());
+  values.optional("feed", event.feed);
   values.say("bytes", event.bytes.toString());
   values.say("complete", event.complete ? "true" : "false");
   values.say("milliseconds", event.milliseconds.toString());

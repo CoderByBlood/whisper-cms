@@ -8,7 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use application::index::Among;
-use application::search::{SearchError, SearchPlaces, SearchQuestion, search};
+use application::places::CostlyPlaces;
+use application::search::{SearchError, SearchQuestion, search};
 use application::visibility::Visitors;
 use domain::address::PageNumber;
 use domain::content::ContentKind;
@@ -93,7 +94,7 @@ fn check(captured: &Captured, words: &str, results: Option<&str>, outcome: &str)
 #[test]
 fn a_search_for_which_there_is_no_place_is_busy() {
     let mut served = boats();
-    served.searches = SearchPlaces::with(1, 0, Duration::ZERO);
+    served.places = CostlyPlaces::with(1, 0, Duration::ZERO);
     served.index.gates = Some([Barrier::new(2), Barrier::new(2)]);
     let [entered, leave] = served.index.gates.as_ref().unwrap();
     thread::scope(|scope| {
@@ -138,7 +139,7 @@ fn a_site_without_a_search_records_none() {
         hurried: false,
     };
     let visitors = Visitors::new(&served.index, now());
-    let found = search(&visitors, &question, &served.searches, &served.metrics);
+    let found = search(&visitors, &question, served.places.turn(), &served.metrics);
     assert_eq!(found, Err(SearchError::Off));
     assert_eq!(served.metrics.recorded(), []);
 }

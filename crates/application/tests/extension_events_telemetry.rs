@@ -105,7 +105,7 @@ fn dispatching(ids: &[&str], endings: &[(&str, Ending)], requests: usize) -> Cap
                 status: 200,
                 headers: vec![],
             };
-            let (proposed, _) = bus.propose(bus.observe(facts));
+            let (proposed, _) = bus.propose(bus.observe(None, facts));
             let (answered, ()) = bus.answer(proposed, || (), answer);
             bus.finalize(bus.apply(answered, Made::Other).0, sent);
         }

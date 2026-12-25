@@ -18,4 +18,4 @@ pub use ports::{
 pub use start::{
     IndexUse, Ready, ServedState, StartError, StartPorts, StartStep, StartWarning, Started, start,
 };
-pub use view::{SEARCH_FIELD, Searched, Searching, SiteView};
+pub use view::{AboutSite, Reader, SEARCH_FIELD, Searched, Searching, SiteView};

@@ -1,6 +1,8 @@
 //! Random valid modules that fit the host interface
 //! (specs/021-extension-sandbox-host/research.md R12).
 
+use std::sync::LazyLock;
+
 use arbitrary::Unstructured;
 use wasm_smith::{Config, Module};
 
@@ -17,7 +19,7 @@ pub fn module(seed: u64) -> Vec<u8> {
     let bytes: Vec<u8> = (0..BYTES / size_of::<u64>())
         .flat_map(|_| next(&mut state).to_le_bytes())
         .collect();
-    Module::new(config(), &mut Unstructured::new(&bytes))
+    Module::new(CONFIG.clone(), &mut Unstructured::new(&bytes))
         .map_or_default(|module| with_memory(&module.to_bytes()))
 }
 
@@ -51,6 +53,9 @@ pub(crate) const fn next(state: &mut u64) -> u64 {
     mixed ^ (mixed >> 31)
 }
 
+/// The configuration of every module, made once.
+static CONFIG: LazyLock<Config> = LazyLock::new(config);
+
 /// What the check of packages accepts, and no more.
 fn config() -> Config {
     Config {
@@ -67,7 +72,7 @@ fn config() -> Config {
         max_tables: 4,
         max_table_elements: 60_000,
         max_memory32_bytes: 20 << 20,
-        max_instructions: 300,
+        max_instructions: 100,
         custom_page_sizes_enabled: false,
         exceptions_enabled: false,
         extended_const_enabled: false,

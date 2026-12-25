@@ -34,13 +34,13 @@ use application::extensions::{
     endpoint_table, subscriptions, take_secrets,
 };
 use application::index::{IndexStore, RebuildError};
+use application::places::CostlyPlaces;
 use application::proposals::{Mode, Proposing};
 use application::repository::SecretCredentials;
-use application::search::SearchPlaces;
 use application::secrets::{TrustedReader, read_secret};
 use application::serving::{
-    IndexUse, ServedSite, ServedState, StartError, StartPorts, StartStep, StartWarning, Started,
-    start,
+    AboutSite, IndexUse, ServedSite, ServedState, StartError, StartPorts, StartStep, StartWarning,
+    Started, start,
 };
 use application::themes::{ActiveTheme, BuiltInPages, NotShown, Themes};
 use domain::certificate::CertificateFacts;
@@ -77,12 +77,14 @@ const RENDERED_BYTES: usize = 4 * 1024 * 1024;
 const SNIPPET_BYTES: usize = 1024 * 1024;
 
 /// The built-in pages, which show a site when no theme does (specs/025-theme-runtime research R19).
-const PAGES: [(&str, &str); 5] = [
+pub const PAGES: [(&str, &str); 7] = [
     ("layout", include_str!("../pages/layout.html")),
     ("item", include_str!("../pages/item.html")),
     ("listing", include_str!("../pages/listing.html")),
     ("search", include_str!("../pages/search.html")),
     ("not-found", include_str!("../pages/not-found.html")),
+    ("feed.rss.xml", include_str!("../pages/feed.rss.xml")),
+    ("feed.atom.xml", include_str!("../pages/feed.atom.xml")),
 ];
 
 /// The index as a server reads it.
@@ -370,11 +372,12 @@ fn prepare(
     let site = ServedSite {
         index,
         site,
+        about: AboutSite::default(),
         files,
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: metrics.clone(),
-        searches: SearchPlaces::new(available_parallelism().unwrap_or(NonZero::<usize>::MIN)),
+        places: CostlyPlaces::new(available_parallelism().unwrap_or(NonZero::<usize>::MIN)),
         themes,
     };
     let events = EventBus::new(

@@ -237,7 +237,13 @@ fn what_is_not_a_file_or_not_a_directory_or_absent_is_refused() {
             "{name}"
         );
     }
-    for name in ["none.md", "content/none.md", "site.toml/inside"] {
+    for name in [
+        "none.md",
+        "content/none.md",
+        "none/post.md",
+        "site.toml/inside",
+        "site.toml/inside/deeper",
+    ] {
         assert_eq!(
             clone.read(&main, &at(name), 1024),
             Err(TreeReadError::NotFound),
@@ -280,8 +286,14 @@ fn missing_or_undecodable_objects_are_failures_to_read() {
         clone.list(&broken, &at("bad")),
         Err(TreeReadError::Git(_))
     ));
-    let found = clone.read(&broken, &at("bad/inside"), 1024);
-    assert!(matches!(found, Err(TreeReadError::Git(_))), "{found:?}");
+    for (commit, name) in [
+        (&broken, "bad/inside"),
+        (&broken, "bad/inside/deeper"),
+        (&unknown, "site.toml"),
+    ] {
+        let found = clone.read(commit, &at(name), 1024);
+        assert!(matches!(found, Err(TreeReadError::Git(_))), "{found:?}");
+    }
     unpack(&fixture, &path);
     let content = id(&fixture, &path, "main:content");
     let site = id(&fixture, &path, "main:site.toml");
@@ -300,4 +312,45 @@ fn missing_or_undecodable_objects_are_failures_to_read() {
         clone.read(&main, &at("site.toml"), 1024),
         Err(TreeReadError::Git(_))
     ));
+}
+
+/// Without this, a site with 10,000 posts in one directory had its list read 10,000 times.
+#[test]
+fn a_directory_is_read_once_for_the_files_read_from_it_one_after_the_other() {
+    let (fixture, path, [main, staging, _]) = cloned();
+    unpack(&fixture, &path);
+    let root = loose(&path, &id(&fixture, &path, "main^{tree}"));
+    let clone = open(&fixture, &path);
+    let site = |commit| clone.read(commit, &at("site.toml"), 1024);
+    assert_eq!(site(&main).unwrap(), b"production\n");
+    // Gone from the disk, so that only what was kept can answer.
+    let bytes = fs::read(&root).unwrap();
+    writable(&root);
+    fs::remove_file(&root).unwrap();
+    assert_eq!(site(&main).unwrap(), b"production\n");
+    let run = clone.read(&main, &at("run.sh"), 1024).unwrap();
+    assert_eq!(run, b"site.toml");
+    for (name, refused) in [
+        ("none.md", TreeReadError::NotFound),
+        ("content", TreeReadError::NotAFile(EntryKind::Directory)),
+    ] {
+        assert_eq!(clone.read(&main, &at(name), 1024), Err(refused), "{name}");
+    }
+    // Another directory, and the same one of another commit, are never mistaken for it.
+    assert_eq!(site(&staging).unwrap(), b"staging\n");
+    assert!(matches!(site(&main), Err(TreeReadError::Git(_))));
+    fs::write(&root, bytes).unwrap();
+    assert_eq!(site(&main).unwrap(), b"production\n");
+    let post = clone.read(&main, &at("content/post.md"), 1024).unwrap();
+    assert_eq!(post, b"post\n");
+    assert_eq!(site(&main).unwrap(), b"production\n");
+}
+
+#[test]
+fn the_root_is_not_a_file() {
+    let (fixture, path, [main, _, _]) = cloned();
+    assert_eq!(
+        open(&fixture, &path).read(&main, &RepositoryPath::root(), 1024),
+        Err(TreeReadError::NotAFile(EntryKind::Directory))
+    );
 }
