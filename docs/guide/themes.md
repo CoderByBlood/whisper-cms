@@ -55,6 +55,7 @@ With `--language assemblyscript`, run `npm install` before you build. The new pr
 | `assets/` | The style sheet, and the script of the [light and dark modes](#light-and-dark-modes). |
 | `tests/pages.toml` | A test that asks for every kind of page. |
 | `tests/front-page.toml`, `tests/front-page/` | A test of a site with a page as its front page, and that site. |
+| `tests/menus.toml`, `tests/menus/` | A test of a site with a menu in each location, and that site. |
 | `tests/site/` | The small site that the tests show. |
 
 Change the templates and the style sheet for another look. For that alone you need no line of Rust or AssemblyScript, and to change only a few of them,
@@ -80,7 +81,7 @@ After a change, build, seal, sign, and install again with `--replace`, commit, a
 
 A handler gets the request, and gives an **answer**. This theme shows posts with others of the same author, has
 addresses of its own, `/topics/<name>/`, and shows everything else with one template. In the new project, put it in the
-place of the starter's handler, and delete the starter's tests: `tests/pages.toml`, `tests/front-page.toml`, and, in Rust, `tests/pages.rs`.
+place of the starter's handler, and delete the starter's tests: `tests/pages.toml`, `tests/front-page.toml`, `tests/menus.toml`, and, in Rust, `tests/pages.rs`.
 
 In Rust, `src/lib.rs`:
 
@@ -406,6 +407,7 @@ address without it is redirected.
 | `query`, `query("q")` | `queries`, `query("q")` | the values of the query, decoded; and the first of one name |
 | `status` | `status` | the status that a plugin proposes for the page and the theme accepts, such as 410; none, or 0, without one |
 | `segments`, `segment("name")` | `segments`, `segment("name")` | what the named segments of the address matched |
+| `menus` | the same | what each menu location that the theme declares has, by its name: `assigned`, whether the site chose a menu for it, and `entries`, how many entries are at the top. Empty in a feed |
 | `headers` | `headers` | the [headers that events show](extensions.md#the-data-of-an-event), and no other |
 | `cut` | `cut` | which values were too long and are cut |
 | `moment` | `moment` | the moment of the request, in RFC 3339 |
@@ -490,6 +492,7 @@ writes into the manifest when the module uses it, and which a site grants or not
 | `.with_bodies()` | `.withBodies()` | with the bodies |
 | `site.around("/2026/12/17/first/")` | the same | the items published before and after one, as `older` and `newer`; nothing for a page, or where there is no item |
 | `site.listings()` | the same | the `name`, `type`, and `address` of the listing of the posts, and of each type that has one |
+| `site.menu("primary")` | the same | the entries that a menu location shows on this page, as templates have them in `menus`; nothing if the theme does not declare it |
 
 One lookup uses one of `term`, `author`, `date`, `below`, and fields, all but `below` with words or without; `all` needs words, and has no fields. The site must declare the fields
 [`queryable`](configuration.md). What visitors do not see is not found, as if it did not exist.
@@ -803,7 +806,7 @@ A theme can leave to the site what differs between sites, such as a colour or a 
 does not grant `read-settings`, `settings` is missing, and so are its values.
 
 This theme has a colour for its links, and says how many columns there are. In a [new project](#start), put it in the place of the starter's
-handlers, and delete the starter's tests: `tests/pages.toml`, `tests/front-page.toml`, and, in Rust, `tests/pages.rs`. In Rust, `src/lib.rs`:
+handlers, and delete the starter's tests: `tests/pages.toml`, `tests/front-page.toml`, `tests/menus.toml`, and, in Rust, `tests/pages.rs`. In Rust, `src/lib.rs`:
 
 <!-- settings: rust src/lib.rs -->
 ```rust
@@ -960,7 +963,7 @@ Mistakes in the settings of a theme stop the theme, not the site: until they are
 
 ## What plugins propose
 
-[Plugins](extensions.md#proposals) suggest changes to pages: a status, a redirect, headers, entries of the head, HTML, and scripts.
+[Plugins](extensions.md#proposals) suggest changes to pages: a status, a redirect, headers, entries of the head, HTML, scripts, and entries of menus.
 The theme has the last word. It accepts everything, unless its settings refuse something:
 
 | Setting | What it is about |
@@ -974,6 +977,7 @@ The theme has the last word. It accepts everything, unless its settings refuse s
 | `head_end` | everything before `</head>` |
 | `body_start` | everything after `<body>` |
 | `body_end` | everything before `</body>` |
+| `menus` | [entries of menus](extensions.md#entries-of-menus) |
 
 A plugin's policy can only be stricter, and so it can stop the theme's own scripts and styles: refuse `content_policy` if the theme cannot do
 without them. A page without one of the tags has no such place, and what is for it is left out.

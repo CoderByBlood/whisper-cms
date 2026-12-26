@@ -6,6 +6,8 @@ import {
   ContentResolved,
   LinkDetails,
   Load,
+  Menu,
+  MenuItem,
   Place,
   Proposed,
   RequestReceived,
@@ -32,7 +34,31 @@ export function requestReceived(request: RequestReceived): void {
   if (request.path == "/gone/") tell("gone", propose.status(410));
   if (request.path == "/moved/") tell("moved", propose.redirect("/about/"));
   if (request.path == "/moved-for-good/") tell("moved for good", propose.redirect("/about/", true));
+  if (request.path == "/menu/") menu();
   if (request.path == "/refused/") refused();
+}
+
+function cart(): MenuItem {
+  return new MenuItem("Cart", "/shop/cart/");
+}
+
+// Entries for a menu, and those that are refused.
+function menu(): void {
+  const boats = new MenuItem("Boats", "/shop/boats/");
+  const more = MenuItem.heading("More").below(new MenuItem("Mail", "mailto:shop@example.com"));
+  const shop = new MenuItem("Shop & \"more\"", "/shop/").below(boats).below(more);
+  let deep = cart();
+  for (let count = 0; count < 5; count++) deep = MenuItem.heading("a").below(deep);
+  const many = cart();
+  for (let count = 0; count < 16; count++) many.below(cart());
+  const there = new When().onKind("home").onKind("not-found").below("/menu/");
+  tell("shop", propose.menu(Menu.start("primary", shop)));
+  tell("cart", propose.menu(Menu.end("primary", cart()), there));
+  tell("bad address", propose.menu(Menu.end("primary", new MenuItem("a", "javascript:a()"))));
+  tell("bad label", propose.menu(Menu.end("primary", new MenuItem("", "/"))));
+  tell("bad heading", propose.menu(Menu.end("primary", MenuItem.heading("a"))));
+  tell("too deep", propose.menu(Menu.end("primary", deep)));
+  tell("too many entries", propose.menu(Menu.end("primary", many)));
 }
 
 // Everything that is refused at once.
@@ -74,6 +100,7 @@ export function responseAnswering(_: ResponseAnswering): void {
     .integrity("sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
   const module = new Script(SCRIPT).loaded(Load.Module);
   tell("late", propose.status(410));
+  tell("late entry", propose.menu(Menu.end("primary", new MenuItem("a", "/"))));
   tell("posts", propose.html(Place.BodyEnd, "<p>A post</p>", posts));
   tell("below", propose.html(Place.BodyEnd, "<p>Below</p>", below));
   tell("deferred", propose.script(Place.BodyEnd, plain));

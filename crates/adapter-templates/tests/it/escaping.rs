@@ -390,3 +390,29 @@ fn of_ten_thousand_random_templates_with_hostile_values_none_adds_markup_and_eac
 {
     random_templates_add_nothing_and_read_back(0..10_000);
 }
+
+/// specs/034-navigation-menus contracts/host-interface.md: each level is escaped as the first.
+#[test]
+fn every_level_of_a_recursive_loop_is_escaped_for_its_place() {
+    let node = |below| {
+        Value::fields([
+            ("label", Value::text("</a><script>\"'&")),
+            ("address", Value::text("javascript:alert(1)")),
+            ("below", below),
+        ])
+    };
+    let tree = (0..5).fold(Value::list([]), |below, _| Value::list([node(below)]));
+    let html = "{% for e in x recursive %}<a href=\"{{ e.address }}\" title='{{ e.label }}'>{{ e.label }}</a>\
+                {% if e.below %}<ul>{{ loop(e.below) }}</ul>{% endif %}{% endfor %}";
+    let label = "&lt;/a&gt;&lt;script&gt;&quot;&#39;&amp;";
+    let link = format!("<a href=\"about:invalid#whisper\" title='{label}'>{label}</a>");
+    let expected = format!("{}{}", [link.as_str(); 5].join("<ul>"), "</ul>".repeat(4));
+    assert_eq!(render_with(html, &tree), Ok(expected));
+    let xml = "{% for e in x recursive %}<e n=\"{{ e.label }}\">{{ e.label }}{{ loop(e.below) }}</e>{% endfor %}";
+    let shown = render_as("feed.xml", xml, &tree).unwrap();
+    assert_eq!(shown.matches("<e n=\"").count(), 5, "{shown}");
+    assert!(
+        !shown.contains("<script>") && !shown.contains("\"'"),
+        "{shown}"
+    );
+}

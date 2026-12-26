@@ -73,7 +73,7 @@ fn written(format: FeedFormat, site: &Value, found: &Value) -> String {
     let metrics = FakeMetrics::default();
     let kind = PageKind::Feed(format);
     pages
-        .render(&Templates, &metrics, &kind, (found, site), &zone)
+        .render(&Templates, &metrics, &kind, (found, site, None), &zone)
         .unwrap()
 }
 

@@ -12,7 +12,6 @@ use domain::extension::{
 use domain::feed::FeedFormat;
 use domain::plugin_event::PluginEventName;
 use domain::policy::ExtensionId;
-use domain::proposal::Detour;
 use domain::repository::CommitId;
 use domain::service::{ServiceAnswer, Turn};
 
@@ -31,7 +30,7 @@ use super::{
 };
 use crate::configuration::walk::shown_up_to;
 use crate::proposals::{
-    Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing, RequestTrace,
+    BeforePage, Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing, RequestTrace,
 };
 use crate::serving::FoundItem;
 use crate::telemetry::catalogue::{
@@ -219,10 +218,9 @@ pub struct Applied<S>(S);
 ///     SentFacts, TraceHeaders,
 /// };
 /// use application::extensions::outbound::HandlerPlace;
-/// use application::proposals::Made;
+/// use application::proposals::{BeforePage, Made};
 /// use application::serving::FoundItem;
 /// use domain::feed::FeedFormat;
-/// use domain::proposal::Detour;
 ///
 /// #[derive(Default)]
 /// struct Counted(Registered);
@@ -236,9 +234,9 @@ pub struct Applied<S>(S);
 ///     ) -> u8 {
 ///         1
 ///     }
-///     fn proposing(&self, state: &mut u8) -> Option<Detour> {
+///     fn proposing(&self, state: &mut u8) -> BeforePage {
 ///         *state += 1;
-///         None
+///         BeforePage::default()
 ///     }
 ///     fn endpoints(&self) -> &Registered {
 ///         &self.0
@@ -269,11 +267,11 @@ pub struct Applied<S>(S);
 /// let phases = Counted::default();
 /// let sent = SentFacts { status: 200, bytes: 0, complete: true, time: Default::default() };
 /// let observed = phases.observe(None, || unreachable!("not asked for"));
-/// let (proposed, detour) = phases.propose(observed);
+/// let (proposed, before) = phases.propose(observed);
 /// let (answered, page) = phases.answer(proposed, || "page", |_| unreachable!("nor this"));
 /// let (applied, trace) = phases.apply(answered, Made::Other);
 /// phases.finalize(applied, sent);
-/// assert_eq!((page, detour, trace), ("page", None, vec![]));
+/// assert_eq!((page, before, trace), ("page", BeforePage::default(), vec![]));
 /// ```
 ///
 /// No phase can be skipped (specs/022-event-bus-phases FR-009): not `propose`,
@@ -332,8 +330,9 @@ pub trait RequestPhases: Send + Sync + 'static {
     ) -> Self::State;
 
     /// Runs the handlers that see the request before it is answered. Gives what the visitor gets
-    /// instead of the page, if they proposed such and the theme accepts it.
-    fn proposing(&self, state: &mut Self::State) -> Option<Detour>;
+    /// instead of the page, if they proposed such and the theme accepts it, and the entries that they add to
+    /// its menus.
+    fn proposing(&self, state: &mut Self::State) -> BeforePage;
 
     /// The endpoints that are registered, which do not change.
     fn endpoints(&self) -> &Registered;
@@ -375,11 +374,12 @@ pub trait RequestPhases: Send + Sync + 'static {
         Observed(self.observed(feed, facts))
     }
 
-    /// The phase `propose`, after `observe`. Gives also what is answered instead of the page.
-    fn propose(&self, observed: Observed<Self::State>) -> (Proposed<Self::State>, Option<Detour>) {
+    /// The phase `propose`, after `observe`. Gives also what the page is made with, or what is answered
+    /// instead of it.
+    fn propose(&self, observed: Observed<Self::State>) -> (Proposed<Self::State>, BeforePage) {
         let Observed(mut state) = observed;
-        let detour = self.proposing(&mut state);
-        (Proposed(state), detour)
+        let before = self.proposing(&mut state);
+        (Proposed(state), before)
     }
 
     /// The phase `answer`, after `propose`: `make` makes the answer, which `facts` tells of.
@@ -944,7 +944,8 @@ where
         let declared = &extension.package.manifest().emits;
         let sources = extension.access.scripts();
         let (path, made) = (hearing.path, hearing.made);
-        let mut collector = Collector::new(&self.proposing, sources, path, made, declared);
+        let so_far = (made, hearing.collected.entries_of(extension.id()));
+        let mut collector = Collector::new(&self.proposing, sources, path, so_far, declared);
         let runs = extension.as_invocable();
         let now = self.began.elapsed();
         // How long a handler took matters for its events, and to a developer.
@@ -1121,7 +1122,7 @@ where
         }
     }
 
-    fn proposing(&self, state: &mut Self::State) -> Option<Detour> {
+    fn proposing(&self, state: &mut Self::State) -> BeforePage {
         let [share, _] = self.shares;
         for event in &state.events {
             let mut hearing = Hearing {
@@ -1135,8 +1136,12 @@ where
             self.dispatch(event, share, &mut hearing);
         }
         let rules = self.proposing.rules.as_ref();
-        let detour = state.collected.detour(rules, state.feed.is_some());
-        detour.filter(|_| self.proposing.mode.applies())
+        let before = state.collected.before(rules, state.feed.is_some());
+        if self.proposing.mode.applies() {
+            before
+        } else {
+            BeforePage::default()
+        }
     }
 
     fn endpoints(&self) -> &Registered {

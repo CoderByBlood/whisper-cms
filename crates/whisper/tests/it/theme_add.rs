@@ -13,7 +13,7 @@ use std::path::Path;
 use serde_json::Value;
 use testkit::packages::Package;
 
-use crate::default_theme::{DEFAULT, packaged, shown_by_default, test_site};
+use crate::default_theme::{DEFAULT, VERSION, packaged, shown_by_default, test_site};
 use crate::extensions::{Shop, acme, contents, publishers};
 use crate::process::text;
 use crate::serving::Serving;
@@ -74,7 +74,7 @@ fn a_site_gets_the_theme_once() {
     let said = add(&shop, 0);
     let site = Shop::shown(&shop.site());
     assert!(
-        said.starts_with("added the theme whispercms/default 0.1.0\n"),
+        said.starts_with(&format!("added the theme {DEFAULT} {VERSION}\n")),
         "{said}"
     );
     for path in [
@@ -108,7 +108,7 @@ fn a_site_gets_the_theme_once() {
     assert_eq!(changes(&again), ["unchanged"; 4]);
     assert_eq!(
         add(&shop, 0),
-        "whispercms/default 0.1.0 is in the site already; nothing was changed\n"
+        format!("{DEFAULT} {VERSION} is in the site already; nothing was changed\n")
     );
     assert_eq!(contents(&shop.site()), all);
 }

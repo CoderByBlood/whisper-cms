@@ -7,7 +7,9 @@ use std::cell::Cell;
 use std::path::Path;
 
 use application::configuration::ProblemCode;
-use application::templates::{RenderSettings, TemplateEngine, TemplateProblem, TemplateSource};
+use application::templates::{
+    FieldRead, RenderSettings, TemplateEngine, TemplateProblem, TemplateSource,
+};
 use domain::configuration::TimeZoneName;
 use domain::template::{RenderFailure, RenderReason, TemplateLanguage, TemplateName, Value};
 use testkit::conformance::template_engine;
@@ -26,6 +28,7 @@ enum Rule {
     Has,
     Parts,
     Original,
+    Fields,
 }
 
 /// The fake, but for one rule.
@@ -111,6 +114,15 @@ impl TemplateEngine for Broken {
         let broken = self.rule == Rule::Parts;
         templates.1.iter().filter(move |_| broken)
     }
+
+    fn fields_read(&self, templates: &Self::Templates, value: &str) -> Vec<FieldRead> {
+        let value = if self.rule == Rule::Fields {
+            "site"
+        } else {
+            value
+        };
+        FakeTemplates::default().fields_read(&templates.0, value)
+    }
 }
 
 impl Broken {
@@ -156,6 +168,7 @@ fn each_broken_rule_is_named() {
         (Rule::Has, "8: a theme has the templates"),
         (Rule::Parts, "9: templates that name no others"),
         (Rule::Original, "10: a parent's own template"),
+        (Rule::Fields, "11: the fields of a value"),
     ] {
         let broken = Broken {
             rule,

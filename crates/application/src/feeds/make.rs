@@ -11,7 +11,7 @@ use crate::places::{CostlyPlaces, Place};
 use crate::serving::{AnswerError, RenderedItems, SiteView};
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
-use crate::themes::{self, Shown, Themes, Wanted};
+use crate::themes::{self, Shown, Suggested, Themes, Wanted};
 
 /// Why there is no feed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -52,7 +52,7 @@ where
     let place = place.ok_or(FeedError::Busy)?;
     let turn = place.as_ref().map_or(site.turn, Place::turn);
     let site = SiteView { turn, ..*site };
-    themes::answer(themes, &site, wanted, asked, None).map_err(FeedError::from)
+    themes::answer(themes, &site, wanted, asked, Suggested::default()).map_err(FeedError::from)
 }
 
 /// The most bytes that the built-in templates write for an entry besides its values.

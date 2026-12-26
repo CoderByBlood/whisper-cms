@@ -1,0 +1,22 @@
+# A site with a menu in each location of the theme, five levels deep.
+format = 1
+site = "menus"
+
+[[test]]
+name = "the menus of a site"
+moment = 2026-12-21T09:00:00Z
+
+# The entry of this page is marked, and those that it is below. Each level is in a list of its own.
+[[test.step]]
+get = "/about/team/"
+[test.step.expect]
+template = "page"
+page = ["<h2 id=\"menu\" class=\"hidden\">Menu</h2>\n<ul class=\"menu\">\n<li><a href=\"/\">Home</a></li>\n<li><a href=\"/about/\" class=\"on\">About</a>\n<details>\n<summary><span class=\"hidden\">Below About</span></summary>\n<ul>\n<li><a href=\"/about/team/\" aria-current=\"page\">Team</a></li>\n<li><span class=\"group\">Third</span>", "<li><span class=\"group\">Fourth</span>", "<li><a href=\"https://example.org/?a=1&amp;b=2\">Fifth</a></li>", "<h2 id=\"foot\" class=\"hidden\">More links</h2>\n<ul class=\"foot\">\n<li><span class=\"group on\">The site</span>\n<ul>\n<li><a href=\"/about/team/\" aria-current=\"page\">Our team</a></li></ul></li>\n</ul>"]
+# What visitors do not see is in neither, nor is a heading with nothing else below it.
+page-without = ["Plans", "Soon"]
+
+[[test.step]]
+get = "/"
+[test.step.expect]
+page = ["<li><a href=\"/\" aria-current=\"page\">Home</a></li>", "<li><a href=\"/about/\">About</a>"]
+page-without = ["class=\"on\"", "group on"]

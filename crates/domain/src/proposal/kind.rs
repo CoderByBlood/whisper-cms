@@ -3,7 +3,8 @@
 use serde_json::{Map, Value as Json, json};
 
 use super::insertion::{self, Inserted};
-use super::{AddedHeader, Insertion, ProposalRefusal, ScriptSources};
+use super::menu;
+use super::{AddedHeader, Insertion, MenuProposal, ProposalRefusal, ScriptSources};
 use crate::address::RequestPath;
 use crate::configuration::BaseAddress;
 use crate::theme::SitePath;
@@ -15,6 +16,9 @@ pub struct ProposalLimits;
 impl ProposalLimits {
     /// The proposals of one handler.
     pub const PROPOSALS: usize = 16;
+    /// The entries that one plugin adds to the menus of a page, with all of its handlers, those below
+    /// others included.
+    pub const ENTRIES: usize = 20;
     /// The bytes of one insertion, as the page gets it.
     pub const INSERTION: usize = 16 << 10;
     /// The bytes of the insertions of one handler, and of one answer.
@@ -106,6 +110,8 @@ pub enum ProposalKind {
     Element,
     /// A script.
     Script,
+    /// An entry of a menu.
+    Menu,
 }
 
 impl ProposalKind {
@@ -119,6 +125,7 @@ impl ProposalKind {
         Self::Html,
         Self::Element,
         Self::Script,
+        Self::Menu,
     ];
 
     /// Its name.
@@ -133,6 +140,7 @@ impl ProposalKind {
             Self::Html => "html",
             Self::Element => "element",
             Self::Script => "script",
+            Self::Menu => "menu",
         }
     }
 }
@@ -144,7 +152,7 @@ pub struct ProposalRules<'a> {
     pub base: &'a BaseAddress,
     /// The path that the visitor asked for.
     pub path: &'a str,
-    /// Whether the page is made, so that it is too late for another answer.
+    /// Whether the page is made, so that it is too late for another answer and for the entries of menus.
     pub made: bool,
 }
 
@@ -157,6 +165,8 @@ pub enum Proposal {
     Header(AddedHeader),
     /// Something to insert into the page.
     Insertion(Insertion),
+    /// An entry to add to a menu.
+    Menu(MenuProposal),
 }
 
 impl Proposal {
@@ -186,7 +196,7 @@ impl Proposal {
         clean: impl FnOnce(&str) -> Option<String>,
     ) -> Result<Self, ProposalRefusal> {
         let mut fields = fields(bytes)?;
-        let first = ["status", "redirect", "header", "insert"]
+        let first = ["status", "redirect", "header", "menu", "insert"]
             .into_iter()
             .find_map(|name| fields.remove(name).map(|value| (name, value)));
         let Some((name, value)) = first else {
@@ -225,6 +235,13 @@ impl Proposal {
                     Some([name, value]) => AddedHeader::new(name, value).map(Self::Header),
                     _ => Err(ProposalRefusal::Malformed),
                 }
+            }
+            "menu" => {
+                let read = menu::parse(&value, fields, rules.base);
+                if read != Err(ProposalRefusal::Malformed) {
+                    in_time(rules)?;
+                }
+                read.map(Self::Menu)
             }
             _ => insertion::parse(&value, fields, rules.base, clean).map(Self::Insertion),
         }
@@ -306,6 +323,7 @@ impl Proposal {
             }
             Self::Header(header) => json!({"header": [header.name(), header.value()]}),
             Self::Insertion(insertion) => insertion.to_json(),
+            Self::Menu(menu) => menu.to_json(),
         }
     }
 
@@ -317,10 +335,11 @@ impl Proposal {
             Self::Detour(Detour::Redirect { .. }) => ProposalKind::Redirect,
             Self::Header(_) => ProposalKind::Header,
             Self::Insertion(insertion) => insertion.kind(),
+            Self::Menu(_) => ProposalKind::Menu,
         }
     }
 
-    /// Its kind, and which header or place it is for: what may be told of it without its values.
+    /// Its kind, and which header, place, or location it is for: what may be told of it without its values.
     #[must_use]
     pub fn label(&self) -> String {
         let kind = self.kind().as_str();
@@ -328,6 +347,7 @@ impl Proposal {
             Self::Detour(_) => kind.to_owned(),
             Self::Header(header) => format!("{kind} {}", header.name()),
             Self::Insertion(insertion) => format!("{kind} {}", insertion.place().as_str()),
+            Self::Menu(menu) => format!("{kind} {}", menu.location()),
         }
     }
 }
@@ -357,7 +377,7 @@ fn fields(bytes: &[u8]) -> Result<Map<String, Json>, ProposalRefusal> {
     }
 }
 
-/// Refuses another answer when the page is made.
+/// Refuses what is possible only before the page is made.
 const fn in_time(rules: &ProposalRules<'_>) -> Result<(), ProposalRefusal> {
     if rules.made {
         Err(ProposalRefusal::TooLate)

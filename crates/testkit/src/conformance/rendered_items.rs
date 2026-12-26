@@ -5,10 +5,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
+use application::menus::{KeptMenus, PreparedMenu, PreparedMenus};
 use application::serving::{Kept, RenderedItems, Validity};
 use domain::address::Target;
+use domain::configuration::BaseAddress;
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::html::RenderedContent;
+use domain::menu::{LocationName, ShownEntry};
 use jiff::Timestamp;
 
 use super::verdict;
@@ -108,6 +111,74 @@ fn keeps_counts(items: &impl RenderedItems) -> bool {
         && others
 }
 
+/// Menus with one entry called `label`, valid from second 10 until second 20.
+fn menus(label: &str) -> KeptMenus {
+    let entry = ShownEntry {
+        label: label.to_owned(),
+        address: None,
+        below: Vec::new(),
+    };
+    let base = BaseAddress::parse("https://example.com/");
+    let menu = base.map(|base| Arc::new(PreparedMenu::new(&[entry], &base)));
+    let menus = menu.map(|menu| (LocationName::primary(), menu));
+    KeptMenus {
+        menus: Arc::new(PreparedMenus::new(menus.into_iter().collect())),
+        validity: kept("").validity,
+    }
+}
+
+/// Whether `items`, which has no menus yet, gives those called `label` at `second` when it could make
+/// those called `fresh`.
+fn has_menus(items: &impl RenderedItems, second: i64, fresh: &str, label: &str) -> bool {
+    let given = items.get_or_prepare(at(second), || Ok::<_, ()>(menus(fresh)));
+    given == Ok(menus(label).menus)
+}
+
+/// Whether menus are kept for as long as they are valid, whether errors and panics leave nothing behind,
+/// and how often they are made when [`CALLERS`] ask at once.
+fn keeps_menus(items: &impl RenderedItems) -> (bool, bool, usize) {
+    let failed = items.get_or_prepare(at(15), || Err("no")) == Err("no");
+    let panicked = catch_unwind(AssertUnwindSafe(|| {
+        items.get_or_prepare(at(15), || -> Result<KeptMenus, ()> {
+            resume_unwind(Box::new("a failure in `make`"))
+        })
+    }));
+    let first = catch_unwind(AssertUnwindSafe(|| has_menus(items, 15, "first", "first")));
+    let clean = failed && panicked.is_err() && first.is_ok_and(|first| first);
+    let reused = has_menus(items, 10, "again", "first")
+        && has_menus(items, 19, "again", "first")
+        && has_menus(items, 20, "after", "after")
+        && has_menus(items, 15, "later", "after")
+        && has_menus(items, 9, "before", "before");
+    let made = AtomicUsize::new(0);
+    let together = Barrier::new(CALLERS);
+    // What is kept now does not hold then.
+    let call = || {
+        together.wait();
+        let given = items.get_or_prepare(at(12), || {
+            made.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(50));
+            Ok::<_, ()>(menus("together"))
+        });
+        drop(given);
+    };
+    let ended = items.get_or_prepare(at(30), || {
+        let validity = Validity::default();
+        let until = Some(at(5));
+        let menus = menus("ended").menus;
+        Ok::<_, ()>(KeptMenus {
+            menus,
+            validity: Validity { until, ..validity },
+        })
+    });
+    std::thread::scope(|scope| {
+        for _ in 0..CALLERS {
+            scope.spawn(call);
+        }
+    });
+    (clean, reused && ended.is_ok(), made.load(Ordering::SeqCst))
+}
+
 /// Checks through the port only that `items`, which keeps nothing yet and at most [`LIMIT`] bytes,
 /// follows the rules of specs/018-server-runtime contracts/library-api.md.
 ///
@@ -164,6 +235,7 @@ fn check_items(
         ask(items, id, 15, &part);
     }
     let counted = keeps_counts(items);
+    let (clean, menus, prepared) = keeps_menus(items);
     let held = many.iter().filter(|id| keeps(items, id)).count();
     verdict(
         "RenderedItems",
@@ -195,6 +267,15 @@ fn check_items(
             (
                 counted,
                 "the size of a listing must be counted once while it is valid",
+            ),
+            (menus, "menus must be kept for as long as they are valid"),
+            (
+                clean,
+                "after an error or a panic, menus must be made by the next call",
+            ),
+            (
+                prepared == 1,
+                "calls at the same time must make the menus once",
             ),
         ],
     )

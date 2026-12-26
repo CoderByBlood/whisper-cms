@@ -85,6 +85,8 @@ fn problem_codes_have_their_kebab_names() {
         (ProblemCode::UnknownAuthor, "unknown-author"),
         (ProblemCode::UnknownParent, "unknown-parent"),
         (ProblemCode::UnknownPage, "unknown-page"),
+        (ProblemCode::UnknownMenu, "unknown-menu"),
+        (ProblemCode::UnknownItem, "unknown-item"),
         (ProblemCode::PageCycle, "page-cycle"),
         (ProblemCode::PageTooDeep, "page-too-deep"),
         (ProblemCode::DuplicateKey, "duplicate-key"),

@@ -34,6 +34,7 @@ fn is_built_and_tested(docs: &'static str, kind: &str, language: &str, passed: &
         "hello.rs",
         "pages.toml",
         "front-page.toml",
+        "menus.toml",
         "pages.rs",
     ] {
         let _ = fs::remove_file(folder.join("tests").join(name));
@@ -210,6 +211,7 @@ fn the_limits_reasons_and_decisions_are_those_of_the_code() {
         kib(ProposalLimits::INSERTIONS),
         kib(ProposalLimits::INSERTIONS),
         kib(ProposalLimits::BYTES),
+        ProposalLimits::ENTRIES.to_string(),
     ];
     let heading = "\n### Limits of proposals\n";
     assert_eq!(column_of(PLUGINS, heading, 1), limits);

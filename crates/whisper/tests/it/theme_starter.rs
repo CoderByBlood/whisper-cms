@@ -39,11 +39,14 @@ const PAGES: [(&str, u16, &str); 15] = [
 ];
 
 /// What the theme in `project`, which `server` shows, has and says is what the default theme does, but for
-/// its name (specs/032-default-theme FR-029, FR-030, and SC-009).
+/// its name and version (specs/032-default-theme FR-029, FR-030, and SC-009).
 fn is_the_default_theme(project: &Path, server: &Serving) {
     let named = |text: String| -> Vec<String> {
         let lines = text.lines().map(str::to_owned);
-        let own = |line: &String| line.starts_with("id = ") || line.starts_with("name = ");
+        let own = |line: &String| {
+            let mut own = ["id = ", "name = ", "version = "].into_iter();
+            own.any(|start| line.starts_with(start))
+        };
         lines.filter(|line| !own(line)).collect()
     };
     let manifest = fs::read_to_string(project.join("package/extension.toml")).unwrap();
@@ -65,7 +68,7 @@ fn starts_and_shows_every_page(language: &str) {
     let module = build(&shop, &folder);
     assert_eq!(build(&shop, &folder), module, "{language}");
     let tested = shop.tested(&[&arg(&folder)], 0);
-    assert!(tested.ends_with("4 tests, 0 failed\n"), "{tested}");
+    assert!(tested.ends_with("5 tests, 0 failed\n"), "{tested}");
     if language == "rust" {
         let output = authors_cargo(&folder)
             .args(["test", "--offline"])

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::Feeds;
+use super::{Feeds, MenuState};
 use crate::RequestHeaders;
 
 /// The site that is shown.
@@ -66,6 +66,9 @@ pub struct Request {
     pub site: SiteFacts,
     /// What was found: a kind of page, or `address` for an address of the theme's own.
     pub found: String,
+    /// What each location that the theme declares has, by its name; nothing in a feed.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub menus: BTreeMap<String, MenuState>,
 }
 
 impl Request {

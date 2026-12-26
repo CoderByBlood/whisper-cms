@@ -187,6 +187,13 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         summary: "The templates that authors can choose for an item, each a `[templates.offers.<template>]` table; themes only.",
     },
     Field {
+        name: "templates.locations",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The places where the theme can show a menu, each a `[templates.locations.<location>]` table; themes only.",
+    },
+    Field {
         name: "accepts.status",
         kind: FieldKind::Boolean,
         required: false,
@@ -248,6 +255,13 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         required: false,
         default: Some("true"),
         summary: "Whether the theme accepts what plugins insert at the end of the body.",
+    },
+    Field {
+        name: "accepts.menus",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts the entries that plugins add to its menus.",
     },
     Field {
         name: "accepts.feeds.status",

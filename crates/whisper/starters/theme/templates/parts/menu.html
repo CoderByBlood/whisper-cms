@@ -1,0 +1,21 @@
+{#- The menu that the site shows in the header. What is below an entry is in a part that opens and closes, which
+    works without scripts. #}
+{%- if menus.primary.entries %}
+<nav aria-labelledby="menu">
+<h2 id="menu" class="hidden">{% with word = "menu" %}{% include "parts/say" %}{% endwith %}</h2>
+<ul class="menu">
+{%- for entry in menus.primary.entries recursive %}
+<li>
+{%- if entry.address %}<a href="{{ entry.address }}"{% if entry.current %} aria-current="page"{% endif %}{% if entry.above_current %} class="on"{% endif %}>{{ entry.label }}</a>
+{%- else %}<span class="group{% if entry.above_current %} on{% endif %}">{{ entry.label }}</span>
+{%- endif %}
+{%- if entry.below %}
+<details>
+<summary><span class="hidden">{% with word = "under" %}{% include "parts/say" %}{% endwith %} {{ entry.label }}</span></summary>
+<ul>{{ loop(entry.below) }}</ul>
+</details>
+{%- endif %}</li>
+{%- endfor %}
+</ul>
+</nav>
+{%- endif -%}

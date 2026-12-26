@@ -8,8 +8,9 @@ use serde_json::Value as Json;
 use super::ShownText;
 use super::manifest::quoted;
 use crate::configuration::InvalidValue;
+use crate::menu::LocationName;
 use crate::template::TemplateName;
-use crate::theme::{Offer, OfferedFor, Offers};
+use crate::theme::{Locations, Offer, OfferedFor, Offers};
 
 /// What a theme says about its templates: `[templates]` of its manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -18,10 +19,12 @@ pub struct Templates {
     pub hierarchy: bool,
     /// The templates that authors can choose for an item.
     pub offers: Offers,
+    /// The places where menus can be shown.
+    pub locations: Locations,
 }
 
 impl Templates {
-    /// Whether it says anything, which hosts before 0.3.9 do not know.
+    /// Whether it says anything that came with host interface 0.3.9, which is everything but locations.
     #[must_use]
     pub fn is_used(&self) -> bool {
         self.hierarchy || !self.offers.all().is_empty()
@@ -46,8 +49,13 @@ impl Templates {
                 kinds.join(", ")
             )
         });
+        let locations = self.locations.all().iter().map(|(location, text)| {
+            let text = quoted(text.as_str());
+            format!("\n[templates.locations.{location}]\ndescription = {text}\n")
+        });
         std::iter::once(hierarchy.to_owned())
             .chain(offers)
+            .chain(locations)
             .collect()
     }
 
@@ -77,6 +85,17 @@ impl Templates {
                     let offers: BTreeMap<_, _> = offers.collect();
                     let offers = read.take(&key, Offers::new(offers));
                     templates.offers = offers.unwrap_or_default();
+                }
+                "locations" => {
+                    let locations = read.table("locations", value);
+                    let locations = locations.into_iter().filter_map(|(name, location)| {
+                        let place = format!("locations.{name}");
+                        let name = read.take(&place, LocationName::new(&name));
+                        name.zip(read.location(&place, location))
+                    });
+                    let locations: BTreeMap<_, _> = locations.collect();
+                    let locations = read.take(&key, Locations::new(locations));
+                    templates.locations = locations.unwrap_or_default();
                 }
                 _ => read.unknown(key),
             }
@@ -112,13 +131,7 @@ impl Read {
         for (key, value) in self.table(place, json) {
             let inner = format!("{place}.{key}");
             match key.as_str() {
-                "name" => {
-                    let text = value.as_str().ok_or(InvalidValue::Malformed {
-                        reason: "must be text",
-                    });
-                    let text = text.and_then(|text| ShownText::new(text, ShownText::NAME));
-                    name = Some(self.take(&inner, text));
-                }
+                "name" => name = Some(self.text(&inner, value, ShownText::NAME)),
                 "kinds" => {
                     let malformed = || InvalidValue::Malformed {
                         reason: "must be a list of texts",
@@ -147,6 +160,34 @@ impl Read {
         }
         let (name, kinds) = name.flatten().zip(kinds.flatten())?;
         self.take(&format!("{place}.kinds"), Offer::new(name, kinds))
+    }
+
+    /// The description of the location at `place`.
+    fn location(&mut self, place: &str, json: &Json) -> Option<ShownText> {
+        let before = self.wrong.len();
+        let mut description = None;
+        for (key, value) in self.table(place, json) {
+            let inner = format!("{place}.{key}");
+            if key == "description" {
+                description = self.text(&inner, value, ShownText::DESCRIPTION);
+            } else {
+                self.unknown(inner);
+            }
+        }
+        if description.is_none() && self.wrong.len() == before {
+            let reason = "is required";
+            let missing = InvalidValue::Malformed { reason };
+            self.wrong.push((format!("{place}.description"), missing));
+        }
+        description
+    }
+
+    /// The text at `place`, of at most `most` characters.
+    fn text(&mut self, place: &str, json: &Json, most: usize) -> Option<ShownText> {
+        let text = json.as_str().ok_or(InvalidValue::Malformed {
+            reason: "must be text",
+        });
+        self.take(place, text.and_then(|text| ShownText::new(text, most)))
     }
 
     fn unknown(&mut self, key: String) {

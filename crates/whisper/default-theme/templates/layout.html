@@ -32,6 +32,7 @@
 {%- endif %}
 {#- Only mode.js shows this button, as it does nothing without scripts. #}
 <button type="button" id="mode" aria-pressed="false" hidden>{% with word = "dark" %}{% include "parts/say" %}{% endwith %}</button>
+{%- include "parts/menu" %}
 </header>
 <main id="main" tabindex="-1">
 {%- block main %}{% endblock %}

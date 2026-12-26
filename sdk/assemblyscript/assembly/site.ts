@@ -19,6 +19,8 @@ import {
   item as readItem,
   listing as readListing,
   listings as readListings,
+  MenuEntry,
+  menuEntries,
 } from "./theme";
 
 /**
@@ -225,6 +227,15 @@ export namespace site {
   export function listings(): ListingLink[] | null {
     const listings = lookUp(new Fields().set("listings", true).json());
     return listings == null ? null : readListings(listings.items);
+  }
+
+  /**
+   * The entries that the location `name` shows on this page; `null` when the theme does not declare it, or when
+   * `lastError` says why. Templates have them as `menus` without being asked, and without a capability.
+   */
+  export function menu(name: string): MenuEntry[] | null {
+    const entries = lookUp(new Fields().set("menu", name).json());
+    return entries == null ? null : menuEntries(entries.items);
   }
 
   /**

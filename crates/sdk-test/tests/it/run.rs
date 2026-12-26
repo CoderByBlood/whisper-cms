@@ -448,7 +448,7 @@ fn what_a_plugin_proposes_is_expected_and_reported() {
             Step::answering(200).expect(
                 Expect::nothing()
                     .refused("source", 3)
-                    .refused("too-late", 1),
+                    .refused("too-late", 2),
             ),
         );
     let report = run(&elsewhere);

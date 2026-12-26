@@ -58,7 +58,7 @@ fn the_podcast_is_built_and_tested(language: &str) {
     }
     build(&shop, &folder);
     let tested = shop.tested(&[&arg(&folder)], 0);
-    assert!(tested.ends_with("5 tests, 0 failed\n"), "{tested}");
+    assert!(tested.ends_with("6 tests, 0 failed\n"), "{tested}");
 }
 
 #[test]

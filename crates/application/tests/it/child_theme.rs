@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use application::configuration::{Invalid, Problem, ProblemCode};
-use application::extensions::{CheckError, CheckedPackage, Operation, check_package};
+use application::extensions::{CheckError, CheckedPackage, NoticeCode, Operation, check_package};
 use application::themes::{
     Parts, ResolvedTheme, TakeError, Unfit, inherit, listed, parent_of, taken, without_parent,
 };
@@ -361,6 +361,52 @@ fn notices_are_for_new_files_of_the_child_only() {
     );
 }
 
+/// specs/034-navigation-menus FR-019: a location counts for the theme that is made of the two, and each is told of
+/// its own templates only.
+#[test]
+fn a_child_is_told_of_locations_that_neither_declares() {
+    let location = |name: &str| format!("[templates.locations.{name}]\ndescription = \"x\"\n");
+    let theirs = parent(&location("primary"))
+        .manifest_with("^0.3.9", "^0.3.11")
+        .with(
+            "templates/index.html",
+            b"{{ menus.primary }} {{ menus.side }} {{ menus.lost }}",
+        );
+    let own = child(&location("side"))
+        .manifest_with("^0.3.10", "^0.3.11")
+        .with(
+            "templates/page.html",
+            b"{{ menus.primary }} {{ menus.side }}\n  {{ menus.foot }} {{ menus.foot }}",
+        );
+    let theme = joined(own, theirs.clone()).unwrap();
+    assert_eq!(theme.notices.len(), 1, "{:?}", theme.notices);
+    let notice = theme.notices.first().unwrap();
+    assert_eq!(notice.code, NoticeCode::UndeclaredLocation);
+    let page = Path::new(TOP).join(CHILD).join("templates/page.html");
+    assert_eq!(notice.file, page);
+    assert!(
+        notice.message.contains("`menus.foot` at 2:"),
+        "{}",
+        notice.message
+    );
+    // The parent alone is told of what it does not declare, once for each name.
+    let shop = Shop::new(signed(theirs).add_to(FakePackageFiles::default(), Path::new(TOP)));
+    let alone = check_package(&shop.ports(), Path::new(TOP), None, None, Operation::Load).unwrap();
+    let told = alone
+        .notices()
+        .iter()
+        .map(|notice| (notice.code, notice.message.as_str()));
+    let told: Vec<_> = told.collect();
+    assert_eq!(told.len(), 2, "{told:?}");
+    for ((code, message), name) in told.iter().zip(["side", "lost"]) {
+        assert_eq!(*code, NoticeCode::UndeclaredLocation);
+        assert!(
+            message.contains(&format!("no location `{name}`")),
+            "{message}"
+        );
+    }
+}
+
 #[test]
 fn the_limits_of_one_theme_hold_for_the_two() {
     let filled = |package: Package, prefix: &str, count: usize| {
@@ -393,7 +439,20 @@ fn the_limits_of_one_theme_hold_for_the_two() {
 }
 
 #[test]
-fn offers_and_settings_have_their_limits_together() {
+fn offers_locations_and_settings_have_their_limits_together() {
+    let locations = |prefix: &str, count: usize| -> String {
+        let all = (0..count)
+            .map(|at| format!("[templates.locations.{prefix}{at}]\ndescription = \"x\"\n"));
+        all.collect()
+    };
+    let theirs = parent(&locations("p", 10)).manifest_with("^0.3.9", "^0.3.11");
+    let own = |count| child(&locations("c", count)).manifest_with("^0.3.10", "^0.3.11");
+    let both = joined(own(6), theirs.clone()).unwrap();
+    assert_eq!(both.said.locations.all().len(), 16);
+    assert_eq!(
+        told(own(7), theirs),
+        [said(ProblemCode::InvalidValue, "templates.locations", 11)]
+    );
     let offers = |prefix: &str, count: usize| -> String {
         let all = (0..count).map(|at| {
             format!("[templates.offers.{prefix}{at}]\nname = \"One\"\nkinds = [\"page\"]\n")

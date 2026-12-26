@@ -17,7 +17,7 @@ use domain::html::PermittedHtml;
 use domain::proposal::{
     AcceptanceRules, Decision, Detour, Place, Proposal, ProposalRules, ScriptSources,
 };
-use domain::theme::PageKind;
+use domain::theme::{Locations, PageKind};
 use testkit::fakes::site_page;
 use testkit::random_proposals::{SOURCE, proposal};
 
@@ -141,7 +141,8 @@ pub fn check(first: u64, last: u64) -> BTreeMap<&'static str, usize> {
             ..site_page(&PAGE.concat())
         };
         let places = |html: &str| Insertions.places(html);
-        let judgement = judge(&page, path, places, &made, &AcceptanceRules::default());
+        let theme = (&AcceptanceRules::default(), &Locations::default());
+        let judgement = judge(&page, path, places, &made, theme);
         let decisions = judgement.decisions.clone();
         judgement.apply(&mut page);
         let mut wanted = PAGE.map(str::to_owned);

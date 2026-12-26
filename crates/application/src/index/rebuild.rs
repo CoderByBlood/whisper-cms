@@ -53,7 +53,7 @@ pub(crate) fn page_visibility(
 }
 
 /// From when visitors see `item`, one of a site with `pages`.
-fn visible_from(
+pub(crate) fn visible_from(
     pages: &BTreeMap<(ContentKind, &ContentPath), &Page>,
     item: &ContentItem,
 ) -> VisibleFrom {

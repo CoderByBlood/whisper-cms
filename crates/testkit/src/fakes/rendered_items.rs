@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use application::menus::{KeptMenus, PreparedMenus};
 use application::serving::{Kept, RenderedItems, Validity};
 use domain::address::Target;
 use domain::content::{ContentId, ContentKind};
@@ -16,6 +17,7 @@ pub struct FakeRenderedItems {
     limit: usize,
     kept: Mutex<BTreeMap<ContentId, Kept>>,
     counts: Mutex<BTreeMap<(Target, ContentKind), (u64, Validity)>>,
+    menus: Mutex<Option<KeptMenus>>,
 }
 
 impl FakeRenderedItems {
@@ -26,6 +28,7 @@ impl FakeRenderedItems {
             limit,
             kept: Mutex::new(BTreeMap::new()),
             counts: Mutex::new(BTreeMap::new()),
+            menus: Mutex::new(None),
         }
     }
 }
@@ -72,5 +75,16 @@ impl RenderedItems for FakeRenderedItems {
             counts.insert(key, counted);
             counted.0
         })
+    }
+    fn get_or_prepare<E>(
+        &self,
+        moment: Timestamp,
+        make: impl FnOnce() -> Result<KeptMenus, E>,
+    ) -> Result<Arc<PreparedMenus>, E> {
+        let mut kept = self.menus.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = kept.as_ref().filter(|kept| kept.validity.holds(moment)) {
+            return Ok(Arc::clone(&found.menus));
+        }
+        make().map(|fresh| Arc::clone(&kept.insert(fresh).menus))
     }
 }

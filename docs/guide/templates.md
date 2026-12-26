@@ -63,6 +63,7 @@ value as what it is not, such as looping over a number, stops the rendering (`wr
 | --- | --- |
 | `{% if c %}…{% elif c %}…{% else %}…{% endif %}` | A condition. |
 | `{% for x in xs %}…{% else %}…{% endfor %}` | A loop, with an `else` for when there are no items. `{% for x in xs if c %}` skips items, and `{% for key, value in fields\|items %}` goes through fields. Inside, `loop.index`, `loop.index0`, `loop.first`, `loop.last`, and `loop.length` say where it is. |
+| `{% for x in xs recursive %}…{{ loop(x.below) }}…{% endfor %}` | A [loop that shows itself again](#values-below-values) for other values. |
 | `{% include "name" %}` | Shows the partial `name` with the same values. |
 | `{% with a = e, b = e %}…{% endwith %}` | Gives values names inside it, for example around an include. |
 | `{% set x = e %}` | Gives a value a name. |
@@ -72,8 +73,24 @@ value as what it is not, such as looping over a number, stops the rendering (`wr
 
 These are refused, each with a problem: the tags `macro`, `call`, `import`, `from`, `filter`,
 `autoescape`, `do`, `break`, and `continue`; `set` with an end tag; `include` and `extends` with a
-name that is not one piece of quoted text, or with `ignore missing`; recursive loops; method calls
+name that is not one piece of quoted text, or with `ignore missing`; method calls
 such as `x.items()` (use the `items` filter); `safe`; and every name that begins with `__`.
+
+### Values below values
+
+A menu has entries with entries below them. A loop that ends in `recursive` shows itself again with `loop(…)`, for as many levels as there are:
+
+```jinja
+<ul>
+{% for entry in menus.primary.entries recursive %}
+  <li>{{ entry.label }}{% if entry.below %}<ul>{{ loop(entry.below) }}</ul>{% endif %}</li>
+{% endfor %}
+</ul>
+```
+
+`loop(…)` is an output of its own, directly in its loop: not in another loop or block inside it, nor in its `else`. It is used where the HTML is as it
+was at the start of the loop, so not in an attribute. An `if` or `else` of the loop counts only for the values that it
+begins with: to skip entries on every level, write `{% if %}` inside the loop. A loop that never ends makes the page fail.
 
 ## Layouts, blocks, and partials
 

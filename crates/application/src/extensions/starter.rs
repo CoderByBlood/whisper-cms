@@ -27,7 +27,7 @@ const ASSEMBLYSCRIPT: [&str; 6] = [
 ];
 
 /// The files of a theme in Rust, in the order they are written.
-const RUST_THEME: [&str; 48] = [
+const RUST_THEME: [&str; 55] = [
     "Cargo.toml",
     "src/lib.rs",
     "templates/layout.html",
@@ -48,6 +48,8 @@ const RUST_THEME: [&str; 48] = [
     "templates/parts/list.html",
     "templates/parts/pages.html",
     "templates/parts/item.html",
+    "templates/parts/menu.html",
+    "templates/parts/footer-menu.html",
     "templates/parts/missing.html",
     "templates/parts/footer.html",
     "assets/site.css",
@@ -73,13 +75,18 @@ const RUST_THEME: [&str; 48] = [
     "tests/front-page/content/pages/news.md",
     "tests/front-page/content/posts/older.md",
     "tests/front-page/content/posts/newer.md",
+    "tests/menus.toml",
+    "tests/menus/site.toml",
+    "tests/menus/content/pages/about.md",
+    "tests/menus/content/pages/team.md",
+    "tests/menus/content/pages/plans.md",
     "tests/pages.rs",
     "README.md",
     ".gitignore",
 ];
 
 /// The files of a theme in `AssemblyScript`, in the order they are written.
-const ASSEMBLYSCRIPT_THEME: [&str; 48] = [
+const ASSEMBLYSCRIPT_THEME: [&str; 55] = [
     "package.json",
     "assembly/index.ts",
     "assembly/tsconfig.json",
@@ -101,6 +108,8 @@ const ASSEMBLYSCRIPT_THEME: [&str; 48] = [
     "templates/parts/list.html",
     "templates/parts/pages.html",
     "templates/parts/item.html",
+    "templates/parts/menu.html",
+    "templates/parts/footer-menu.html",
     "templates/parts/missing.html",
     "templates/parts/footer.html",
     "assets/site.css",
@@ -126,6 +135,11 @@ const ASSEMBLYSCRIPT_THEME: [&str; 48] = [
     "tests/front-page/content/pages/news.md",
     "tests/front-page/content/posts/older.md",
     "tests/front-page/content/posts/newer.md",
+    "tests/menus.toml",
+    "tests/menus/site.toml",
+    "tests/menus/content/pages/about.md",
+    "tests/menus/content/pages/team.md",
+    "tests/menus/content/pages/plans.md",
     "README.md",
     ".gitignore",
 ];

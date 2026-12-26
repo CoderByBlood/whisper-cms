@@ -175,6 +175,8 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Default Theme** | `whispercms/default`: the theme that comes with WhisperCMS and that a new site is shown with. It is built from the starter of themes and signed by the project (AD-132). |
 | **Child Theme** | A theme without code that names another one, its **parent**, and has only the templates, assets, and values of settings that differ (AD-136). |
 | **Resolved Theme** | What a child theme and its parent are together, made once when a server starts (AD-135). |
+| **Menu** | A named list of entries in a site's configuration, each with a label, a target, or entries below it (AD-138). |
+| **Location** | A place where a theme can show a menu, declared in its manifest and assigned to a menu by the site, such as `primary` (AD-138). |
 | **Template Hierarchy** | The names of templates that fit a page, from the most to the least specific, as WordPress has them. The host shows the page with the first that the theme has (AD-131). |
 | **Offered Template** | A template that a theme lets authors choose for an item, such as `landing`. |
 | **Manifest** | A metadata file describing an extension's type, version, required host interface, capabilities, event subscriptions, page or endpoint routes, and agents. |

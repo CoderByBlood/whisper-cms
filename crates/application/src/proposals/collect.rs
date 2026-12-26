@@ -12,7 +12,7 @@ use domain::proposal::{
 };
 
 use super::apply::judge_feed;
-use super::{InsertionMarkup, KeptSnippets, Made, Proposing, judge};
+use super::{BeforePage, InsertionMarkup, KeptSnippets, Made, Proposing, judge};
 use crate::extensions::Surroundings;
 
 /// Checks and keeps what one handler proposes and emits while it runs.
@@ -28,17 +28,20 @@ pub(crate) struct Collector<'a, X, K> {
     taken: Vec<Proposal>,
     /// The bytes of the insertions among them.
     size: usize,
+    /// How many entries the plugin adds to menus, those of its handlers before included.
+    entries: usize,
     /// The events that the plugin declares.
     declared: &'a BTreeMap<LocalEventName, Declaration>,
     emitted: Vec<Emission>,
 }
 
 impl<'a, X, K> Collector<'a, X, K> {
+    /// For a handler of a plugin whose handlers before added as many `entries` to menus.
     pub(crate) const fn new(
         proposing: &'a Proposing<X, K>,
         sources: &'a ScriptSources,
         path: &'a str,
-        made: bool,
+        (made, entries): (bool, usize),
         declared: &'a BTreeMap<LocalEventName, Declaration>,
     ) -> Self {
         Self {
@@ -48,6 +51,7 @@ impl<'a, X, K> Collector<'a, X, K> {
             made,
             taken: Vec::new(),
             size: 0,
+            entries,
             declared,
             emitted: Vec::new(),
         }
@@ -84,6 +88,13 @@ impl<X: InsertionMarkup, K: KeptSnippets> Surroundings for Collector<'_, X, K> {
                 return Err(ProposalRefusal::TooLarge);
             }
             self.size = size;
+        }
+        if let Proposal::Menu(one) = &proposal {
+            let entries = self.entries + one.count();
+            if entries > ProposalLimits::ENTRIES {
+                return Err(ProposalRefusal::TooMany);
+            }
+            self.entries = entries;
         }
         self.taken.push(proposal);
         Ok(())
@@ -137,6 +148,17 @@ impl Collected {
         self.0.splice(after..after, entries);
     }
 
+    /// How many entries `plugin` adds to menus.
+    pub(crate) fn entries_of(&self, plugin: &ExtensionId) -> usize {
+        let of_it = self.0.iter().filter(|one| one.plugin == *plugin);
+        of_it
+            .map(|one| match &one.proposal {
+                Proposal::Menu(one) => one.count(),
+                _ => 0,
+            })
+            .sum()
+    }
+
     pub(crate) const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -152,10 +174,24 @@ impl Collected {
         })
     }
 
+    /// What there is before the page, for a `feed` or for a page of a theme with `rules`: what the visitor gets
+    /// instead, on which this decides, and the entries of menus.
+    pub(crate) fn before(&mut self, rules: Option<&AcceptanceRules>, feed: bool) -> BeforePage {
+        let entries = self.0.iter().filter_map(|one| match &one.proposal {
+            Proposal::Menu(one) if !feed && rules.is_some() => Some(one.clone()),
+            _ => None,
+        });
+        let entries = entries.collect();
+        BeforePage {
+            detour: self.detour(rules, feed),
+            entries,
+        }
+    }
+
     /// Decides on every status and redirect by `rules`, those of the active theme, for a `feed` or for a
     /// page: the first that it accepts is what the visitor gets instead of the page. Without an active
     /// theme there is none.
-    pub(crate) fn detour(&mut self, rules: Option<&AcceptanceRules>, feed: bool) -> Option<Detour> {
+    fn detour(&mut self, rules: Option<&AcceptanceRules>, feed: bool) -> Option<Detour> {
         let rules = rules?;
         let mut first = None;
         for one in &mut self.0 {
@@ -190,7 +226,8 @@ impl Collected {
                     judge_feed((page, source), &proposals, proposing, rules)
                 } else {
                     let places = |html: &str| InsertionMarkup::places(&proposing.markup, html);
-                    judge(page, path, places, proposals, rules)
+                    let theme = (rules, &proposing.locations);
+                    judge(page, path, places, proposals, theme)
                 };
                 for (one, decision) in others.iter_mut().zip(&judgement.decisions) {
                     one.decision = Some(*decision);
@@ -199,16 +236,22 @@ impl Collected {
                     judgement.apply(page);
                 }
             }
-            // The theme answers with a redirect of its own, whatever status was proposed.
-            (Made::Detour(Some(_)), Some(_)) if proposing.mode.applies() => {
+            (Made::Detour(route), Some(rules)) => {
+                // The theme answers with a redirect of its own, whatever status was proposed.
+                let of_theme = route.is_some() && proposing.mode.applies();
                 for one in &mut self.0 {
-                    let applied = one
-                        .decision
-                        .filter(|decision| *decision == Decision::Applied);
-                    one.decision = applied.map_or(one.decision, |_| Some(Decision::Conflict));
+                    if matches!(one.proposal, Proposal::Menu(_)) {
+                        // There is no page that could have a menu.
+                        one.decision = Some(if rules.accepts_entries() {
+                            Decision::Conflict
+                        } else {
+                            Decision::Discarded
+                        });
+                    } else if of_theme && one.decision == Some(Decision::Applied) {
+                        one.decision = Some(Decision::Conflict);
+                    }
                 }
             }
-            (Made::Detour(_), Some(_)) => {}
             (Made::Endpoint | Made::Other, _) | (_, None) => {
                 self.0.iter_mut().for_each(|one| one.decision = None);
             }

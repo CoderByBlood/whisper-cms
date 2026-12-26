@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use testkit::packages::Package;
 
 use crate::child::{CHILD, child, show};
-use crate::default_theme::{DEFAULT, folder, shown_by_default, test_site};
+use crate::default_theme::{DEFAULT, VERSION, folder, shown_by_default, test_site};
 use crate::extensions::{Shop, acme, check_report};
 use crate::process::text;
 use crate::sdk_serve::files_of;
@@ -130,8 +130,8 @@ fn a_child_is_made_tested_and_shown_with_nothing_but_whisper() {
         "{words}"
     );
     assert!(words.contains("\n  whisper theme parts\n"), "{words}");
-    let from = "parent     whispercms/default 0.1.0, the one that comes with whisper\n";
-    assert!(words.ends_with(from), "{words}");
+    let from = format!("parent     {DEFAULT} {VERSION}, the one that comes with whisper\n");
+    assert!(words.ends_with(&from), "{words}");
     let project = arg(&shop.work().join("harbour"));
     let (package, id) = (format!("{project}/package"), ["--id", CHILD]);
     let again = [
@@ -143,7 +143,7 @@ fn a_child_is_made_tested_and_shown_with_nothing_but_whisper() {
     let written = report(&shop, &again, 0);
     assert_eq!(written["files"], json!(FILES));
     assert_eq!(written["language"], json!(null));
-    let default = json!({"id": DEFAULT, "version": "0.1.0", "from": "whisper"});
+    let default = json!({"id": DEFAULT, "version": VERSION, "from": "whisper"});
     assert_eq!(written["parent"], default);
     // Unchanged, it builds, passes its tests, and is valid.
     let built = report(&shop, &["extension", "build", &project], 0);
@@ -163,8 +163,9 @@ fn a_child_is_made_tested_and_shown_with_nothing_but_whisper() {
         .write(Path::new(&package))
         .unwrap();
     let valid = said(&shop, &["extension", "validate", &package], 0);
-    assert!(valid.contains("acme/harbour 0.1.0, with its parent whispercms/default 0.1.0\n"));
-    assert!(valid.ends_with(from), "{valid}");
+    let theirs = format!("acme/harbour 0.1.0, with its parent {DEFAULT} {VERSION}\n");
+    assert!(valid.contains(&theirs), "{valid}");
+    assert!(valid.ends_with(&from), "{valid}");
     // Its pages are the parent's.
     let site = shown_by_default(&test_site());
     let addresses = ["/", "/2026/12/17/first/", "/about/team/", "/nothing/"];

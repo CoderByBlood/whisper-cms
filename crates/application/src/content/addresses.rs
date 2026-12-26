@@ -17,8 +17,11 @@ use crate::configuration::redirects::site_path;
 use crate::configuration::walk::shown;
 use crate::configuration::{Position, Problem, ProblemCode};
 
+/// The pages of a site, by their kind and path.
+pub(crate) type Pages<'a> = BTreeMap<(ContentKind, &'a ContentPath), &'a Page>;
+
 /// The pages of `set` by kind and path, for finding a page's parents.
-pub(crate) fn pages_of(set: &ContentSet) -> BTreeMap<(ContentKind, &ContentPath), &Page> {
+pub(crate) fn pages_of(set: &ContentSet) -> Pages<'_> {
     set.pages()
         .map(|page| ((page.kind(), page.path()), page))
         .collect()

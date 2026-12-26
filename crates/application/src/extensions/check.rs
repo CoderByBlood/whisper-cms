@@ -9,6 +9,7 @@ use domain::extension::{
     Manifest, ModuleShape, PackageFingerprint, PackagePath,
 };
 use domain::policy::{ExtensionId, KeyFingerprint, PolicySet, SigningKey};
+use domain::proposal::AcceptanceRule;
 use domain::theme::Routes;
 use tracing::Span;
 
@@ -715,9 +716,9 @@ pub(super) fn describe_problems(
     let says = { manifest.iter() }.any(|manifest| manifest.accepts.of_feeds().next().is_some());
     let feeds = says || { routes.flat_map(Routes::all) }.any(|route| route.target.is_feed());
     let chooses = { manifest.iter() }.any(|manifest| manifest.templates.is_used());
-    let parent: (_, fn(&HostRequirement) -> HostRequirement) = (
+    let parent = (
         "has a parent, which came with host interface 0.3.10",
-        HostRequirement::with_parent,
+        HostRequirement::with_parent as _,
     );
     let child = { manifest.iter() }.any(|manifest| manifest.parent.is_some());
     let templates = (
@@ -728,7 +729,15 @@ pub(super) fn describe_problems(
             "has a route for feeds or says what it accepts for them, which came with host interface 0.3.8",
             HostRequirement::with_feeds as _,
         ));
-    let needs = child.then_some(parent);
+    let places = { manifest.iter() }.any(|manifest| !manifest.templates.locations.all().is_empty());
+    let accepts = { manifest.iter() }.flat_map(|manifest| manifest.accepts.of_pages());
+    let mut accepts = accepts.map(|(rule, _)| rule);
+    let places = places || accepts.any(|rule| rule == AcceptanceRule::Menus);
+    let menus: (_, fn(&HostRequirement) -> HostRequirement) = (
+        "declares locations for menus or says whether plugins may add to them, which came with host interface 0.3.11",
+        HostRequirement::with_menus,
+    );
+    let needs = places.then_some(menus).or(child.then_some(parent));
     let needs = needs.or(chooses.then_some(templates)).or(feeds);
     let early = host.as_ref().zip(needs);
     let early = early.and_then(|((range, position), (why, since))| {

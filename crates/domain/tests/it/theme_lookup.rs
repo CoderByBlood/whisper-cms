@@ -402,6 +402,27 @@ fn the_items_around_one_and_the_listings_are_asked_for_alone() {
     }
 }
 
+/// specs/034-navigation-menus contracts/host-interface.md.
+#[test]
+fn what_a_location_has_is_asked_for_alone() {
+    let menu = |name: &str| Ok(Lookup::Menu(name.to_owned()));
+    assert_eq!(parse(&json!({"menu": "primary"})), menu("primary"));
+    // Any name can be asked for: one that is not declared has nothing.
+    assert_eq!(
+        parse(&json!({"menu": "No such-place"})),
+        menu("No such-place")
+    );
+    for bad in [json!(true), json!(null), json!(["primary"])] {
+        assert_eq!(wrong(&json!({"menu": bad})), "menu", "{bad}");
+    }
+    for more in [
+        json!({"menu": "primary", "listings": true}),
+        json!({"menu": "primary", "page": 2}),
+    ] {
+        assert_eq!(parse(&more), Err(LookupProblem::UnknownField), "{more}");
+    }
+}
+
 #[test]
 fn what_is_below_an_item_is_asked_for_by_its_address() {
     for kind in ["page", "guides"] {

@@ -22,15 +22,15 @@ export enum Proposed {
   Taken = 0,
   /** It is not written as a proposal is. */
   Malformed = 1,
-  /** The handler made as many as it may. */
+  /** The handler made as many as it may, or the plugin added as many entries to the menus of the page. */
   TooMany = 2,
   /** It, or all that the handler inserts together, is too large. */
   TooLarge = 3,
-  /** A status or a redirect, and the page is made. */
+  /** A status, a redirect, or an entry of a menu, and the page is made. */
   TooLate = 4,
   /** A status that a plugin may not propose. */
   Status = 5,
-  /** A redirect that leads elsewhere, or nowhere else, or an address that a feed may not have. */
+  /** A redirect that leads elsewhere, or nowhere else, or an address that a feed or a menu may not have. */
   Address = 6,
   /** A header that a plugin may not add. */
   Header = 7,
@@ -195,6 +195,69 @@ export class Script {
   }
 }
 
+/**
+ * An entry of a menu, with those below it. It has a label, and it leads somewhere or has entries below it, or both.
+ * The entries that a plugin adds to one page are 20 at most, those below others included, on five levels at most.
+ */
+export class MenuItem {
+  /** The entries below it, if there are any. */
+  private items: Values | null = null;
+
+  /**
+   * The entry `label` that leads to `address`: a path on the site, such as `/shop/`, or an `https:`, `http:`,
+   * `mailto:`, or `tel:` address.
+   */
+  constructor(private label: string, private address: string | null) {}
+
+  /** The entry `label` that leads nowhere. It needs entries below it. */
+  static heading(label: string): MenuItem {
+    return new MenuItem(label, null);
+  }
+
+  /** The same entry, with `item` as the last of those below it. */
+  below(item: MenuItem): MenuItem {
+    let items = this.items;
+    if (items == null) {
+      items = new Values();
+      this.items = items;
+    }
+    items.add<MenuItem>(item);
+    return this;
+  }
+
+  /** The entry as JSON. */
+  json(): string {
+    const fields = new Fields().set<string>("label", this.label);
+    const address = this.address;
+    if (address != null) fields.set<string>("address", address);
+    const items = this.items;
+    if (items != null) fields.set<Values>("below", items);
+    return fields.json();
+  }
+}
+
+/** Where in a menu of the theme a plugin adds an entry. */
+export class Menu {
+  private constructor(private location: string, private end: string, private item: MenuItem) {}
+
+  /** Before the entries of the owner, at the location of the theme that is called `location`. */
+  static start(location: string, item: MenuItem): Menu {
+    return new Menu(location, "start", item);
+  }
+
+  /** After the entries of the owner, at the location of the theme that is called `location`. */
+  static end(location: string, item: MenuItem): Menu {
+    return new Menu(location, "end", item);
+  }
+
+  /** What is proposed for the pages of `when`. */
+  describe(when: When | null): Fields {
+    const fields = new Fields().set<string>("menu", this.location).set<string>("at", this.end);
+    if (when != null) fields.set<When>("when", when);
+    return fields.set<MenuItem>("entry", this.item);
+  }
+}
+
 /** The name of `place` in proposals. */
 function named(place: Place): string {
   if (place == Place.HeadStart) return "head-start";
@@ -277,6 +340,13 @@ export namespace propose {
   /** HTML that is whole by itself, of what the site permits in content. */
   export function html(place: Place, html: string, when: When | null = null): Proposed {
     return send(insertion(place, when).set<string>("html", html).json());
+  }
+
+  /**
+   * An entry for a menu of the theme. It is possible while handling `request.received` and `content.resolved`.
+   */
+  export function menu(menu: Menu, when: When | null = null): Proposed {
+    return send(menu.describe(when).json());
   }
 
   /** An element among what a feed says about itself. */

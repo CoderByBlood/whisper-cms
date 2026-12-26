@@ -4,13 +4,14 @@ use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use application::extensions::RequestFacts;
+use application::proposals::BeforePage;
 use application::serving::{Answer, AnswerError, Answers, FoundItem, MediaFile};
 use domain::content::ContentKind;
 use domain::media::MediaType;
 use domain::proposal::{Detour, ErrorStatus};
 use domain::theme::SitePath;
 use jiff::Timestamp;
-use testkit::fakes::{FakeAnswers, Gate, page};
+use testkit::fakes::{FakeAnswers, Gate, menu_entry, page};
 
 const NOW: Timestamp = Timestamp::UNIX_EPOCH;
 
@@ -32,7 +33,11 @@ fn detoured(
         query: query.map(str::to_owned),
         headers: Vec::new(),
     };
-    answers.answer(answers.find(path, None, NOW)?, detour, asked, NOW)
+    let before = BeforePage {
+        detour: detour.cloned(),
+        ..BeforePage::default()
+    };
+    answers.answer(answers.find(path, None, NOW)?, &before, asked, NOW)
 }
 
 #[test]
@@ -114,4 +119,35 @@ fn a_detour_is_followed_where_a_page_is() {
     assert_eq!(detoured(&answers, "/a/", None, Some(&redirect)), Ok(moved));
     let other = detoured(&answers, "/b/", None, Some(&redirect));
     assert_eq!(other, Ok(Answer::Malformed));
+}
+
+#[test]
+fn entries_for_menus_are_told_on_a_page() {
+    let answers = FakeAnswers::default()
+        .with("/a/", page("a"))
+        .with("/b/", Answer::Malformed);
+    let before = BeforePage {
+        entries: vec![menu_entry("Shop")],
+        ..BeforePage::default()
+    };
+    let ask = |path: &str| {
+        let asked = || RequestFacts {
+            method: "GET".to_owned(),
+            path: path.to_owned(),
+            query: None,
+            headers: Vec::new(),
+        };
+        answers.answer(answers.find(path, None, NOW)?, &before, asked, NOW)
+    };
+    let Ok(Answer::Page(shown)) = ask("/a/") else {
+        panic!("no page");
+    };
+    assert_eq!(shown.html, "aShop");
+    assert_eq!(ask("/b/"), Ok(Answer::Malformed));
+}
+
+#[test]
+#[should_panic(expected = "Err(Value)")]
+fn an_entry_without_a_label_fails_the_test() {
+    let _ = menu_entry("");
 }

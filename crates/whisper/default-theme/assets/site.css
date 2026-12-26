@@ -139,6 +139,61 @@ nav a,
   min-width: 1.5rem;
   padding: 0.125rem 0;
 }
+/* The menu of the header. What is below an entry opens in the page and not over it, so it hides nothing. */
+header nav {
+  flex-basis: 100%;
+}
+.menu,
+.menu ul,
+.foot,
+.foot ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.menu,
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+}
+.menu ul,
+.foot ul {
+  padding-inline-start: 1rem;
+}
+.menu details,
+.menu summary {
+  display: inline-block;
+}
+.menu details[open] {
+  display: inline;
+}
+.menu summary {
+  box-sizing: border-box;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  border-radius: 0.375rem;
+  cursor: pointer;
+  list-style: none;
+  text-align: center;
+}
+.menu summary::-webkit-details-marker {
+  display: none;
+}
+.menu summary::after {
+  content: "▾";
+  content: "▾" / "";
+}
+.menu [open] > summary::after {
+  content: "▴";
+  content: "▴" / "";
+}
+/* The entry of this page, and those that it is below. */
+nav a[aria-current],
+.on {
+  font-weight: bold;
+}
+
 .terms {
   display: flex;
   flex-wrap: wrap;

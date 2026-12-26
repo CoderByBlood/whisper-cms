@@ -20,6 +20,7 @@ use application::content::{
 use application::extensions::{
     CheckPorts, CheckedPackage, Notice, PackagePlace, check_installed, review_events, review_grants,
 };
+use application::menus::review_menus;
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
 use application::search::review_language;
@@ -144,6 +145,7 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
         },
     };
     let mut notices = Vec::new();
+    let mut missing = Vec::new();
     let outcome: Outcome = site
         .map_err(|invalid| (invalid, "configuration".to_owned()))
         .and_then(|(files, repository, site)| {
@@ -160,9 +162,15 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
             let checked = site.as_ref().zip(content.as_ref());
             let extensions = checked.map(|((site, _), content)| {
                 let set = policy.as_ref().ok().map(|policy| &policy.set);
-                let (count, invalid, found) = installed(&repository, set, site, content, metrics);
+                let (count, invalid, found, nowhere) =
+                    installed(&repository, set, site, content, metrics);
                 notices = found;
+                missing = nowhere;
                 (count, invalid)
+            });
+            let content = content.map(|content| CheckedContent {
+                invalid: joined(content.invalid, missing),
+                ..content
             });
             let policy = policy.map(|policy| (policy.fingerprint, policy.files));
             let configuration = site.map(|(_, fingerprint)| fingerprint);
@@ -186,17 +194,25 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
     status
 }
 
+/// What is `invalid` together with `problems`, if there are any.
+fn joined(invalid: Option<Invalid>, problems: Vec<Problem>) -> Option<Invalid> {
+    let more = Invalid::new(problems).files;
+    let files = invalid.map_or_default(|invalid| invalid.files);
+    let files = [more, files].concat();
+    (!files.is_empty()).then_some(Invalid { files })
+}
+
 /// Checks the installed extensions in the working copy `repository`, with the policy `set` if it is
 /// valid, compares them with what it grants and with the theme that `site` names, that one's addresses
-/// with those of its `content`, and looks for one that an interrupted install took away: how many there are, every problem of any, and what else there
-/// is to know.
+/// with those of its `content`, and looks for one that an interrupted install took away: how many there are, every problem of any, what else there
+/// is to know, and the problems of menus that lead to missing content.
 fn installed(
     repository: &Path,
     set: Option<&PolicySet>,
     site: &SiteConfiguration,
     content: &CheckedContent,
     metrics: &impl Metrics,
-) -> (Packages, Option<Invalid>, Vec<Notice>) {
+) -> (Packages, Option<Invalid>, Vec<Notice>, Vec<Problem>) {
     let top = repository.join(EXTENSIONS_DIRECTORY);
     let modules = WasmModules::default();
     let folder = repository.join(SETTINGS_DIRECTORY);
@@ -213,6 +229,8 @@ fn installed(
     notices.extend(review_language(&file, site));
     let front = review_front_page(&file, site.permalinks(), content, Timestamp::now());
     notices.extend(front);
+    let (nowhere, menus) = review_menus(&file, site, &found, content, Timestamp::now());
+    notices.extend(menus);
     notices.extend(review_templates(repository, site.theme(), &found, content));
     notices.extend(set.map_or_default(|set| never_accepted(&file, site.theme(), &found, set)));
     let (unfit, events) = set.map_or_default(|set| review_events(&found, &top, set));
@@ -258,7 +276,12 @@ fn installed(
         .collect();
     let invalid = Some(files).filter(|files| !files.is_empty());
     let invalid = invalid.map(|files| Invalid { files });
-    ((found.loaded.len(), found.children), invalid, notices)
+    (
+        (found.loaded.len(), found.children),
+        invalid,
+        notices,
+        nowhere,
+    )
 }
 
 /// The outcome of the policy, the content, and the extensions, checked after a valid configuration:

@@ -4,7 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use application::extensions::{Invocation, RequestFacts};
-use application::proposals::Mode;
+use application::proposals::{BeforePage, Mode};
 use application::serving::{Answer, Answers as _};
 use domain::extension::Ending;
 use domain::proposal::{AcceptanceRule, AcceptanceRules, Detour, ErrorStatus};
@@ -57,7 +57,11 @@ fn ask(served: &Served, path: &str, detour: Option<&Detour>) -> Answer {
         headers: Vec::new(),
     };
     let finding = served.find(path, None, now()).unwrap();
-    served.answer(finding, detour, asked, now()).unwrap()
+    let before = BeforePage {
+        detour: detour.cloned(),
+        ..BeforePage::default()
+    };
+    served.answer(finding, &before, asked, now()).unwrap()
 }
 
 #[test]

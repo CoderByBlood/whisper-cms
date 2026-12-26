@@ -4,6 +4,7 @@ use std::fmt;
 
 use super::EnvironmentName;
 use crate::content::Slug;
+use crate::menu::MenuName;
 use crate::policy::{
     Action, ExtensionId, IdentityId, IdentityKind, IdentityName, KeyFingerprint, RoleName,
     SigningKey, SystemIdentity,
@@ -270,6 +271,12 @@ pub enum InvalidValue {
     /// Not a kind of content.
     #[error("must be `posts`, `pages`, or a declared type")]
     UnknownKind,
+    /// A menu that the site does not have (specs/034-navigation-menus contracts/configuration.md).
+    #[error("names menu `{menu}`, which does not exist")]
+    UnknownMenu {
+        /// The menu named.
+        menu: MenuName,
+    },
     /// A declared content type of a built-in kind, or with a reserved slug.
     #[error("is the folder of a built-in kind or of the term files")]
     ReservedType {

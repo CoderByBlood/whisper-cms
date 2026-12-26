@@ -2,12 +2,14 @@
 //! visitors see it at a moment (specs/011-publishing-states/contracts/whisper-cli.md).
 
 use std::io::{self, Write};
+use std::path::Path;
 
 use adapter_config::TomlFiles;
 use adapter_git::GixRepositories;
 use adapter_index::SiteIndex;
 use application::configuration::load;
 use application::content::SiteRules;
+use application::menus::MenuError;
 use application::repository::{GitError, SiteRepositories, SiteRepository};
 use application::search::SiteSearchError;
 use application::telemetry::Metrics;
@@ -49,6 +51,8 @@ pub(crate) enum Refusal {
     Search(#[from] SiteSearchError),
     #[error("`--type {kind}` names no kind of this site; use {expected}")]
     UnknownKind { kind: String, expected: String },
+    #[error(transparent)]
+    Menu(#[from] MenuError),
 }
 
 impl Refusal {
@@ -58,10 +62,11 @@ impl Refusal {
             Self::NoRepository => "no_repository",
             Self::NothingCheckedOut => "nothing_checked_out",
             Self::Git(error) => error.kind(),
-            Self::List(error) => error.kind(),
+            Self::List(error) | Self::Menu(MenuError::List(error)) => error.kind(),
             Self::Render(error) => error.kind(),
             Self::Search(error) => error.kind(),
             Self::UnknownKind { .. } => "unknown_kind",
+            Self::Menu(MenuError::Unknown { .. }) => "unknown-menu",
         }
     }
 
@@ -79,7 +84,8 @@ impl Refusal {
 }
 
 /// The exit status of each refusal that is not 65 (contracts/whisper-cli.md).
-const STATUSES: [(&str, ExitStatus); 3] = [
+const STATUSES: [(&str, ExitStatus); 4] = [
+    ("unknown-menu", ExitStatus::Failure),
     ("no_repository", ExitStatus::NoInput),
     ("unknown_kind", ExitStatus::Usage),
     ("io", ExitStatus::Failure),
@@ -143,6 +149,33 @@ pub(crate) fn listed<T>(
     human: impl FnOnce(&T, &TimeZoneName) -> String,
     json: impl FnOnce(&T) -> serde_json::Value,
 ) -> ExitStatus {
+    listed_beside(
+        instance,
+        at,
+        format,
+        metrics,
+        |_, store, commit, site, moment| list(store, commit, site, moment),
+        human,
+        json,
+    )
+}
+
+/// The same, where `list` also gets the folder of the repository.
+pub(crate) fn listed_beside<T>(
+    instance: &InstanceArgs,
+    at: Option<&str>,
+    format: ReportFormat,
+    metrics: &impl Metrics,
+    list: impl FnOnce(
+        &Path,
+        &SiteIndex,
+        &domain::repository::CommitId,
+        &SiteConfiguration,
+        Timestamp,
+    ) -> Result<T, Refusal>,
+    human: impl FnOnce(&T, &TimeZoneName) -> String,
+    json: impl FnOnce(&T) -> serde_json::Value,
+) -> ExitStatus {
     let base = current_directory();
     let location = match settings_location(instance.settings.as_deref(), &base) {
         Ok(location) => location,
@@ -161,7 +194,13 @@ pub(crate) fn listed<T>(
     let directory = loaded.settings.site_directory();
     let listed = checked_out(&directory.repository()).and_then(|commit| {
         let store = SiteIndex::new(directory.index());
-        list(&store, &commit, &loaded.site, moment)
+        list(
+            &directory.repository(),
+            &store,
+            &commit,
+            &loaded.site,
+            moment,
+        )
     });
     match listed {
         Ok(listing) => {
@@ -187,7 +226,7 @@ fn moment(text: &str, zone: &TimeZoneName) -> Result<Timestamp, BadMoment> {
 }
 
 /// The commit the repository at `path` has checked out.
-fn checked_out(path: &std::path::Path) -> Result<domain::repository::CommitId, Refusal> {
+fn checked_out(path: &Path) -> Result<domain::repository::CommitId, Refusal> {
     GixRepositories::default()
         .open(path)
         .map_err(Refusal::Git)

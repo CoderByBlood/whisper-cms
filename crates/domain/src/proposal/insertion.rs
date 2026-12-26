@@ -125,6 +125,27 @@ pub struct Condition {
     format: Option<FeedFormat>,
 }
 
+impl Condition {
+    /// Whether it holds for a page of `kind`, which an address of the theme's own does not have, that was
+    /// asked for at `path`.
+    pub(super) fn meets(&self, kind: Option<&PageKind>, path: &str) -> bool {
+        let start = self.path.as_ref();
+        (self.kinds.is_empty() || kind.is_some_and(|kind| self.kinds.contains(kind)))
+            && start.is_none_or(|start| path.starts_with(start))
+    }
+
+    /// The condition as a module writes it, if it says anything.
+    pub(super) fn to_json(&self) -> Option<Json> {
+        let kinds = self.kinds.iter().map(ToString::to_string);
+        let kinds = (!self.kinds.is_empty()).then(|| kinds.collect::<Json>());
+        let path = self.path.as_deref().map(Json::from);
+        let format = self.format.map(|format| Json::from(format.as_str()));
+        let when = [("kinds", kinds), ("path", path), ("format", format)];
+        let when = object(given(when));
+        (when != json!({})).then_some(when)
+    }
+}
+
 /// Something to add to a page at a place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Insertion {
@@ -158,7 +179,7 @@ impl Insertion {
     /// was asked for at `path`.
     #[must_use]
     pub fn applies(&self, kind: Option<&PageKind>, path: &str) -> bool {
-        !matches!(self.place, Place::Feed(_)) && self.meets(kind, path)
+        !matches!(self.place, Place::Feed(_)) && self.condition.meets(kind, path)
     }
 
     /// Whether it is for a feed of `format`, or for an entry of one: `kind` is that of the page which the feed
@@ -172,16 +193,7 @@ impl Insertion {
         let formats = [only, self.condition.format];
         matches!(self.place, Place::Feed(_))
             && formats.into_iter().flatten().all(|one| one == format)
-            && self.meets(kind, path)
-    }
-
-    /// Whether the conditions for pages hold.
-    fn meets(&self, kind: Option<&PageKind>, path: &str) -> bool {
-        let Condition {
-            kinds, path: start, ..
-        } = &self.condition;
-        (kinds.is_empty() || kind.is_some_and(|kind| kinds.contains(kind)))
-            && start.as_ref().is_none_or(|start| path.starts_with(start))
+            && self.condition.meets(kind, path)
     }
 
     /// The insertion as a module writes it.
@@ -228,15 +240,8 @@ impl Insertion {
                 ("script", text(address), more.into())
             }
         };
-        let kinds = self.condition.kinds.iter().map(ToString::to_string);
-        let kinds = (!self.condition.kinds.is_empty()).then(|| kinds.collect::<Json>());
-        let path = self.condition.path.as_deref().map(text);
-        let format = self.condition.format.map(|format| text(format.as_str()));
-        let when = [("kinds", kinds), ("path", path), ("format", format)];
-        let when = object(given(when));
-        let when = (when != json!({})).then_some(when);
         let own = [("insert", text(self.place.as_str())), (name, value)];
-        let more = more.into_iter().chain([("when", when)]);
+        let more = more.into_iter().chain([("when", self.condition.to_json())]);
         object(own.into_iter().chain(given(more)))
     }
 }
@@ -425,9 +430,13 @@ fn finished(
     }
 }
 
-/// Reads for which pages an insertion is, on a site whose path begins with `base`, and for one in a `feed` also
+/// Reads for which pages something is, on a site whose path begins with `base`, and for one in a `feed` also
 /// for which format.
-fn condition(json: Option<Json>, base: &str, feed: bool) -> Result<Condition, ProposalRefusal> {
+pub(super) fn condition(
+    json: Option<Json>,
+    base: &str,
+    feed: bool,
+) -> Result<Condition, ProposalRefusal> {
     let mut fields = match json {
         None => return Ok(Condition::default()),
         Some(Json::Object(fields)) => fields,

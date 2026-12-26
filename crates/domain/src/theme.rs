@@ -9,6 +9,7 @@ pub mod hierarchy;
 pub mod inheritance;
 mod json;
 mod kind;
+mod locations;
 mod lookup;
 mod offers;
 mod pattern;
@@ -23,6 +24,7 @@ pub use asset::{AssetAddresses, AssetPath, Assets};
 pub use header::{PAGE_HEADERS, PageHeader, feed_headers};
 pub use json::to_json;
 pub use kind::PageKind;
+pub use locations::Locations;
 pub use lookup::{
     Lookup, LookupCondition, LookupItems, LookupLimits, LookupProblem, LookupTest, LookupValue,
     Selection,

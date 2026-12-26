@@ -4,7 +4,7 @@
 use whispercms::feed::Format;
 use whispercms::theme::{
     Answer, Around, FieldValue, Found, Html, Item, Items, Link, Listing, ListingLink, LookupError,
-    Period, PostsPage, Request, Site, Term, route,
+    MenuEntry, MenuState, Period, PostsPage, Request, Site, Term, route,
 };
 use whispercms::{Host, Level, Recorder};
 
@@ -250,6 +250,43 @@ fn a_recorder_has_the_content_that_a_test_gives() {
         assert_eq!(site.items(&all), Err(error));
         assert_eq!(site.items(&Items::of("post")), Ok(Listing::default()));
     }
+}
+
+/// specs/034-navigation-menus contracts/sdk.md.
+#[test]
+fn a_theme_knows_what_its_locations_have() {
+    let asked = r#"{"menus":{"primary":{"assigned":true,"entries":5},"footer":{}}}"#;
+    let request: Request = serde_json::from_str(asked).unwrap();
+    let primary = MenuState {
+        assigned: true,
+        entries: 5,
+    };
+    assert_eq!(request.menus.get("primary"), Some(&primary));
+    assert_eq!(request.menus.get("footer"), Some(&MenuState::default()));
+    assert_eq!(request.menus.get("side"), None);
+    let old = serde_json::to_string(&Request::example("/")).unwrap();
+    assert!(!old.contains("menus"), "{old}");
+
+    let below = MenuEntry {
+        label: "Team".to_owned(),
+        address: Some("/team/".to_owned()),
+        current: true,
+        ..MenuEntry::default()
+    };
+    let more = MenuEntry {
+        label: "More".to_owned(),
+        above_current: true,
+        below: vec![below],
+        ..MenuEntry::default()
+    };
+    let site = Recorder::new()
+        .with_menu("primary", vec![more.clone()])
+        .with_menu("footer", Vec::new());
+    assert_eq!(site.menu("primary"), Ok(Some(vec![more])));
+    assert_eq!(site.menu("footer"), Ok(Some(Vec::new())));
+    assert_eq!(site.menu("side"), Ok(None));
+    let denied = Recorder::new().denying_content();
+    assert_eq!(denied.menu("primary"), Err(LookupError::Denied));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! data-model.md *The data that a theme gets*).
 
 use application::extensions::RequestFacts;
+use application::proposals::BeforePage;
 use application::serving::Answers as _;
 
 use crate::history::published;
@@ -300,7 +301,9 @@ fn a_request_has_nothing_that_tells_who_asked() {
         ],
     };
     let finding = served.find("/blog/x/", None, now()).unwrap();
-    served.answer(finding, None, asked, now()).unwrap();
+    served
+        .answer(finding, &BeforePage::default(), asked, now())
+        .unwrap();
     assert_eq!(
         called(&served).1,
         concat!(

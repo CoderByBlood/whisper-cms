@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use whispercms::feed::Format;
 use whispercms::theme::Request;
 use whispercms::{
-    Element, Header, Host, Html, Insert, Level, Link, Meta, Proposal, ProposeError, Recorder,
-    Redirect, Refusal, Script, Status,
+    Element, Header, Host, Html, Insert, Level, Link, MenuItem, Meta, Proposal, ProposeError,
+    Recorder, Redirect, Refusal, Script, Status,
 };
 
 /// Answers every proposal with a number, and keeps which function got what.
@@ -467,4 +467,45 @@ fn a_theme_reads_the_status_that_its_page_will_have() {
     let read = |json: &str| serde_json::from_str::<Request>(json).map(|request| request.status());
     assert_eq!(read(r#"{"status": 410}"#).ok(), Some(Some(410)));
     assert_eq!(read("{}").ok(), Some(None));
+}
+
+/// specs/034-navigation-menus/contracts/sdk.md.
+#[test]
+fn an_entry_of_a_menu_is_written_as_the_host_reads_it() {
+    let boats = MenuItem::new("Boats", "/shop/boats/");
+    let more = MenuItem::heading("More").below(MenuItem::new("Mail", "mailto:a@example.com"));
+    let shop = MenuItem::new("Shop", "/shop/")
+        .below(boats.clone())
+        .below(more);
+    let cases = [
+        (
+            Proposal::from(shop.at_start("primary")),
+            json!({"menu": "primary", "at": "start", "entry": {
+                "label": "Shop", "address": "/shop/", "below": [
+                    {"label": "Boats", "address": "/shop/boats/"},
+                    {"label": "More", "below": [
+                        {"label": "Mail", "address": "mailto:a@example.com"},
+                    ]},
+                ],
+            }}),
+        ),
+        (
+            boats
+                .at_end("footer")
+                .on_kind("home")
+                .on_kind("page")
+                .below_path("/shop/")
+                .into(),
+            json!({
+                "menu": "footer",
+                "at": "end",
+                "entry": {"label": "Boats", "address": "/shop/boats/"},
+                "when": {"kinds": ["home", "page"], "path": "/shop/"},
+            }),
+        ),
+    ];
+    for (proposal, expected) in cases {
+        let read = serde_json::from_str::<Value>(&proposal.to_string()).unwrap();
+        assert_eq!(read, expected);
+    }
 }

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use application::menus::{KeptMenus, PreparedMenus};
 use application::serving::{Kept, RenderedItems, Validity};
 use domain::address::Target;
 use domain::content::{ContentId, ContentKind, ContentPath};
@@ -29,6 +30,9 @@ enum Rule {
     MakesTogether,
     NoLimit,
     CountsAgain,
+    PreparesAgain,
+    KeepsBrokenMenus,
+    PreparesTogether,
 }
 
 /// Breaks one rule on purpose.
@@ -122,6 +126,33 @@ impl RenderedItems for Broken {
         }
         self.counts.get_or_count(target, kind, moment, count)
     }
+
+    /// Prepares as the fake does, unless the rule is broken.
+    fn get_or_prepare<E>(
+        &self,
+        moment: Timestamp,
+        make: impl FnOnce() -> Result<KeptMenus, E>,
+    ) -> Result<Arc<PreparedMenus>, E> {
+        match self.rule {
+            Rule::PreparesAgain => make().map(|made| made.menus),
+            Rule::KeepsBrokenMenus => {
+                let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+                let one = ContentPath::new("menus").ok();
+                let one = one.map(|path| ContentId::new(ContentKind::Post, path));
+                if one.as_ref().is_some_and(|one| failed.contains(one)) {
+                    return Ok(Arc::default());
+                }
+                let given = make().map(|made| made.menus);
+                failed.extend(one.filter(|_| given.is_err()));
+                given
+            }
+            Rule::PreparesTogether => make().and_then(|made| {
+                // As if it looked again only when it puts them in.
+                self.counts.get_or_prepare(moment, || Ok(made))
+            }),
+            _ => self.counts.get_or_prepare(moment, make),
+        }
+    }
 }
 
 #[test]
@@ -137,6 +168,12 @@ fn an_implementation_breaking_any_rule_fails_with_a_message() {
         (Rule::NoLimit, "over the limit"),
         (Rule::NoLimit, "no more than the limit"),
         (Rule::CountsAgain, "counted once while it is valid"),
+        (Rule::PreparesAgain, "kept for as long as they are valid"),
+        (
+            Rule::KeepsBrokenMenus,
+            "menus must be made by the next call",
+        ),
+        (Rule::PreparesTogether, "make the menus once"),
     ] {
         let found = check(&Broken::new(rule)).err().unwrap_or_default();
         assert!(found.contains(message), "{rule:?}: {found}");

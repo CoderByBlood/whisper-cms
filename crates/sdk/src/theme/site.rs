@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Around, Found, Item, Listing, ListingLink, Request};
+use super::{Around, Found, Item, Listing, ListingLink, MenuEntry, Request};
 use crate::{Host, ReadError};
 
 /// Why a lookup gave nothing.
@@ -273,6 +273,12 @@ struct All {
     listings: bool,
 }
 
+/// The question for what a location has.
+#[derive(Serialize)]
+struct Of<'a> {
+    menu: &'a str,
+}
+
 /// What a handler of a theme can ask of the host. In a native test it is a
 /// [`Recorder`](crate::Recorder).
 ///
@@ -367,6 +373,18 @@ pub trait Site: Host {
         let data = self.look_up(&super::json(&All { listings: true }))?;
         let listings = serde_json::from_slice(&data);
         Ok(self.known(listings))
+    }
+
+    /// The entries that the location `name` shows on this page; `None` when the theme does not declare it. Templates
+    /// have them as `menus` without being asked, and without a capability.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError`].
+    fn menu(&self, name: &str) -> Result<Option<Vec<MenuEntry>>, LookupError> {
+        let data = self.look_up(&super::json(&Of { menu: name }))?;
+        let entries = serde_json::from_slice(&data);
+        Ok(self.known(entries))
     }
 
     /// The address of the theme's file `path` below `assets/`, such as `site.css`, with its version;

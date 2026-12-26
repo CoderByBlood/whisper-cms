@@ -5,7 +5,7 @@ use serde_json::json;
 use testkit::packages::Package;
 
 use crate::child::{CHILD, child, show, validated};
-use crate::default_theme::{DEFAULT, packaged, shown_by_default, test_site};
+use crate::default_theme::{DEFAULT, VERSION, packaged, shown_by_default, test_site};
 use crate::extension_load::commit;
 use crate::extensions::{Shop, acme, contents};
 use crate::serving::Serving;
@@ -28,15 +28,17 @@ fn a_check_lists_what_the_child_overrides_and_adds() {
     let site = shown_by_default(&test_site());
     show(&site, changed());
     let (words, report) = validated(&site, 0);
-    let lines = "acme/harbour 0.1.0, with its parent whispercms/default 0.1.0\n  \
-                 overrides templates/parts/footer.html\n  adds      templates/category-boats.html\n";
-    assert!(words.contains(lines), "{words}");
+    let lines = format!(
+        "acme/harbour 0.1.0, with its parent {DEFAULT} {VERSION}\n  \
+                 overrides templates/parts/footer.html\n  adds      templates/category-boats.html\n"
+    );
+    assert!(words.contains(&lines), "{words}");
     assert_eq!(
         report["children"],
         json!([{
             "id": CHILD,
             "version": "0.1.0",
-            "parent": { "id": DEFAULT, "version": "0.1.0" },
+            "parent": { "id": DEFAULT, "version": VERSION },
             "overrides": ["templates/parts/footer.html"],
             "adds": ["templates/category-boats.html"],
         }])
@@ -48,7 +50,10 @@ fn a_check_lists_what_the_child_overrides_and_adds() {
 #[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 fn ground(version: &str, page: &str) -> Package {
     let named = packaged().manifest_with(DEFAULT, "acme/ground");
-    let named = named.manifest_with("version = \"0.1.0\"", &format!("version = \"{version}\""));
+    let named = named.manifest_with(
+        &format!("version = \"{VERSION}\""),
+        &format!("version = \"{version}\""),
+    );
     let changed = named.with("templates/page.html", page.as_bytes());
     changed.signed(&acme()).unwrap()
 }

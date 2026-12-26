@@ -93,8 +93,8 @@ impl<T> BuiltInPages<T> {
         }
     }
 
-    /// The page of `kind`, which shows `found` of `site`. Nothing of an extension or of its package is
-    /// used.
+    /// The page of `kind`, which shows `found` of `site`, and in its header the entries of a `menu`, if there is
+    /// one. Nothing of an extension or of its package is used.
     ///
     /// # Errors
     ///
@@ -104,14 +104,16 @@ impl<T> BuiltInPages<T> {
         engine: &E,
         metrics: &impl Metrics,
         kind: &PageKind,
-        (found, site): (&Value, &Value),
+        (found, site, menu): (&Value, &Value, Option<&Value>),
         time_zone: &TimeZoneName,
     ) -> Result<String, RenderFailure> {
         let found = match kind {
             PageKind::Feed(_) => plain(found),
             _ => found.clone(),
         };
-        let context = Value::fields([("site", site.clone()), ("found", found)]);
+        let menu = menu.map(|menu| ("menu", menu.clone()));
+        let context = [("site", site.clone()), ("found", found)];
+        let context = Value::fields(context.into_iter().chain(menu));
         let settings = RenderSettings::new(time_zone);
         let (templates, name) = (&self.templates, self.template(kind));
         let theme = &"built-in";

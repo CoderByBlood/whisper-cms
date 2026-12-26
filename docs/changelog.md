@@ -383,6 +383,13 @@
 - `whisper theme names`, the start report, and the header `X-Whisper-Template-Theme` of development tell which theme a template is from, and test files expect it with `expect.theme`.
 - The default theme has two new places for child themes: the block `head`, for a style of their own, and `brand`, for a logo.
 - The host interface is 0.3.10, which child themes need. Extensions made before run unchanged.
+- **Sites have menus**: `[menus]` in `site.toml` lists pages, posts, terms, listings, the front page, and any other address, on up to five levels, and `[menu_locations]` says where the theme shows them. An entry has the title and the
+  address that its page has now, and is left out while visitors may not see the page. `whisper validate` names what leads nowhere, and `whisper menu show` lists each menu and says why an entry is left out. See `docs/guide/menus.md`.
+- **Themes declare locations** for menus, `[templates.locations.<name>]`, and every template has `menus`, with the current page marked. Loops can show themselves again, `{% for … recursive %}` and `loop(…)`, for entries below entries.
+- The default theme, now 0.1.1, shows a menu in the header (`primary`) and at the end of each page (`footer`), and the built-in pages show `primary`. Run `whisper theme add` for it. **If a child of it has a copy of `templates/parts/words.html`**, add the
+  new words `menu`, `under`, and `foot` from `extensions/whispercms/default/templates/parts/words.html`: without them the headings of the menus, which screen readers read, are empty.
+- **Plugins can add entries to menus**, before or after the owner's: `MenuItem` in Rust and AssemblyScript, in `request.received` and `content.resolved`. They are proposals, so a theme can refuse them, with `menus = false` below `accepts`.
+- The host interface is 0.3.11. Extensions made before run unchanged. The index stays as it is.
 
 ## v0.0.1
 

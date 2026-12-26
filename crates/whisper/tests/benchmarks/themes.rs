@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::extensions::RequestFacts;
+use application::proposals::BeforePage;
 use application::serving::{Answer, Answers as _};
 use domain::address::RequestPath;
 use domain::configuration::BaseAddress;
@@ -74,7 +75,10 @@ fn listing(folder: &Path, rounds: u32) -> Result<Duration, String> {
     };
     timed(rounds, |_| {
         let finding = served.find("/", None, moment).map_err(text)?;
-        let answer = served.answer(finding, None, asked, moment).map_err(text)?;
+        let before = BeforePage::default();
+        let answer = served
+            .answer(finding, &before, asked, moment)
+            .map_err(text)?;
         let right = matches!(&answer, Answer::BuiltIn(page) if page.status == 200);
         expect(right, &answer)
     })
@@ -101,7 +105,7 @@ fn answer(rounds: u32) -> Result<Duration, String> {
     let site = Value::fields([("title", Value::text("Site"))]);
     timed(rounds, |_| {
         let context = ThemeAnswer::parse(given.as_bytes())
-            .and_then(|answer| answer.context(&found, &[], &site, None))
+            .and_then(|answer| answer.context(&found, &[], &site, None, None))
             .map_err(text)?;
         let last = context.part("v18") == Some(&Value::text("Title 18"));
         expect(last, &context)

@@ -17,6 +17,7 @@ use domain::template::{RenderReason, TemplateName, Value};
 use testkit::fakes::{FakeSandbox, FakeTemplates};
 
 use crate::history::published;
+use crate::menu_prepare::{lines, menus, primary, with_menus};
 use crate::served::{Served, ask};
 use crate::themed::{now, post, rendered, says, site, theme_module, themed};
 
@@ -103,6 +104,40 @@ fn a_built_in_page_gets_the_site_and_what_was_found_and_nothing_of_the_theme() {
     };
     let names: Vec<&str> = context.keys().map(AsRef::as_ref).collect();
     assert_eq!(names, ["found", "site"]);
+}
+
+/// The menu that the built-in page for `request` got: each entry on a line, as [`lines`] writes it.
+fn menu(served: &Served, request: &str) -> Option<Vec<String>> {
+    ask(served, request, now()).unwrap();
+    rendered(served).1.part("menu").map(lines)
+}
+
+/// specs/034-navigation-menus FR-025.
+#[test]
+fn a_built_in_page_gets_the_menu_of_the_header() {
+    let entries = "{item = \"pages/about\", below = [{listing = \"posts\"}, {item = \"posts/later\", label = \"L\"}]}";
+    let served = with_menus(content(), primary(entries));
+    // The front page, its next page, a page, and what is not there.
+    let about = menu(&served, "/about/").unwrap();
+    assert_eq!(about.len(), 2, "{about:?}");
+    assert_ne!(menu(&served, "/").unwrap(), about);
+    assert_eq!(menu(&served, "/recipes/"), menu(&served, "/nothing/"));
+    assert_eq!(menu(&served, "/feed/"), None);
+    // A theme that has no place for it fails: the page is as without one.
+    let without = menu(&served, "/recipes/");
+    let bad = Invocation::ended(Ending::OutOfWork);
+    let sandbox = FakeSandbox::default().running(&theme_module(), [bad]);
+    let failing = themed(served, &["GET fallback"], sandbox);
+    assert_eq!(menu(&failing, "/recipes/"), without);
+    assert_eq!(menu(&failing, "/about/"), Some(about));
+    // Nothing of it can be seen, and a menu for another place.
+    let hidden = with_menus(
+        content(),
+        primary("{item = \"posts/later\", label = \"L\"}"),
+    );
+    assert_eq!(menu(&hidden, "/about/"), Some(vec![]));
+    let other = "[menus]\nmain = [{address = \"/x\", label = \"X\"}]\n[menu_locations]\nfooter = \"main\"\n";
+    assert_eq!(menu(&with_menus(content(), menus(other)), "/about/"), None);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! Keeping rendered content, the sizes of listings, and cleaned snippets in memory for reuse, within
+//! Keeping rendered content, the sizes of listings, the menus, and cleaned snippets in memory for reuse, within
 //! a limit (specs/018-server-runtime research R6, specs/025-theme-runtime research R6,
 //! specs/026-plugin-response-proposals research R6).
 
@@ -7,6 +7,7 @@ mod snippets;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use application::menus::{KeptMenus, PreparedMenus};
 use application::serving::{Kept, RenderedItems, Validity};
 use domain::address::Target;
 use domain::content::{ContentId, ContentKind};
@@ -29,6 +30,9 @@ pub struct MemoryItems {
     shelf: Mutex<Shelf>,
     /// How many items listings and archives hold. Interior mutability, for the same reason.
     counts: Mutex<HashMap<(Target, ContentKind), (u64, Validity)>>,
+    /// The menus. Interior mutability, for the same reason; every page reads them, which is one lock and
+    /// one count.
+    menus: Mutex<Option<KeptMenus>>,
 }
 
 /// The most sizes of listings that are kept, a few hundred bytes each. All are forgotten when there
@@ -125,6 +129,7 @@ impl MemoryItems {
             limit,
             shelf: Mutex::default(),
             counts: Mutex::default(),
+            menus: Mutex::default(),
         }
     }
 
@@ -189,5 +194,17 @@ impl RenderedItems for MemoryItems {
             counts.insert(key, counted);
             counted.0
         })
+    }
+    fn get_or_prepare<E>(
+        &self,
+        moment: Timestamp,
+        make: impl FnOnce() -> Result<KeptMenus, E>,
+    ) -> Result<Arc<PreparedMenus>, E> {
+        // Held while they are made, so that those who ask at the same time wait for them.
+        let mut kept = self.menus.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = kept.as_ref().filter(|kept| kept.validity.holds(moment)) {
+            return Ok(Arc::clone(&found.menus));
+        }
+        make().map(|fresh| Arc::clone(&kept.insert(fresh).menus))
     }
 }

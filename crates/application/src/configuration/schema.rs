@@ -291,6 +291,20 @@ pub const SITE_SCHEMA: &[Field] = &[
         summary: "The page at whose address the latest posts are then, by its path below content/pages.",
     },
     Field {
+        name: "menus",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The site's menus, each a list of entries, `[[menus.<name>]]`.",
+    },
+    Field {
+        name: "menu_locations",
+        kind: FieldKind::StringTable,
+        required: false,
+        default: None,
+        summary: "The menu that each location of the theme shows, by its name.",
+    },
+    Field {
         name: "redirects",
         kind: FieldKind::TableArray,
         required: false,
@@ -357,6 +371,60 @@ pub const CORS_SCHEMA: &[Field] = &[
         required: true,
         default: None,
         summary: "The other websites, such as `https://app.example.com`, or `*` alone for every one.",
+    },
+];
+
+/// The settings of an entry of a menu, a `[[menus.<name>]]` table of `site.toml`, and of those below it
+/// (specs/034-navigation-menus research R1).
+pub const MENU_ENTRY_SCHEMA: &[Field] = &[
+    Field {
+        name: "label",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "What visitors read; the name of the target when none.",
+    },
+    Field {
+        name: "front_page",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: None,
+        summary: "`true` for the home address.",
+    },
+    Field {
+        name: "item",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "An item, by its path below `content/` without `.md`, such as `pages/about`.",
+    },
+    Field {
+        name: "term",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The archive of a term, by its taxonomy and path, such as `categories:boats/sail`.",
+    },
+    Field {
+        name: "listing",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The listing of the `posts`, or of a declared type.",
+    },
+    Field {
+        name: "address",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "A path on the site, or an `https:`, `http:`, `mailto:`, or `tel:` address; needs a `label`.",
+    },
+    Field {
+        name: "below",
+        kind: FieldKind::TableArray,
+        required: false,
+        default: None,
+        summary: "The entries below this one, to five levels in all.",
     },
 ];
 
@@ -740,6 +808,8 @@ pub(crate) const SITE_SETTING_NAMES: &[&str] = &[
     "fields",
     "permalinks",
     "front_page",
+    "menus",
+    "menu_locations",
     "redirects",
     "rate_limit",
     "cors",

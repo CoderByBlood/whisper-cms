@@ -255,3 +255,34 @@ fn a_thousand_line_file_loads_and_validates_quickly() {
     assert_eq!(site.title().as_str(), "Example");
     assert!(elapsed < Duration::from_millis(50), "{elapsed:?}");
 }
+
+/// specs/034-navigation-menus contracts/configuration.md.
+#[test]
+fn menus_have_one_fingerprint_however_they_are_written_and_are_told_where_they_are_wrong() {
+    let site = "schema = 1\n[site]\ntitle = \"A\"\nbase_address = \"https://a.example/\"\n\
+                [environments]\nproduction = \"main\"\n";
+    let print = |more: &str| {
+        let site = validated(&format!("{site}{more}")).unwrap();
+        site.fingerprint()
+    };
+    let lines = "[menus]\nmain = [\n  { item = \"pages/a\", below = [\n    { listing = \"posts\" },\n  ] },\n]\n\
+                 [menu_locations]\nprimary = \"main\"\n";
+    let tables = "[menu_locations]\n\"primary\" = 'main'\n[[menus.main]]\nitem = \"pages/a\"\n\
+                  [[menus.main.below]]\nlisting = \"posts\"\n";
+    assert_eq!(print(lines), print(tables));
+    assert_eq!(print(""), print("[menus]\n[menu_locations]\n"));
+    for (from, to) in [
+        ("pages/a", "pages/b"),
+        ("primary", "footer"),
+        ("main", "other"),
+    ] {
+        assert_ne!(print(lines), print(&lines.replace(from, to)), "{from}");
+    }
+    let wrong = lines.replace("\"posts\"", "\"poste\"");
+    let told = validated(&format!("{site}{wrong}")).unwrap_err();
+    assert!(told.contains("line: 10, column: 17"), "{told}");
+    assert!(told.contains("menus.main[0].below[0].listing"), "{told}");
+    // A location assigned twice is an error of the format, with its line.
+    let twice = parse("[menu_locations]\nprimary = \"a\"\nprimary = \"b\"\n").unwrap_err();
+    assert_eq!(twice.first().map(|(at, _)| at.line), Some(3));
+}

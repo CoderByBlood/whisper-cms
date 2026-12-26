@@ -1,6 +1,7 @@
 //! New configuration files, with a comment explaining every setting.
 
 use domain::address::Permalinks;
+use domain::menu::{Entry, MenuTarget, Menus};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -111,6 +112,7 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     search_table(&mut text, site);
     feeds_table(&mut text, site);
     front_page_table(&mut text, site);
+    menu_tables(&mut text, site.menus());
     redirect_tables(&mut text, site);
     html_table(&mut text, site.html());
     rate_limit_table(&mut text, site.rate_limit());
@@ -278,6 +280,53 @@ fn front_page_table(text: &mut String, site: &SiteConfiguration) {
             let _ = writeln!(text, "{prefix}{name} = {value}");
         }
     }
+}
+
+/// Appends the `[menus]` and `[menu_locations]` tables with what `menus` has, or an example of both,
+/// commented out, when there are none.
+fn menu_tables(text: &mut String, menus: &Menus) {
+    comment(text, SITE_SCHEMA, "menus");
+    if menus.all().is_empty() {
+        text.push_str(
+            "# [menus]\n# main = [\n#   { front_page = true, label = \"Home\" },\n\
+             #   { item = \"pages/about\", below = [{ term = \"categories:news\" }] },\n\
+             #   { address = \"https://example.com/\", label = \"Elsewhere\" },\n# ]\n",
+        );
+    } else {
+        text.push_str("[menus]\n");
+    }
+    for (name, menu) in menus.all() {
+        let _ = writeln!(text, "{name} = {}", entries(menu.entries()));
+    }
+    comment(text, SITE_SCHEMA, "menu_locations");
+    if menus.assigned().is_empty() {
+        text.push_str("# [menu_locations]\n# primary = \"main\"\n");
+    } else {
+        text.push_str("[menu_locations]\n");
+    }
+    for (location, menu) in menus.assigned() {
+        let _ = writeln!(text, "{location} = {}", quote(menu.as_str()));
+    }
+}
+
+/// The entries of a menu as a TOML list, each on one line with those below it.
+fn entries(entries: &[Entry]) -> String {
+    let tables = entries.iter().map(|entry| {
+        let label = entry.label().map(|label| ("label", quote(label.as_str())));
+        let target = entry.target().map(|target| match target.written() {
+            (key, value) if *target == MenuTarget::FrontPage => (key, value),
+            (key, value) => (key, quote(&value)),
+        });
+        let below = entry.below();
+        let below = (!below.is_empty()).then(|| ("below", self::entries(below)));
+        let settings = [target, label, below].into_iter().flatten();
+        let settings: Vec<_> = settings
+            .map(|(name, value)| format!("{name} = {value}"))
+            .collect();
+        format!("{{ {} }}", settings.join(", "))
+    });
+    let tables: Vec<_> = tables.collect();
+    format!("[{}]", tables.join(", "))
 }
 
 /// Appends the `[[redirects]]` table of each redirect `site` declares, or a commented-out example

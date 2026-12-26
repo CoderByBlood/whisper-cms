@@ -26,6 +26,30 @@ impl Proposal {
     pub(crate) fn read(json: &[u8]) -> Option<Self> {
         serde_json::from_slice(json).ok().map(Self)
     }
+
+    /// The proposal with `fields` for the pages of these `kinds`, at `path`, and in feeds of `format`, as far as
+    /// they are given.
+    pub(crate) fn for_pages(
+        mut fields: Map<String, Value>,
+        kinds: Vec<String>,
+        path: Option<String>,
+        format: Option<Format>,
+    ) -> Self {
+        let mut when = Map::new();
+        if !kinds.is_empty() {
+            when.insert("kinds".to_owned(), Value::from(kinds));
+        }
+        if let Some(path) = path {
+            when.insert("path".to_owned(), Value::String(path));
+        }
+        if let Some(format) = format {
+            when.insert("format".to_owned(), Value::from(format.as_str()));
+        }
+        if !when.is_empty() {
+            fields.insert("when".to_owned(), Value::Object(when));
+        }
+        Self(Value::Object(fields))
+    }
 }
 
 impl fmt::Display for Proposal {
@@ -34,8 +58,9 @@ impl fmt::Display for Proposal {
     }
 }
 
-/// What [`Host::propose`](crate::Host::propose) takes: a [`Status`], a [`Redirect`], a [`Header`], and an
-/// [`Insert`] of [`Meta`], [`Link`], [`Html`], or an [`Element`] of a feed. A [`Script`] needs a capability
+/// What [`Host::propose`](crate::Host::propose) takes: a [`Status`], a [`Redirect`], a [`Header`], an
+/// [`Insert`] of [`Meta`], [`Link`], [`Html`], or an [`Element`] of a feed, and a
+/// [`MenuItem`](crate::MenuItem) at one end of a location of the theme. A [`Script`] needs a capability
 /// of its own, and so goes to [`Host::add_script`](crate::Host::add_script).
 ///
 /// ```compile_fail
@@ -519,20 +544,7 @@ impl<E: Entry> From<Insert<E>> for Proposal {
         let mut fields = Map::new();
         fields.insert("insert".to_owned(), Value::from(insert.place));
         insert.entry.describe(&mut fields);
-        let mut when = Map::new();
-        if !insert.kinds.is_empty() {
-            when.insert("kinds".to_owned(), Value::from(insert.kinds));
-        }
-        if let Some(path) = insert.path {
-            when.insert("path".to_owned(), Value::String(path));
-        }
-        if let Some(format) = insert.format {
-            when.insert("format".to_owned(), Value::from(format.as_str()));
-        }
-        if !when.is_empty() {
-            fields.insert("when".to_owned(), Value::Object(when));
-        }
-        Self(Value::Object(fields))
+        Self::for_pages(fields, insert.kinds, insert.path, insert.format)
     }
 }
 
@@ -549,15 +561,15 @@ impl<E: Entry> From<Insert<E>> for Proposal {
 pub enum Refusal {
     /// It is not written as a proposal is.
     Malformed,
-    /// The handler made as many as it may.
+    /// The handler made as many as it may, or the plugin added as many entries to the menus of the page.
     TooMany,
     /// It, or all that the handler inserts together, is too large.
     TooLarge,
-    /// A status or a redirect, and the page is made.
+    /// A status, a redirect, or an entry of a menu, and the page is made.
     TooLate,
     /// A status that a plugin may not propose.
     Status,
-    /// A redirect that leads elsewhere, or nowhere else, or an address that a feed may not have.
+    /// A redirect that leads elsewhere, or nowhere else, or an address that a feed or a menu may not have.
     Address,
     /// A header that a plugin may not add.
     Header,

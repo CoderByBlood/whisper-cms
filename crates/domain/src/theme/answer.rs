@@ -452,7 +452,8 @@ impl ThemeAnswer {
     }
 
     /// The context of a page for its template: with the values of the host in their places, and with
-    /// `site` and the theme's `settings`, if it may read them, unless the handler gave a value of that name.
+    /// `site`, the theme's `settings`, if it may read them, and the `menus` of its locations, if it has any,
+    /// unless the handler gave a value of that name.
     /// That of a redirect is empty.
     ///
     /// # Errors
@@ -464,6 +465,7 @@ impl ThemeAnswer {
         lookups: &[Option<Value>],
         site: &Value,
         settings: Option<&Value>,
+        menus: Option<Value>,
     ) -> Result<Value, AnswerProblem> {
         let Self::Page { context, .. } = self else {
             return Ok(Value::fields([]));
@@ -471,7 +473,8 @@ impl ThemeAnswer {
         resolve_fields(context, found, lookups).map(|own| {
             let site = std::iter::once(("site", site.clone()));
             let settings = settings.map(|settings| ("settings", settings.clone()));
-            Value::fields(site.chain(settings).chain(own))
+            let menus = menus.map(|menus| ("menus", menus));
+            Value::fields(site.chain(settings).chain(menus).chain(own))
         })
     }
 }

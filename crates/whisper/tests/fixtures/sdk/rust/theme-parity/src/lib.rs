@@ -5,7 +5,7 @@
 use serde::Serialize;
 use whispercms::theme::{
     Answer, Around, Feed, Feeds, FieldValue, Item, Items, Link, Listing, ListingLink, LookupError,
-    PostsPage, Request, Site, SiteFacts, Term, Test,
+    MenuEntry, PostsPage, Request, Site, SiteFacts, Term, Test,
 };
 
 /// Values of each kind that a template can get.
@@ -150,6 +150,16 @@ impl Said {
             self.say("listings.type", &one.type_name);
             self.say("listings.name", &one.name);
             self.say("listings.address", &one.address);
+        }
+    }
+
+    fn menu(&mut self, name: &str, entries: &[MenuEntry]) {
+        for entry in entries {
+            self.say(&format!("{name}.label"), &entry.label);
+            self.optional(&format!("{name}.address"), entry.address.as_deref());
+            self.say(&format!("{name}.current"), entry.current);
+            self.say(&format!("{name}.above_current"), entry.above_current);
+            self.menu(&format!("{name}.below"), &entry.below);
         }
     }
 
@@ -358,6 +368,18 @@ fn ask(request: &Request, site: &impl Site) -> Answer {
             let below = Items::of("page").below("/about/").per_page(1);
             said.items(site, "below", &below);
             said.items(site, "below nothing", &Items::of("page").below("/nothing/"));
+        }
+        "menus" => {
+            for (name, state) in &request.menus {
+                said.say(&format!("menus.{name}.assigned"), state.assigned);
+                said.say(&format!("menus.{name}.entries"), state.entries);
+            }
+            let primary = site.menu("primary").ok().flatten();
+            said.menu("primary", primary.as_deref().unwrap_or_default());
+            answer = answer.with("primary", &primary);
+            let footer = site.menu("footer").ok().flatten();
+            said.optional("footer", footer.map(|entries| entries.len()));
+            said.say("no location", site.menu("nowhere") == Ok(None));
         }
         "many" => {
             for _ in 0..20 {

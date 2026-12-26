@@ -84,6 +84,9 @@ pub enum Command {
     Address(AddressCommand),
     /// Searches the site as its search page does, and shows what visitors find at a moment.
     Search(SearchArgs),
+    /// Works with the site's menus.
+    #[command(subcommand)]
+    Menu(MenuCommand),
     /// Works with the site's redirects.
     #[command(subcommand)]
     Redirect(RedirectCommand),
@@ -123,6 +126,7 @@ impl Command {
             Self::Type(TypeCommand::List(_)) => "type-list",
             Self::Address(AddressCommand::Resolve(_)) => "address-resolve",
             Self::Search(_) => "search",
+            Self::Menu(MenuCommand::Show(_)) => "menu-show",
             Self::Redirect(RedirectCommand::List(_)) => "redirect-list",
             Self::Extension(ExtensionCommand::Validate(_)) => "extension-validate",
             Self::Extension(ExtensionCommand::Seal(_)) => "extension-seal",
@@ -184,6 +188,26 @@ pub struct ContentKindArgs {
     /// declares.
     #[arg(long = "type", value_name = "KIND")]
     pub kind: Option<String>,
+}
+
+/// The `menu` commands (specs/034-navigation-menus/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum MenuCommand {
+    /// Shows the site's menus as visitors see them at a moment, and which entries are left out and why. What
+    /// plugins add is not shown, as it depends on the page.
+    Show(MenuShowArgs),
+}
+
+/// Options of `menu show`.
+#[derive(Args)]
+pub struct MenuShowArgs {
+    /// The menu to show [default: every menu].
+    #[arg(value_name = "NAME")]
+    pub name: Option<String>,
+
+    /// The options of every listing.
+    #[command(flatten)]
+    pub list: ContentListArgs,
 }
 
 /// The `redirect` commands (specs/015-redirects/contracts/whisper-cli.md).

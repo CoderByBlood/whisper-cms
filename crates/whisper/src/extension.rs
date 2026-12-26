@@ -6,6 +6,7 @@ mod build;
 pub mod embedded;
 pub mod endpoints;
 pub mod install;
+pub mod locations;
 mod new;
 pub mod report;
 mod seal;

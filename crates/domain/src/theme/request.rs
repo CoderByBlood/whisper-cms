@@ -38,6 +38,9 @@ pub struct RouteRequest<'a> {
     /// The status that the page has whatever the answer says, when a plugin proposed one and the theme
     /// accepts it (specs/026-plugin-response-proposals research R8).
     pub status: Option<u16>,
+    /// What each location of the theme shows, in short; `None` for a theme without locations, and for a feed
+    /// (specs/034-navigation-menus contracts/host-interface.md).
+    pub menus: Option<&'a Value>,
 }
 
 impl RouteRequest<'_> {
@@ -62,6 +65,7 @@ impl RouteRequest<'_> {
     ///     site: &Value::fields([]),
     ///     found: "home",
     ///     status: None,
+    ///     menus: None,
     /// };
     /// assert_eq!(
     ///     request.to_json(),
@@ -81,6 +85,7 @@ impl RouteRequest<'_> {
         let segments = self.segments.iter();
         let status = self.status.map(|status| Value::Integer(status.into()));
         let status = status.map(|status| ("status", status));
+        let menus = self.menus.map(|menus| ("menus", menus.clone()));
         let fields = [
             ("route", Value::text(self.route)),
             ("method", Value::text(self.method)),
@@ -103,7 +108,10 @@ impl RouteRequest<'_> {
             ("site", self.site.clone()),
             ("found", Value::text(self.found)),
         ];
-        to_json(&Value::fields(fields.into_iter().chain(status)), "request")
+        to_json(
+            &Value::fields(fields.into_iter().chain(status).chain(menus)),
+            "request",
+        )
     }
 }
 

@@ -5,14 +5,16 @@
 
 use std::cell::Cell;
 
-use application::proposals::{InsertionMarkup, PagePlaces, judge};
+use application::proposals::{InsertionMarkup, PagePlaces, decide_entries, judge};
 use application::themes::SitePage;
 use domain::configuration::BaseAddress;
+use domain::extension::ShownText;
 use domain::feed::FeedPlace;
+use domain::menu::LocationName;
 use domain::proposal::{
     AcceptanceRule, AcceptanceRules, Decision, Place, Proposal, ProposalRules, ScriptSources,
 };
-use domain::theme::{PageHeader, PageKind};
+use domain::theme::{Locations, PageHeader, PageKind};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use testkit::fakes::{FakeInsertionMarkup, site_page};
@@ -61,13 +63,20 @@ fn places(page: &str) -> PagePlaces {
     FakeInsertionMarkup.places(page)
 }
 
+/// Those of a theme that shows menus at `primary` and `footer`.
+fn locations() -> Locations {
+    let text = ShownText::new("a", 10).unwrap();
+    let names = ["primary", "footer"].map(|name| (LocationName::new(name).unwrap(), text.clone()));
+    Locations::new(names.into()).unwrap()
+}
+
 /// `page` with `proposals`, and the decisions on them.
 fn applied(
     mut page: SitePage,
     proposals: &[Proposal],
     rules: &AcceptanceRules,
 ) -> (SitePage, Vec<Decision>) {
-    let judgement = judge(&page, "/blog/a/", places, proposals, rules);
+    let judgement = judge(&page, "/blog/a/", places, proposals, (rules, &locations()));
     let decisions = judgement.decisions.clone();
     judgement.apply(&mut page);
     (page, decisions)
@@ -286,10 +295,22 @@ fn a_page_is_only_read_when_something_is_to_be_inserted() {
         proposal(elsewhere),
     ];
     let page = post(&[]);
-    let judgement = judge(&page, "/blog/a/", counting, &proposals, &rules);
+    let judgement = judge(
+        &page,
+        "/blog/a/",
+        counting,
+        &proposals,
+        (&rules, &locations()),
+    );
     assert_eq!((judgement.applied(), read.get()), (1, 0));
     proposals.extend([html(Place::BodyStart, "x"), html(Place::BodyStart, "y")]);
-    let judgement = judge(&page, "/blog/a/", counting, &proposals, &rules);
+    let judgement = judge(
+        &page,
+        "/blog/a/",
+        counting,
+        &proposals,
+        (&rules, &locations()),
+    );
     assert_eq!((judgement.applied(), read.get()), (3, 1));
 }
 
@@ -319,5 +340,58 @@ proptest! {
         prop_assert_eq!(left, PAGE);
         prop_assert_eq!(decisions.len(), proposals.len());
         prop_assert_eq!(accepted(post(&[]), &proposals), (page, decisions));
+    }
+}
+
+/// The proposal of an entry for `location`, on the pages that `when` says.
+fn entry(location: &str, when: &str) -> Proposal {
+    let entry = r#"{"label":"Shop","address":"/shop/"}"#;
+    proposal(&format!(
+        r#"{{"menu":"{location}","at":"end","entry":{entry},"when":{{{when}}}}}"#
+    ))
+}
+
+/// Every row of *Decision* but those without a page of the theme (contracts/host-interface.md).
+#[test]
+fn an_entry_of_a_menu_is_decided_by_the_rules_the_condition_and_the_locations() {
+    let proposals = [
+        entry("primary", ""),
+        entry("footer", r#""kinds":["post"],"path":"/blog/""#),
+        entry("primary", r#""kinds":["home"]"#),
+        entry("primary", r#""path":"/shop/""#),
+        entry("side", ""),
+        entry("side", r#""path":"/shop/""#),
+    ];
+    let (page, decisions) = accepted(post(&[]), &proposals);
+    assert_eq!(
+        decisions,
+        [
+            Decision::Applied,
+            Decision::Applied,
+            Decision::NotHere,
+            Decision::NotHere,
+            Decision::NoPlace,
+            Decision::NotHere,
+        ]
+    );
+    // The page was made with them.
+    assert_eq!(page, post(&[]));
+    let menus: Vec<_> = proposals
+        .iter()
+        .filter_map(|one| match one {
+            Proposal::Menu(one) => Some(one),
+            _ => None,
+        })
+        .collect();
+    let locations = locations();
+    for refusing in [false, true] {
+        let refused = refusing.then_some(AcceptanceRule::Menus);
+        let rules = AcceptanceRules::refusing(refused);
+        let kind = Some(&PageKind::Post);
+        let theme = (&rules, &locations);
+        let alone = decide_entries(menus.iter().copied(), theme, kind, "/blog/a/");
+        let (_, together) = applied(post(&[]), &proposals, &rules);
+        assert_eq!(alone, together, "one decision for the page and the report");
+        assert_eq!(alone == [Decision::Discarded; 6], refusing);
     }
 }

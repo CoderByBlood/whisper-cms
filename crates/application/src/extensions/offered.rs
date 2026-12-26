@@ -2,8 +2,9 @@
 //! contracts/configuration.md).
 
 use domain::extension::{ExtensionKind, ShownText, Templates};
+use domain::menu::LocationName;
 use domain::template::TemplateName;
-use domain::theme::{Offer, OfferedFor, Offers};
+use domain::theme::{Locations, Offer, OfferedFor, Offers};
 
 use super::tables::Entries;
 use crate::configuration::walk::{Leaf, Walk, take};
@@ -39,6 +40,24 @@ const ENTRIES: Entries = Entries {
            `kinds = [\"page\"]`",
 };
 
+/// The settings of a place where a theme can show a menu, a `[templates.locations.<location>]` table of
+/// its manifest (specs/034-navigation-menus contracts/configuration.md).
+pub const LOCATION_SCHEMA: &[Field] = &[Field {
+    name: "description",
+    kind: FieldKind::String,
+    required: true,
+    default: None,
+    summary: "What the place is for, on one line of at most 500 characters.",
+}];
+
+const LOCATIONS: Entries = Entries {
+    schema: LOCATION_SCHEMA,
+    code: ProblemCode::InvalidValue,
+    needs: "`description`",
+    help: "write the place as in `[templates.locations.primary]`, with \
+           `description = \"In the header of every page\"`",
+};
+
 /// What the manifest that `walk` reads says about templates, of an extension of `kind`, if that could be
 /// read. A plugin has none, and says nothing.
 pub(super) fn templates(
@@ -59,8 +78,14 @@ pub(super) fn templates(
     let hierarchy = take(hierarchy, &mut problems).unwrap_or_default();
     let offers = walk.leaf("templates.offers").map(offers);
     let offers = take(offers, &mut problems).unwrap_or_default();
+    let locations = walk.leaf("templates.locations").map(locations);
+    let locations = take(locations, &mut problems).unwrap_or_default();
     if problems.is_empty() {
-        Ok(Templates { hierarchy, offers })
+        Ok(Templates {
+            hierarchy,
+            offers,
+            locations,
+        })
     } else {
         Err(problems)
     }
@@ -87,6 +112,20 @@ fn offers(leaf: &Leaf<'_>) -> Result<Offers, Vec<Problem>> {
         template.zip(offer)
     })?;
     leaf.check(Offers::new(found))
+}
+
+/// The locations in the table `leaf`.
+fn locations(leaf: &Leaf<'_>) -> Result<Locations, Vec<Problem>> {
+    let found = LOCATIONS.read(leaf, None, |setting, key, walk, problems| {
+        let name = LocationName::new(&key.name);
+        let name = LOCATIONS.name(leaf, setting, key, name, problems);
+        let text = walk.leaf("description").map(|leaf| {
+            let text = leaf.string()?;
+            leaf.check(ShownText::new(text, ShownText::DESCRIPTION))
+        });
+        name.zip(take(text, problems))
+    })?;
+    leaf.check(Locations::new(found))
 }
 
 /// What the list `leaf` names.

@@ -1,8 +1,8 @@
 schema = 1
 id = "whispercms/default"
-version = "0.1.0"
+version = "0.1.1"
 kind = "theme"
-host_interface = "^0.3.9"
+host_interface = "^0.3.11"
 name = "Default"
 description = "Shows every kind of page, in a light and a dark mode."
 license = "Apache-2.0"
@@ -21,3 +21,9 @@ hierarchy = true
 [templates.offers."landing"]
 name = "Landing page, without heading and details"
 kinds = ["page"]
+
+[templates.locations.footer]
+description = "At the end of every page"
+
+[templates.locations.primary]
+description = "In the header of every page"

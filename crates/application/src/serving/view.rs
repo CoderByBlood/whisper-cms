@@ -16,6 +16,7 @@ use super::ports::{AnswerError, Kept, RenderedItems, Validity};
 use crate::content::SiteRules;
 use crate::index::{Among, ContentIndex, IndexError, IndexedItem};
 use crate::markup::ContentMarkup;
+use crate::menus::{PreparedMenus, prepare};
 use crate::places::Turn;
 use crate::search::{SearchError, SearchPage, SearchQuestion, search, searched_kinds};
 use crate::telemetry::catalogue::CONTENT_RENDERS;
@@ -125,6 +126,19 @@ where
     #[must_use]
     pub const fn visitors(&self) -> Visitors<'_, I> {
         Visitors::new(self.index, self.moment)
+    }
+
+    /// The menus of the site's assigned locations: what was kept, or else prepared now.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    pub fn menus(&self) -> Result<Arc<PreparedMenus>, IndexError> {
+        if self.site.menus().assigned().is_empty() {
+            return Ok(Arc::default());
+        }
+        let make = || prepare(&self.visitors(), self.site);
+        self.rendered.get_or_prepare(self.moment, make)
     }
 
     /// The content of the item `id` as [`Visitors::render`] gives it: what was kept, or what the index

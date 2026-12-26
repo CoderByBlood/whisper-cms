@@ -36,8 +36,8 @@ pub enum LookupProblem {
     NotJson,
     /// It has a field that lookups do not have, or asks for several things.
     #[error(
-        "a lookup must have only one of `item`, `items`, `around`, and `listings`, and no field that lookups \
-         do not have"
+        "a lookup must have only one of `item`, `items`, `around`, `listings`, and `menu`, and no field that \
+         lookups do not have"
     )]
     UnknownField,
     /// It asks for items of every kind without words to search for.
@@ -82,6 +82,8 @@ pub enum Lookup {
     Around(SitePath),
     /// The listings that visitors see: that of the posts, and those of the declared types.
     Listings,
+    /// What the location of this name shows, if the theme declares it.
+    Menu(String),
 }
 
 /// A question for a page of items.
@@ -208,6 +210,17 @@ impl Lookup {
         let Ok(Json::Object(mut fields)) = serde_json::from_slice(bytes) else {
             return Err(LookupProblem::NotJson);
         };
+        if let Some(menu) = fields.remove("menu") {
+            let expected = "the name of a location";
+            return match menu {
+                Json::String(name) if fields.is_empty() => Ok(Self::Menu(name)),
+                Json::String(_) => Err(LookupProblem::UnknownField),
+                _ => Err(LookupProblem::Field {
+                    field: "menu",
+                    expected,
+                }),
+            };
+        }
         let [item, around, listings] =
             ["item", "around", "listings"].map(|name| fields.remove(name));
         let lookup = match (item, around, listings) {

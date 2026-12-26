@@ -23,6 +23,10 @@
           "name": "Landing page, without heading and details",
           "kinds": ["page"]
         }
+      },
+      "locations": {
+        "primary": { "description": "In the header of every page" },
+        "footer": { "description": "At the end of every page" }
       }
     },
     "optional": ["log", "read-content"]

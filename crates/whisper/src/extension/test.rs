@@ -37,6 +37,7 @@ use domain::media::MEDIA_DIRECTORY;
 use domain::plugin_event::Emission;
 use domain::proposal::{AcceptanceRules, Proposal, ProposalRefusal, ProposalRules};
 use domain::repository::CommitId;
+use domain::theme::Locations;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
@@ -167,14 +168,15 @@ fn checked(
 }
 
 /// What proposals are checked and judged with, for a site at `base` that permits `html`, when its theme
-/// has `rules`.
+/// has `rules` and shows menus at `locations`.
 fn proposing(
-    rules: Option<AcceptanceRules>,
+    (rules, locations): (Option<AcceptanceRules>, Locations),
     base: BaseAddress,
     html: PermittedHtml,
 ) -> Proposing<Insertions, MemorySnippets> {
     Proposing {
         rules,
+        locations,
         base,
         html,
         mode: Mode::Serving,
@@ -206,7 +208,7 @@ fn run_file<M: Metrics>(
 ) -> Result<Vec<TrialReport>, Refusal> {
     let Some(site) = &file.site else {
         return Ok(BaseAddress::parse(TestFile::BASE).map_or_default(|base| {
-            let proposing = proposing(None, base, PermittedHtml::default());
+            let proposing = proposing((None, Locations::default()), base, PermittedHtml::default());
             run_trial(&ports(sandbox, metrics, &proposing), package, file)
         }));
     };
@@ -224,9 +226,10 @@ fn run_file<M: Metrics>(
         built_in: &crate::serve::PAGES,
         media: &media(&place),
     };
-    let accepts = package.manifest().accepts.clone();
+    let manifest = package.manifest();
+    let locations = manifest.templates.locations.clone();
     let proposing = proposing(
-        Some(accepts),
+        (Some(manifest.accepts.clone()), locations),
         site.base_address().clone(),
         site.html().clone(),
     );

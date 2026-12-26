@@ -165,7 +165,7 @@ fn reports_say_what_a_theme_accepts_and_whom_it_never_listens_to() {
         .map(|rule| format!("{} = false\n", rule.key()));
     let feeds: String = feeds.collect();
     let deaf = page_theme(&format!("\n[accepts]\n{refused}\n[accepts.feeds]\n{feeds}"))
-        .manifest_with("\"^0.3\"", "\"^0.3.8\"")
+        .manifest_with("\"^0.3\"", "\"^0.3.11\"")
         .signed(&acme())
         .unwrap();
     let some = page_theme("\n[accepts]\nscripts = false\nbody_start = false\n");

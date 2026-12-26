@@ -7,7 +7,7 @@ use application::configuration::ProblemCode;
 
 use crate::html::Place;
 use crate::lex::Delimited;
-use crate::parse::{Found, Node, ends_in_css};
+use crate::parse::{Call, Found, Node, ends_in_css};
 use crate::state::State;
 
 /// What the walk of one template found.
@@ -30,6 +30,8 @@ struct Walk<'a> {
     layout: Option<&'a BTreeMap<String, State>>,
     /// Where each enclosing block begins.
     within: Vec<State>,
+    /// Where each enclosing recursive loop begins.
+    loops: Vec<State>,
     /// The offset of each block of this template, by name.
     own: BTreeMap<String, usize>,
 }
@@ -52,6 +54,7 @@ pub(crate) fn analyse(
         found,
         layout,
         within: Vec::new(),
+        loops: Vec::new(),
         own: BTreeMap::new(),
     };
     let mut end = walk.nodes(nodes, start);
@@ -113,11 +116,8 @@ impl Walk<'_> {
                 state.feed(text);
                 state
             }
-            Node::Output {
-                delimited,
-                exact_super,
-            } => {
-                self.output(delimited, *exact_super, &mut state);
+            Node::Output { delimited, call } => {
+                self.output(delimited, *call, &mut state);
                 state
             }
             Node::If {
@@ -141,9 +141,16 @@ impl Walk<'_> {
             }
             Node::For {
                 at,
+                recursive: false,
                 body,
                 otherwise,
             } => self.repeat(*at, body, otherwise.as_deref(), state),
+            Node::For {
+                at,
+                recursive: true,
+                body,
+                otherwise,
+            } => self.recurse(*at, body, otherwise.as_deref(), &state),
             Node::With { at, body } => {
                 let end = self.nodes(body, state.clone());
                 self.joined(
@@ -172,9 +179,21 @@ impl Walk<'_> {
         }
     }
 
-    fn output(&mut self, output: &Delimited<'_>, exact_super: bool, state: &mut State) {
+    fn output(&mut self, output: &Delimited<'_>, call: Option<Call>, state: &mut State) {
         let at = output.start;
-        if exact_super {
+        if call == Some(Call::Loop) {
+            // What the loop shows was escaped for where it begins.
+            if self.loops.last() != Some(state) {
+                self.problem(
+                    ProblemCode::TemplateUnsafePlace,
+                    at,
+                    "`loop(…)` is used in another place of the {} than its loop begins",
+                    "use it where the elements before it are closed, or in text when the loop begins in text",
+                );
+            }
+            return;
+        }
+        if call == Some(Call::Super) {
             let message = match self.within.last() {
                 _ if self.layout.is_none() => {
                     Some("`super()` is used in a template that builds on no layout")
@@ -254,6 +273,32 @@ impl Walk<'_> {
         let other =
             otherwise.map_or_else(|| state.clone(), |nodes| self.nodes(nodes, state.clone()));
         self.joined(&[looped, other], at, message).unwrap_or(state)
+    }
+
+    /// A loop that may call itself, so that it has to end where it begins.
+    fn recurse(
+        &mut self,
+        at: usize,
+        body: &[Node<'_>],
+        otherwise: Option<&[Node<'_>]>,
+        state: &State,
+    ) -> State {
+        self.loops.push(state.clone());
+        let end = self.nodes(body, state.clone());
+        self.loops.pop();
+        let other = self.nodes(otherwise.unwrap_or_default(), state.clone());
+        if [end, other]
+            .iter()
+            .any(|end| state.join(end).as_ref() != Some(state))
+        {
+            self.problem(
+                ProblemCode::TemplateBranches,
+                at,
+                "this recursive `for` ends in another place of the {} than it begins",
+                "close every tag, attribute, and element in the loop, and use it only in text",
+            );
+        }
+        state.clone()
     }
 
     fn block(&mut self, at: usize, name: &str, body: &[Node<'_>], state: &State) {

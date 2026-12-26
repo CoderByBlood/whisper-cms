@@ -6,22 +6,24 @@ pub enum ProposalRefusal {
     /// It is not the JSON of a proposal.
     #[error("it is not written as a proposal is")]
     Malformed,
-    /// The handler made as many as it may.
-    #[error("a handler may make at most 16 proposals")]
+    /// The handler made as many as it may, or the plugin added as many entries to the menus of the page.
+    #[error(
+        "a handler may make at most 16 proposals, and a plugin may add at most 20 entries to the menus of a page"
+    )]
     TooMany,
     /// It, or all insertions of the handler together, are too large.
     #[error("an insertion may have at most 16 KiB, and those of one handler 128 KiB")]
     TooLarge,
-    /// A status or a redirect, and the page is made.
-    #[error("a status or a redirect is possible only before the page is made")]
+    /// A status, a redirect, or an entry of a menu, and the page is made.
+    #[error("a status, a redirect, or an entry of a menu is possible only before the page is made")]
     TooLate,
     /// A status that is not on the list.
     #[error("a status must be 403, 404, 410, 451, or 503")]
     Status,
-    /// A redirect that leads elsewhere, or nowhere else, or an address that a feed may not have.
+    /// A redirect that leads elsewhere, or nowhere else, or an address that a feed or a menu may not have.
     #[error(
-        "a redirect must lead to another address of the site, and an address in a feed begins with `/` or \
-         `https://`"
+        "a redirect must lead to another address of the site, an address in a feed begins with `/` or \
+         `https://`, and one in a menu begins with `/`, `https://`, `http://`, `mailto:`, or `tel:`"
     )]
     Address,
     /// A header that is not on the list.

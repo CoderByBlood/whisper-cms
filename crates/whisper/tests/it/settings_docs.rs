@@ -26,6 +26,7 @@ fn built(docs: &'static str, kind: &str, language: &str, ending: &str) -> String
         "hello.rs",
         "pages.toml",
         "front-page.toml",
+        "menus.toml",
         "pages.rs",
     ] {
         let _ = fs::remove_file(folder.join("tests").join(name));

@@ -9,6 +9,7 @@ use crate::content::{ContentKind, ContentTypes, Taxonomies};
 use crate::extension::{MANIFEST_SCHEMA, PluginOrder};
 use crate::html::PermittedHtml;
 use crate::ingress::{CorsRules, RateLimit};
+use crate::menu::Menus;
 use crate::policy::ExtensionId;
 use crate::redirect::Redirects;
 use crate::search::Language;
@@ -467,6 +468,7 @@ pub struct SiteConfiguration {
     language: Option<Language>,
     search_leaves_out: BTreeSet<ContentKind>,
     feeds: FeedSettings,
+    menus: Menus,
 }
 
 impl SiteConfiguration {
@@ -498,6 +500,7 @@ impl SiteConfiguration {
             language: None,
             search_leaves_out: BTreeSet::new(),
             feeds: FeedSettings::default(),
+            menus: Menus::default(),
         }
     }
 
@@ -634,6 +637,19 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn feeds(&self) -> &FeedSettings {
         &self.feeds
+    }
+
+    /// The same configuration with `menus` (specs/034-navigation-menus data-model.md).
+    #[must_use]
+    pub fn with_menus(self, menus: Menus) -> Self {
+        Self { menus, ..self }
+    }
+
+    /// The site's menus, and where they are assigned to. Whether what they lead to is there is not known
+    /// here.
+    #[must_use]
+    pub const fn menus(&self) -> &Menus {
+        &self.menus
     }
 
     /// The site's permalink settings.

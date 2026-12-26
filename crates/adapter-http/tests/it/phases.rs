@@ -16,7 +16,7 @@ use domain::content::ContentKind;
 use domain::media::MediaType;
 use domain::proposal::{AddedHeader, Detour, ErrorStatus};
 use domain::theme::SitePath;
-use testkit::fakes::{Doing, Driven, FakeAnswers, Gate, page};
+use testkit::fakes::{Doing, Driven, FakeAnswers, Gate, menu_entry, page};
 use testkit::http::Connection;
 
 use crate::support::Running;
@@ -370,4 +370,16 @@ fn a_detour_is_answered_instead_of_the_page() {
             assert_eq!(caching(&moved), caching(&site.get("/old/")));
         }
     }
+}
+
+/// specs/034-navigation-menus FR-034: what plugins proposed for menus before the page is there when it is made.
+#[test]
+fn entries_for_menus_are_there_when_the_page_is_made() {
+    let site = site();
+    let plain = site.get("/post/").text();
+    site.phases.doing(Doing {
+        entries: vec![menu_entry("Shop"), menu_entry("Cart")],
+        ..Doing::default()
+    });
+    assert_eq!(site.get("/post/").text(), format!("{plain}ShopCart"));
 }

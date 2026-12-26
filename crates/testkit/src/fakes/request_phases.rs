@@ -9,10 +9,10 @@ use application::extensions::{
     AnswerFacts, EndpointAsked, EndpointOutcome, Registered, RequestFacts, RequestPhases,
     SentFacts, TraceHeaders,
 };
-use application::proposals::Made;
+use application::proposals::{BeforePage, Made};
 use application::serving::FoundItem;
 use domain::feed::FeedFormat;
-use domain::proposal::{AddedHeader, Detour};
+use domain::proposal::{AddedHeader, Detour, MenuProposal};
 
 use super::Gate;
 
@@ -48,6 +48,8 @@ pub enum Driven {
 pub struct Doing {
     /// What is answered instead of a page.
     pub detour: Option<Detour>,
+    /// What is added to the menus of a page.
+    pub entries: Vec<MenuProposal>,
     /// What is added at the end of a page.
     pub html: String,
     /// The headers that are added to a page.
@@ -182,9 +184,12 @@ impl RequestPhases for FakeRequestPhases {
         number
     }
 
-    fn proposing(&self, state: &mut usize) -> Option<Detour> {
+    fn proposing(&self, state: &mut usize) -> BeforePage {
         self.lock().push(Driven::Proposed(*state));
-        self.done().detour
+        let Doing {
+            detour, entries, ..
+        } = self.done();
+        BeforePage { detour, entries }
     }
 
     fn endpoints(&self) -> &Registered {

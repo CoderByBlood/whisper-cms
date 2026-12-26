@@ -5,7 +5,9 @@
 
 use testkit::http::Reply;
 
+use crate::menu_pages::{change, serve};
 use crate::serving::Serving;
+use crate::site_repository::Site;
 use crate::themes::{ADDRESSES, THEME, handling, only, shown};
 
 /// The text between `before` and `after` in `text`, each time.
@@ -108,6 +110,78 @@ fn whatever_ails_the_theme_the_pages_are_the_same() {
             assert_eq!((reply.status, &reply.body), (right.0, &right.1));
             assert_eq!(reply.header("cache-control"), Some("no-store"));
         }
+    }
+}
+
+/// The settings of a menu for the header, with an entry of every kind, one of them hidden, and three levels.
+const MENU: &str = "
+[menus]
+main = [
+  { front_page = true },
+  { item = \"pages/about\", below = [
+    { term = \"categories:guides\" },
+    { label = \"More <b>\", below = [{ listing = \"recipes\" }] },
+  ] },
+  { item = \"posts/nowhere\", label = \"Hidden\" },
+]
+
+[menu_locations]
+primary = \"main\"
+";
+
+/// Adds `more` to the settings of `site`.
+fn settings(site: &Site, more: &str) {
+    change(site, |text| format!("{text}{more}"));
+}
+
+/// specs/034-navigation-menus contracts/http.md: the header has the menu that the site assigned, whether there is
+/// no theme or one that fails; feeds, and pages without anything to show, are as before.
+#[test]
+fn the_menu_of_the_header_is_shown_without_a_theme() {
+    let bare = shown(None, &[]);
+    let before = pages(&serve(&bare));
+    let feed = serve(&bare).get("/feed/").body;
+
+    let site = shown(None, &[]);
+    settings(&site, MENU);
+    let failing = shown(Some(THEME), &[(THEME, &only(&handling("unreachable")))]);
+    settings(&failing, MENU);
+    let list = |home: &str, about: &str, guides: &str| {
+        format!(
+            "<nav aria-label=\"Main\">\n<ul>\n<li><a href=\"/\"{home}>Pulled</a></li>\n\
+             <li><a href=\"/about/\"{about}>About &lt;us&gt;</a>\n<ul>\n\
+             <li><a href=\"/category/guides/\"{guides}>Guides</a></li>\n\
+             <li>More &lt;b&gt;\n<ul>\n<li><a href=\"/recipes/\">Recipes</a></li></ul></li></ul></li>\n\
+             </ul>\n</nav>\n"
+        )
+    };
+    let here = " aria-current=\"page\"";
+    let server = serve(&site);
+    let instead = serve(&failing);
+    for (address, expected) in [
+        ("/", list(here, "", "")),
+        ("/page/2/", list(here, "", "")),
+        ("/about/", list("", here, "")),
+        ("/category/guides/", list("", "", here)),
+        ("/nothing/", list("", "", "")),
+    ] {
+        let page = server.get(address).text();
+        assert!(page.contains(&expected), "{address}: {expected}{page}");
+        assert_eq!(instead.get(address).text(), page, "{address}");
+        for link in ["/", "/about/", "/category/guides/", "/recipes/"] {
+            assert_eq!(server.get(link).status, 200, "{link}");
+        }
+    }
+    assert_eq!(server.get("/feed/").body, feed);
+
+    let hidden = shown(None, &[]);
+    settings(
+        &hidden,
+        "\n[menus]\nmain = [{ item = \"posts/nowhere\", label = \"Hidden\" }]\nend = [{ front_page = true }]\n\
+         [menu_locations]\nprimary = \"main\"\nfooter = \"end\"\n",
+    );
+    for (page, before) in pages(&serve(&hidden)).iter().zip(before) {
+        assert_eq!(page.body, before.body);
     }
 }
 

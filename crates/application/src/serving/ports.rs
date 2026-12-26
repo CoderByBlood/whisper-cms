@@ -11,7 +11,7 @@ use domain::content::{ContentId, ContentKind, VisibleFrom};
 use domain::feed::FeedFormat;
 use domain::html::RenderedContent;
 use domain::media::{MediaType, ServedPath};
-use domain::proposal::{Detour, ErrorStatus};
+use domain::proposal::ErrorStatus;
 use domain::redirect::Destination;
 use domain::repository::BlobId;
 use jiff::Timestamp;
@@ -19,6 +19,8 @@ use jiff::Timestamp;
 use crate::extensions::RequestFacts;
 use crate::index::IndexError;
 use crate::markup::Excess;
+use crate::menus::{KeptMenus, PreparedMenus};
+use crate::proposals::BeforePage;
 use crate::themes::SitePage;
 
 /// A file of the site's media, found but not yet read.
@@ -145,7 +147,7 @@ impl Kept {
     }
 }
 
-/// Rendered content, and the sizes of listings, kept for reuse in memory, within a limit, for one
+/// Rendered content, the sizes of listings, and the site's menus, kept for reuse in memory, within a limit, for one
 /// served commit.
 pub trait RenderedItems: Send + Sync {
     /// The content of the item `id` at `moment`, and whether it was made now: what was kept, when its
@@ -177,6 +179,20 @@ pub trait RenderedItems: Send + Sync {
         moment: Timestamp,
         count: impl FnOnce() -> Result<(u64, Validity), E>,
     ) -> Result<u64, E>;
+
+    /// The menus at `moment`: what was kept, when its validity holds `moment`, also when an earlier call
+    /// was for a later moment; otherwise what `make` gives, which is then kept. They do not count for the
+    /// limit, as a site has few. Calls at the same time wait for the first of them.
+    ///
+    /// # Errors
+    ///
+    /// The error of `make`, which is not kept. After a `make` that panics, the next call is as if
+    /// that one had not been.
+    fn get_or_prepare<E>(
+        &self,
+        moment: Timestamp,
+        make: impl FnOnce() -> Result<KeptMenus, E>,
+    ) -> Result<Arc<PreparedMenus>, E>;
 }
 
 /// An item that a request names (specs/022-event-bus-phases research R9).
@@ -340,8 +356,8 @@ pub trait Answers: Send + Sync + 'static {
     ) -> Result<Finding, AnswerError>;
 
     /// What visitors get who found `finding` at `moment`, which is that of [`Self::find`]. `asked`
-    /// gives the request, if it is needed. A `detour` is what plugins proposed instead of the page,
-    /// and it is ignored where there would be no page: at files, redirects of the site, and addresses
+    /// gives the request, if it is needed. What plugins proposed `before` the page, instead of it or for its
+    /// menus, is ignored where there would be no page: at files, redirects of the site, and addresses
     /// that a site cannot have.
     ///
     /// # Errors
@@ -350,7 +366,7 @@ pub trait Answers: Send + Sync + 'static {
     fn answer(
         &self,
         finding: Finding,
-        detour: Option<&Detour>,
+        before: &BeforePage,
         asked: impl FnOnce() -> RequestFacts,
         moment: Timestamp,
     ) -> Result<Answer, AnswerError>;

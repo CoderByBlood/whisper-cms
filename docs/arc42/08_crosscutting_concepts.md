@@ -229,6 +229,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Every output is escaped for its place, chosen when compiling by an HTML state machine: entities in text and quoted attributes; a scheme check at the start of an address and percent-encoding later in it; each address of `srcset`. Values inside scripts, styles, comments, event attributes, `style`, unquoted attributes, and names are refused. Branches, loops, and blocks end where they begin in the HTML. Templates cannot mark a value as safe: only HTML the host cleaned is shown as it is, and only in text (AD-085).
   - **Hierarchy:** With `templates = { hierarchy = true }`, the host shows a page with the most specific template by its name, such as `category-news`, then `category`, `archive`, and `index` (AD-131). Slugs in other scripts are written as domain names write them. Only names of compiled templates are compared: nothing of a request or of content reaches a file.
   - **Inheritance:** The templates of a child theme and of its parent are compiled together, the child's in place of those of the same name. `parent:` before a name means the parent's own; no file can have such a name. Only originals that a template of the child names are compiled a second time (AD-137).
+  - **Recursion:** A loop that is marked `recursive` can show itself again with `loop(…)`, only as an output of its own, directly in that loop and at the same place of the HTML as where it begins (AD-140).
   - Limits: 1 MiB a template, 1,000 templates, 64 nested tags, 32 nested layouts and partials, 8 MiB a page, and a work budget that is counted, not timed, so every machine stops a template at the same point.
   - Templates are compiled when a package is checked, in validate, install, and serve alike, and a loaded theme keeps them for the life of the server (AD-086).
 
@@ -239,6 +240,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Every page has `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` against framing, plug-ins, and a changed base address. A theme's own policy is a second header, so it can only forbid more. Pages are `no-cache` unless the theme says otherwise.
   - Assets come from the served commit, whose package was checked, at addresses with a version made of their SHA-256 (AD-095). For a child theme, each comes from the package of the theme whose file it is, and its address does not say which.
   - Settings of a parent have, in this order, the value of the environment's file, of the shared file, of the child's `[defaults]`, and of the declaration.
+
+- **Menus** ([docs/guide/menus.md](../guide/menus.md)): a menu belongs to the site, a location to the theme (AD-138).
+  - An entry names an item by its file, a term, or a listing, so its address and title follow the content. Visitors never see an entry whose target they cannot open, and neither themes nor plugins learn that there is one.
+  - Labels are text of one line without control characters. Addresses are paths of the site, or `https`, `http`, `mailto`, or `tel`. Limits: 32 menus, 500 entries and 5 levels in each, 16 locations.
+  - An entry that leads to nothing is an error of `whisper validate` and a warning of the server, which goes on without it (R-42).
+  - Plugins only add entries, before or after those of the owner, and the theme can refuse them.
   - Pages being made or sent take at most 64 MiB together; a page waits until there is room.
   - A failure is one of the theme, not of the site: visitors get the content on built-in pages (AD-096).
 
@@ -251,7 +258,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Response proposals** ([docs/guide/extensions.md](../guide/extensions.md#proposals)):
   - A plugin proposes with `propose` of `whispercms:response`, under `propose-responses`, or of `whispercms:script`, under `add-scripts`. A proposal is JSON of a closed form, read into a type that can hold only what is permitted (AD-097).
   - Refused at once: a status or header that is not listed, a redirect to another site, HTML with anything that content may not have, and a script from an address that the grant does not name (AD-099). Reasons are numbers that never change.
-  - Limits: 16 proposals and 128 KiB for a handler, 16 KiB for an insertion, 128 KiB for a page. Cleaning HTML is charged to the handler's work.
+  - Limits: 16 proposals and 128 KiB for a handler, 16 KiB for an insertion, 128 KiB for a page, and 20 entries of menus for a plugin and page. Cleaning HTML is charged to the handler's work.
   - A header cannot take the place of the theme's. `Content-Security-Policy` is a further header, so it only forbids more; `Cache-Control` takes the place of `no-cache` only; and `Link` has only listed relations.
   - The manifest of a theme refuses kinds, headers, policies, scripts, or places with `[accepts]` (AD-098). Whatever is not refused is accepted.
   - Proposals never persist, and never reach a built-in page. They reach a built-in feed only while the active theme works. So a plugin's status is no way to withdraw content; unpublishing it is.

@@ -27,6 +27,7 @@ use crate::index::{
     CommitContent, ContentIndex, IndexBuild, IndexStore, RebuildError, index_commit,
 };
 use crate::markup::ContentMarkup;
+use crate::menus::missing_targets;
 use crate::policy::{LoadedPolicy, PolicyEngine, load_policy_at};
 use crate::repository::{
     GitError, RemoteCredentials, SignatureVerifier, SiteRepositories, SiteRepository, Verification,
@@ -109,6 +110,9 @@ pub enum StartWarning {
         /// Why.
         why: NotShown,
     },
+    /// Entries of the site's menus lead to an item or a term that is not there: where each is, and what it names.
+    /// The menus are shown without them (specs/034-navigation-menus FR-031).
+    MenusLeadNowhere(Vec<(String, String)>),
     /// Content or a redirect has the addresses of these routes of the theme's own, and wins
     /// (specs/025-theme-runtime US6).
     RoutesHidden {
@@ -318,14 +322,15 @@ where
         }
         let active = site.theme().and_then(|theme| extensions.showing(theme));
         let routes = active.and_then(|one| one.package.manifest().routes.as_ref());
-        let ((index, index_use), hidden) = step_span("content").in_scope(|| {
+        let ((index, index_use), hidden, missing) = step_span("content").in_scope(|| {
             open_index(ports, &repository, &served.commit, &site, &policy)
                 .and_then(|opened| {
                     let hidden = routes.map_or(Ok(Vec::new()), |routes| {
                         hidden_routes(routes, &opened.0, &site)
                     });
+                    let missing = missing_targets(&opened.0, &site);
                     hidden
-                        .map(|hidden| (opened, hidden))
+                        .and_then(|hidden| missing.map(|missing| (opened, hidden, missing)))
                         .map_err(RebuildError::from)
                 })
                 .map_err(StartError::Index)
@@ -334,6 +339,9 @@ where
             build: index.build(),
             index: index_use,
         });
+        if !missing.is_empty() {
+            observer(StartStep::Warning(&StartWarning::MenusLeadNowhere(missing)));
+        }
         let theme = theme.cloned().filter(|_| !hidden.is_empty());
         if let Some(theme) = theme {
             observer(StartStep::Warning(&StartWarning::RoutesHidden {

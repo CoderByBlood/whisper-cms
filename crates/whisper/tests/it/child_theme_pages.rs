@@ -5,7 +5,7 @@ use serde_json::json;
 use testkit::packages::Package;
 
 use crate::child::{CHILD, child, show};
-use crate::default_theme::{DEFAULT, add_to, packaged, shown_by_default, test_site};
+use crate::default_theme::{DEFAULT, VERSION, add_to, packaged, shown_by_default, test_site};
 use crate::extension_load::{commit, told};
 use crate::extensions::acme;
 use crate::serve::follows_the_schema;
@@ -67,7 +67,7 @@ fn a_child_without_anything_of_its_own_shows_the_pages_of_its_parent() {
         let theme = &server.report["theme"];
         assert_eq!(theme["id"], json!(CHILD));
         assert_eq!(theme["version"], json!("0.1.0"));
-        assert_eq!(theme["parent"], json!({"id": DEFAULT, "version": "0.1.0"}));
+        assert_eq!(theme["parent"], json!({"id": DEFAULT, "version": VERSION}));
         for (address, (old, new)) in
             { addresses.iter() }.zip(before.iter().zip(seen(&server, addresses)))
         {
@@ -170,9 +170,9 @@ fn the_start_names_the_child_and_its_parent() {
     show(&site, child(""));
     let (said, _) = told(&site);
     assert!(
-        said.contains(
-            "theme       acme/harbour 0.1.0, with its parent whispercms/default 0.1.0; routes 1;"
-        ),
+        said.contains(&format!(
+            "theme       acme/harbour 0.1.0, with its parent {DEFAULT} {VERSION}; routes 1;"
+        )),
         "{said}"
     );
     assert!(

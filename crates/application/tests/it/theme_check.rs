@@ -327,7 +327,7 @@ fn never_of(
     let accepts = format!("\n[accepts]\n{refusals}\n[accepts.feeds]\n{feeds}");
     let language = "routes = [\"GET fallback\"]\n";
     let plain = Package::theme("acme/plain", "1.0.0")
-        .manifest_with("\"^0.3\"", "\"^0.3.8\"")
+        .manifest_with("\"^0.3\"", "\"^0.3.11\"")
         .manifest_with(language, &format!("{language}{accepts}"));
     let says = |id: &str| {
         Package::plugin(id, "1.0.0").requesting(Capability::ProposeResponses, Need::Optional)
