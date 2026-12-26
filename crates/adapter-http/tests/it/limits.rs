@@ -34,6 +34,7 @@ fn the_limits_are_those_that_are_documented() {
     assert_eq!(limits.visitor_messages, 4 << 20);
     assert_eq!(limits.endpoint_wait, Duration::from_secs(1));
     assert!((1..=8).contains(&limits.endpoint_places));
+    assert!((4..=64).contains(&limits.pages));
     assert_eq!(limits.finishing, Duration::from_secs(30));
     assert_eq!(limits.pause, Duration::from_millis(100));
 }

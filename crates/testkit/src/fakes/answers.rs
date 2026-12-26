@@ -11,6 +11,7 @@ use application::serving::{Answer, AnswerError, Answers, Finding, FoundItem, Med
 use application::themes::SitePage;
 use domain::address::{Address, PageNumber, Paged, Target};
 use domain::configuration::BaseAddress;
+use domain::feed::FeedFormat;
 use domain::media::MediaType;
 use domain::policy::ExtensionId;
 use domain::proposal::{
@@ -72,6 +73,8 @@ pub struct FakeAnswers {
     items: BTreeMap<String, FoundItem>,
     /// Where the search page is.
     searches: BTreeSet<String>,
+    /// Where the feeds are.
+    feeds: BTreeSet<String>,
     /// Each file, and the bytes that reading it gives.
     files: Vec<(MediaFile, Vec<u8>)>,
     asked: Mutex<Vec<(String, Option<String>, Timestamp)>>,
@@ -101,6 +104,13 @@ impl FakeAnswers {
     pub fn searching(mut self, path: &str, answer: Answer) -> Self {
         self.searches.insert(path.to_owned());
         self.with(path, answer)
+    }
+
+    /// The same answers with an RSS feed found at `path`, whatever is answered there.
+    #[must_use]
+    pub fn feeding(mut self, path: &str) -> Self {
+        self.feeds.insert(path.to_owned());
+        self
     }
 
     /// The same answers with a file of `bytes` at `path`.
@@ -255,7 +265,7 @@ impl Answers for FakeAnswers {
             })),
             _ => Ok(Finding {
                 item: self.items.get(path).cloned(),
-                feed: None,
+                feed: self.feeds.contains(path).then_some(FeedFormat::Rss),
                 place: if self.searches.contains(path) {
                     Place::Shown {
                         target: Paged {

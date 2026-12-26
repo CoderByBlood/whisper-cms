@@ -1261,7 +1261,7 @@ A server must serve only verified commits, always start in the same order, and n
 The server needs routing of its own, since every address is resolved by the index, and limits on what a visitor may take.
 
 **Decision:**  
-`adapter-http` uses `hyper` and `tokio`. (It began with HTTP/1.1 and without encryption, which was left to a proxy; AD-070 and AD-071 replace that.) Requests are answered on up to 64 blocking threads, as the index and the files are read without `async`; only the adapter knows of `async`. `/_whisper/` holds the server's own addresses. Limits hold for each connection and for all together.
+`adapter-http` uses `hyper` and `tokio`. (It began with HTTP/1.1 and without encryption, which was left to a proxy; AD-070 and AD-071 replace that.) Requests are answered on up to 64 blocking threads, as the index and the files are read without `async`; only the adapter knows of `async`. How many pages are made at the same moment is AD-144. `/_whisper/` holds the server's own addresses. Limits hold for each connection and for all together.
 
 **Rationale:**  
 - A framework's router would have one route.  
@@ -2562,3 +2562,18 @@ The widgets of WhisperCMS are prepared with the menus (AD-139) and kept in the s
 
 **Consequences:**  
 - The first page after a start, or after an item appears, takes a little longer.
+
+## 9.145 AD-144 — As Many Pages at Once as the Processors Are Good For
+**Context:**  
+Pages were made on up to 64 threads at once, whatever the machine. Making a page is almost only work for the processor: about a quarter of a millisecond of it. With 50 visitors on four processors, the threads interrupted each other, and the slowest twentieth of the pages took three times as long as the average. On a slow machine that was more than the 50 ms that the specifications allow.
+
+**Decision (2026-12-26):**  
+At most four pages for each processor are made at the same moment, and at most 64 (`Limits::pages`). More wait, the first to come first, without a thread. A search or a feed gives its place back as soon as it is known to be one, as it waits for a place among the costly ones (AD-122, AD-129). Health, endpoints, and what runs after an answer do not need a place.
+
+**Rationale:**  
+- A page that has begun is finished soon, instead of all being finished late.  
+- More than one for each processor, as a page may wait for the disk. Four and sixteen for four processors were measured, and thirty-two and more were worse.  
+- Rejected: fewer threads (searches and feeds wait on them, and would keep pages from being made).
+
+**Consequences:**  
+- With up to four processors, the 16 answers of one visitor can take every place. Whoever comes next is the next to get one.

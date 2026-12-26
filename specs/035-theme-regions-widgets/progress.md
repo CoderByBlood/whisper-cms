@@ -31,4 +31,8 @@ Instructions compared with `39428e53`, on Linux (ARM), for sites without widgets
 `search/words` was not run here. `proposals/none` was at +4.3 % at first, and is at −4.0 % since a page without proposals returns at once. The new `serving/regions`, a page with each kind of widget: 323,465
 instructions, 14.1 µs.
 
+CI's first run failed two timing tests: the sidebar of this feature (54.1 ms) and the settings of feature 29 (60.0 ms), where 50 ms are allowed. The settings are as fast as on `39428e53`, and had failed on CI
+before (53 to 67 ms in features 29 and 30). Up to 64 pages were made at once and interrupted each other; now it is four for each processor (AD-144). On Linux (ARM), 95 % within, with four and with two processors:
+the sidebar 13.1 → 7.9 ms and 25.6 → 12.2 ms, the settings 12.4 → 8.4 ms and 16.5 → 11.4 ms.
+
 Not done: the trial by somebody who has never placed a widget (SC-001, step 7 of `quickstart.md`). The user was asked on 2026-12-26 who could do it, and has named nobody yet.
