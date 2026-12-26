@@ -241,6 +241,10 @@ fn shown(step: &StartStep<'_, Vec<u8>, FakeCompiled>) -> String {
         StartStep::Warning(StartWarning::MenusLeadNowhere(missing)) => {
             format!("menus {missing:?}")
         }
+        StartStep::Warning(StartWarning::WidgetsNotShown(unshown)) => {
+            let unshown = unshown.iter().map(|(at, why)| format!("{at} {why}"));
+            unshown.collect::<Vec<_>>().join(", ")
+        }
         StartStep::Warning(StartWarning::Theme { theme, why }) => format!("{theme} {why:?}"),
         StartStep::Warning(StartWarning::RoutesHidden { theme, routes }) => {
             let routes: Vec<_> = routes.iter().map(ToString::to_string).collect();
@@ -733,4 +737,23 @@ fn entries_of_menus_that_lead_to_nothing_are_told_of() {
     assert_eq!(told.last().map(String::as_str), Some(missing));
     let menus = |one: &&String| one.starts_with("menus");
     assert_eq!(told.iter().filter(menus).count(), 1);
+}
+
+/// specs/035-theme-regions-widgets FR-012: the site is served all the same, and the start says so once.
+#[test]
+fn widgets_that_cannot_be_shown_are_told_of() {
+    let instance = Instance::new();
+    let widgets = "[regions]\nsidebar = [{ widget = \"search\" }, { widget = \"acme/shop:offers\" }, \
+                   { widget = \"html\", html = \"<b\" }]\n";
+    let settings = "schema = 1\n[site]\ntitle = \"The site\"\nbase_address = \"https://example.com/\"\n\
+                    [environments]\nproduction = \"main\"\n";
+    let site = document(&format!("{settings}{widgets}"));
+    instance.site.files.register("title = 1\n", site);
+    let (started, told) = instance.start();
+    started.unwrap();
+    let unshown = "regions.sidebar[1].widget what it names is not there, regions.sidebar[2].html its HTML is not \
+                   permitted";
+    assert_eq!(told.last().map(String::as_str), Some(unshown));
+    let widgets = |one: &&String| one.starts_with("regions");
+    assert_eq!(told.iter().filter(widgets).count(), 1);
 }

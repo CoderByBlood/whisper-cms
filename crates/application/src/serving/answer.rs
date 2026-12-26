@@ -19,11 +19,11 @@ use super::ports::{
 use super::view::{AboutSite, Reader, SEARCH_FIELD, Searching, SiteView};
 use crate::configuration::redirects::site_path;
 use crate::extensions::{ExtensionStates, RequestFacts, Sandbox};
-use crate::feeds::{self, FeedError, FeedMarkup};
+use crate::feeds::{self, FeedError};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
 use crate::places::CostlyPlaces;
-use crate::proposals::BeforePage;
+use crate::proposals::{BeforePage, InsertionMarkup};
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
 use crate::themes::{self, ActiveTheme, Shown, Suggested, Themes, Wanted};
@@ -76,7 +76,7 @@ where
     I: ContentIndex + Send + Sync + 'static,
     F: SiteFiles + 'static,
     K: RenderedItems + 'static,
-    P: ContentMarkup + FeedMarkup + Send + Sync + 'static,
+    P: ContentMarkup + InsertionMarkup + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
     S: Sandbox + 'static,
     T: ExtensionStates + 'static,
@@ -164,6 +164,7 @@ where
             let suggested = Suggested {
                 instead,
                 entries: &before.entries,
+                widgets: &before.widgets,
             };
             themes::answer(&self.themes, &view, wanted, asked, suggested).map(Answer::from)
         };

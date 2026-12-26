@@ -59,8 +59,9 @@ impl fmt::Display for Proposal {
 }
 
 /// What [`Host::propose`](crate::Host::propose) takes: a [`Status`], a [`Redirect`], a [`Header`], an
-/// [`Insert`] of [`Meta`], [`Link`], [`Html`], or an [`Element`] of a feed, and a
-/// [`MenuItem`](crate::MenuItem) at one end of a location of the theme. A [`Script`] needs a capability
+/// [`Insert`] of [`Meta`], [`Link`], [`Html`], or an [`Element`] of a feed, a
+/// [`MenuItem`](crate::MenuItem) at one end of a location of the theme, and what a
+/// [`Widget`](crate::Widget) of the plugin shows. A [`Script`] needs a capability
 /// of its own, and so goes to [`Host::add_script`](crate::Host::add_script).
 ///
 /// ```compile_fail
@@ -563,9 +564,9 @@ pub enum Refusal {
     Malformed,
     /// The handler made as many as it may, or the plugin added as many entries to the menus of the page.
     TooMany,
-    /// It, or all that the handler inserts together, is too large.
+    /// It, or all insertions and widgets of the handler together, are too large.
     TooLarge,
-    /// A status, a redirect, or an entry of a menu, and the page is made.
+    /// A status, a redirect, an entry of a menu, or a widget, and the page is made.
     TooLate,
     /// A status that a plugin may not propose.
     Status,
@@ -579,7 +580,7 @@ pub enum Refusal {
     Place,
     /// A name of a `meta` entry, a relation of a link, or an element of a feed, that is not permitted.
     Entry,
-    /// HTML that the site does not permit in content.
+    /// HTML that the site does not permit in content, or a widget with an `id`.
     Markup,
     /// A script from an address that the site does not grant.
     Source,
@@ -647,7 +648,7 @@ impl fmt::Display for Refusal {
             Self::Value => f.write_str("one of its values is not permitted"),
             Self::Place => f.write_str("it does not belong at this place"),
             Self::Entry => f.write_str("this name, relation, or element is not permitted"),
-            Self::Markup => f.write_str("it has HTML that the site does not permit in content"),
+            Self::Markup => f.write_str("it has HTML that the site does not permit in content, or is a widget with an `id`"),
             Self::Source => f.write_str("the site does not grant scripts from this address"),
             Self::Other(number) => write!(f, "the host's reason has the number {number}"),
         }

@@ -39,24 +39,17 @@ fn the_menu_of_the_guide_is_listed_and_shown_as_it_says() {
     let site = site();
     let (said, _) = validated(&site, 0);
     assert!(!said.contains("error"), "{said}");
-    assert_status(&site.pull(&[]), 0);
     let commands = block("menu", "commands");
-    let commands = commands
-        .lines()
-        .filter_map(|line| line.strip_prefix("whisper "));
-    let commands: Vec<Vec<&str>> = commands.map(|line| line.split(' ').collect()).collect();
-    assert_eq!(commands[0], ["validate"]);
-    let outputs = commands[1..].iter().map(|args| {
-        let output = site.whisper(args, &[], None);
-        assert_status(&output, 0);
-        text(&output.stdout)
-    });
-    let outputs: Vec<_> = outputs.collect();
-    let shown = outputs.last().unwrap();
+    assert!(commands.starts_with("whisper validate\ngit commit -S "));
+    // The server takes the commit over, and the command says what it shows.
+    let server = serve(&site);
+    let output = site.whisper(&["menu", "show"], &[], None);
+    assert_status(&output, 0);
+    let shown = text(&output.stdout);
     let (moment, menus) = shown.split_once("\n\n").unwrap();
     assert!(moment.starts_with("moment: "), "{shown}");
     assert_eq!(menus, block("menu", "shown"));
-    let page = serve(&site).get("/about/").text();
+    let page = server.get("/about/").text();
     let expected = [
         "Home /",
         "*About /about/",

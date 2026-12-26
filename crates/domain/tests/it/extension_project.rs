@@ -22,6 +22,7 @@ use domain::service::{Service, ServiceHost, Services, WrittenService};
 use domain::setting::{About, SettingDeclaration, SettingDeclarations, SettingName, SettingType};
 use domain::template::TemplateName;
 use domain::theme::{Offer, OfferedFor, Offers, Route, Routes};
+use domain::widget::WidgetName;
 use serde_json::json;
 
 type TestResult = Result<(), String>;
@@ -132,6 +133,12 @@ fn each_setting_comes_from_its_place_in_the_project() {
             "templates",
             "package.metadata.whispercms.templates",
             "whispercms.templates",
+        ),
+        (
+            Setting::Widgets,
+            "widgets",
+            "package.metadata.whispercms.widgets",
+            "whispercms.widgets",
         ),
         (
             Setting::Accepts,
@@ -540,6 +547,13 @@ fn a_theme_says_what_it_accepts() -> TestResult {
         compose(&[("menus", false)], &theme)?.map_err(|problems| format!("{problems:?}"))?;
     assert!(!menus.accepts.accepts_entries());
     assert_eq!(menus.host.to_string(), "^0.3.11");
+    let widgets = compose(&[("widgets", true), ("menus", true)], &theme)?
+        .map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(widgets.host.to_string(), "^0.3");
+    let widgets = compose(&[("widgets", false), ("menus", false)], &theme)?
+        .map_err(|problems| format!("{problems:?}"))?;
+    assert!(!widgets.accepts.accepts_widgets());
+    assert_eq!(widgets.host.to_string(), "^0.3.12");
     let all = compose(&[("scripts", true)], &theme)?.map_err(|problems| format!("{problems:?}"))?;
     assert_eq!(all.accepts, AcceptanceRules::default());
     assert_eq!(all.host.to_string(), "^0.3");
@@ -953,10 +967,19 @@ fn a_theme_says_what_it_does_with_templates() -> TestResult {
         "{}",
         manifest.to_toml()
     );
+    let places = json!({"regions": {"side": {"description": "Beside"}}, "locations": {
+        "primary": {"description": "Above"},
+    }});
+    let manifest = said(places, &theme)?.map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(manifest.host.to_string(), "^0.3.12");
+    let tables = "\n[templates.locations.primary]\ndescription = \"Above\"\n\
+                  \n[templates.regions.side]\ndescription = \"Beside\"\n";
+    let written = manifest.to_toml();
+    assert!(written.ends_with(tables), "{written}");
     // Nothing said needs nothing new.
     for nothing in [
         json!({}),
-        json!({"hierarchy": false, "offers": {}, "locations": {}}),
+        json!({"hierarchy": false, "offers": {}, "locations": {}, "regions": {}}),
     ] {
         let manifest = said(nothing, &theme)?.map_err(|problems| format!("{problems:?}"))?;
         assert_eq!(manifest.templates, Templates::default());
@@ -996,34 +1019,41 @@ fn problems_of(templates: serde_json::Value) -> Vec<String> {
 const OF: &str = "of `whispercms.templates`";
 
 #[test]
-fn every_problem_of_the_locations_of_a_project_is_told() {
+fn every_problem_of_the_places_of_a_project_is_told() {
+    for places in ["locations", "regions"] {
+        check_places(places);
+    }
+}
+
+/// Every problem of the table `places` of a project is told.
+fn check_places(places: &str) {
     let (problems, of) = (problems_of, OF);
-    let location = |json: serde_json::Value| problems(json!({"locations": {"side": json}}));
+    let location = |json: serde_json::Value| problems(json!({places: {"side": json}}));
     assert_eq!(
         location(json!("x")),
-        [format!("`locations.side` {of} must be a table")]
+        [format!("`{places}.side` {of} must be a table")]
     );
     assert_eq!(
         location(json!({})),
-        [format!("`locations.side.description` {of} is required")]
+        [format!("`{places}.side.description` {of} is required")]
     );
     assert_eq!(
         location(json!({"description": 1, "name": "x"})),
         [
-            format!("`locations.side.description` {of} must be text"),
-            format!("`locations.side.name` {of} is no setting of templates"),
+            format!("`{places}.side.description` {of} must be text"),
+            format!("`{places}.side.name` {of} is no setting of templates"),
         ]
     );
-    let named = problems(json!({"locations": {"side-bar": {"description": "x"}}}));
+    let named = problems(json!({places: {"side-bar": {"description": "x"}}}));
     assert_eq!(named.len(), 1, "{named:?}");
     let many = |count: usize| {
         let all = (0..count).map(|at| (format!("l{at}"), json!({"description": "x"})));
-        problems(json!({"locations": all.collect::<serde_json::Map<_, _>>()}))
+        problems(json!({places: all.collect::<serde_json::Map<_, _>>()}))
     };
     assert_eq!(many(16), Vec::<String>::new());
     assert_eq!(
         many(17),
-        [format!("`locations` {of} must have at most 16 entries")]
+        [format!("`{places}` {of} must have at most 16 entries")]
     );
 }
 
@@ -1121,4 +1151,104 @@ fn an_offer_is_for_the_kinds_that_it_names() -> TestResult {
         assert!(!offers.has(&other, ContentKind::Page));
     }
     Ok(())
+}
+
+/// A Rust project that offers `widgets`.
+fn offering(widgets: serde_json::Value) -> RawSettings {
+    RawSettings {
+        widgets: Some(widgets),
+        ..raw()
+    }
+}
+
+/// specs/035-theme-regions-widgets contracts/configuration.md, *`extension.toml` of a plugin*.
+#[test]
+fn a_plugin_offers_widgets() -> TestResult {
+    let two =
+        json!({"offers": {"description": "The \"offers\""}, "note": {"description": "A note"}});
+    let proposes = shape(vec![proposing("response")]);
+    let composed = |raw: &RawSettings, built: &Built, shape: &ModuleShape| -> Result<_, String> {
+        Ok(compose(&settings(raw)?, built, shape))
+    };
+    let manifest = composed(&offering(two.clone()), &built(&[])?, &proposes)?
+        .map_err(|problems| format!("{problems:?}"))?;
+    let names: Vec<_> = manifest
+        .widgets
+        .all()
+        .keys()
+        .map(WidgetName::as_str)
+        .collect();
+    assert_eq!(names, ["note", "offers"]);
+    assert_eq!(manifest.host.to_string(), "^0.3.12");
+    let tables = "\n[widgets.note]\ndescription = \"A note\"\n\
+                  \n[widgets.offers]\ndescription = \"The \\\"offers\\\"\"\n";
+    let written = manifest.to_toml();
+    assert!(written.ends_with(tables), "{written}");
+    let none = composed(&offering(json!({})), &built(&[])?, &shape(Vec::new()))?;
+    let none = none.map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(none.host.to_string(), "^0.3");
+    let source = "`package.metadata.whispercms.widgets` offers widgets, ";
+    for (built, shape, why) in [
+        (plain_theme()?, proposes, "which only plugins do; delete it"),
+        (
+            built(&[])?,
+            shape(Vec::new()),
+            "and the module proposes nothing; delete it",
+        ),
+    ] {
+        let Err(problems) = composed(&offering(two.clone()), &built, &shape)? else {
+            return Err(why.to_owned());
+        };
+        let message = format!("{source}{why}");
+        assert_eq!(
+            told(&problems),
+            [(Setting::Widgets, "invalid-value", message)]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn every_problem_of_the_widgets_of_a_project_is_told() {
+    let problems = |widgets| {
+        let read = ProjectSettings::new(Language::AssemblyScript, &offering(widgets)).err();
+        let problems = told(&read.unwrap_or_default()).into_iter();
+        let messages = problems.map(|(setting, code, message)| {
+            assert_eq!((setting, code), (Setting::Widgets, "invalid-value"));
+            message
+        });
+        messages.collect::<Vec<_>>()
+    };
+    let of = "of `whispercms.widgets`";
+    for (widgets, message) in [
+        (json!(1), "`whispercms.widgets` must be a table".to_owned()),
+        (
+            json!({"offers": 1}),
+            format!("`offers` {of} must be a table"),
+        ),
+        (
+            json!({"offers": {}}),
+            format!("`offers.description` {of} is required"),
+        ),
+        (
+            json!({"offers": {"description": 1}}),
+            format!("`offers.description` {of} must be text"),
+        ),
+        (
+            json!({"offers": {"description": "x", "title": "x"}}),
+            format!("`offers.title` {of} is no setting of widgets"),
+        ),
+    ] {
+        assert_eq!(problems(widgets), [message]);
+    }
+    let named = problems(json!({"Offers": {"description": "x"}}));
+    assert!(
+        named.len() == 1 && named.concat().starts_with("`Offers` of "),
+        "{named:?}"
+    );
+    let many = |count: usize| {
+        let all = (0..count).map(|at| (format!("w{at}"), json!({"description": "x"})));
+        problems(all.collect::<serde_json::Map<_, _>>().into()).len()
+    };
+    assert_eq!((many(16), many(17)), (0, 1));
 }

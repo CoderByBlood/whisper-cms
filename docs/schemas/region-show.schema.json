@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper region show --format json",
+  "description": "The regions of a site and of its theme with their widgets as visitors see them at a moment, and why widgets are left out, as `whisper region show --format json` writes them (specs/035-theme-regions-widgets contracts/whisper-cli.md). A refusal is written as every listing command writes one: `outcome` `refused`, with `reason` and `message`.",
+  "type": "object",
+  "required": ["outcome", "commit", "moment", "regions"],
+  "additionalProperties": false,
+  "properties": {
+    "outcome": { "const": "listed" },
+    "commit": {
+      "description": "The commit the content index was built from, which is the one checked out.",
+      "type": "string"
+    },
+    "moment": {
+      "description": "The moment the listing is for, in UTC.",
+      "type": "string"
+    },
+    "regions": {
+      "description": "The regions of the theme by name, and then the others that the site fills.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/region" }
+    }
+  },
+  "$defs": {
+    "region": {
+      "type": "object",
+      "required": ["name", "there", "widgets"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "there": {
+          "description": "Whether the theme has it; `null` if the theme cannot be read. The built-in pages have none.",
+          "type": ["boolean", "null"]
+        },
+        "widgets": {
+          "description": "Its widgets, in order.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/widget" }
+        }
+      }
+    },
+    "widget": {
+      "type": "object",
+      "required": ["widget", "title", "links", "each_page", "left_out"],
+      "additionalProperties": false,
+      "properties": {
+        "widget": { "description": "What it is, as `site.toml` names it.", "type": "string" },
+        "title": {
+          "description": "What is above it; `null` for nothing, or if its plugin gives it.",
+          "type": ["string", "null"]
+        },
+        "links": {
+          "description": "How many links it shows; `null` for one that is no list, or that visitors do not see.",
+          "type": ["integer", "null"]
+        },
+        "each_page": {
+          "description": "Whether its plugin gives it for each page, so that it is not known here what visitors see.",
+          "type": "boolean"
+        },
+        "left_out": {
+          "description": "Why visitors do not see it; `null` if they do.",
+          "enum": [null, "nothing-to-list", "no-search", "missing", "html", "empty-menu", "not-loaded", "not-granted", "discarded"]
+        }
+      }
+    }
+  }
+}

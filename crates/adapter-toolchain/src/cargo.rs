@@ -66,6 +66,7 @@ pub fn settings(cargo: &Path, project: &Path) -> Result<RawSettings, ToolchainEr
             optional: names(ours("optional")),
             scripts: names(ours("scripts")),
             templates: ours("templates").cloned(),
+            widgets: ours("widgets").cloned(),
             accepts: accepted(ours("accepts")),
         }
     })

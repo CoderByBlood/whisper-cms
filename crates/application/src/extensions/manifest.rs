@@ -14,7 +14,7 @@ use domain::template::TemplateLanguage;
 use super::accepts::accepts;
 use super::declared_endpoints::endpoints;
 use super::declared_services::services;
-use super::offered::templates;
+use super::offered::{templates, widgets};
 use super::parent::{is_child, parent};
 use super::plugin_events::{emits, listens};
 use super::requests::{events, requests};
@@ -194,6 +194,20 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         summary: "The places where the theme can show a menu, each a `[templates.locations.<location>]` table; themes only.",
     },
     Field {
+        name: "templates.regions",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The places where the theme can show widgets, each a `[templates.regions.<region>]` table; themes only.",
+    },
+    Field {
+        name: "widgets",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The widgets that it offers to owners, each a `[widgets.<widget>]` table; plugins only.",
+    },
+    Field {
         name: "accepts.status",
         kind: FieldKind::Boolean,
         required: false,
@@ -262,6 +276,13 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         required: false,
         default: Some("true"),
         summary: "Whether the theme accepts the entries that plugins add to its menus.",
+    },
+    Field {
+        name: "accepts.widgets",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts the widgets of plugins that the owner places.",
     },
     Field {
         name: "accepts.feeds.status",
@@ -350,6 +371,13 @@ pub(super) struct ManifestRead {
     pub(super) problems: Vec<Problem>,
 }
 
+/// The kind that is written as `text`.
+fn kind_named(text: &str) -> Result<ExtensionKind, InvalidValue> {
+    ExtensionKind::named(text).ok_or(InvalidValue::Malformed {
+        reason: "must be `plugin` or `theme`",
+    })
+}
+
 /// Reads the manifest in `file`. When its schema version is not supported, that is the only problem,
 /// because the rest follows another schema.
 pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
@@ -369,11 +397,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         ExtensionId::parse(text).and_then(|id| installed_at(&id).map(|_| id))
     });
     let version = value(&walk, "version", &mut problems, ExtensionVersion::parse);
-    let kind = value(&walk, "kind", &mut problems, |text| {
-        ExtensionKind::named(text).ok_or(InvalidValue::Malformed {
-            reason: "must be `plugin` or `theme`",
-        })
-    });
+    let kind = value(&walk, "kind", &mut problems, kind_named);
     let host = value(
         &walk,
         "host_interface",
@@ -410,6 +434,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         &mut problems,
     );
     let templates = take(Some(templates(&walk, kind)), &mut problems);
+    let widgets = widgets(&walk, kind, capabilities.as_ref(), &mut problems);
     let accepts = take(Some(accepts(&walk, kind)), &mut problems);
     let place = |setting| walk.leaf(setting).map(|leaf| leaf.node.position);
     let required = id
@@ -436,6 +461,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.template_language = template_language;
             manifest.scripts = scripts.unwrap_or_default();
             manifest.templates = templates.unwrap_or_default();
+            manifest.widgets = widgets.unwrap_or_default();
             manifest.accepts = accepts.unwrap_or_default();
             manifest
         });

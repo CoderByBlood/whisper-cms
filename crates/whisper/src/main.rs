@@ -17,6 +17,7 @@ mod parent;
 mod proxy;
 mod rebuild_index;
 mod redirect_list;
+mod region_show;
 mod report;
 mod repository;
 mod search;
@@ -46,7 +47,7 @@ use clap::Parser;
 
 use crate::cli::{
     AddressCommand, Cli, Command, ContentCommand, MenuCommand, PolicyCommand, RedirectCommand,
-    TaxonomyCommand, ThemeCommand, TypeCommand,
+    RegionCommand, TaxonomyCommand, ThemeCommand, TypeCommand,
 };
 use crate::report::ExitStatus;
 
@@ -139,6 +140,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Content(ContentCommand::List(args)) => content_list::run(args, metrics),
         Command::Content(ContentCommand::Render(args)) => content_render::run(args, metrics),
         Command::Menu(MenuCommand::Show(args)) => menu_show::run(args, metrics),
+        Command::Region(RegionCommand::Show(args)) => region_show::run(args, metrics),
         Command::Taxonomy(TaxonomyCommand::List(args)) => taxonomy_list::run(args, metrics),
         Command::Type(TypeCommand::List(args)) => type_list::run(args, metrics),
         Command::Address(AddressCommand::Resolve(args)) => address_resolve::run(args, metrics),

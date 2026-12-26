@@ -23,7 +23,7 @@ const SIGNATURE: &str = "files.sha256.sig";
 
 /// The version of the package. A child theme names those that it works with, such as `^0.1`, so this changes with
 /// what the package has, in the way of Semantic Versioning.
-const VERSION: &str = "0.1.1";
+const VERSION: &str = "0.1.2";
 
 /// The comment of a key that only stands in for the one of the project.
 const THROWAWAY: &str = "throwaway";

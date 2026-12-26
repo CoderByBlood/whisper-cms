@@ -151,6 +151,8 @@ pub struct ListedMenu {
     pub name: MenuName,
     /// The locations that it is assigned to.
     pub locations: Vec<LocationName>,
+    /// The regions with a widget that shows it.
+    pub regions: Vec<LocationName>,
     /// Its entries, each before those below it.
     pub entries: Vec<ListedEntry>,
 }
@@ -241,6 +243,7 @@ fn listed<I: ContentIndex>(
     Ok(ListedMenu {
         name: name.clone(),
         locations: assigned.map(|(location, _)| location.clone()).collect(),
+        regions: site.regions().showing(name).cloned().collect(),
         entries,
     })
 }

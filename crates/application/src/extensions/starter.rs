@@ -27,7 +27,7 @@ const ASSEMBLYSCRIPT: [&str; 6] = [
 ];
 
 /// The files of a theme in Rust, in the order they are written.
-const RUST_THEME: [&str; 55] = [
+const RUST_THEME: [&str; 68] = [
     "Cargo.toml",
     "src/lib.rs",
     "templates/layout.html",
@@ -52,6 +52,15 @@ const RUST_THEME: [&str; 55] = [
     "templates/parts/footer-menu.html",
     "templates/parts/missing.html",
     "templates/parts/footer.html",
+    "templates/parts/sidebar.html",
+    "templates/parts/widget.html",
+    "templates/parts/widgets/recent-posts.html",
+    "templates/parts/widgets/categories.html",
+    "templates/parts/widgets/tag-cloud.html",
+    "templates/parts/widgets/search.html",
+    "templates/parts/widgets/archives.html",
+    "templates/parts/widgets/menu.html",
+    "templates/parts/widgets/html.html",
     "assets/site.css",
     "assets/mode.js",
     "tests/pages.toml",
@@ -80,13 +89,17 @@ const RUST_THEME: [&str; 55] = [
     "tests/menus/content/pages/about.md",
     "tests/menus/content/pages/team.md",
     "tests/menus/content/pages/plans.md",
+    "tests/widgets.toml",
+    "tests/widgets/site.toml",
+    "tests/widgets/content/posts/a-boat.md",
+    "tests/widgets/content/taxonomies/categories.toml",
     "tests/pages.rs",
     "README.md",
     ".gitignore",
 ];
 
 /// The files of a theme in `AssemblyScript`, in the order they are written.
-const ASSEMBLYSCRIPT_THEME: [&str; 55] = [
+const ASSEMBLYSCRIPT_THEME: [&str; 68] = [
     "package.json",
     "assembly/index.ts",
     "assembly/tsconfig.json",
@@ -112,6 +125,15 @@ const ASSEMBLYSCRIPT_THEME: [&str; 55] = [
     "templates/parts/footer-menu.html",
     "templates/parts/missing.html",
     "templates/parts/footer.html",
+    "templates/parts/sidebar.html",
+    "templates/parts/widget.html",
+    "templates/parts/widgets/recent-posts.html",
+    "templates/parts/widgets/categories.html",
+    "templates/parts/widgets/tag-cloud.html",
+    "templates/parts/widgets/search.html",
+    "templates/parts/widgets/archives.html",
+    "templates/parts/widgets/menu.html",
+    "templates/parts/widgets/html.html",
     "assets/site.css",
     "assets/mode.js",
     "tests/pages.toml",
@@ -140,6 +162,10 @@ const ASSEMBLYSCRIPT_THEME: [&str; 55] = [
     "tests/menus/content/pages/about.md",
     "tests/menus/content/pages/team.md",
     "tests/menus/content/pages/plans.md",
+    "tests/widgets.toml",
+    "tests/widgets/site.toml",
+    "tests/widgets/content/posts/a-boat.md",
+    "tests/widgets/content/taxonomies/categories.toml",
     "README.md",
     ".gitignore",
 ];

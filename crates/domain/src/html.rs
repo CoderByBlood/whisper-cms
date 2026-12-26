@@ -3,6 +3,7 @@
 
 mod address;
 mod anchor;
+mod identifiers;
 mod names;
 mod permitted;
 mod text;
@@ -11,6 +12,7 @@ mod whole;
 pub use address::{AddressUse, candidates};
 pub(crate) use address::{absolute, plain};
 pub use anchor::Anchor;
+pub use identifiers::has_identifiers;
 pub use names::{AttributeName, ElementName};
 pub use permitted::{MAX_ADDITIONS, PermittedHtml};
 pub use whole::whole;

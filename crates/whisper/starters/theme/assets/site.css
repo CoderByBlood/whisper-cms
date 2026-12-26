@@ -134,6 +134,7 @@ footer h2 {
 }
 /* Large enough to be hit with a finger. */
 nav a,
+aside li a,
 .row a {
   display: inline-block;
   min-width: 1.5rem;
@@ -190,8 +191,64 @@ header nav {
 }
 /* The entry of this page, and those that it is below. */
 nav a[aria-current],
+aside a[aria-current],
 .on {
   font-weight: bold;
+}
+
+/* What is beside the content: after it on a narrow screen, and on a wide one in a column of its own. */
+aside {
+  margin-top: 3rem;
+  border-top: 1px solid var(--line);
+}
+aside h3 {
+  font-size: 1rem;
+}
+aside ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+aside li ul {
+  padding-inline-start: 1rem;
+}
+aside .text ul {
+  padding-inline-start: 1.5rem;
+  list-style: disc;
+}
+.cloud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.75rem;
+}
+.size-2 {
+  font-size: 1.125em;
+}
+.size-3 {
+  font-size: 1.25em;
+}
+.size-4 {
+  font-size: 1.375em;
+}
+.size-5 {
+  font-size: 1.5em;
+}
+@media (min-width: 60rem) {
+  body:has(> aside) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    align-items: start;
+    column-gap: 3rem;
+    max-width: 61rem;
+  }
+  body:has(> aside) > :not(main, aside) {
+    grid-column: 1 / -1;
+  }
+  body > aside {
+    margin-top: 0;
+    border-top: 0;
+  }
 }
 
 .terms {
@@ -246,6 +303,7 @@ td {
   form,
   button,
   nav,
+  aside,
   .skip {
     display: none;
   }

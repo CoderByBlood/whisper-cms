@@ -15,6 +15,7 @@ use domain::extension::{
 };
 use domain::policy::{ExtensionId, PolicySet};
 use domain::setting::{FileValues, Settings};
+use domain::widget::PluginWidget;
 
 use super::check::Watch;
 use super::contents::at;
@@ -153,6 +154,17 @@ impl<L, T> LoadedExtensions<L, T> {
         let child = child.filter(|child| child.child.0 == *theme);
         let code = child.map_or(theme, |child| &child.code.0);
         self.loaded.iter().find(|one| one.id() == code)
+    }
+
+    /// Whether a plugin that is loaded offers `widget`.
+    #[must_use]
+    pub fn offers(&self, widget: &PluginWidget) -> bool {
+        let mut loaded = self.loaded.iter();
+        let plugin = loaded.find(|one| *one.id() == widget.plugin);
+        plugin.is_some_and(|one| {
+            let widgets = &one.package.manifest().widgets;
+            widgets.all().contains_key(&widget.name)
+        })
     }
 
     /// Identifies which packages are loaded with which capabilities, which are refused for what

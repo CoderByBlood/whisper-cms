@@ -286,3 +286,32 @@ fn menus_have_one_fingerprint_however_they_are_written_and_are_told_where_they_a
     let twice = parse("[menu_locations]\nprimary = \"a\"\nprimary = \"b\"\n").unwrap_err();
     assert_eq!(twice.first().map(|(at, _)| at.line), Some(3));
 }
+
+/// specs/035-theme-regions-widgets contracts/configuration.md.
+#[test]
+fn widgets_have_one_fingerprint_however_they_are_written_and_are_told_where_they_are_wrong() {
+    let site = "schema = 1\n[site]\ntitle = \"A\"\nbase_address = \"https://a.example/\"\n\
+                [environments]\nproduction = \"main\"\n";
+    let print = |more: &str| {
+        let site = validated(&format!("{site}{more}")).unwrap();
+        site.fingerprint()
+    };
+    let lines = "[regions]\nsidebar = [\n  { widget = \"search\" },\n  { widget = \"archives\", count = 7 },\n]\n";
+    let tables = "[[regions.sidebar]]\nwidget = \"search\"\n[[regions.\"sidebar\"]]\ncount = 7\nwidget = 'archives'\n";
+    assert_eq!(print(lines), print(tables));
+    // What is the default is as if it were not written, and a site without regions is as before.
+    let written = lines.replace("count = 7", "count = 7, by = \"month\"");
+    assert_eq!(print(lines), print(&written));
+    assert_eq!(print(""), print("[regions]\n"));
+    for (from, to) in [
+        ("sidebar", "footer"),
+        ("7", "8"),
+        ("\"search\"", "\"search\", title = \"\""),
+        ("\"search\"", "\"acme/shop:offers\""),
+    ] {
+        assert_ne!(print(lines), print(&lines.replace(from, to)), "{from}");
+    }
+    let told = validated(&format!("{site}{}", lines.replace('7', "0"))).unwrap_err();
+    assert!(told.contains("line: 10, column: 34"), "{told}");
+    assert!(told.contains("regions.sidebar[1].count"), "{told}");
+}

@@ -52,13 +52,22 @@ const FILES: &[(&str, &[u8])] = package![
     "templates/parts/missing.html"
     "templates/parts/pages.html"
     "templates/parts/say.html"
+    "templates/parts/sidebar.html"
+    "templates/parts/widget.html"
+    "templates/parts/widgets/archives.html"
+    "templates/parts/widgets/categories.html"
+    "templates/parts/widgets/html.html"
+    "templates/parts/widgets/menu.html"
+    "templates/parts/widgets/recent-posts.html"
+    "templates/parts/widgets/search.html"
+    "templates/parts/widgets/tag-cloud.html"
     "templates/parts/words.html"
     "templates/search.html"
     "templates/single.html"
 ];
 
 /// How many folders [`FILES`] are in.
-const FOLDERS: usize = 3;
+const FOLDERS: usize = 4;
 
 /// The package of the default theme at [`PACKAGE`], whose folders can be listed too, and everywhere else what `F` has.
 #[derive(Clone, Copy, Debug, Default)]

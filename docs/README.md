@@ -15,6 +15,7 @@ Start with [Using WhisperCMS](guide/usage.md).
 | [Extensions](guide/extensions.md) | Installing, writing, and testing plugins. |
 | [The default theme](guide/default-theme.md) | A new site, a page at its front, and the theme that comes with WhisperCMS. |
 | [Menus](guide/menus.md) | Making menus for a site, and showing them in a theme. |
+| [Widgets](guide/widgets.md) | Placing widgets beside the content, showing them in a theme, and offering them in a plugin. |
 | [Child themes](guide/child-themes.md) | Changing some parts of another theme, without code. |
 | [Themes](guide/themes.md) | Writing and testing a theme. |
 | [Templates](guide/templates.md) | The language of a theme's templates. |

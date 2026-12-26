@@ -62,7 +62,8 @@ pub(crate) struct Showing<'a> {
     manifest: &'a Manifest,
     /// What there is to say of the templates.
     pub(crate) said: &'a Templates,
-    accepts: &'a AcceptanceRules,
+    /// What it accepts of plugins.
+    pub(crate) accepts: &'a AcceptanceRules,
 }
 
 impl<'a> Showing<'a> {

@@ -201,8 +201,8 @@ where
 {
     let EndpointAsked { call, message, .. } = asked;
     let call = Call::endpoint(call, &InvocationLimits::STANDARD);
-    let (sources, emits) = (extension.access.scripts(), &extension.manifest.emits);
-    let mut collector = Collector::new(proposing, sources, "", (true, 0), emits);
+    let sources = extension.access.scripts();
+    let mut collector = Collector::new(proposing, sources, "", (true, 0), extension.manifest);
     let origin = Origin::first(true);
     let handled = Handled {
         call: &call,

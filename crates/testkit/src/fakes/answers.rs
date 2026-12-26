@@ -12,7 +12,10 @@ use application::themes::SitePage;
 use domain::address::{Address, PageNumber, Paged, Target};
 use domain::configuration::BaseAddress;
 use domain::media::MediaType;
-use domain::proposal::{Detour, MenuProposal, Proposal, ProposalRules};
+use domain::policy::ExtensionId;
+use domain::proposal::{
+    Detour, MenuProposal, Proposal, ProposalRefusal, ProposalRules, WidgetProposal,
+};
 use jiff::Timestamp;
 
 use super::site_files::file;
@@ -190,30 +193,55 @@ pub fn site_page(html: &str) -> SitePage {
     }
 }
 
-/// What a plugin proposes for the end of the menu at `primary`: the entry `label`, which leads to the front page.
+/// What the plugin `acme/shop` gives for its widget `offers`: `html`.
 ///
 /// # Panics
 ///
-/// If `label` cannot be one.
+/// If `html` cannot be that of one.
 #[must_use]
 #[expect(
     clippy::panic,
     clippy::unwrap_used,
     reason = "test helpers: a failure fails the test"
 )]
+pub fn plugin_widget(html: &str) -> (ExtensionId, WidgetProposal) {
+    let json = serde_json::json!({ "widget": "offers", "html": html });
+    match read(&json) {
+        Ok(Proposal::Widget(widget)) => (ExtensionId::parse("acme/shop").unwrap(), widget),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a plugin proposes for the end of the menu at `primary`: the entry `label`, which leads to the front page.
+///
+/// # Panics
+///
+/// If `label` cannot be one.
+#[must_use]
+#[expect(clippy::panic, reason = "a test helper: a failure fails the test")]
 pub fn menu_entry(label: &str) -> MenuProposal {
     let entry = serde_json::json!({ "label": label, "address": "/" });
     let json = serde_json::json!({ "menu": "primary", "at": "end", "entry": entry });
+    match read(&json) {
+        Ok(Proposal::Menu(entry)) => entry,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The proposal that is written as `json`, made before there is a page.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a helper of tests: a failure fails the test"
+)]
+fn read(json: &serde_json::Value) -> Result<Proposal, ProposalRefusal> {
     let base = BaseAddress::parse("https://example.com/").unwrap();
     let rules = ProposalRules {
         base: &base,
         path: "/",
         made: false,
     };
-    match Proposal::parse(json.to_string().as_bytes(), &rules, |_| None) {
-        Ok(Proposal::Menu(entry)) => entry,
-        other => panic!("{other:?}"),
-    }
+    let bytes = json.to_string();
+    Proposal::parse(bytes.as_bytes(), &rules, |html| Some(html.to_owned()))
 }
 
 impl Answers for FakeAnswers {
@@ -274,7 +302,9 @@ impl Answers for FakeAnswers {
             None | Some(Scripted::Fail) => Ok(Answer::NotFound),
             Some(Scripted::Answer(Answer::Page(page))) => {
                 let labels = before.entries.iter().map(|one| one.entry().label.as_str());
-                let html = std::iter::once(page.html.as_str()).chain(labels).collect();
+                let widgets = before.widgets.iter().map(|(_, one)| one.html().as_str());
+                let there = std::iter::once(page.html.as_str());
+                let html = there.chain(labels).chain(widgets).collect();
                 Ok(Answer::Page(SitePage {
                     html,
                     ..page.clone()

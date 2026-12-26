@@ -2516,3 +2516,49 @@ Entries have entries below them. The guard of templates refuses macros and inclu
 
 **Consequences:**  
 - An `if` or `else` of such a loop counts only for the outermost values; the guide says so.
+
+## 9.142 AD-141 — Regions Belong to the Theme, Widgets to the Site
+**Context:**  
+Owners want blocks beside the content, such as the newest posts, a search, or what a plugin has. A place for them is part of the look; what is there is a choice of the owner.
+
+**Decision (2026-12-26):**  
+A theme declares regions with a description in its manifest, and `[regions]` in `site.toml` lists the widgets of each, in order. Seven kinds are of WhisperCMS. A plugin declares the widgets that it offers, and the owner places them as `publisher/name:widget`; what a plugin gives for one that is not placed is shown nowhere. A theme can refuse those of plugins. The built-in pages have no regions. A widget that names what is not there, or has HTML that is not permitted, is an error of `whisper validate`, but stops neither a server nor a new index. Specification: `specs/035-theme-regions-widgets/`, research R1, R2, R7 to R9, R11.
+
+**Rationale:**  
+- It is the rule of menus (AD-138): the placement is versioned and signed, and stays when the theme changes.  
+- Nothing gets onto a page beside the content that the owner did not put there.  
+- Rejected: plugins that place themselves (the owner would not know why something is there); regions that a site declares (no template would show them); a file for each widget (one more kind of file for a line).
+
+**Consequences:**  
+- A widget can disappear without anybody noticing (R-43).  
+- A region has the same widgets on every page (TD-64), and a changed one needs a restart (TD-63).
+
+## 9.143 AD-142 — Every Widget Has a Plain Form
+**Context:**  
+Themes should be able to give each kind of widget a look of its own. But plugins offer widgets that no theme knows, and later versions add kinds.
+
+**Decision (2026-12-26):**  
+Each widget comes to templates with its title, its kind, its plain form in HTML, and the values that the plain form was made of. The plain form has no `id`, `class`, or landmark, and is right for screen readers by itself. A theme shows it unchanged, or makes its own form from the values. The default theme has a partial for each kind of WhisperCMS. Specification: `specs/035-theme-regions-widgets/`, research R3, R7, R10.
+
+**Rationale:**  
+- A region takes a theme four lines, and shows every widget that there is or will be.  
+- A child theme changes the look of one kind with one small file.  
+- Rejected: values only (a theme would show nothing for a kind that it does not know); HTML only (the look is the theme's); templates of plugins (a plugin would decide the look of a page).
+
+**Consequences:**  
+- The plain forms are an interface: a change of their elements can be seen in themes.
+
+## 9.144 AD-143 — Widgets and Menus Are Prepared Together
+**Context:**  
+The categories and archives of a site with 10,000 posts take many lookups, and are the same on every page but for the mark of the current link. What visitors see changes with time.
+
+**Decision (2026-12-26):**  
+The widgets of WhisperCMS are prepared with the menus (AD-139) and kept in the same place of `RenderedItems`, with one interval in which both hold: until the next item appears. For a page, an index from address to links finds the widgets with a current one; only those are made anew, and all others are shared. Months are found from the newest post backwards, a lookup for each month that is shown. Specification: `specs/035-theme-regions-widgets/`, research R4 to R6.
+
+**Rationale:**  
+- A page with a widget of each kind is answered about as fast as one without.  
+- A scheduled post is in every list at its moment, without a timer.  
+- Rejected: widgets in the index (they depend on the moment); a store for each widget (more to keep in step, for nothing that a visitor notices).
+
+**Consequences:**  
+- The first page after a start, or after an item appears, takes a little longer.

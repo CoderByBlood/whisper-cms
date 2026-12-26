@@ -124,6 +124,12 @@ fn all() -> Vec<(Json, Vec<AcceptanceRule>, ProposalKind, &'static str)> {
             Kind::Menu,
             "menu primary",
         ),
+        (
+            json!({"widget": "offers", "html": "a"}),
+            vec![Rule::Widgets],
+            Kind::Widget,
+            "widget offers",
+        ),
     ]
 }
 
@@ -160,7 +166,8 @@ fn each_rule_refuses_exactly_what_needs_it() {
             "head_end",
             "body_start",
             "body_end",
-            "menus"
+            "menus",
+            "widgets"
         ]
     );
     for rule in AcceptanceRule::ALL {
@@ -243,7 +250,7 @@ fn each_rule_for_feeds_refuses_exactly_what_needs_it() {
             assert!(rules.accepts(&given, false), "{json} {rule:?}");
         }
     }
-    for key in ["scripts", "head_end", "menus", "a"] {
+    for key in ["scripts", "head_end", "menus", "widgets", "a"] {
         assert_eq!(AcceptanceRule::of_feed_key(key), None);
     }
     assert_eq!(AcceptanceRule::of_key("entry"), None);
@@ -263,8 +270,20 @@ fn what_is_not_said_about_feeds_is_as_for_pages() {
 }
 
 #[test]
-fn a_child_can_say_otherwise_about_entries_of_menus() {
-    let said = |accepts| AcceptanceRules::saying([(AcceptanceRule::Menus, accepts)]);
+fn a_child_can_say_otherwise_about_menus_and_widgets() {
+    let entries = AcceptanceRules::accepts_entries;
+    let widgets = AcceptanceRules::accepts_widgets;
+    child_says(AcceptanceRule::Menus, entries, widgets);
+    child_says(AcceptanceRule::Widgets, widgets, entries);
+}
+
+/// What a child and its parent say of `rule` decides what `accepts` tells, and nothing of the `other`.
+fn child_says(
+    rule: AcceptanceRule,
+    accepted: fn(&AcceptanceRules) -> bool,
+    other: fn(&AcceptanceRules) -> bool,
+) {
+    let said = |accepts| AcceptanceRules::saying([(rule, accepts)]);
     let nothing = AcceptanceRules::default();
     for (child, parent, accepts) in [
         (&nothing, &nothing, true),
@@ -272,11 +291,9 @@ fn a_child_can_say_otherwise_about_entries_of_menus() {
         (&said(true), &said(false), true),
         (&said(false), &said(true), false),
     ] {
-        assert_eq!(
-            child.over(parent).accepts_entries(),
-            accepts,
-            "{child:?} {parent:?}"
-        );
+        let both = child.over(parent);
+        assert_eq!(accepted(&both), accepts, "{child:?} {parent:?}");
+        assert!(other(&both));
     }
     // They are for pages alone, whatever is said about feeds.
     assert_eq!(said(false).refused_in_feeds().count(), 0);
@@ -324,7 +341,8 @@ fn names_are_those_of_the_contracts() {
     assert_eq!(
         kinds,
         BTreeSet::from([
-            "element", "header", "html", "link", "menu", "meta", "redirect", "script", "status"
+            "element", "header", "html", "link", "menu", "meta", "redirect", "script", "status",
+            "widget"
         ])
     );
     let places: Vec<_> = Place::ALL.iter().map(|one| one.as_str()).collect();

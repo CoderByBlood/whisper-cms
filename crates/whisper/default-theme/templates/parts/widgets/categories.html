@@ -1,0 +1,10 @@
+{#- The terms of a taxonomy, those below another in a list of their own. #}
+<ul>
+{%- for one in widget.terms recursive %}
+<li><a href="{{ one.address }}"{% if one.current %} aria-current="page"{% endif %}><bdi>{{ one.name }}</bdi></a>
+{%- if one.count %} <span class="quiet">({{ one.count }})</span>{% endif %}
+{%- if one.below %}
+<ul>{{ loop(one.below) }}</ul>
+{%- endif %}</li>
+{%- endfor %}
+</ul>

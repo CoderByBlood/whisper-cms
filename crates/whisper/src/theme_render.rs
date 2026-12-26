@@ -14,13 +14,14 @@ use adapter_wasm::WasmModules;
 use application::configuration::{Invalid, Position, Problem, ProblemCode};
 use application::extensions::{CheckError, theme_parts, try_templates};
 use application::markup::{ContentMarkup, LinkAnswer};
-use application::menus::{PreparedMenus, for_page};
+use application::menus::{self, PreparedMenus};
+use application::regions::{self, PreparedRegions};
 use application::telemetry::Metrics;
 use application::templates::{RenderSettings, TemplateEngine};
 use application::themes::inherit;
+use domain::extension::Templates as Said;
 use domain::html::PermittedHtml;
 use domain::template::{CleanedHtml, Decimal, RenderFailure, RenderReason, Value};
-use domain::theme::Locations;
 use domain::theme::inheritance::Origin;
 use serde_json::{Value as Json, json};
 
@@ -79,7 +80,7 @@ fn render(
             format!("{}: {error}", folder.display()),
         ),
     };
-    let (templates, assets, locations, theirs) = if let Some(found) = found {
+    let (templates, assets, said, theirs) = if let Some(found) = found {
         let child = theme_parts(&parent::ports(&modules), &folder).map_err(refused)?;
         let theme = inherit(&Templates, &child, &found.parts)
             .map_err(|unfit| Stopped::Problems(unfit.problems, "the theme with its parent"))?;
@@ -92,20 +93,19 @@ fn render(
         (
             theme.templates,
             theme.assets,
-            theme.said.locations,
+            theme.said,
             Some((of_parent, place)),
         )
     } else {
         let checked = try_templates(&ports(&modules, metrics), &folder);
         let (manifest, templates, assets) = checked.map_err(refused)?;
-        let locations = manifest.templates.locations;
-        (templates.map(Arc::new), assets, locations, None)
+        (templates.map(Arc::new), assets, manifest.templates, None)
     };
     let context = args
         .context
         .as_deref()
         .map_or_else(|| Ok(Value::fields([])), read_context)?;
-    let context = with_menus(&locations, &context);
+    let context = with_places(&said, &context);
     let mut out = String::new();
     let failure = |failure: RenderFailure| {
         let file = failure.template.file();
@@ -144,13 +144,15 @@ fn render(
     rendered.map_err(failure).map(|()| out)
 }
 
-/// `context`, and unless it has `menus`, those of a site that assigned none to the `locations` of the theme.
-fn with_menus(locations: &Locations, context: &Value) -> Value {
-    if locations.all().is_empty() {
-        return context.clone();
-    }
-    let none = for_page(&PreparedMenus::default(), locations.all().keys(), None);
-    Value::fields([("menus", none.value())]).and(context)
+/// `context`, and unless it has them, the `menus` and `regions` of a site that placed nothing where the theme
+/// `said` that there can be something.
+fn with_places(said: &Said, context: &Value) -> Value {
+    let (locations, regions) = (said.locations.all(), said.regions.all());
+    let menus = menus::for_page(&PreparedMenus::default(), locations.keys(), None);
+    let widgets = regions::for_page(&PreparedRegions::default(), regions.keys(), &[], None);
+    let menus = (!locations.is_empty()).then(|| ("menus", menus.value()));
+    let widgets = (!regions.is_empty()).then(|| ("regions", widgets.value()));
+    Value::fields(menus.into_iter().chain(widgets)).and(context)
 }
 
 /// Tells why there is no page, and gives the exit status.

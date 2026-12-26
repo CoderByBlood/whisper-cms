@@ -22,6 +22,8 @@ pub enum AcceptanceRule {
     Place(Place),
     /// Entries of menus.
     Menus,
+    /// Widgets.
+    Widgets,
 }
 
 impl AcceptanceRule {
@@ -37,6 +39,7 @@ impl AcceptanceRule {
         Self::Place(Place::BodyStart),
         Self::Place(Place::BodyEnd),
         Self::Menus,
+        Self::Widgets,
     ];
 
     /// Every rule for feeds, in the order of the documentation. The first four are also for pages.
@@ -69,6 +72,7 @@ impl AcceptanceRule {
             Self::Place(Place::Feed(FeedPlace::EntryTextStart)) => "entry_text_start",
             Self::Place(Place::Feed(FeedPlace::EntryTextEnd)) => "entry_text_end",
             Self::Menus => "menus",
+            Self::Widgets => "widgets",
         }
     }
 
@@ -212,6 +216,7 @@ impl AcceptanceRules {
                 !(no_script || refuses(AcceptanceRule::Place(insertion.place())))
             }
             Proposal::Menu(_) => self.accepts_entries(),
+            Proposal::Widget(_) => self.accepts_widgets(),
         }
     }
 
@@ -219,6 +224,12 @@ impl AcceptanceRules {
     #[must_use]
     pub fn accepts_entries(&self) -> bool {
         !self.refuses(AcceptanceRule::Menus, false)
+    }
+
+    /// Whether it accepts widgets of plugins.
+    #[must_use]
+    pub fn accepts_widgets(&self) -> bool {
+        !self.refuses(AcceptanceRule::Widgets, false)
     }
 
     /// Whether it accepts no script, wherever it is.
@@ -255,7 +266,7 @@ pub enum Decision {
     Discarded,
     /// The theme, or a plugin before it, said something else.
     Conflict,
-    /// The page does not have the place, or the theme not the location.
+    /// The page does not have the place, the theme not the location, or the owner did not place the widget.
     NoPlace,
     /// It is not for this page.
     NotHere,

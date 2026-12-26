@@ -301,3 +301,23 @@ fn a_theme_with_locations_has_its_menus() {
     let (output, _) = render(&sandbox, &["theme", "post", "--context", "context.json"], 0);
     assert_eq!(output, "True1Home");
 }
+
+/// The same for regions (specs/035-theme-regions-widgets contracts/whisper-cli.md).
+#[test]
+fn a_theme_with_regions_has_them_without_widgets() {
+    let sandbox = Sandbox::new().unwrap();
+    let post = "{{ regions.sidebar.widgets|length }}{{ menus.primary.assigned }}\
+                {% for one in regions.sidebar.widgets %}{{ one.html }}{% endfor %}";
+    Package::theme("acme/plain", "1.0.0")
+        .manifest_with("host_interface = \"^0.3\"", "host_interface = \"^0.3.12\"")
+        .stating("[templates.regions.sidebar]\ndescription = \"Beside\"\n")
+        .with("templates/post.html", post.as_bytes())
+        .write(&sandbox.work().join("theme"))
+        .unwrap();
+    let (output, _) = render(&sandbox, &["theme", "post"], 0);
+    assert_eq!(output, "0");
+    let regions = r#"{"regions": {"sidebar": {"widgets": [{"html": {"$html": "<p>x</p>"}}]}}}"#;
+    write(&sandbox, "context.json", regions);
+    let (output, _) = render(&sandbox, &["theme", "post", "--context", "context.json"], 0);
+    assert_eq!(output, "1<p>x</p>\n");
+}

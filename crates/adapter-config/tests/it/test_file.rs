@@ -734,6 +734,7 @@ proposals = [
     { redirect = "/new/", permanent = true },
     { insert = "body-end", script = "https://other.example/s.js?v=1", data = { site = "a" } },
     { menu = "primary", at = "end", entry = { label = "Shop", address = "/shop/", below = [{ label = "Boats", address = "/shop/boats/" }] }, when = { path = "/blog/" } },
+    { widget = "offers", title = "Offers", html = "<p>Rope</p>", when = { kinds = ["home"] } },
 ]
 refused = { source = 1, too-many = 2 }
 "#;
@@ -746,6 +747,7 @@ refused = { source = 1, too-many = 2 }
         r#"{"redirect":"/new/","permanent":true}"#,
         r#"{"insert":"body-end","script":"https://other.example/s.js?v=1","data":{"site":"a"}}"#,
         r#"{"menu":"primary","at":"end","entry":{"label":"Shop","address":"/shop/","below":[{"label":"Boats","address":"/shop/boats/"}]},"when":{"path":"/blog/"}}"#,
+        r#"{"widget":"offers","title":"Offers","html":"<p>Rope</p>","when":{"kinds":["home"]}}"#,
     ];
     let expect = &file.tests[0].steps[0].expect;
     assert_eq!(expect.proposals, Some(expected.map(proposal).into()));
@@ -836,7 +838,7 @@ fn a_proposal_that_a_server_refuses_is_refused_at_its_place() {
                 "response.answering",
                 "expect.proposals = [{ status = 410 }]",
             ),
-            "6:21: this proposal would be refused as `too-late`: a status, a redirect, or an entry of a menu is possible only before the page is made",
+            "6:21: this proposal would be refused as `too-late`: a status, a redirect, an entry of a menu, or a widget is possible only before the page is made",
         ),
         (
             plugin(

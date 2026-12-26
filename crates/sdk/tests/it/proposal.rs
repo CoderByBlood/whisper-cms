@@ -8,7 +8,7 @@ use whispercms::feed::Format;
 use whispercms::theme::Request;
 use whispercms::{
     Element, Header, Host, Html, Insert, Level, Link, MenuItem, Meta, Proposal, ProposeError,
-    Recorder, Redirect, Refusal, Script, Status,
+    Recorder, Redirect, Refusal, Script, Status, Widget,
 };
 
 /// Answers every proposal with a number, and keeps which function got what.
@@ -506,6 +506,34 @@ fn an_entry_of_a_menu_is_written_as_the_host_reads_it() {
     ];
     for (proposal, expected) in cases {
         let read = serde_json::from_str::<Value>(&proposal.to_string()).unwrap();
+        assert_eq!(read, expected);
+    }
+}
+
+/// specs/035-theme-regions-widgets/contracts/sdk.md.
+#[test]
+fn a_widget_is_written_as_the_host_reads_it() {
+    let html = "<ul><li>\"Rope\"</li></ul>";
+    let plain = Widget::new("offers", html);
+    let whole = plain.clone().title("Offers");
+    let whole = whole.on_kind("home").on_kind("page").below("/shop/");
+    let cases = [
+        (plain, json!({"widget": "offers", "html": html})),
+        (
+            whole,
+            json!({
+                "widget": "offers",
+                "title": "Offers",
+                "html": html,
+                "when": {"kinds": ["home", "page"], "path": "/shop/"},
+            }),
+        ),
+    ];
+    for (widget, expected) in cases {
+        let host = Recorder::new();
+        assert_eq!(host.propose(widget.clone()), Ok(()));
+        assert_eq!(host.proposals(), [Proposal::from(widget.clone())]);
+        let read = serde_json::from_str::<Value>(&Proposal::from(widget).to_string()).unwrap();
         assert_eq!(read, expected);
     }
 }

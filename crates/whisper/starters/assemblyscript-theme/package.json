@@ -27,6 +27,9 @@
       "locations": {
         "primary": { "description": "In the header of every page" },
         "footer": { "description": "At the end of every page" }
+      },
+      "regions": {
+        "sidebar": { "description": "Beside the content, and after it on a narrow screen" }
       }
     },
     "optional": ["log", "read-content"]

@@ -11,7 +11,7 @@ use domain::media::MediaType;
 use domain::proposal::{Detour, ErrorStatus};
 use domain::theme::SitePath;
 use jiff::Timestamp;
-use testkit::fakes::{FakeAnswers, Gate, menu_entry, page};
+use testkit::fakes::{FakeAnswers, Gate, menu_entry, page, plugin_widget};
 
 const NOW: Timestamp = Timestamp::UNIX_EPOCH;
 
@@ -150,4 +150,10 @@ fn entries_for_menus_are_told_on_a_page() {
 #[should_panic(expected = "Err(Value)")]
 fn an_entry_without_a_label_fails_the_test() {
     let _ = menu_entry("");
+}
+
+#[test]
+#[should_panic(expected = "Err(TooLarge)")]
+fn a_widget_that_could_not_be_proposed_fails_the_test() {
+    let _ = plugin_widget(&"a".repeat(16 * 1_024 + 1));
 }

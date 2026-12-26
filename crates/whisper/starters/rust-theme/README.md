@@ -11,8 +11,8 @@ The WhisperCMS theme `{{id}}`. It shows every kind of page of a site, in a light
   this theme with a child theme, which needs no code: `whisper extension new my-theme --id you/my-theme --parent FOLDER`.
 - `assets/` has the style and the script of the modes. The device decides between light and dark, until
   the visitor presses the button; the browser keeps that choice, without a cookie.
-- `tests/pages.toml` asks for every kind of page of the small site in `tests/site`, and `tests/front-page.toml`
-  and `tests/menus.toml` for a site with a front page of its own and one with menus.
+- `tests/pages.toml` asks for every kind of page of the small site in `tests/site`, and `tests/front-page.toml`,
+  `tests/menus.toml`, and `tests/widgets.toml` for sites with a front page of their own, menus, and widgets.
 
 You need Rust with the target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`)
 and `whisper`.

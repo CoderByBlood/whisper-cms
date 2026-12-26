@@ -391,6 +391,37 @@ fn menus_of_every_kind_are_written_and_read_back_equal() {
     assert_eq!(read.unwrap().menus().all().len(), 1);
 }
 
+/// specs/035-theme-regions-widgets contracts/configuration.md.
+#[test]
+fn widgets_of_every_kind_are_written_and_read_back_equal() {
+    let toml = "schema = 1\n[site]\ntitle = \"A\"\nbase_address = \"https://a.example/\"\n[environments]\nproduction = \"main\"\n\
+                [menus]\nmain = []\n[regions]\nfooter = []\nsidebar = [{ widget = \"search\", title = \"\" }, \
+                { widget = \"recent-posts\", title = \"New \\\"x\\\"\", term = \"tags:c\", count = 3, dates = true }, \
+                { widget = \"recent-posts\" }, { widget = \"categories\", counts = true, nested = false }, \
+                { widget = \"tag-cloud\", taxonomy = \"categories\", count = 7 }, \
+                { widget = \"archives\", by = \"year\", count = 2, counts = true }, \
+                { widget = \"html\", html = \"<p title='a'>\\n\\\"b\\\"</p>\" }, { widget = \"menu\", menu = \"main\" }, \
+                { widget = \"acme/shop:offers\" }]\n";
+    let site = validate_site(&file("/s/site.toml", toml).unwrap()).unwrap();
+    let text = render_site_configuration(&site);
+    let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+    assert_eq!(read, site, "{text}");
+    assert_eq!(read.fingerprint(), site.fingerprint());
+    assert!(!text.contains("# [regions]"), "{text}");
+    // The example is right once it is no comment.
+    let starter = render_site_configuration(&self::site(None).unwrap());
+    let from = starter.find("# [regions]").unwrap();
+    let to = from + starter.get(from..).unwrap().find("# ]\n").unwrap() + "# ]\n".len();
+    let example = starter.get(from..to).unwrap();
+    let live: String = { example.lines() }
+        .flat_map(|line| [line.trim_start_matches("# "), "\n"])
+        .collect();
+    let read = validate_site(&file("/s/site.toml", &starter.replace(example, &live)).unwrap());
+    let read = read.unwrap();
+    let placed = read.regions().all().values().map(Vec::len);
+    assert_eq!(placed.collect::<Vec<_>>(), [4]);
+}
+
 #[test]
 fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
     use adapter_config::DocumentFrontMatter;

@@ -1,0 +1,6 @@
+{#- The most used terms, the larger the more used. Screen readers are told how often instead. #}
+<ul class="cloud">
+{%- for one in widget.terms %}
+<li class="size-{{ one.size }}"><a href="{{ one.address }}"{% if one.current %} aria-current="page"{% endif %}><bdi>{{ one.name }}</bdi></a> <span class="hidden">({{ one.count }})</span></li>
+{%- endfor %}
+</ul>

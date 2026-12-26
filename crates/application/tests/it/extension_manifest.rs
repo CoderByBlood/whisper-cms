@@ -532,7 +532,7 @@ fn a_theme_says_what_it_accepts() {
         let theme = Package::theme("acme/plain", "1.0.0");
         let end = "routes = [\"GET fallback\"]\n";
         let theme = theme
-            .manifest_with("\"^0.3\"", "\"^0.3.11\"")
+            .manifest_with("\"^0.3\"", "\"^0.3.12\"")
             .manifest_with(end, &format!("{end}{more}"));
         assert!(theme.text("extension.toml").contains(language));
         let checked = Shop::with(&signed(theme)).check(None, None).unwrap();
@@ -1070,7 +1070,7 @@ fn a_theme_has_no_services() {
 /// The manifest of a theme that ends with `more`, checked.
 fn theme_that_says(more: &str) -> Result<Templates, Vec<Problem>> {
     let package = Package::theme("acme/plain", "1.0.0")
-        .manifest_with("\"^0.3\"", "\"^0.3.11\"")
+        .manifest_with("\"^0.3\"", "\"^0.3.12\"")
         .with("templates/index.html", b"index")
         .with("templates/feed.xml", b"<rss/>")
         .routing(&["GET fallback", "GET feed"], &modules::theme())
@@ -1101,25 +1101,36 @@ fn what_a_theme_says_about_templates_is_read() {
 }
 
 #[test]
-fn a_theme_with_places_for_menus_needs_the_host_interface_that_has_them() {
-    let theme = |host: &str| {
-        let more = "[templates.locations.primary]\ndescription = \"Above\"\n";
-        let package = Package::theme("acme/plain", "1.0.0").stating(more);
-        let package = package.manifest_with("\"^0.3\"", &format!("\"{host}\""));
-        Shop::with(&signed(package)).check(None, None)
-    };
-    let read = theme("^0.3.11").unwrap().manifest().templates.clone();
-    let described = read.locations.all().get(&LocationName::primary()).unwrap();
-    assert_eq!(described.as_str(), "Above");
-    for host in ["^0.3", "^0.3.10"] {
-        let found = problems(theme(host));
-        let [problem] = found.as_slice() else {
-            panic!("{found:?}");
+fn a_theme_with_places_needs_the_host_interface_that_has_them() {
+    for (places, needs, before) in [
+        ("locations", "^0.3.11", "^0.3.10"),
+        ("regions", "^0.3.12", "^0.3.11"),
+    ] {
+        let theme = |host: &str| {
+            let more = format!("[templates.{places}.primary]\ndescription = \"Above\"\n");
+            let package = Package::theme("acme/plain", "1.0.0").stating(&more);
+            let package = package.manifest_with("\"^0.3\"", &format!("\"{host}\""));
+            Shop::with(&signed(package)).check(None, None)
         };
-        assert_eq!(problem.code, ProblemCode::IncompatibleHost);
-        let help = "write `host_interface = \"^0.3.11\"`";
-        assert_eq!(problem.help.as_deref(), Some(help));
-        assert!(problem.message.contains("locations"), "{}", problem.message);
+        let read = theme(needs).unwrap().manifest().templates.clone();
+        let [declared, other] = if places == "regions" {
+            [read.regions, read.locations]
+        } else {
+            [read.locations, read.regions]
+        };
+        assert!(other.all().is_empty());
+        let described = declared.all().get(&LocationName::primary()).unwrap();
+        assert_eq!(described.as_str(), "Above");
+        for host in ["^0.3", before] {
+            let found = problems(theme(host));
+            let [problem] = found.as_slice() else {
+                panic!("{found:?}");
+            };
+            assert_eq!(problem.code, ProblemCode::IncompatibleHost);
+            let help = format!("write `host_interface = \"{needs}\"`");
+            assert_eq!(problem.help.as_deref(), Some(&*help));
+            assert!(problem.message.contains(places), "{}", problem.message);
+        }
     }
 }
 
@@ -1177,26 +1188,30 @@ fn every_problem_of_what_is_said_about_templates_is_reported_where_it_is() {
         (0..51).map(|at| format!("[templates.offers.t{at}]\nname = \"W\"\nkinds = [\"page\"]\n"));
     let many = many.collect::<Vec<_>>().concat();
     assert_eq!(one(&many), is("templates.offers", value));
-    // Places for menus likewise (specs/034-navigation-menus contracts/configuration.md).
-    let side = |more: &str| one(&format!("[templates.locations.side]\n{more}"));
-    let place = |part: &str| format!("templates.locations.\"side\"{part}");
-    assert_eq!(side(""), is(&place(".description"), missing));
-    assert_eq!(side("description = 1\n"), is(&place(".description"), typed));
-    assert_eq!(
-        side("description = \"\"\n"),
-        is(&place(".description"), value)
-    );
-    let unknown = side("description = \"x\"\nname = \"x\"\n");
-    assert_eq!(unknown, is(&place(".name"), ProblemCode::UnknownSetting));
-    let odd = one("[templates.locations.side-bar]\ndescription = \"x\"\n");
-    assert_eq!(odd, is("templates.locations.\"side-bar\"", value));
-    assert_eq!(
-        one("[templates]\nlocations = 1\n"),
-        is("templates.locations", typed)
-    );
-    let many = (0..17).map(|at| format!("[templates.locations.l{at}]\ndescription = \"x\"\n"));
-    let many = many.collect::<Vec<_>>().concat();
-    assert_eq!(one(&many), is("templates.locations", value));
+    // Places for menus and widgets likewise (specs/034-navigation-menus, specs/035-theme-regions-widgets).
+    for places in ["locations", "regions"] {
+        let side = |more: &str| one(&format!("[templates.{places}.side]\n{more}"));
+        let place = |part: &str| format!("templates.{places}.\"side\"{part}");
+        assert_eq!(side(""), is(&place(".description"), missing));
+        assert_eq!(side("description = 1\n"), is(&place(".description"), typed));
+        assert_eq!(
+            side("description = \"\"\n"),
+            is(&place(".description"), value)
+        );
+        let unknown = side("description = \"x\"\nname = \"x\"\n");
+        assert_eq!(unknown, is(&place(".name"), ProblemCode::UnknownSetting));
+        let odd = one(&format!(
+            "[templates.{places}.side-bar]\ndescription = \"x\"\n"
+        ));
+        assert_eq!(odd, is(&format!("templates.{places}.\"side-bar\""), value));
+        assert_eq!(
+            one(&format!("[templates]\n{places} = 1\n")),
+            is(&format!("templates.{places}"), typed)
+        );
+        let many = (0..17).map(|at| format!("[templates.{places}.l{at}]\ndescription = \"x\"\n"));
+        let many = many.collect::<Vec<_>>().concat();
+        assert_eq!(one(&many), is(&format!("templates.{places}"), value));
+    }
     // What is not there, or makes a feed, cannot be offered.
     for template in ["wide", "\"feed.xml\""] {
         let more = format!("[templates.offers.{template}]\nname = \"W\"\nkinds = [\"page\"]\n");
@@ -1444,4 +1459,69 @@ fn a_child_needs_the_host_interface_that_has_parents() {
             problem.message
         );
     }
+}
+
+/// specs/035-theme-regions-widgets contracts/configuration.md, *`extension.toml` of a plugin*, and `widgets` of
+/// `[accepts]`.
+#[test]
+fn a_plugin_offers_widgets_to_owners() {
+    let plugin = |host: &str, more: &str| {
+        Package::plugin("acme/shop", "1.0.0")
+            .manifest_with("\"^0.3\"", host)
+            .requesting(Capability::ProposeResponses, Need::Required)
+            .stating(more)
+    };
+    let check = |package: Package| Shop::with(&signed(package)).check(None, None);
+    let told = |package: Package| {
+        let problems = problems(check(package)).into_iter();
+        let problems = problems.map(|one| (one.setting.unwrap_or_default(), one.code));
+        problems.collect::<Vec<_>>()
+    };
+    let one = |setting: &str, code| [(setting.to_owned(), code)];
+    let offers = "[widgets.offers]\ndescription = \"The offers of the week\"\n";
+    let good = check(plugin("\"^0.3.12\"", offers)).unwrap();
+    let widgets = good.manifest().widgets.all().iter();
+    let widgets: Vec<_> = widgets
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect();
+    assert_eq!(widgets, [("offers", "The offers of the week")]);
+    let value = ProblemCode::InvalidValue;
+    assert_eq!(
+        told(plugin("\"^0.3.11\"", offers)),
+        one("host_interface", ProblemCode::IncompatibleHost)
+    );
+    let without = Package::plugin("acme/shop", "1.0.0").manifest_with("\"^0.3\"", "\"^0.3.12\"");
+    assert_eq!(told(without.stating(offers)), one("widgets", value));
+    let theme = Package::theme("acme/plain", "1.0.0").manifest_with("\"^0.3\"", "\"^0.3.12\"");
+    assert!(told(theme.stating(offers)).contains(&("widgets".to_owned(), value)));
+    let with = |more: &str| told(plugin("\"^0.3.12\"", more));
+    let inner = |part: &str| format!("widgets.\"offers\"{part}");
+    let empty = "[widgets.offers]\n";
+    assert_eq!(
+        with(empty),
+        one(&inner(".description"), ProblemCode::MissingSetting)
+    );
+    let other = format!("{offers}title = \"x\"\n");
+    assert_eq!(
+        with(&other),
+        one(&inner(".title"), ProblemCode::UnknownSetting)
+    );
+    let long = offers.replace("The", &"a".repeat(500));
+    assert_eq!(with(&long), one(&inner(".description"), value));
+    let odd = "[widgets.Offers]\ndescription = \"x\"\n";
+    assert_eq!(with(odd), one("widgets.\"Offers\"", value));
+    let many = (0..17).map(|at| format!("[widgets.w{at}]\ndescription = \"x\"\n"));
+    assert_eq!(with(&many.collect::<String>()), one("widgets", value));
+    // A theme says whether it accepts them.
+    let theme = |host: &str| {
+        Package::theme("acme/plain", "1.0.0")
+            .manifest_with("\"^0.3\"", host)
+            .stating("[accepts]\nwidgets = false\n")
+    };
+    let strict = check(theme("\"^0.3.12\"")).unwrap();
+    assert!(!strict.manifest().accepts.accepts_widgets());
+    assert_eq!(
+        told(theme("\"^0.3.11\"")),
+        one("host_interface", ProblemCode::IncompatibleHost)
+    );
 }

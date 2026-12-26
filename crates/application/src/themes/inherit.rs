@@ -21,9 +21,8 @@ use crate::configuration::load::read_problems;
 use crate::configuration::walk::{Layer, Walk};
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode, SourceFile};
 use crate::extensions::{
-    CheckError, CheckedPackage, DEFAULTS, MANIFEST_SCHEMA, MENUS, Notice, PARENT_ID,
-    PARENT_VERSION, PackageFiles, RefusedPackage, at, child_defaults, never_used, not_offered,
-    undeclared, unmatched,
+    CheckError, CheckedPackage, DEFAULTS, MANIFEST_SCHEMA, Notice, PARENT_ID, PARENT_VERSION,
+    PackageFiles, Places, RefusedPackage, at, child_defaults, never_used, not_offered, unmatched,
 };
 use crate::templates::{TemplateEngine, TemplateSource};
 
@@ -367,15 +366,17 @@ pub fn inherit<E: TemplateEngine>(
             let mut notices =
                 never_used(&templates_said, own.map(|(name, _, _)| name), &child.folder);
             // What the parent's own read, the check of the parent tells.
-            let read = engine.fields_read(templates, MENUS);
-            let childs = |name| {
+            let childs = |name: &TemplateName| {
                 all.get(name)
                     .is_some_and(|(_, origin)| origin == Origin::Child)
             };
-            let own = read
-                .iter()
-                .filter(|read| !read.original && childs(&read.template));
-            notices.extend(undeclared(&templates_said.locations, own, &child.folder));
+            for places in Places::ALL {
+                let read = engine.fields_read(templates, places.value());
+                let own = read
+                    .iter()
+                    .filter(|read| !read.original && childs(&read.template));
+                notices.extend(places.undeclared(&templates_said, own, &child.folder));
+            }
             notices
         }),
         child: named_version(&child.manifest),
@@ -412,10 +413,20 @@ fn together(said: &Said<'_>, parent: &Parts, problems: &mut Vec<Problem>) -> Tem
             tell("templates.locations", "locations", error, help);
             theirs.locations.clone()
         });
+    let regions = own.regions.over(&theirs.regions).unwrap_or_else(|error| {
+        tell(
+            "templates.regions",
+            "regions",
+            error,
+            "declare fewer regions",
+        );
+        theirs.regions.clone()
+    });
     Templates {
         hierarchy: theirs.hierarchy,
         offers,
         locations,
+        regions,
     }
 }
 

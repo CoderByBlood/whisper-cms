@@ -246,6 +246,13 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Labels are text of one line without control characters. Addresses are paths of the site, or `https`, `http`, `mailto`, or `tel`. Limits: 32 menus, 500 entries and 5 levels in each, 16 locations.
   - An entry that leads to nothing is an error of `whisper validate` and a warning of the server, which goes on without it (R-42).
   - Plugins only add entries, before or after those of the owner, and the theme can refuse them.
+
+- **Widgets** ([docs/guide/widgets.md](../guide/widgets.md)): a widget belongs to the site, a region to the theme (AD-141).
+  - Lists, numbers, and months come only from what visitors see at the moment of the request, so nothing tells of hidden content. A widget with nothing to show is left out, with its title.
+  - HTML of the owner and of plugins is cleaned by the rules of content, and refused if it has an `id`, as a page may show it twice. The plain forms of WhisperCMS have no `id`, `class`, or landmark, and mark its own words with their language.
+  - What names a missing term or plugin, or has HTML that is not permitted, is an error of `whisper validate` and a warning of the server, which goes on without it (R-43).
+  - A plugin declares each widget that it offers. Only the owner places one. A theme can refuse those of plugins, and a plugin is told neither where its widgets are nor whether they are shown.
+  - Limits: 16 regions with 32 widgets each, 16 KiB for the HTML of one, 500 categories, and 16 widgets for a plugin.
   - Pages being made or sent take at most 64 MiB together; a page waits until there is room.
   - A failure is one of the theme, not of the site: visitors get the content on built-in pages (AD-096).
 

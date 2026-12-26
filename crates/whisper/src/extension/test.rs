@@ -38,6 +38,7 @@ use domain::plugin_event::Emission;
 use domain::proposal::{AcceptanceRules, Proposal, ProposalRefusal, ProposalRules};
 use domain::repository::CommitId;
 use domain::theme::Locations;
+use domain::widget::PluginWidget;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
@@ -168,15 +169,16 @@ fn checked(
 }
 
 /// What proposals are checked and judged with, for a site at `base` that permits `html`, when its theme
-/// has `rules` and shows menus at `locations`.
+/// has `rules`, shows menus at `locations`, and has these widgets `placed`.
 fn proposing(
-    (rules, locations): (Option<AcceptanceRules>, Locations),
+    (rules, locations, placed): (Option<AcceptanceRules>, Locations, BTreeSet<PluginWidget>),
     base: BaseAddress,
     html: PermittedHtml,
 ) -> Proposing<Insertions, MemorySnippets> {
     Proposing {
         rules,
         locations,
+        placed,
         base,
         html,
         mode: Mode::Serving,
@@ -208,7 +210,7 @@ fn run_file<M: Metrics>(
 ) -> Result<Vec<TrialReport>, Refusal> {
     let Some(site) = &file.site else {
         return Ok(BaseAddress::parse(TestFile::BASE).map_or_default(|base| {
-            let proposing = proposing((None, Locations::default()), base, PermittedHtml::default());
+            let proposing = proposing(<_>::default(), base, PermittedHtml::default());
             run_trial(&ports(sandbox, metrics, &proposing), package, file)
         }));
     };
@@ -227,9 +229,14 @@ fn run_file<M: Metrics>(
         media: &media(&place),
     };
     let manifest = package.manifest();
-    let locations = manifest.templates.locations.clone();
+    // A child shows the site with what its parent says, too.
+    let own = (&manifest.templates, &manifest.accepts);
+    let (said, accepts) = package
+        .child()
+        .map_or(own, |child| (&child.said, &child.accepts));
+    let placed = site.regions().of_plugins(&said.regions);
     let proposing = proposing(
-        (Some(manifest.accepts.clone()), locations),
+        (Some(accepts.clone()), said.locations.clone(), placed),
         site.base_address().clone(),
         site.html().clone(),
     );

@@ -361,34 +361,41 @@ fn notices_are_for_new_files_of_the_child_only() {
     );
 }
 
-/// specs/034-navigation-menus FR-019: a location counts for the theme that is made of the two, and each is told of
-/// its own templates only.
+/// specs/034-navigation-menus FR-019, specs/035-theme-regions-widgets FR-003: a place counts for the theme that is
+/// made of the two, and each is told of its own templates only.
 #[test]
-fn a_child_is_told_of_locations_that_neither_declares() {
-    let location = |name: &str| format!("[templates.locations.{name}]\ndescription = \"x\"\n");
-    let theirs = parent(&location("primary"))
-        .manifest_with("^0.3.9", "^0.3.11")
+fn a_child_is_told_of_places_that_neither_declares() {
+    let locations = NoticeCode::UndeclaredLocation;
+    told_of_places("locations", "menus", "location", "^0.3.11", locations);
+    let regions = NoticeCode::UndeclaredRegion;
+    told_of_places("regions", "regions", "region", "^0.3.12", regions);
+}
+
+/// Checks it for the table `places` of host interface `since`, whose places templates read from `value` and
+/// notices with `code` call `what`.
+fn told_of_places(places: &str, value: &str, what: &str, since: &str, code: NoticeCode) {
+    let place = |name: &str| format!("[templates.{places}.{name}]\ndescription = \"x\"\n");
+    let read = |text: &str| text.replace("menus", value).into_bytes();
+    let theirs = parent(&place("primary"))
+        .manifest_with("^0.3.9", since)
         .with(
             "templates/index.html",
-            b"{{ menus.primary }} {{ menus.side }} {{ menus.lost }}",
+            &read("{{ menus.primary }} {{ menus.side }} {{ menus.lost }}"),
         );
-    let own = child(&location("side"))
-        .manifest_with("^0.3.10", "^0.3.11")
-        .with(
-            "templates/page.html",
-            b"{{ menus.primary }} {{ menus.side }}\n  {{ menus.foot }} {{ menus.foot }}",
-        );
+    let own = child(&place("side")).manifest_with("^0.3.10", since).with(
+        "templates/page.html",
+        &read("{{ menus.primary }} {{ menus.side }}\n  {{ menus.foot }} {{ menus.foot }}"),
+    );
     let theme = joined(own, theirs.clone()).unwrap();
     assert_eq!(theme.notices.len(), 1, "{:?}", theme.notices);
     let notice = theme.notices.first().unwrap();
-    assert_eq!(notice.code, NoticeCode::UndeclaredLocation);
+    assert_eq!(notice.code, code);
     let page = Path::new(TOP).join(CHILD).join("templates/page.html");
     assert_eq!(notice.file, page);
-    assert!(
-        notice.message.contains("`menus.foot` at 2:"),
-        "{}",
-        notice.message
-    );
+    let at = format!("`{value}.foot` at 2:");
+    assert!(notice.message.contains(&at), "{}", notice.message);
+    let help = format!("[templates.{places}.foot]");
+    assert!(notice.help.contains(&help), "{}", notice.help);
     // The parent alone is told of what it does not declare, once for each name.
     let shop = Shop::new(signed(theirs).add_to(FakePackageFiles::default(), Path::new(TOP)));
     let alone = check_package(&shop.ports(), Path::new(TOP), None, None, Operation::Load).unwrap();
@@ -398,12 +405,10 @@ fn a_child_is_told_of_locations_that_neither_declares() {
         .map(|notice| (notice.code, notice.message.as_str()));
     let told: Vec<_> = told.collect();
     assert_eq!(told.len(), 2, "{told:?}");
-    for ((code, message), name) in told.iter().zip(["side", "lost"]) {
-        assert_eq!(*code, NoticeCode::UndeclaredLocation);
-        assert!(
-            message.contains(&format!("no location `{name}`")),
-            "{message}"
-        );
+    for ((found, message), name) in told.iter().zip(["side", "lost"]) {
+        assert_eq!(*found, code);
+        let none = format!("no {what} `{name}`");
+        assert!(message.contains(&none), "{message}");
     }
 }
 
@@ -439,7 +444,7 @@ fn the_limits_of_one_theme_hold_for_the_two() {
 }
 
 #[test]
-fn offers_locations_and_settings_have_their_limits_together() {
+fn offers_places_and_settings_have_their_limits_together() {
     let locations = |prefix: &str, count: usize| -> String {
         let all = (0..count)
             .map(|at| format!("[templates.locations.{prefix}{at}]\ndescription = \"x\"\n"));
@@ -452,6 +457,15 @@ fn offers_locations_and_settings_have_their_limits_together() {
     assert_eq!(
         told(own(7), theirs),
         [said(ProblemCode::InvalidValue, "templates.locations", 11)]
+    );
+    let regions = |prefix, count| locations(prefix, count).replace("locations", "regions");
+    let theirs = parent(&regions("p", 10)).manifest_with("^0.3.9", "^0.3.12");
+    let own = |count| child(&regions("c", count)).manifest_with("^0.3.10", "^0.3.12");
+    let both = joined(own(6), theirs.clone()).unwrap();
+    assert_eq!(both.said.regions.all().len(), 16);
+    assert_eq!(
+        told(own(7), theirs),
+        [said(ProblemCode::InvalidValue, "templates.regions", 11)]
     );
     let offers = |prefix: &str, count: usize| -> String {
         let all = (0..count).map(|at| {

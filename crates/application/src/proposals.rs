@@ -6,17 +6,23 @@ mod collect;
 mod menus;
 mod ports;
 mod trace;
+mod widgets;
+
+use std::collections::BTreeSet;
 
 use domain::configuration::BaseAddress;
 use domain::html::PermittedHtml;
-use domain::proposal::{AcceptanceRules, Detour, MenuProposal};
+use domain::policy::ExtensionId;
+use domain::proposal::{AcceptanceRules, Detour, MenuProposal, WidgetProposal};
 use domain::theme::Locations;
+use domain::widget::PluginWidget;
 
 pub use apply::{Judgement, judge};
 pub(crate) use collect::{Collected, Collector};
 pub use menus::decide_entries;
 pub use ports::{InsertionMarkup, KeptSnippets, PagePlaces};
 pub(crate) use trace::RequestTrace;
+pub use widgets::decide_widgets;
 
 use crate::themes::SitePage;
 
@@ -28,6 +34,8 @@ pub struct Proposing<X, K> {
     pub rules: Option<AcceptanceRules>,
     /// Where the active theme shows menus.
     pub locations: Locations,
+    /// The widgets of plugins that the site has placed in regions of the active theme.
+    pub placed: BTreeSet<PluginWidget>,
     /// Where the site is.
     pub base: BaseAddress,
     /// The HTML that the site permits in content.
@@ -74,6 +82,9 @@ pub struct BeforePage {
     pub detour: Option<Detour>,
     /// The entries to add to the menus of the page. Which of them it gets, [`decide_entries`] says.
     pub entries: Vec<MenuProposal>,
+    /// The widgets to show in the regions of the page, each with its plugin. Which of them it gets,
+    /// [`decide_widgets`] says.
+    pub widgets: Vec<(ExtensionId, WidgetProposal)>,
 }
 
 /// What was made for a visitor, as far as proposals matter to it.

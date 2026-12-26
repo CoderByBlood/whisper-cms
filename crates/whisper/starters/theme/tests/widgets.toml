@@ -1,0 +1,13 @@
+# A site with one widget of each kind in the sidebar.
+format = 1
+site = "widgets"
+
+[[test]]
+name = "the widgets of a site"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+get = "/category/boats/"
+[test.step.expect]
+template = "archive"
+page = ["<aside aria-labelledby=\"beside\">\n<h2 id=\"beside\" class=\"hidden\">More on this site</h2>\n<section>\n<h3>Recent posts</h3>\n<ul>\n<li><a href=\"/2026/12/20/a-boat/\">A boat</a> <span class=\"quiet\"><time datetime=\"2026-12-20T10:00:00Z\">20 December 2026</time></span></li>\n</ul>\n</section>", "<h3>Topics</h3>\n<ul>\n<li><a href=\"/category/boats/\" aria-current=\"page\"><bdi>Boats</bdi></a> <span class=\"quiet\">(1)</span></li>\n</ul>", "<li class=\"size-1\"><a href=\"/tag/wood/\"><bdi>wood</bdi></a> <span class=\"hidden\">(1)</span></li>", "<label>Search <input type=\"search\" name=\"q\"", "<li><a href=\"/2026/12/\">December 2026</a></li>", "<h3>Links</h3>\n<ul>\n<li><a href=\"/\">Home</a></li>", "<section>\n<div class=\"text\"><p>Write to <a href=\"mailto:ana@example.com\">Ana</a>.</p></div>\n</section>\n</aside>"]

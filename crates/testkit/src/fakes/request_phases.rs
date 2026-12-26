@@ -12,7 +12,8 @@ use application::extensions::{
 use application::proposals::{BeforePage, Made};
 use application::serving::FoundItem;
 use domain::feed::FeedFormat;
-use domain::proposal::{AddedHeader, Detour, MenuProposal};
+use domain::policy::ExtensionId;
+use domain::proposal::{AddedHeader, Detour, MenuProposal, WidgetProposal};
 
 use super::Gate;
 
@@ -50,6 +51,8 @@ pub struct Doing {
     pub detour: Option<Detour>,
     /// What is added to the menus of a page.
     pub entries: Vec<MenuProposal>,
+    /// What is shown in the regions of a page.
+    pub widgets: Vec<(ExtensionId, WidgetProposal)>,
     /// What is added at the end of a page.
     pub html: String,
     /// The headers that are added to a page.
@@ -187,9 +190,16 @@ impl RequestPhases for FakeRequestPhases {
     fn proposing(&self, state: &mut usize) -> BeforePage {
         self.lock().push(Driven::Proposed(*state));
         let Doing {
-            detour, entries, ..
+            detour,
+            entries,
+            widgets,
+            ..
         } = self.done();
-        BeforePage { detour, entries }
+        BeforePage {
+            detour,
+            entries,
+            widgets,
+        }
     }
 
     fn endpoints(&self) -> &Registered {

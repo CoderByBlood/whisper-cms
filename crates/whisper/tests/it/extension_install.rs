@@ -241,7 +241,7 @@ fn a_package_of_another_host_interface_is_not_installed() {
             .unwrap();
         let folder = shop.offer("gallery", &package);
         let (_, errors) = shop.run(&install(&folder, &[]), 65);
-        for part in ["error[incompatible-host]", range, "0.3.11", who] {
+        for part in ["error[incompatible-host]", range, "0.3.12", who] {
             assert!(errors.contains(part), "{part} in {errors}");
         }
         assert!(!shop.installed().exists());

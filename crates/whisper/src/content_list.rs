@@ -10,6 +10,7 @@ use adapter_index::SiteIndex;
 use application::configuration::load;
 use application::content::SiteRules;
 use application::menus::MenuError;
+use application::regions::RegionError;
 use application::repository::{GitError, SiteRepositories, SiteRepository};
 use application::search::SiteSearchError;
 use application::telemetry::Metrics;
@@ -53,6 +54,8 @@ pub(crate) enum Refusal {
     UnknownKind { kind: String, expected: String },
     #[error(transparent)]
     Menu(#[from] MenuError),
+    #[error(transparent)]
+    Region(#[from] RegionError),
 }
 
 impl Refusal {
@@ -62,11 +65,14 @@ impl Refusal {
             Self::NoRepository => "no_repository",
             Self::NothingCheckedOut => "nothing_checked_out",
             Self::Git(error) => error.kind(),
-            Self::List(error) | Self::Menu(MenuError::List(error)) => error.kind(),
+            Self::List(error)
+            | Self::Menu(MenuError::List(error))
+            | Self::Region(RegionError::List(error)) => error.kind(),
             Self::Render(error) => error.kind(),
             Self::Search(error) => error.kind(),
             Self::UnknownKind { .. } => "unknown_kind",
             Self::Menu(MenuError::Unknown { .. }) => "unknown-menu",
+            Self::Region(RegionError::Unknown { .. }) => "unknown-region",
         }
     }
 
@@ -84,8 +90,9 @@ impl Refusal {
 }
 
 /// The exit status of each refusal that is not 65 (contracts/whisper-cli.md).
-const STATUSES: [(&str, ExitStatus); 4] = [
+const STATUSES: [(&str, ExitStatus); 5] = [
     ("unknown-menu", ExitStatus::Failure),
+    ("unknown-region", ExitStatus::Failure),
     ("no_repository", ExitStatus::NoInput),
     ("unknown_kind", ExitStatus::Usage),
     ("io", ExitStatus::Failure),

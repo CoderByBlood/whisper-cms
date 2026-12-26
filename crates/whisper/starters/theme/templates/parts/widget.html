@@ -1,0 +1,17 @@
+{#- One `widget` under its heading. To change how a kind of widget looks, change its file in parts/widgets/. One of
+    a plugin has no file: `html` is all of it. #}
+<section>
+{%- if widget.title %}
+{% if widget.title_language %}<h3 lang="{{ widget.title_language }}">{% else %}<h3>{% endif %}{{ widget.title }}</h3>
+{%- endif %}
+{%- if widget.kind == "recent-posts" %}{% include "parts/widgets/recent-posts" %}
+{%- elif widget.kind == "categories" %}{% include "parts/widgets/categories" %}
+{%- elif widget.kind == "tag-cloud" %}{% include "parts/widgets/tag-cloud" %}
+{%- elif widget.kind == "search" %}{% include "parts/widgets/search" %}
+{%- elif widget.kind == "archives" %}{% include "parts/widgets/archives" %}
+{%- elif widget.kind == "menu" %}{% include "parts/widgets/menu" %}
+{%- elif widget.kind == "html" %}{% include "parts/widgets/html" %}
+{%- else %}
+<div class="text">{{ widget.html }}</div>
+{% endif %}</section>
+{#- No line after it, as the next one begins with its own. -#}

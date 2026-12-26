@@ -24,9 +24,9 @@ export enum Proposed {
   Malformed = 1,
   /** The handler made as many as it may, or the plugin added as many entries to the menus of the page. */
   TooMany = 2,
-  /** It, or all that the handler inserts together, is too large. */
+  /** It, or all insertions and widgets of the handler together, are too large. */
   TooLarge = 3,
-  /** A status, a redirect, or an entry of a menu, and the page is made. */
+  /** A status, a redirect, an entry of a menu, or a widget, and the page is made. */
   TooLate = 4,
   /** A status that a plugin may not propose. */
   Status = 5,
@@ -40,7 +40,7 @@ export enum Proposed {
   Place = 9,
   /** A name of a `meta` entry, a relation of a link, or an element of a feed, that is not permitted. */
   Entry = 10,
-  /** HTML that the site does not permit in content. */
+  /** HTML that the site does not permit in content, or a widget with an `id`. */
   Markup = 11,
   /** A script from an address that the site does not grant. */
   Source = 12,
@@ -258,6 +258,36 @@ export class Menu {
   }
 }
 
+/**
+ * What a widget of the plugin shows on a page. The project's settings declare its name, and the owner of the site
+ * chooses where it is.
+ */
+export class Widget {
+  /** Its title, if it has one. */
+  private heading: string | null = null;
+
+  /**
+   * The widget that the project declares as `name`, with `html` of what the site permits in content, but without
+   * `id`. With nothing in it, the widget is left out.
+   */
+  constructor(private name: string, private html: string) {}
+
+  /** Its title, unless the owner gave it another one. */
+  title(title: string): Widget {
+    this.heading = title;
+    return this;
+  }
+
+  /** What is proposed for the pages of `when`. */
+  describe(when: When | null): Fields {
+    const fields = new Fields().set<string>("widget", this.name);
+    const heading = this.heading;
+    if (heading != null) fields.set<string>("title", heading);
+    if (when != null) fields.set<When>("when", when);
+    return fields.set<string>("html", this.html);
+  }
+}
+
 /** The name of `place` in proposals. */
 function named(place: Place): string {
   if (place == Place.HeadStart) return "head-start";
@@ -347,6 +377,11 @@ export namespace propose {
    */
   export function menu(menu: Menu, when: When | null = null): Proposed {
     return send(menu.describe(when).json());
+  }
+
+  /** What a widget of the plugin shows. It is possible while handling `request.received` and `content.resolved`. */
+  export function widget(widget: Widget, when: When | null = null): Proposed {
+    return send(widget.describe(when).json());
   }
 
   /** An element among what a feed says about itself. */

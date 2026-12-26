@@ -117,6 +117,8 @@ Come and see them.
 
 - **Every page**: the [menus](menus.md) that you choose for the locations `primary`, in the header, and `footer`, at the end; the search and the feeds, unless the site turns them [off](configuration.md#search), the switch between light and dark, and, at the end,
   links to each listing and to the first 20 pages that are below no other. A menu for `footer` takes the place of these links.
+- **Beside the content of every page**: the [widgets](widgets.md) that you place in the region `sidebar`. On a small screen they come after the content. There is nothing without them, and on a page
+  with the template `landing`.
 - **A post**: its author, date, picture, categories, tags, and other terms, and the posts before and after it.
 - **A page**: the pages above it, and those directly below it, also with the template `landing`.
 - **A list**: its items, and links to its first, previous, next, and last page.

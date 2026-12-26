@@ -8,7 +8,7 @@ use std::path::Path;
 use domain::address::FrontPage;
 use domain::configuration::SiteConfiguration;
 use domain::content::{ContentId, ContentKind, TermId, VisibleFrom};
-use domain::menu::{EntryPlace, LocationName, MenuName, MenuTarget};
+use domain::menu::{EntryPlace, LocationName, Menu, MenuName, MenuTarget};
 use jiff::Timestamp;
 
 use super::left_out::{WhyLeftOut, left_out};
@@ -30,12 +30,7 @@ pub fn review_menus(
     content: &CheckedContent,
     moment: Timestamp,
 ) -> (Vec<Problem>, Vec<Notice>) {
-    let looking = Looking {
-        site,
-        content,
-        pages: pages_of(&content.set),
-        moment,
-    };
+    let looking = Looking::new(site, content, moment);
     let mut problems = Vec::new();
     let mut notices = Vec::new();
     for (name, menu) in site.menus().all() {
@@ -48,7 +43,9 @@ pub fn review_menus(
             let setting = setting(name, &place, target);
             match why {
                 WhyLeftOut::BelowLeftOut | WhyLeftOut::EmptyHeading => {}
-                WhyLeftOut::Missing => problems.extend(looking.missing(file, &setting, target)),
+                WhyLeftOut::Missing => {
+                    problems.extend(looking.missing(file, &setting, target, &ENTRY));
+                }
                 why => notices.push(hidden(file, &setting, target, why)),
             }
         }
@@ -62,15 +59,48 @@ fn setting(name: &MenuName, place: &EntryPlace, target: &MenuTarget) -> String {
     format!("menus.{name}{place}.{}", target.written().0)
 }
 
-/// The content of a site at a moment, as far as menus need it.
-struct Looking<'a> {
-    site: &'a SiteConfiguration,
-    content: &'a CheckedContent,
+/// How a problem with what a setting names is told.
+pub(crate) struct Says {
+    /// What the setting does with it.
+    pub(crate) leads: &'static str,
+    /// What to do instead of adding it, and what happens until then.
+    pub(crate) otherwise: &'static str,
+}
+
+/// How it is told of an entry.
+const ENTRY: Says = Says {
+    leads: "leads to",
+    otherwise: "or take the entry away; until then the menu is shown without it",
+};
+
+/// The content of a site at a moment, as far as menus and widgets need it.
+pub(crate) struct Looking<'a> {
+    pub(crate) site: &'a SiteConfiguration,
+    pub(crate) content: &'a CheckedContent,
     pages: Pages<'a>,
     moment: Timestamp,
 }
 
-impl Looking<'_> {
+impl<'a> Looking<'a> {
+    /// What visitors of `site` see of `content` at `moment`.
+    pub(crate) fn new(
+        site: &'a SiteConfiguration,
+        content: &'a CheckedContent,
+        moment: Timestamp,
+    ) -> Self {
+        Self {
+            site,
+            content,
+            pages: pages_of(&content.set),
+            moment,
+        }
+    }
+
+    /// Whether visitors see any entry of `menu`.
+    pub(crate) fn shows_any(&self, menu: &Menu) -> bool {
+        left_out(menu, |target| self.hidden(target)).len() < menu.walk().len()
+    }
+
     /// Why visitors do not see what `target` names, if they do not.
     fn hidden(&self, target: &MenuTarget) -> Option<WhyLeftOut> {
         match target {
@@ -103,7 +133,7 @@ impl Looking<'_> {
     }
 
     /// Why visitors do not see the item `id`, if they do not.
-    fn item(&self, id: &ContentId) -> Option<WhyLeftOut> {
+    pub(crate) fn item(&self, id: &ContentId) -> Option<WhyLeftOut> {
         let Some(item) = self.content.set.get(id) else {
             return Some(WhyLeftOut::Missing);
         };
@@ -111,9 +141,15 @@ impl Looking<'_> {
         (!from.at(self.moment)).then(|| WhyLeftOut::of(item.details(), from))
     }
 
-    /// The problem that the entry with `setting` in `file` leads to `target`, which is not there. None if the file
-    /// of it is there with problems of its own.
-    fn missing(&self, file: &Path, setting: &str, target: &MenuTarget) -> Option<Problem> {
+    /// The problem that the `setting` in `file` names `target`, which is not there, as `says` tells it. None if the
+    /// file of it is there with problems of its own.
+    pub(crate) fn missing(
+        &self,
+        file: &Path,
+        setting: &str,
+        target: &MenuTarget,
+        says: &Says,
+    ) -> Option<Problem> {
         let (code, what, own, others) = match target {
             MenuTarget::Term(id) => (
                 ProblemCode::UnknownTerm,
@@ -143,10 +179,13 @@ impl Looking<'_> {
         });
         let close = suggestion(name, others).map(|close| written.replacen(name, close, 1));
         let help = close.map_or_else(
-            || format!("add the {what}, or take the entry away; until then the menu is shown without it"),
+            || format!("add the {what}, {}", says.otherwise),
             |close| format!("did you mean `{close}`?"),
         );
-        let message = format!("`{setting}` leads to `{written}`, but the site has no such {what}");
+        let message = format!(
+            "`{setting}` {} `{written}`, but the site has no such {what}",
+            says.leads
+        );
         Some(
             Problem::new(code, file, message)
                 .setting(setting)
@@ -192,10 +231,14 @@ fn hidden(file: &Path, setting: &str, target: &MenuTarget, why: WhyLeftOut) -> N
 fn unshown(file: &Path, site: &SiteConfiguration, installed: &InstalledExtensions) -> Vec<Notice> {
     let built_in = [LocationName::primary()];
     let theme = site.theme();
+    let mut regions = BTreeSet::new();
     let has: BTreeSet<&LocationName> = match theme {
         None => built_in.iter().collect(),
         Some(theme) => match Showing::of(theme, installed) {
-            Some(showing) => showing.said.locations.all().keys().collect(),
+            Some(showing) => {
+                regions.extend(showing.said.regions.all().keys());
+                showing.said.locations.all().keys().collect()
+            }
             None => return Vec::new(),
         },
     };
@@ -229,7 +272,10 @@ fn unshown(file: &Path, site: &SiteConfiguration, installed: &InstalledExtension
     }
     for name in menus.all().keys() {
         let mut assigned = menus.assigned().iter();
-        if !assigned.any(|(location, menu)| menu == name && has.contains(location)) {
+        let mut widgets = site.regions().showing(name);
+        let shown = assigned.any(|(location, menu)| menu == name && has.contains(location))
+            || widgets.any(|region| regions.contains(region));
+        if !shown {
             notices.push(Notice {
                 code: NoticeCode::MenuNotShown,
                 file: file.to_owned(),

@@ -314,6 +314,7 @@
             "routes",
             "endpoints",
             "services",
+            "widgets",
             "tells_of_visitors"
           ],
           "additionalProperties": false,
@@ -405,6 +406,28 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/service"
+              }
+            },
+            "widgets": {
+              "description": "The widgets that the plugin offers, by name (specs/035-theme-regions-widgets). Empty for one that offers none.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "description"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "Its name in the plugin; `site.toml` has it as `publisher/name:widget`.",
+                    "type": "string"
+                  },
+                  "description": {
+                    "description": "What it is for, in the words of its author.",
+                    "type": "string"
+                  }
+                }
               }
             },
             "tells_of_visitors": {
@@ -593,6 +616,8 @@
         "templates",
         "routes",
         "locations",
+        "regions",
+        "widgets",
         "not_accepted",
         "not_accepted_in_feeds",
         "events",
@@ -747,6 +772,50 @@
             "properties": {
               "name": {
                 "description": "What `[menu_locations]` of `site.toml` names.",
+                "type": "string"
+              },
+              "description": {
+                "description": "What it is for, in the words of its author.",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "regions": {
+          "description": "Where the theme can show widgets, by name (specs/035-theme-regions-widgets). Empty for one that declares no region, and for a plugin.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "description"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "description": "What `[regions]` of `site.toml` names.",
+                "type": "string"
+              },
+              "description": {
+                "description": "What it is for, in the words of its author.",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "widgets": {
+          "description": "The widgets that the plugin offers, by name (specs/035-theme-regions-widgets). Empty for one that offers none, and for a theme.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "description"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "description": "Its name in the plugin; `site.toml` has it as `publisher/name:widget`.",
                 "type": "string"
               },
               "description": {

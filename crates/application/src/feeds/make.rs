@@ -3,11 +3,11 @@
 use domain::feed::{FeedLimits, xml_length};
 use domain::template::Value;
 
-use super::FeedMarkup;
 use crate::extensions::{ExtensionStates, RequestFacts, Sandbox};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
 use crate::places::{CostlyPlaces, Place};
+use crate::proposals::InsertionMarkup;
 use crate::serving::{AnswerError, RenderedItems, SiteView};
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
@@ -45,7 +45,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup + FeedMarkup,
+    P: ContentMarkup + InsertionMarkup,
     M: Metrics,
 {
     let place = site.turn.take(CostlyPlaces::PATIENCE);

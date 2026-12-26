@@ -1,17 +1,16 @@
 //! What a developer is shown of a request in development mode (specs/026-plugin-response-proposals
 //! US6, contracts/http.md, *Development mode*).
 
-#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
-
 use application::extensions::{Invocation, RequestPhases, TraceHeaders};
-use application::proposals::{Made, Mode};
+use application::proposals::{Made, Mode, Proposing};
 use application::themes::{Chosen, SitePage};
 use domain::extension::{Ending, HostCall};
 use domain::proposal::{AcceptanceRule, AcceptanceRules, Detour, Place, ProposalRefusal};
 use domain::template::TemplateName;
-use testkit::fakes::{FakeSandbox, site_page};
+use domain::widget::PluginWidget;
+use testkit::fakes::{FakeSandbox, proposing, site_page};
 
-use crate::proposal_events::{Bus, PAGE, answer_facts, bus_with, facts, making, text};
+use crate::proposal_events::{Bus, PAGE, answer_facts, bus_of, bus_with, facts, making, text};
 use crate::support::packages::{extension, module};
 
 const TRACED: Mode = Mode::Development { dry_run: false };
@@ -259,41 +258,76 @@ fn a_call_that_was_refused_too_often_is_one_entry() {
     assert_eq!(told, format!("acme/a refused:{reason} 20x"));
 }
 
-/// What a developer is told of an entry for a menu of a theme with `rules`, when `answer` came of the request.
-fn told_of_an_entry(rules: Option<&AcceptanceRules>, dry_run: bool, answer: Made<'_>) -> String {
-    let entry = crate::proposal_events::entry("SECRET", 0);
-    let sandbox = making(FakeSandbox::default(), "acme/a", &[&entry]);
-    let mode = Mode::Development { dry_run };
-    let bus = bus_with(&[("acme/a", &RECEIVED[..])], sandbox, rules.cloned(), mode);
+/// What a developer is told of `proposal` for a theme with `rules`, when `answer` came of the request. The owner
+/// placed the widget `offers`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn told_of(
+    proposal: &str,
+    rules: Option<&AcceptanceRules>,
+    dry_run: bool,
+    answer: Made<'_>,
+) -> String {
+    let sandbox = making(FakeSandbox::default(), "acme/a", &[proposal]);
+    let placed = PluginWidget::parse("acme/a:offers").unwrap();
+    let judging = Proposing {
+        mode: Mode::Development { dry_run },
+        placed: [placed].into(),
+        ..proposing("https://example.com/", rules.cloned()).unwrap()
+    };
+    let bus = bus_of(&[("acme/a", &RECEIVED[..])], sandbox, judging);
     let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")));
     let (answered, _) = bus.answer(proposed, || site_page(PAGE), answer_facts);
     let (_, trace) = bus.apply(answered, answer);
     header(&trace, "x-whisper-proposals").unwrap()
 }
 
-/// specs/034-navigation-menus FR-038.
+/// specs/034-navigation-menus FR-038, and specs/035-theme-regions-widgets FR-033.
 #[test]
-fn an_entry_of_a_menu_is_told_with_its_location_and_what_became_of_it() {
-    let accepting = &AcceptanceRules::default();
-    let refusing = &AcceptanceRules::refusing([AcceptanceRule::Menus]);
-    let page = &mut site_page(PAGE);
-    for dry_run in [false, true] {
-        for (rules, answer, decision) in [
-            // The theme of these tests has no locations.
-            (Some(accepting), Made::Page(page), "no-place"),
-            (Some(accepting), Made::Detour(None), "conflict"),
-            (Some(accepting), Made::Detour(Some("GET post")), "conflict"),
-            (Some(refusing), Made::Detour(None), "discarded"),
-            (Some(refusing), Made::Detour(Some("GET post")), "discarded"),
-            (Some(accepting), Made::Endpoint, "no-theme"),
-            (None, Made::Detour(None), "no-theme"),
-        ] {
-            let expected = format!("acme/a menu primary {decision}");
-            assert_eq!(told_of_an_entry(rules, dry_run, answer), expected);
-        }
-        for (rules, decision) in [(Some(refusing), "discarded"), (None, "no-theme")] {
-            let told = told_of_an_entry(rules, dry_run, Made::Page(page));
-            assert_eq!(told, format!("acme/a menu primary {decision}"));
+fn entries_and_widgets_are_told_with_their_place_and_what_became_of_them() {
+    let entry = crate::proposal_events::entry("SECRET", 0);
+    let widget = |name: &str| crate::proposal_events::widget(name, "SECRET");
+    // The theme of these tests has no locations.
+    for (proposal, rule, told, there) in [
+        (entry, AcceptanceRule::Menus, "menu primary", "no-place"),
+        (
+            widget("offers"),
+            AcceptanceRule::Widgets,
+            "widget offers",
+            "applied",
+        ),
+        (
+            widget("note"),
+            AcceptanceRule::Widgets,
+            "widget note",
+            "no-place",
+        ),
+    ] {
+        let accepting = &AcceptanceRules::default();
+        let refusing = &AcceptanceRules::refusing([rule]);
+        let page = &mut site_page(PAGE);
+        for dry_run in [false, true] {
+            for (rules, decision) in [
+                (Some(accepting), there),
+                (Some(refusing), "discarded"),
+                (None, "no-theme"),
+            ] {
+                let found = told_of(&proposal, rules, dry_run, Made::Page(page));
+                assert_eq!(found, format!("acme/a {told} {decision}"));
+            }
+            for (rules, answer, decision) in [
+                (Some(accepting), Made::Detour(None), "conflict"),
+                (Some(accepting), Made::Detour(Some("GET post")), "conflict"),
+                (Some(refusing), Made::Detour(None), "discarded"),
+                (Some(refusing), Made::Detour(Some("GET post")), "discarded"),
+                (Some(accepting), Made::Endpoint, "no-theme"),
+                (None, Made::Detour(None), "no-theme"),
+            ] {
+                let found = told_of(&proposal, rules, dry_run, answer);
+                assert_eq!(found, format!("acme/a {told} {decision}"));
+            }
         }
     }
 }

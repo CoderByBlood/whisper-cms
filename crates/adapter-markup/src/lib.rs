@@ -19,6 +19,7 @@ mod tags;
 
 use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRules};
 use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport};
+use application::proposals::{InsertionMarkup, PagePlaces};
 use domain::feed::FeedFormat;
 use domain::html::{AddressUse, PermittedHtml, RenderedContent};
 
@@ -55,6 +56,17 @@ impl FeedMarkup for Markdown {
 
     fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
         Feeds.feed_places(feed, format)
+    }
+}
+
+/// What an owner writes into a widget, as [`Insertions`] does it.
+impl InsertionMarkup for Markdown {
+    fn snippet(&self, html: &str, permitted: &PermittedHtml) -> Option<String> {
+        Insertions.snippet(html, permitted)
+    }
+
+    fn places(&self, page: &str) -> PagePlaces {
+        Insertions.places(page)
     }
 }
 

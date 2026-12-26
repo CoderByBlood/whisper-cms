@@ -25,26 +25,26 @@ use crate::redirect_report::FailingStore;
 use crate::support::packages::{Shop, granting, module, signed};
 use crate::themed::{SETTINGS, post};
 
-const FILE: &str = "/site/site.toml";
-const NOW: &str = "2026-06-01T00:00:00Z";
+pub const FILE: &str = "/site/site.toml";
+pub const NOW: &str = "2026-06-01T00:00:00Z";
 const SITE: &str = "schema = 1\n[site]\ntitle = \"The site\"\n\
                     base_address = \"https://example.com/\"\n[environments]\nproduction = \"main\"\n";
 
-fn moment(text: &str) -> Timestamp {
+pub fn moment(text: &str) -> Timestamp {
     text.parse().unwrap()
 }
 
 /// A site with every way to be hidden, checked and indexed.
-struct Checked {
-    site: SiteConfiguration,
-    content: CheckedContent,
-    index: FakeIndexStore,
-    commit: CommitId,
+pub struct Checked {
+    pub site: SiteConfiguration,
+    pub content: CheckedContent,
+    pub index: FakeIndexStore,
+    pub commit: CommitId,
 }
 
 /// The site whose `site.toml` has `theme` within `[site]` and the tables `front` and `menus`, and that has the
 /// files `more` too.
-fn checked((theme, front, menus): (&str, &str, &str), more: &[(&str, &str)]) -> Checked {
+pub fn checked((theme, front, menus): (&str, &str, &str), more: &[(&str, &str)]) -> Checked {
     let site = SITE.replace("[site]\n", &format!("[site]\n{theme}"));
     let text = format!("{site}{SETTINGS}{front}");
     let page = |title: &str, fields: &str| {
@@ -115,7 +115,7 @@ fn main(entries: &str) -> String {
 /// The site's packages: the theme `acme/plain` with the table `locations`.
 fn installed(locations: &str) -> InstalledExtensions {
     let package = Package::theme("acme/plain", "1.0.0")
-        .manifest_with("\"^0.3\"", "\"^0.3.11\"")
+        .manifest_with("\"^0.3\"", "\"^0.3.12\"")
         .stating(locations);
     let package = signed(package.with("module.wasm", &module("acme/plain")));
     let top = Path::new("/site/extensions");
@@ -289,6 +289,14 @@ fn an_owner_is_told_of_menus_and_locations_that_are_not_shown() {
     assert_eq!(notices, [primary, main]);
     let (_, notices) = told(&themed, &installed(""));
     assert_eq!(notices.len(), 4, "{notices:?}");
+    // A widget shows a menu too, in a region that is there.
+    let widget = format!("{toml}[regions]\nbeside = [{{ widget = \"menu\", menu = \"main\" }}]\n");
+    let widget = checked(("theme = \"acme/plain\"\n", "", &widget), &[]);
+    let beside = "[templates.regions.beside]\ndescription = \"Beside\"\n";
+    let (_, notices) = told(&widget, &installed(&format!("{side}{beside}")));
+    assert_eq!(notices, [primary]);
+    let (_, notices) = told(&widget, &installed(side));
+    assert_eq!(notices, [primary, main]);
     // A theme with problems is told of elsewhere.
     assert_eq!(told(&themed, &none()).1, [""; 0]);
     let codes = [

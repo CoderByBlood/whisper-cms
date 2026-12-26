@@ -2,13 +2,16 @@
 //! decision*; contracts/http.md).
 
 use std::cell::LazyCell;
+use std::collections::BTreeSet;
 
+use domain::policy::ExtensionId;
 use domain::proposal::{
     AcceptanceRules, AddedHeader, Decision, Insertion, Joining, Place, Proposal, ProposalLimits,
 };
 use domain::theme::Locations;
+use domain::widget::PluginWidget;
 
-use super::{PagePlaces, Proposing, decide_entries};
+use super::{PagePlaces, Proposing, decide_entries, decide_widgets};
 use crate::feeds::{Adding, FeedFault, FeedMarkup, FeedRules, FeedSource, Inserted, spliced};
 use crate::themes::SitePage;
 
@@ -25,9 +28,10 @@ pub struct Judgement {
     feed: Option<String>,
 }
 
-/// What becomes of `proposals` for `page`, which was asked for at `path`, when its theme has `rules`
-/// and `locations`. They come in the order in which one goes before another. `places` finds the places of the page, and
-/// is asked only if something is to be inserted.
+/// What becomes of `proposals`, each with the plugin that made it, for `page`, which was asked for at `path`, when
+/// its theme has `rules` and `locations` and the owner has placed the widgets of plugins that are `wanted` in it.
+/// They come in the order in which one goes before another. `places` finds the places of the page, and is asked
+/// only if something is to be inserted.
 ///
 /// Pure: the same page, places, proposals, and rules give the same result. Another answer than the
 /// page is in conflict with it.
@@ -36,20 +40,35 @@ pub fn judge<'a>(
     page: &SitePage,
     path: &str,
     places: impl FnOnce(&str) -> PagePlaces,
-    proposals: impl IntoIterator<Item = &'a Proposal>,
-    (rules, locations): (&AcceptanceRules, &Locations),
+    proposals: &[(&'a ExtensionId, &'a Proposal)],
+    (rules, locations, wanted): (&AcceptanceRules, &Locations, &BTreeSet<PluginWidget>),
 ) -> Judgement {
-    let places = LazyCell::new(|| places(&page.html));
     let mut judgement = Judgement::default();
+    if proposals.is_empty() {
+        return judgement;
+    }
+    let places = LazyCell::new(|| places(&page.html));
     let mut inserted: Vec<(usize, &Insertion)> = Vec::new();
-    let mut size = 0;
-    for proposal in proposals {
+    let widgets = proposals.iter().filter_map(|(plugin, one)| match one {
+        Proposal::Widget(one) => Some((*plugin, one)),
+        _ => None,
+    });
+    let decided = decide_widgets(widgets.clone(), (rules, wanted), page.kind.as_ref(), path);
+    // The page was made with them, and so they come before what is inserted into it.
+    let there = widgets.zip(&decided);
+    let there = there.filter(|(_, decision)| **decision == Decision::Applied);
+    let mut size: usize = there.map(|((_, one), _)| one.html().as_str().len()).sum();
+    let mut decided = decided.into_iter();
+    for (_, proposal) in proposals {
         let decision = match proposal {
+            Proposal::Widget(_) => {
+                judgement.decisions.extend(decided.next());
+                continue;
+            }
             // The page was made with those that it has.
             Proposal::Menu(one) => {
-                let theme = (rules, locations);
-                let decided = decide_entries([one], theme, page.kind.as_ref(), path);
-                judgement.decisions.extend(decided);
+                let entry = decide_entries([one], (rules, locations), page.kind.as_ref(), path);
+                judgement.decisions.extend(entry);
                 continue;
             }
             Proposal::Insertion(one) if matches!(one.place(), Place::Feed(_)) => Decision::NotHere,
@@ -102,7 +121,7 @@ pub(super) fn judge_feed<X: FeedMarkup, K>(
         let accepted = rules.accepts(proposal, true);
         let decision = match proposal {
             Proposal::Insertion(one) if !matches!(one.place(), Place::Feed(_)) => Decision::NotHere,
-            Proposal::Menu(_) => Decision::NotHere,
+            Proposal::Menu(_) | Proposal::Widget(_) => Decision::NotHere,
             Proposal::Insertion(one) if accepted => {
                 wanted.push((number, one));
                 Decision::NoPlace

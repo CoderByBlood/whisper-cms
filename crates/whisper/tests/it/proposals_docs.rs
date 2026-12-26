@@ -35,6 +35,7 @@ fn is_built_and_tested(docs: &'static str, kind: &str, language: &str, passed: &
         "pages.toml",
         "front-page.toml",
         "menus.toml",
+        "widgets.toml",
         "pages.rs",
     ] {
         let _ = fs::remove_file(folder.join("tests").join(name));

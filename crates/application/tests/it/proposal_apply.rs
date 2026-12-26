@@ -4,17 +4,22 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
-use application::proposals::{InsertionMarkup, PagePlaces, decide_entries, judge};
+use application::proposals::{InsertionMarkup, PagePlaces, decide_entries, decide_widgets, judge};
 use application::themes::SitePage;
 use domain::configuration::BaseAddress;
 use domain::extension::ShownText;
 use domain::feed::FeedPlace;
 use domain::menu::LocationName;
+use domain::policy::ExtensionId;
 use domain::proposal::{
-    AcceptanceRule, AcceptanceRules, Decision, Place, Proposal, ProposalRules, ScriptSources,
+    AcceptanceRule, AcceptanceRules, Decision, Place, Proposal, ProposalLimits, ProposalRules,
+    ScriptSources,
 };
 use domain::theme::{Locations, PageHeader, PageKind};
+use domain::widget::PluginWidget;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use testkit::fakes::{FakeInsertionMarkup, site_page};
@@ -70,13 +75,26 @@ fn locations() -> Locations {
     Locations::new(names.into()).unwrap()
 }
 
+/// The plugin of every proposal, unless a test says otherwise.
+static PLUGIN: LazyLock<ExtensionId> = LazyLock::new(|| ExtensionId::parse("acme/shop").unwrap());
+
+fn of_one(proposals: &[Proposal]) -> Vec<(&ExtensionId, &Proposal)> {
+    proposals.iter().map(|one| (&*PLUGIN, one)).collect()
+}
+
 /// `page` with `proposals`, and the decisions on them.
 fn applied(
     mut page: SitePage,
     proposals: &[Proposal],
     rules: &AcceptanceRules,
 ) -> (SitePage, Vec<Decision>) {
-    let judgement = judge(&page, "/blog/a/", places, proposals, (rules, &locations()));
+    let judgement = judge(
+        &page,
+        "/blog/a/",
+        places,
+        &of_one(proposals),
+        (rules, &locations(), &BTreeSet::new()),
+    );
     let decisions = judgement.decisions.clone();
     judgement.apply(&mut page);
     (page, decisions)
@@ -299,8 +317,8 @@ fn a_page_is_only_read_when_something_is_to_be_inserted() {
         &page,
         "/blog/a/",
         counting,
-        &proposals,
-        (&rules, &locations()),
+        &of_one(&proposals),
+        (&rules, &locations(), &BTreeSet::new()),
     );
     assert_eq!((judgement.applied(), read.get()), (1, 0));
     proposals.extend([html(Place::BodyStart, "x"), html(Place::BodyStart, "y")]);
@@ -308,8 +326,8 @@ fn a_page_is_only_read_when_something_is_to_be_inserted() {
         &page,
         "/blog/a/",
         counting,
-        &proposals,
-        (&rules, &locations()),
+        &of_one(&proposals),
+        (&rules, &locations(), &BTreeSet::new()),
     );
     assert_eq!((judgement.applied(), read.get()), (3, 1));
 }
@@ -394,4 +412,94 @@ fn an_entry_of_a_menu_is_decided_by_the_rules_the_condition_and_the_locations() 
         assert_eq!(alone, together, "one decision for the page and the report");
         assert_eq!(alone == [Decision::Discarded; 6], refusing);
     }
+}
+
+/// The proposal of `html` for the widget `name`, on the pages that `when` says.
+fn widget(name: &str, html: &str, when: &str) -> Proposal {
+    proposal(&format!(
+        r#"{{"widget":"{name}","html":"{html}","when":{{{when}}}}}"#
+    ))
+}
+
+/// The widgets `names` of plugins, as an owner has placed them.
+fn placed(names: &[&str]) -> BTreeSet<PluginWidget> {
+    names
+        .iter()
+        .map(|name| PluginWidget::parse(name).unwrap())
+        .collect()
+}
+
+/// Every row of *Decision* of widgets but those without a page of the theme (specs/035-theme-regions-widgets
+/// contracts/host-interface.md); the page and the report have one decision.
+#[test]
+fn a_widget_is_decided_by_the_rules_the_condition_and_what_the_owner_placed() {
+    let other = ExtensionId::parse("acme/other").unwrap();
+    let post_only = r#""kinds":["post"],"path":"/blog/""#;
+    let proposals = [
+        (&*PLUGIN, widget("offers", "a", r#""kinds":["home"]"#)),
+        (&*PLUGIN, widget("offers", "a", post_only)),
+        (&*PLUGIN, widget("offers", "b", "")),
+        (&*PLUGIN, widget("new", "a", "")),
+        (&other, widget("offers", "a", "")),
+        (&*PLUGIN, widget("empty", "", "")),
+    ];
+    let given: Vec<_> = proposals
+        .iter()
+        .map(|(plugin, one)| (*plugin, one))
+        .collect();
+    let widgets = given.iter().filter_map(|(plugin, one)| match one {
+        Proposal::Widget(one) => Some((*plugin, one)),
+        _ => None,
+    });
+    let placed = placed(&["acme/shop:offers", "acme/shop:empty"]);
+    for refusing in [false, true] {
+        let refused = refusing.then_some(AcceptanceRule::Widgets);
+        let rules = AcceptanceRules::refusing(refused);
+        let kind = Some(&PageKind::Post);
+        let alone = decide_widgets(widgets.clone(), (&rules, &placed), kind, "/blog/a/");
+        let theme = (&rules, &locations(), &placed);
+        let mut page = post(&[]);
+        let together = judge(&page, "/blog/a/", places, &given, theme);
+        assert_eq!(alone, together.decisions);
+        together.apply(&mut page);
+        assert_eq!(page, post(&[]), "the page was made with them");
+        let expected = [
+            Decision::NotHere,
+            Decision::Applied,
+            Decision::Conflict,
+            Decision::NoPlace,
+            Decision::NoPlace,
+            Decision::Applied,
+        ];
+        let expected = if refusing {
+            [Decision::Discarded; 6]
+        } else {
+            expected
+        };
+        assert_eq!(alone, expected);
+    }
+}
+
+/// Widgets come first, as the page is made with them, and share the limit of a page with what is inserted.
+#[test]
+fn widgets_and_insertions_have_one_limit() {
+    let large = "a".repeat(ProposalLimits::INSERTION);
+    let names: Vec<_> = (0..9).map(|at| format!("w{at}")).collect();
+    let all: Vec<_> = names
+        .iter()
+        .map(|name| format!("acme/shop:{name}"))
+        .collect();
+    let all: Vec<_> = all.iter().map(String::as_str).collect();
+    let decided = |widgets: usize| {
+        let insertion = std::iter::once(html(Place::BodyEnd, "b"));
+        let widgets = { names.iter().take(widgets) }.map(|name| widget(name, &large, ""));
+        let proposals: Vec<_> = insertion.chain(widgets).collect();
+        let rules = AcceptanceRules::default();
+        let theme = (&rules, &locations(), &placed(&all));
+        judge(&post(&[]), "/blog/a/", places, &of_one(&proposals), theme).decisions
+    };
+    assert_eq!(decided(7), [Decision::Applied; 8]);
+    let full = decided(9);
+    assert_eq!((full[0], full[9]), (Decision::TooLarge, Decision::TooLarge));
+    assert_eq!(full[1..9], [Decision::Applied; 8]);
 }

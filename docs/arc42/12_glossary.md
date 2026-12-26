@@ -177,6 +177,9 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Resolved Theme** | What a child theme and its parent are together, made once when a server starts (AD-135). |
 | **Menu** | A named list of entries in a site's configuration, each with a label, a target, or entries below it (AD-138). |
 | **Location** | A place where a theme can show a menu, declared in its manifest and assigned to a menu by the site, such as `primary` (AD-138). |
+| **Region** | A place where a theme can show widgets, declared in its manifest and filled by the site, such as `sidebar` (AD-141). |
+| **Widget** | A small block in a region: a kind of WhisperCMS, such as the newest posts, or one that a plugin offers. The owner places it (AD-141). |
+| **Plain Form** | The HTML that WhisperCMS makes of a widget without its title, so that a theme can show a kind that it does not know (AD-142). |
 | **Template Hierarchy** | The names of templates that fit a page, from the most to the least specific, as WordPress has them. The host shows the page with the first that the theme has (AD-131). |
 | **Offered Template** | A template that a theme lets authors choose for an item, such as `landing`. |
 | **Manifest** | A metadata file describing an extension's type, version, required host interface, capabilities, event subscriptions, page or endpoint routes, and agents. |

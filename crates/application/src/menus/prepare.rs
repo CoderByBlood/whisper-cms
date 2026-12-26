@@ -6,7 +6,7 @@ use std::sync::Arc;
 use domain::address::{Address, Target};
 use domain::configuration::SiteConfiguration;
 use domain::content::ContentKind;
-use domain::menu::{Menu, MenuTarget, Seen};
+use domain::menu::{Menu, MenuTarget, Seen, ShownEntry};
 use tracing::Span;
 
 use super::left_out::{WhyLeftOut, is_there};
@@ -38,14 +38,19 @@ pub fn prepare<I: ContentIndex>(
         let mut finding = Finding::new(visitors, site);
         let prepared = menus
             .into_iter()
-            .map(|(name, menu)| finding.prepared(menu).map(|menu| (name, Arc::new(menu))))
+            .map(|(name, menu)| {
+                finding.shown(menu).map(|shown| {
+                    let menu = PreparedMenu::new(&shown, site.base_address());
+                    (name, Arc::new(menu))
+                })
+            })
             .collect::<Result<BTreeMap<_, _>, _>>()?;
         let menus = assigned.iter().filter_map(|(location, name)| {
             let menu = prepared.get(name).cloned();
             menu.map(|menu| (location.clone(), menu))
         });
         Ok(KeptMenus {
-            menus: Arc::new(PreparedMenus::new(menus.collect())),
+            menus: PreparedMenus::new(menus.collect()),
             validity: finding.validity,
         })
     })
@@ -62,17 +67,17 @@ fn prepare_span<'a>(menus: impl Iterator<Item = &'a Menu>) -> Span {
 }
 
 /// Finds out what visitors see of targets, each once.
-pub(super) struct Finding<'a, I> {
+pub(crate) struct Finding<'a, I> {
     visitors: &'a Visitors<'a, I>,
     site: &'a SiteConfiguration,
     seen: HashMap<&'a MenuTarget, Option<Seen>>,
     /// The moments at which everything found is the same.
-    validity: Validity,
+    pub(crate) validity: Validity,
 }
 
 impl<'a, I: ContentIndex> Finding<'a, I> {
     /// Nothing found yet of what `visitors` of `site` see.
-    pub(super) fn new(visitors: &'a Visitors<'a, I>, site: &'a SiteConfiguration) -> Self {
+    pub(crate) fn new(visitors: &'a Visitors<'a, I>, site: &'a SiteConfiguration) -> Self {
         Self {
             visitors,
             site,
@@ -100,8 +105,8 @@ impl<'a, I: ContentIndex> Finding<'a, I> {
         Ok(Err(why))
     }
 
-    /// `menu`, ready for templates.
-    fn prepared(&mut self, menu: &'a Menu) -> Result<PreparedMenu, IndexError> {
+    /// What visitors see of `menu`.
+    pub(crate) fn shown(&mut self, menu: &'a Menu) -> Result<Vec<ShownEntry>, IndexError> {
         let walked = menu.walk();
         for target in walked.iter().filter_map(|(_, entry)| entry.target()) {
             if !self.seen.contains_key(target) {
@@ -109,8 +114,7 @@ impl<'a, I: ContentIndex> Finding<'a, I> {
                 self.seen.insert(target, seen);
             }
         }
-        let shown = menu.shown(|target| self.seen.get(target).cloned().flatten());
-        Ok(PreparedMenu::new(&shown, self.site.base_address()))
+        Ok(menu.shown(|target| self.seen.get(target).cloned().flatten()))
     }
 
     /// What an entry is called that leads to `target` and has no label, whether visitors see that or not.

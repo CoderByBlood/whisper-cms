@@ -1,8 +1,8 @@
 schema = 1
 id = "whispercms/default"
-version = "0.1.1"
+version = "0.1.2"
 kind = "theme"
-host_interface = "^0.3.11"
+host_interface = "^0.3.12"
 name = "Default"
 description = "Shows every kind of page, in a light and a dark mode."
 license = "Apache-2.0"
@@ -27,3 +27,6 @@ description = "At the end of every page"
 
 [templates.locations.primary]
 description = "In the header of every page"
+
+[templates.regions.sidebar]
+description = "Beside the content, and after it on a narrow screen"

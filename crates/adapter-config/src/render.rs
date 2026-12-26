@@ -2,6 +2,7 @@
 
 use domain::address::Permalinks;
 use domain::menu::{Entry, MenuTarget, Menus};
+use domain::widget::{Heading, Kind, Regions, Widget};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -113,6 +114,7 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     feeds_table(&mut text, site);
     front_page_table(&mut text, site);
     menu_tables(&mut text, site.menus());
+    region_tables(&mut text, site.regions());
     redirect_tables(&mut text, site);
     html_table(&mut text, site.html());
     rate_limit_table(&mut text, site.rate_limit());
@@ -307,6 +309,74 @@ fn menu_tables(text: &mut String, menus: &Menus) {
     for (location, menu) in menus.assigned() {
         let _ = writeln!(text, "{location} = {}", quote(menu.as_str()));
     }
+}
+
+/// Appends the `[regions]` table with what `regions` has, or an example, as a comment, when it has nothing.
+fn region_tables(text: &mut String, regions: &Regions) {
+    comment(text, SITE_SCHEMA, "regions");
+    if regions.all().is_empty() {
+        text.push_str(
+            "# [regions]\n# sidebar = [\n#   { widget = \"search\" },\n\
+             #   { widget = \"recent-posts\", count = 5 },\n\
+             #   { widget = \"categories\", title = \"Topics\", counts = true },\n\
+             #   { widget = \"archives\" },\n# ]\n",
+        );
+    } else {
+        text.push_str("[regions]\n");
+    }
+    for (region, widgets) in regions.all() {
+        let widgets: Vec<String> = widgets.iter().map(widget).collect();
+        let _ = writeln!(text, "{region} = [{}]", widgets.join(", "));
+    }
+}
+
+/// A widget as a TOML table on one line, with every setting that its kind has.
+fn widget(widget: &Widget) -> String {
+    let title = match &widget.heading {
+        Heading::Usual => None,
+        Heading::None => Some(quote("")),
+        Heading::Own(title) => Some(quote(title.as_str())),
+    };
+    let own = match &widget.kind {
+        Kind::RecentPosts {
+            kind,
+            term,
+            count,
+            dates,
+        } => vec![
+            ("type", Some(quote(kind.folder()))),
+            ("term", term.as_ref().map(|term| quote(&term.to_string()))),
+            ("count", Some(count.get().to_string())),
+            ("dates", Some(dates.to_string())),
+        ],
+        Kind::Categories {
+            taxonomy,
+            counts,
+            nested,
+        } => vec![
+            ("taxonomy", Some(quote(taxonomy.as_str()))),
+            ("counts", Some(counts.to_string())),
+            ("nested", Some(nested.to_string())),
+        ],
+        Kind::TagCloud { taxonomy, count } => vec![
+            ("taxonomy", Some(quote(taxonomy.as_str()))),
+            ("count", Some(count.get().to_string())),
+        ],
+        Kind::Archives { by, count, counts } => vec![
+            ("by", Some(quote(by.as_str()))),
+            ("count", Some(count.get().to_string())),
+            ("counts", Some(counts.to_string())),
+        ],
+        Kind::Html(html) => vec![("html", Some(quote(html.as_str())))],
+        Kind::Menu(menu) => vec![("menu", Some(quote(menu.as_str())))],
+        Kind::Search | Kind::Plugin(_) => Vec::new(),
+    };
+    let named = ("widget", Some(quote(&widget.kind.written())));
+    let settings = [named, ("title", title)].into_iter().chain(own);
+    let settings: Vec<String> = settings
+        .filter_map(|(key, value)| Some(format!("{key} = {}", value?)))
+        .collect();
+    format!("{{ {} }}", settings.join(", "))
 }
 
 /// The entries of a menu as a TOML list, each on one line with those below it.

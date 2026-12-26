@@ -17,3 +17,4 @@ id = "fixtures/proposals"
 name = "Proposals"
 optional = ["log"]
 scripts = ["https://stats.example/js/"]
+widgets.offers.description = "What is \"cheap\" now"

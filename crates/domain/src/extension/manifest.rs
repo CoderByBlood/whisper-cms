@@ -21,6 +21,7 @@ use crate::service::{Service, ServiceHost, Services};
 use crate::setting::{SettingDeclaration, SettingDeclarations};
 use crate::template::TemplateLanguage;
 use crate::theme::Routes;
+use crate::widget::OfferedWidgets;
 
 /// What an extension is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -209,6 +210,8 @@ pub struct Manifest {
     pub template_language: Option<TemplateLanguage>,
     /// What it says about its templates; themes only (specs/032-default-theme).
     pub templates: Templates,
+    /// The widgets that it offers; plugins only (specs/035-theme-regions-widgets).
+    pub widgets: OfferedWidgets,
     /// What it accepts of what plugins propose; only that of a theme matters.
     pub accepts: AcceptanceRules,
 }
@@ -247,6 +250,7 @@ impl Manifest {
             routes: None,
             template_language: None,
             templates: Templates::default(),
+            widgets: OfferedWidgets::default(),
             accepts: AcceptanceRules::default(),
         })
     }
@@ -371,6 +375,10 @@ impl Manifest {
                 quoted(&versions)
             )
         });
+        let widgets = self.widgets.all().iter().map(|(name, text)| {
+            let text = quoted(text.as_str());
+            format!("\n[widgets.{name}]\ndescription = {text}\n")
+        });
         let mut pages = self.accepts.of_pages().peekable();
         let accepts = pages.peek().map(|_| "\n[accepts]\n".to_owned());
         let pages = pages.map(|(rule, accepts)| format!("{} = {accepts}\n", rule.key()));
@@ -387,6 +395,7 @@ impl Manifest {
             .chain(services)
             .chain(declared)
             .chain(std::iter::once(self.templates.to_toml()))
+            .chain(widgets)
             .chain(accepts.into_iter().chain(pages))
             .chain(feeds.into_iter().chain(said))
             .collect()

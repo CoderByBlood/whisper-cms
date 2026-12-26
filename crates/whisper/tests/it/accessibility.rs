@@ -11,6 +11,7 @@ use std::path::Path;
 
 use crate::default_theme::{add_to, commit_files, folder, shown_by_default, test_site};
 use crate::menu_pages::{change, serve, site_with};
+use crate::region_pages::EACH;
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site};
 
@@ -188,7 +189,12 @@ fn assert_ordered(address: &str, all: &[Element]) {
     let body = all.iter().position(|one| one.name == "body").unwrap();
     let parts = all.iter().filter(|one| one.within.last() == Some(&body));
     let parts: Vec<_> = parts.map(|one| one.name.as_str()).collect();
-    assert_eq!(parts, ["a", "header", "main", "footer"], "{address}");
+    // What is beside the content comes after it, for screens and keyboards alike.
+    let whole = ["a", "header", "main", "aside", "footer"];
+    let whole = whole
+        .iter()
+        .filter(|name| **name != "aside" || count("aside") > 0);
+    assert_eq!(parts, whole.copied().collect::<Vec<_>>(), "{address}");
     let first = all.iter().find(|one| one.name == "a").unwrap();
     assert_eq!(first.get("href"), Some("#main"), "{address}");
     let main = by_id(all, "main").unwrap();
@@ -288,6 +294,7 @@ fn every_page_can_be_used_without_seeing_it() {
     }
     kept.extend(with_menus());
     kept.extend(built_in_with_menus());
+    kept.extend(with_widgets());
     if let Some(file) = std::env::var_os(PAGES) {
         fs::write(file, serde_json::to_vec(&kept).unwrap()).unwrap();
     }
@@ -352,6 +359,31 @@ fn with_menus() -> Vec<(String, String)> {
         kept.push((format!("menus {address}"), page));
     }
     kept
+}
+
+/// specs/035-theme-regions-widgets SC-005: a page of every kind with a widget of each kind beside it. The guardrail
+/// opens them in both modes, on a narrow and a wide screen.
+fn with_widgets() -> Vec<(String, String)> {
+    let site = site_with(&test_site(), EACH);
+    let server = serve(&site);
+    let addresses = [
+        "/",
+        "/about/team/",
+        "/2026/12/17/first/",
+        "/2026/12/12/wide/",
+        "/category/boats/",
+        "/search/?q=one",
+        "/nothing/",
+    ];
+    let pages = addresses.map(|address| {
+        let page = server.get(address).text();
+        let all = elements(&page);
+        assert_named(address, &all);
+        assert_ordered(address, &all);
+        assert!(all.iter().any(|one| one.name == "aside"), "{address}");
+        (format!("widgets {address}"), whole(&server, &page))
+    });
+    pages.into()
 }
 
 /// The same on the built-in pages, which show the menu of the header as a list in lists.

@@ -35,7 +35,7 @@ const BODY: &str = "<body class=\"</body>\"><p>Top</p><h1>About &lt;us&gt;</h1><
     </body></html>\n";
 
 /// What the plugin logs for an item, and for `/refused/`.
-const OF_AN_ITEM: [&str; 14] = [
+const OF_AN_ITEM: [&str; 15] = [
     "robots=0",
     "description=0",
     "title=0",
@@ -45,6 +45,7 @@ const OF_AN_ITEM: [&str; 14] = [
     "top=0",
     "late=4",
     "late entry=4",
+    "late widget=4",
     "posts=0",
     "below=0",
     "deferred=0",
@@ -61,6 +62,9 @@ const OF_A_MENU: [&str; 7] = [
     "too deep=8",
     "too many entries=2",
 ];
+/// What it logs for `/widget/`.
+const OF_A_WIDGET: [&str; 1] =
+    ["widget=0 again=0 nothing=0 undeclared=8 bad title=8 an id=11 too large=3"];
 const REFUSED: [&str; 9] = [
     "status=5",
     "address=6",
@@ -78,7 +82,7 @@ const MANIFEST: &str = "schema = 1
 id = \"fixtures/proposals\"
 version = \"0.1.0\"
 kind = \"plugin\"
-host_interface = \"^0.3.2\"
+host_interface = \"^0.3.12\"
 name = \"Proposals\"
 description = \"Proposes everything that a plugin can, and logs what the host says to it.\"
 license = \"Apache-2.0\"
@@ -96,6 +100,9 @@ need = \"required\"
 
 [capabilities.propose-responses]
 need = \"required\"
+
+[widgets.offers]
+description = \"What is \\\"cheap\\\" now\"
 ";
 
 /// The parts of an answer that count here.
@@ -136,6 +143,7 @@ fn answered(server: &Serving, lines: usize) -> (Vec<Seen>, String) {
         "/moved-for-good/",
         "/refused/",
         "/menu/",
+        "/widget/",
     ];
     let answers = addresses.map(|address| {
         let reply = server.get(address);
@@ -179,12 +187,14 @@ fn proposes_everything(language: &str) {
         .chain(&REFUSED)
         .chain(answering.clone())
         .chain(&OF_A_MENU)
+        .chain(answering.clone())
+        .chain(&OF_A_WIDGET)
         .chain(answering)
         .copied()
         .collect();
     let (answers, said) = seen(language, expected.len());
-    let [about, first, gone, moved, for_good, refused, menu] =
-        <[Seen; 7]>::try_from(answers).unwrap();
+    let [about, first, gone, moved, for_good, refused, menu, widget] =
+        <[Seen; 8]>::try_from(answers).unwrap();
     let noindex = Some("noindex".to_owned());
     assert_eq!(about, (200, noindex.clone(), None, format!("{HEAD}{BODY}")));
     assert_eq!((first.0, &first.1), (200, &noindex));
@@ -196,7 +206,7 @@ fn proposes_everything(language: &str) {
     assert_eq!((for_good.0, for_good.2), (301, to("/about/")));
     // Those that were taken before the limit count.
     assert_eq!((refused.0, refused.1.is_some()), (404, true));
-    // This theme has no locations; what each has on a page, `menu_plugins` shows.
-    assert_eq!(menu.0, 404);
+    // This theme has no locations and no regions; what each has on a page, `menu_plugins` and `region_plugins` show.
+    assert_eq!((menu.0, widget.0), (404, 404));
     assert_eq!(said, expected);
 }

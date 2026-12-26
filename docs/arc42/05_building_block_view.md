@@ -300,6 +300,8 @@ A theme names a template itself, or answers that the host shall choose one by th
 
 A site's **menus** are in its configuration, and a theme declares the locations where it can show one. `domain::menu` has the rules of what an entry may be and what is shown of it; `application::menus` finds out through `Visitors` what visitors see of each target, prepares the menus once, and marks the current entries for each page (AD-138, AD-139).
 
+The **widgets** beside the content are in the site's configuration too, and a theme declares the *regions* where it shows them (AD-141). `domain::widget` has what a widget may be, what is shown of it, and its plain form in HTML; `application::regions` finds out through `Visitors` what visitors see, prepares the widgets of WhisperCMS together with the menus, and for each page marks the current links and puts in what plugins give (AD-142, AD-143).
+
 Themes may also set the response status, and headers of a fixed list. A theme's answer is data, and HTML comes only from its templates and from content that the host cleaned (AD-092). This division of responsibility preserves safety: Plugins can never directly mutate page output, and Themes retain complete control over what actually reaches the client.
 
 Bulk and streaming work stays in the host. Extensions exchange small typed values and descriptors with the host instead of whole bodies, which keeps the cost of crossing the sandbox boundary low.
@@ -461,6 +463,7 @@ Changes produced by extension code, including agents and themes handling visitor
 | **Default Theme** | `whisper init` and `whisper theme add` write the theme that the program holds into a site, with the trust and the grants it needs (AD-132, AD-133). `whisper theme names` lists the templates that would show an address. |
 | **Child Themes** | `whisper extension new --parent`, `whisper theme parts`, and `whisper theme take` start a child theme, list what it can change, and copy files of its parent. They need no compiler and no network, as the default theme is in the program (AD-136). |
 | **Menus** | `whisper menu show` lists the menus of the site at a moment, with the reason for each entry that is left out. `whisper validate` reports entries that lead to nothing and locations that the theme does not have (AD-138). |
+| **Widgets** | `whisper region show` lists the regions of the site and its theme with their widgets at a moment, with the reason for each that is left out. `whisper validate` reports widgets that cannot be shown and regions that the theme does not have (AD-141). |
 | **Server Control** | Starts and stops web and ingress services. |
 | **Secret Commands** | `whisper secret set`, `list`, `remove`, `rekey`, and `new-key` manage the instance's secrets store through the secrets use cases; no command prints a value. |
 

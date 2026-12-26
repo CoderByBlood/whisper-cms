@@ -1,10 +1,8 @@
 //! Taking the proposals of handlers, and keeping them for the request that they are for
 //! (research R2, R11), and the events that they emit (specs/081-plugin-events research R5).
 
-use std::collections::BTreeMap;
-
-use domain::extension::HostCall;
-use domain::plugin_event::{Declaration, Emission, EmitLimits, EmitRefusal, LocalEventName};
+use domain::extension::{HostCall, Manifest};
+use domain::plugin_event::{Emission, EmitLimits, EmitRefusal};
 use domain::policy::ExtensionId;
 use domain::proposal::{
     AcceptanceRules, Decision, Detour, Proposal, ProposalLimits, ProposalRefusal, ProposalRules,
@@ -26,12 +24,12 @@ pub(crate) struct Collector<'a, X, K> {
     /// Whether the page is made.
     made: bool,
     taken: Vec<Proposal>,
-    /// The bytes of the insertions among them.
+    /// The bytes of the insertions and widgets among them.
     size: usize,
     /// How many entries the plugin adds to menus, those of its handlers before included.
     entries: usize,
-    /// The events that the plugin declares.
-    declared: &'a BTreeMap<LocalEventName, Declaration>,
+    /// What the plugin declares: its events, and its widgets.
+    declared: &'a Manifest,
     emitted: Vec<Emission>,
 }
 
@@ -42,7 +40,7 @@ impl<'a, X, K> Collector<'a, X, K> {
         sources: &'a ScriptSources,
         path: &'a str,
         (made, entries): (bool, usize),
-        declared: &'a BTreeMap<LocalEventName, Declaration>,
+        declared: &'a Manifest,
     ) -> Self {
         Self {
             proposing,
@@ -82,13 +80,21 @@ impl<X: InsertionMarkup, K: KeptSnippets> Surroundings for Collector<'_, X, K> {
                 proposing.snippets.get_or_make(html, clean)
             })?
         };
-        if let Proposal::Insertion(one) = &proposal {
-            let size = self.size + one.html().len();
-            if size > ProposalLimits::INSERTIONS {
-                return Err(ProposalRefusal::TooLarge);
-            }
-            self.size = size;
+        if let Proposal::Widget(one) = &proposal
+            && !self.declared.widgets.all().contains_key(one.name())
+        {
+            return Err(ProposalRefusal::Value);
         }
+        let html = match &proposal {
+            Proposal::Insertion(one) => one.html(),
+            Proposal::Widget(one) => one.html().as_str(),
+            _ => "",
+        };
+        let size = self.size + html.len();
+        if size > ProposalLimits::INSERTIONS {
+            return Err(ProposalRefusal::TooLarge);
+        }
+        self.size = size;
         if let Proposal::Menu(one) = &proposal {
             let entries = self.entries + one.count();
             if entries > ProposalLimits::ENTRIES {
@@ -104,7 +110,7 @@ impl<X: InsertionMarkup, K: KeptSnippets> Surroundings for Collector<'_, X, K> {
         if self.emitted.len() == EmitLimits::EVENTS {
             return Err(EmitRefusal::TooMany);
         }
-        let emission = Emission::parse(event, self.declared)?;
+        let emission = Emission::parse(event, &self.declared.emits)?;
         self.emitted.push(emission);
         Ok(())
     }
@@ -175,17 +181,22 @@ impl Collected {
     }
 
     /// What there is before the page, for a `feed` or for a page of a theme with `rules`: what the visitor gets
-    /// instead, on which this decides, and the entries of menus.
+    /// instead, on which this decides, the entries of menus, and the widgets.
     pub(crate) fn before(&mut self, rules: Option<&AcceptanceRules>, feed: bool) -> BeforePage {
-        let entries = self.0.iter().filter_map(|one| match &one.proposal {
-            Proposal::Menu(one) if !feed && rules.is_some() => Some(one.clone()),
-            _ => None,
-        });
-        let entries = entries.collect();
-        BeforePage {
+        let mut before = BeforePage {
             detour: self.detour(rules, feed),
-            entries,
+            ..BeforePage::default()
+        };
+        for one in self.0.iter().filter(|_| !feed && rules.is_some()) {
+            match &one.proposal {
+                Proposal::Menu(entry) => before.entries.push(entry.clone()),
+                Proposal::Widget(widget) => {
+                    before.widgets.push((one.plugin.clone(), widget.clone()));
+                }
+                _ => {}
+            }
         }
+        before
     }
 
     /// Decides on every status and redirect by `rules`, those of the active theme, for a `feed` or for a
@@ -221,13 +232,17 @@ impl Collected {
             (Made::Page(page), Some(rules)) => {
                 let others = |one: &&mut Entry| !matches!(one.proposal, Proposal::Detour(_));
                 let mut others: Vec<_> = self.0.iter_mut().filter(others).collect();
-                let proposals: Vec<_> = others.iter().map(|one| &one.proposal).collect();
+                let proposals: Vec<_> = others
+                    .iter()
+                    .map(|one| (&one.plugin, &one.proposal))
+                    .collect();
                 let judgement = if let Some(source) = &page.feed {
+                    let proposals: Vec<_> = proposals.iter().map(|(_, one)| *one).collect();
                     judge_feed((page, source), &proposals, proposing, rules)
                 } else {
                     let places = |html: &str| InsertionMarkup::places(&proposing.markup, html);
-                    let theme = (rules, &proposing.locations);
-                    judge(page, path, places, proposals, theme)
+                    let theme = (rules, &proposing.locations, &proposing.placed);
+                    judge(page, path, places, &proposals, theme)
                 };
                 for (one, decision) in others.iter_mut().zip(&judgement.decisions) {
                     one.decision = Some(*decision);
@@ -240,9 +255,9 @@ impl Collected {
                 // The theme answers with a redirect of its own, whatever status was proposed.
                 let of_theme = route.is_some() && proposing.mode.applies();
                 for one in &mut self.0 {
-                    if matches!(one.proposal, Proposal::Menu(_)) {
-                        // There is no page that could have a menu.
-                        one.decision = Some(if rules.accepts_entries() {
+                    if matches!(one.proposal, Proposal::Menu(_) | Proposal::Widget(_)) {
+                        // There is no page that could have a menu or a region.
+                        one.decision = Some(if rules.accepts(&one.proposal, false) {
                             Decision::Conflict
                         } else {
                             Decision::Discarded

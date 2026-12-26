@@ -10,7 +10,7 @@ use domain::extension::{Ending, InvocationLimits};
 use domain::feed::FeedFormat;
 use domain::menu::LocationName;
 use domain::policy::ExtensionId;
-use domain::proposal::{AddedHeader, Decision, ErrorStatus, Joining, MenuProposal};
+use domain::proposal::{AddedHeader, Decision, ErrorStatus, Joining, MenuProposal, WidgetProposal};
 use domain::template::{RenderFailure, TemplateName, Value};
 use domain::theme::hierarchy::{Step, names};
 use domain::theme::{
@@ -24,11 +24,12 @@ use crate::extensions::{
     Call, ExtensionStates, Invocation, InvokePorts, Judged, RequestFacts, RouteCall, Sandbox,
     invoke_judged,
 };
-use crate::feeds::{FeedMarkup, FeedSource, Found, Handed, checked};
+use crate::feeds::{FeedSource, Found, Handed, checked};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
 use crate::menus::{Here, PageMenus, for_page};
-use crate::proposals::{Made, decide_entries};
+use crate::proposals::{InsertionMarkup, Made, decide_entries, decide_widgets};
+use crate::regions::{self, PageRegions};
 use crate::serving::{AnswerError, Reader, RenderedItems, Searched, SiteView};
 use crate::telemetry::catalogue::{THEME_ANSWER_DURATION, THEME_ANSWERS};
 use crate::telemetry::{Label, Metrics};
@@ -44,6 +45,8 @@ pub struct Suggested<'a> {
     pub instead: Option<ErrorStatus>,
     /// Entries for its menus, in the order in which one goes before another.
     pub entries: &'a [MenuProposal],
+    /// What plugins give for its widgets, in the same order.
+    pub widgets: &'a [(ExtensionId, WidgetProposal)],
 }
 
 /// What a page is wanted for.
@@ -253,7 +256,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup + FeedMarkup,
+    P: ContentMarkup + InsertionMarkup,
     M: Metrics,
 {
     answer_watched(themes, site, wanted, asked, suggested).map(|watched| watched.shown)
@@ -265,7 +268,7 @@ pub(crate) fn answer_watched<'a, S, T, E, I, K, P, M>(
     site: &SiteView<'_, I, K, P, M>,
     wanted: &Wanted<'a>,
     asked: &RequestFacts,
-    Suggested { instead, entries }: Suggested<'_>,
+    suggested: Suggested<'_>,
 ) -> Result<Watched<'a>, AnswerError>
 where
     S: Sandbox,
@@ -273,10 +276,11 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup + FeedMarkup,
+    P: ContentMarkup + InsertionMarkup,
     M: Metrics,
 {
     let nothing = Wanted::Page(None);
+    let instead = suggested.instead;
     let of_theme = if instead.is_some() { &nothing } else { wanted };
     let kind = of_theme.kind();
     let route = route(themes.active.as_ref(), kind.as_ref(), of_theme);
@@ -296,11 +300,11 @@ where
             step,
         } = found(site, kind.as_ref(), of_theme, route.is_some())?;
         let theme = themes.active.as_ref().filter(|_| route.is_some());
-        let menus = page_menus((theme, entries), site, (of_theme, kind.as_ref()), asked)?;
+        let places = page_places((theme, suggested), site, (of_theme, kind.as_ref()), asked)?;
         let page = Page {
             themes,
             site,
-            menus,
+            places,
             about: site.about.of(reader, || site.about()),
             found: value,
             feed: handed,
@@ -414,31 +418,82 @@ impl Wanted<'_> {
     }
 }
 
-/// What the locations of `theme` show to those who asked for `wanted`, a page of `kind`, with `asked`, and with
-/// which of `entries` of plugins. `None` when it has none, and in a feed.
-fn page_menus<L, C, I, K, P, M>(
-    (theme, entries): (Option<&ActiveTheme<L, C>>, &[MenuProposal]),
+/// What the places of a theme show on a page.
+#[derive(Default)]
+struct PagePlaces {
+    /// Its locations; `None` when it has none.
+    menus: Option<PageMenus>,
+    /// Its regions; `None` when it has none.
+    regions: Option<PageRegions>,
+}
+
+impl PagePlaces {
+    /// The values that templates get of them.
+    fn values(&self) -> Vec<(&'static str, Value)> {
+        let menus = self.menus.as_ref().map(|menus| ("menus", menus.value()));
+        let regions = self.regions.as_ref();
+        let regions = regions.map(|regions| ("regions", regions.value()));
+        menus.into_iter().chain(regions).collect()
+    }
+}
+
+/// What the locations and regions of `theme` show to those who asked for `wanted`, a page of `kind`, with
+/// `asked`, and with which entries and widgets that plugins have `suggested`. Nothing in a feed.
+fn page_places<L, C, I, K, P, M>(
+    (theme, suggested): (Option<&ActiveTheme<L, C>>, Suggested<'_>),
     site: &SiteView<'_, I, K, P, M>,
     (wanted, kind): (&Wanted<'_>, Option<&PageKind>),
     asked: &RequestFacts,
-) -> Result<Option<PageMenus>, AnswerError>
+) -> Result<PagePlaces, AnswerError>
 where
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup,
+    P: ContentMarkup + InsertionMarkup,
     M: Metrics,
 {
-    let theme = theme.filter(|_| wanted.feed().is_none());
-    let theme = theme.map(|theme| (theme.accepts(), &theme.templates_said().locations));
-    let theme = theme.filter(|(_, locations)| !locations.all().is_empty());
-    let menus = theme.map(|theme| {
-        let decisions = decide_entries(entries, theme, kind, &asked.path);
+    let Some(theme) = theme.filter(|_| wanted.feed().is_none()) else {
+        return Ok(PagePlaces::default());
+    };
+    let said = theme.templates_said();
+    let (locations, regions) = (&said.locations, &said.regions);
+    if locations.all().is_empty() && regions.all().is_empty() {
+        return Ok(PagePlaces::default());
+    }
+    let base = site.site.base_address();
+    let page = here(wanted, &asked.path, base);
+    let here = at(page.as_ref(), asked);
+    let prepared = site.prepared()?;
+    let menus = (!locations.all().is_empty()).then(|| {
+        let entries = suggested.entries;
+        let decisions = decide_entries(entries, (theme.accepts(), locations), kind, &asked.path);
         let decided = entries.iter().zip(decisions);
         let added = decided.filter(|(_, decision)| *decision == Decision::Applied);
         let added: Vec<_> = added.map(|(entry, _)| entry).collect();
-        menus_at((theme.1.all().keys(), &added), site, wanted, asked)
+        for_page(&prepared.menus, locations.all().keys(), here).with(&added, base, here)
     });
-    menus.transpose()
+    let regions = (!regions.all().is_empty()).then(|| {
+        let given = suggested.widgets.iter().map(|(plugin, one)| (plugin, one));
+        let given: Vec<_> = if suggested.widgets.is_empty() {
+            Vec::new()
+        } else {
+            let placed = site.site.regions().of_plugins(regions);
+            let rules = (theme.accepts(), &placed);
+            let decisions = decide_widgets(given.clone(), rules, kind, &asked.path);
+            let decided = given.zip(decisions);
+            let applied = decided.filter(|(_, decision)| *decision == Decision::Applied);
+            applied.map(|(one, _)| one).collect()
+        };
+        regions::for_page(&prepared.regions, regions.all().keys(), &given, here)
+    });
+    Ok(PagePlaces { menus, regions })
+}
+
+/// The `page` that was `asked` for, if a link can lead to it.
+fn at<'a>(page: Option<&'a AddressKey>, asked: &'a RequestFacts) -> Option<Here<'a>> {
+    page.map(|page| Here {
+        page,
+        query: asked.query.as_deref(),
+    })
 }
 
 /// The entries of the menu in the header of a built-in page, if the site assigned one to `primary`. None in a feed.
@@ -450,38 +505,20 @@ fn main_menu<I, K, P, M>(
 where
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup,
+    P: ContentMarkup + InsertionMarkup,
     M: Metrics,
 {
     let primary = LocationName::primary();
     if wanted.feed().is_some() || site.site.menus().at(&primary).is_none() {
         return Ok(None);
     }
-    let menus = menus_at(([&primary], &[]), site, wanted, asked);
-    menus.map(|menus| menus.entries(primary.as_str()).cloned())
-}
-
-/// What `locations` show to those who asked for `wanted` with `asked`, with what plugins `added`.
-fn menus_at<'a, I, K, P, M>(
-    (locations, added): (impl IntoIterator<Item = &'a LocationName>, &[&MenuProposal]),
-    site: &SiteView<'_, I, K, P, M>,
-    wanted: &Wanted<'_>,
-    asked: &RequestFacts,
-) -> Result<PageMenus, AnswerError>
-where
-    I: ContentIndex,
-    K: RenderedItems,
-    P: ContentMarkup,
-    M: Metrics,
-{
-    let base = site.site.base_address();
-    let page = here(wanted, &asked.path, base);
-    let here = page.as_ref().map(|page| Here {
-        page,
-        query: asked.query.as_deref(),
-    });
-    let menus = site.menus()?;
-    Ok(for_page(&menus, locations, here).with(added, base, here))
+    let page = here(wanted, &asked.path, site.site.base_address());
+    let menus = for_page(
+        &site.prepared()?.menus,
+        [&primary],
+        at(page.as_ref(), asked),
+    );
+    Ok(menus.entries(primary.as_str()).cloned())
 }
 
 /// The key of the page that menus lead to when `path`, below `base`, was asked for and shows `wanted`: on a further
@@ -527,7 +564,7 @@ fn found<I, K, P, M>(
 where
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup + FeedMarkup,
+    P: ContentMarkup + InsertionMarkup,
     M: Metrics,
 {
     let only = |kind: &str| Value::fields([("kind", Value::text(kind))]);
@@ -555,7 +592,7 @@ pub(crate) fn step_of<I, K, P, M>(
 where
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup + FeedMarkup,
+    P: ContentMarkup + InsertionMarkup,
     M: Metrics,
 {
     found(site, wanted.kind().as_ref(), wanted, false).map(|found| found.step)
@@ -573,8 +610,8 @@ struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M> {
     feed: Option<Handed>,
     /// Its step in the template hierarchy, if it is a page of the site.
     step: Option<Step>,
-    /// What the locations of the theme show, if it has any.
-    menus: Option<PageMenus>,
+    /// What the locations and regions of the theme show.
+    places: PagePlaces,
     /// The status that a plugin proposed.
     instead: Option<ErrorStatus>,
     /// The span of the answer.
@@ -588,7 +625,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup + FeedMarkup,
+    P: ContentMarkup + InsertionMarkup,
     M: Metrics,
 {
     /// What the handler of the route `number` of `theme` says.
@@ -612,7 +649,7 @@ where
         let kind = wanted.kind().or(own);
         let found = kind.as_ref().map(ToString::to_string);
         let route = target.to_string();
-        let menus = self.menus.as_ref().map(PageMenus::counts);
+        let menus = self.places.menus.as_ref().map(PageMenus::counts);
         let request = RouteRequest {
             route: &route,
             method: RouteMethod::Get.as_str(),
@@ -639,7 +676,7 @@ where
             states: &self.themes.states,
             metrics: self.site.metrics,
         };
-        let mut asking = Asking::new(self.site, theme.assets(), self.menus.as_ref());
+        let mut asking = Asking::new(self.site, theme.assets(), self.places.menus.as_ref());
         let now = self.themes.began.elapsed();
         let (judged, invocation) = invoke_judged(
             &ports,
@@ -684,10 +721,10 @@ where
             .ok_or(AnswerProblem::Missing)
             .and_then(ThemeAnswer::parse)
             .map_err(says)?;
-        let menus = self.menus.as_ref().map(PageMenus::value);
+        let places = self.places.values();
         let (site, settings) = (&self.about, theme.settings());
         let context = answer
-            .context(&self.found, &asking.lookups, site, settings, menus)
+            .context(&self.found, &asking.lookups, site, settings, places)
             .map_err(says)?;
         match answer {
             ThemeAnswer::Redirect { to, permanent } => {

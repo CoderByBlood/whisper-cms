@@ -3,7 +3,7 @@
 
 use application::configuration::{
     CORS_SCHEMA, FIELD_SCHEMA, Field, MENU_ENTRY_SCHEMA, ProblemCode, REDIRECT_SCHEMA,
-    SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA,
+    SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA, WIDGET_SCHEMA,
 };
 use domain::content::FieldType;
 
@@ -77,6 +77,11 @@ fn the_table_of_menu_entries_matches_the_schema() {
     ] {
         assert!(DOCS.contains(&format!("| `{code}` |")), "{code}");
     }
+}
+
+#[test]
+fn the_table_of_widgets_matches_the_schema() {
+    check("\n## Widgets\n", WIDGET_SCHEMA);
 }
 
 #[test]

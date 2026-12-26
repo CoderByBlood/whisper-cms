@@ -17,8 +17,10 @@ mod review;
 
 pub use left_out::{ListedEntry, ListedMenu, MenuError, WhyLeftOut, list_menus, missing_targets};
 pub use page::{Here, PageMenu, PageMenus, for_page};
+pub(crate) use prepare::Finding;
 pub use prepare::prepare;
 pub use review::review_menus;
+pub(crate) use review::{Looking, Says};
 
 /// The menus of every assigned location, ready for templates but for the marks of the page that they are
 /// on. They hold only what visitors see.
@@ -106,7 +108,7 @@ fn values(entries: &[ShownEntry]) -> Value {
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeptMenus {
     /// The menus.
-    pub menus: Arc<PreparedMenus>,
+    pub menus: PreparedMenus,
     /// The moments whose menus they are.
     pub validity: Validity,
 }

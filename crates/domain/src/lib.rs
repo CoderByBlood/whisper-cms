@@ -30,5 +30,6 @@ pub mod serving_way;
 pub mod setting;
 pub mod template;
 pub mod theme;
+pub mod widget;
 
 pub use sensitive::{REDACTED, Sensitive};

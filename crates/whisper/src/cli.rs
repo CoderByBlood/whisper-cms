@@ -87,6 +87,9 @@ pub enum Command {
     /// Works with the site's menus.
     #[command(subcommand)]
     Menu(MenuCommand),
+    /// Works with the regions of the site's theme and the widgets in them.
+    #[command(subcommand)]
+    Region(RegionCommand),
     /// Works with the site's redirects.
     #[command(subcommand)]
     Redirect(RedirectCommand),
@@ -127,6 +130,7 @@ impl Command {
             Self::Address(AddressCommand::Resolve(_)) => "address-resolve",
             Self::Search(_) => "search",
             Self::Menu(MenuCommand::Show(_)) => "menu-show",
+            Self::Region(RegionCommand::Show(_)) => "region-show",
             Self::Redirect(RedirectCommand::List(_)) => "redirect-list",
             Self::Extension(ExtensionCommand::Validate(_)) => "extension-validate",
             Self::Extension(ExtensionCommand::Seal(_)) => "extension-seal",
@@ -202,6 +206,26 @@ pub enum MenuCommand {
 #[derive(Args)]
 pub struct MenuShowArgs {
     /// The menu to show [default: every menu].
+    #[arg(value_name = "NAME")]
+    pub name: Option<String>,
+
+    /// The options of every listing.
+    #[command(flatten)]
+    pub list: ContentListArgs,
+}
+
+/// The `region` commands (specs/035-theme-regions-widgets/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum RegionCommand {
+    /// Shows the regions of the site and its theme with their widgets, as visitors see them at a moment, and which
+    /// are left out and why.
+    Show(RegionShowArgs),
+}
+
+/// Options of `region show`.
+#[derive(Args)]
+pub struct RegionShowArgs {
+    /// The region to show [default: every region].
     #[arg(value_name = "NAME")]
     pub name: Option<String>,
 

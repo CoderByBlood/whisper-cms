@@ -69,8 +69,9 @@ impl From<crate::content::Decimal> for Decimal {
 }
 
 /// HTML that the host's markup port produced, under the site's `[html]` rules (feature 16), or that is a
-/// plain text. It is made only from [`RenderedContent`] and from text that it escapes, so no context that
-/// arrives from outside can mark markup as cleaned.
+/// plain text. It is made only from [`RenderedContent`], from text that it escapes, and by
+/// [`Shown::plain`](crate::widget::Shown::plain), so no context that arrives from outside can mark
+/// markup as cleaned.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CleanedHtml(Arc<str>);
 
@@ -92,6 +93,11 @@ impl CleanedHtml {
     #[must_use]
     pub fn whole(rendered: &RenderedContent, origin: &str, own: &str) -> Self {
         Self(crate::html::whole(&rendered.html, origin, own).into())
+    }
+
+    /// The plain form of a widget, which has escaped every text in it.
+    pub(crate) fn written(html: String) -> Self {
+        Self(html.into())
     }
 
     /// A paragraph of plain `text`.
