@@ -109,6 +109,8 @@ mod menu_reach;
 mod menu_validate;
 mod menus_docs;
 mod menus_timing;
+#[path = "support/moment.rs"]
+mod moment;
 mod pattern_pages;
 mod plugin_events_docs;
 mod plugin_events_grants;

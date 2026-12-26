@@ -1,12 +1,8 @@
 //! A widget tells nothing of what visitors do not see (specs/035-theme-regions-widgets US2, SC-002).
 
-use std::thread;
-use std::time::{Duration, Instant};
-
-use jiff::{SignedDuration, Timestamp};
-
 use crate::default_theme::test_site;
 use crate::menu_pages::{serve, site_with};
+use crate::moment::before_and_after;
 use crate::region_pages::sidebar;
 use crate::site_repository::Site;
 
@@ -119,36 +115,31 @@ fn pages_are_the_same_as_without_what_is_hidden() {
 /// Nothing is done at the moment, and the server is not started again.
 #[test]
 fn a_scheduled_post_is_in_every_widget_from_its_moment_on() {
-    let moment = Timestamp::now() + SignedDuration::from_secs(8);
-    let moment = moment.round(jiff::Unit::Second).unwrap();
-    let text = merger(&format!("status: scheduled\ndate: {moment}\n"));
-    let site = site(&[("content/posts/soon.md", text)]);
-    let server = serve(&site);
     let parts = [
         ">The merger</a> <span class=\"quiet\"><time",
         "<h3>Deals</h3>",
         "href=\"/category/deals/\"",
         "href=\"/tag/merger/\"",
     ];
-    let (mut asked_before, began) = (0, Instant::now());
-    loop {
-        let asked = Timestamp::now();
-        let page = server.get("/about/").text();
-        let answered = Timestamp::now();
-        let shown = sidebar(&page).unwrap();
-        if answered < moment {
-            assert!(!page.contains("merger"), "{page}");
-            asked_before += 1;
-        } else if asked >= moment {
-            for part in parts {
-                assert!(shown.contains(part), "{part}: {shown}");
+    let (site, server) = before_and_after(
+        |moment| {
+            let text = merger(&format!("status: scheduled\ndate: {moment}\n"));
+            let site = site(&[("content/posts/soon.md", text)]);
+            let server = serve(&site);
+            (site, server)
+        },
+        |(_, server)| server.get("/about/").text(),
+        |page, come| {
+            let shown = sidebar(&page).unwrap();
+            if come {
+                for part in parts {
+                    assert!(shown.contains(part), "{part}: {shown}");
+                }
+            } else {
+                assert!(!page.contains("merger"), "{page}");
             }
-            break;
-        }
-        assert!(began.elapsed() < Duration::from_mins(1));
-        thread::sleep(Duration::from_millis(50));
-    }
-    assert!(asked_before > 0, "the server started too late");
+        },
+    );
     // What the owner publishes is there as soon as the server has the commit.
     let new = merger("status: published\ndate: 2026-12-20T00:00:00Z\n");
     let new = new.replace("title: The merger", "title: Another one");

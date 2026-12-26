@@ -1,12 +1,8 @@
 //! Components of a plugin on the pages of a site (specs/036-content-components US1).
 
-use std::thread;
-use std::time::{Duration, Instant};
-
-use jiff::{SignedDuration, Timestamp};
-
 use crate::components::{add_shop, commit_texts, plain};
 use crate::default_theme::{shown_by_default, test_site};
+use crate::moment::before_and_after;
 use crate::process::text;
 use crate::searching::{asking, post, titles};
 use crate::serving::Serving;
@@ -189,42 +185,32 @@ fn components_tell_nothing_of_hidden_items() {
 /// FR-008: an item that has another address since, and one that appears while the server runs.
 #[test]
 fn a_value_leads_to_the_present_address_from_the_moment_that_there_is_one() {
-    let moment = Timestamp::now() + SignedDuration::from_secs(8);
-    let moment = moment.round(jiff::Unit::Second).unwrap();
-    let soon = format!(
-        "---\ntitle: Soon\nauthor: ana\nstatus: scheduled\ndate: {moment}\nslug: then\n---\nText\n"
-    );
     let about = post(1, "About", "", "Text\n");
     let body = "<acme-shop-button to=\"../pages/about.md\" label=\"Us\" /> and \
                 <acme-shop-button to=\"../pages/soon.md\" label=\"Later\" />\n";
-    let files = [
-        ("content/pages/about.md", about.as_str()),
-        ("content/pages/soon.md", &soon),
-    ];
-    let site = plain(&[("one", body)], &files);
+    let site = plain(
+        &[("one", body)],
+        &[("content/pages/about.md", about.as_str())],
+    );
     let renamed = post(1, "About", "slug: we\n", "Text\n");
     site.commit("main", &[("content/pages/about.md", renamed.as_bytes())]);
     add_shop(&site);
-    let server = Serving::start(&site, &[]);
     let us = "<a href=\"/we/\" title=\"Us\">Us</a> and ";
     let (before, after) = (
         format!("{us}Later</p>"),
         format!("{us}<a href=\"/then/\" title=\"Later\">Later</a></p>"),
     );
-    let (mut asked_before, began) = (0, Instant::now());
-    loop {
-        let asked = Timestamp::now();
-        let page = server.get("/2025/12/28/one/").text();
-        let answered = Timestamp::now();
-        if answered < moment {
-            assert!(page.contains(&before), "{page}");
-            asked_before += 1;
-        } else if asked >= moment {
-            assert!(page.contains(&after), "{page}");
-            break;
-        }
-        assert!(began.elapsed() < Duration::from_mins(1));
-        thread::sleep(Duration::from_millis(50));
-    }
-    assert!(asked_before > 0, "the server started too late");
+    before_and_after(
+        |moment| {
+            let soon = post(1, "Soon", "slug: then\n", "Text\n").replace("published", "scheduled");
+            let soon = soon.replace("2025-12-01T00:00:00Z", &moment.to_string());
+            site.commit("main", &[("content/pages/soon.md", soon.as_bytes())]);
+            Serving::start(&site, &[])
+        },
+        |server| server.get("/2025/12/28/one/").text(),
+        |page, come| {
+            let expected = if come { &after } else { &before };
+            assert!(page.contains(expected), "{come}: {page}");
+        },
+    );
 }
