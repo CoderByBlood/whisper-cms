@@ -15,7 +15,8 @@ use super::contents::{PackageFileList, read_presentation};
 use super::requests::Wanted;
 use super::templates::compile_templates;
 use super::{
-    FolderError, ModuleError, ModuleReader, PackageFiles, PackageFolder, Toolchain, ToolchainError,
+    FolderError, ModuleError, ModuleReader, Notice, PackageFiles, PackageFolder, Toolchain,
+    ToolchainError,
 };
 use crate::configuration::walk::shown_up_to;
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode};
@@ -51,6 +52,8 @@ pub struct BuildReport {
     pub module_bytes: usize,
     /// How many templates and assets the package has.
     pub presentation: usize,
+    /// What the project's author may want to know.
+    pub notices: Vec<Notice>,
 }
 
 /// Why a project was not built. Nothing was written, unless the folder could not be written.
@@ -129,10 +132,10 @@ where
             .compile(project, language)
             .map_err(BuildError::Toolchain)?;
         let mut manifest = check(ports, &settings, &built, &settings_file, out)?;
-        let presentation = if manifest.kind == ExtensionKind::Theme {
+        let (presentation, notices) = if manifest.kind == ExtensionKind::Theme {
             present(ports, project, &built, &mut manifest).map_err(BuildError::Invalid)?
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let text = manifest.to_toml();
         parse_manifest(
@@ -161,6 +164,7 @@ where
             manifest,
             module_bytes: built.module.len(),
             presentation: added,
+            notices,
         })
     });
     let (outcome, reason) = result.as_ref().map_or_else(
@@ -214,14 +218,14 @@ where
     }
 }
 
-/// The templates and the assets of the theme at `project`, which its `manifest` then names the language
+/// The templates and the assets of the theme at `project`, with what there is to know of them, which its `manifest` then names the language
 /// of, if the host would accept them; their problems otherwise.
 fn present<T, D, W, F, P, E>(
     ports: &BuildPorts<'_, T, D, W, F, P, E>,
     project: &Path,
     built: &Built,
     manifest: &mut Manifest,
-) -> Result<PackageFileList, Invalid>
+) -> Result<(PackageFileList, Vec<Notice>), Invalid>
 where
     P: PackageFiles,
     E: TemplateEngine,
@@ -231,10 +235,10 @@ where
     if !contents.templates().is_empty() {
         manifest.template_language = Some(TemplateLanguage::Jinja);
     }
-    let (_, found) = compile_templates(ports.templates, Some(manifest), &contents, project);
-    problems.extend(found);
+    let compiled = compile_templates(ports.templates, Some(manifest), &contents, project);
+    problems.extend(compiled.problems);
     if problems.is_empty() {
-        Ok(files)
+        Ok((files, compiled.notices))
     } else {
         Err(Invalid::new(problems))
     }
@@ -268,11 +272,12 @@ pub(super) fn incompatible(manifest: &Manifest, path: &Path) -> Option<Problem> 
 }
 
 /// The codes that settings problems have.
-const SETTINGS_CODES: [ProblemCode; 6] = [
+const SETTINGS_CODES: [ProblemCode; 7] = [
     ProblemCode::MissingSetting,
     ProblemCode::CredentialInAddress,
     ProblemCode::UnknownCapability,
     ProblemCode::UnknownSetting,
+    ProblemCode::PluginTemplates,
     ProblemCode::PluginAccepts,
     ProblemCode::InvalidValue,
 ];

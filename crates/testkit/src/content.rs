@@ -15,6 +15,7 @@ use domain::content::{
     TermDescription, TermId, TermName, TermPath, TypeSlug, VisibleFrom, WrittenDate,
 };
 use domain::policy::IdentityName;
+use domain::template::TemplateName;
 
 /// The time zone the sample items' dates are written for.
 pub const SAMPLE_ZONE: &str = "Europe/London";
@@ -47,6 +48,7 @@ pub fn sample_items() -> Vec<ContentItem> {
             dates,
             excerpt: Some(excerpt),
             featured_image: Some(image),
+            template: TemplateName::new("landing").ok(),
             ..details
         });
     let post = path("2026/hello")
@@ -89,6 +91,7 @@ fn details(title: &str, slug: &str) -> Option<Details> {
             dates: Dates::default(),
             excerpt: None,
             featured_image: None,
+            template: None,
             terms: Assignments::default(),
         })
 }

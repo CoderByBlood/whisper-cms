@@ -2,6 +2,7 @@
 
 use crate::configuration::InvalidValue;
 use crate::policy::{IdentityId, IdentityName, ItemKind, Status};
+use crate::template::TemplateName;
 
 use super::{
     Assignments, ContentId, ContentKind, ContentPath, ContentTitle, Dates, Excerpt, FeaturedImage,
@@ -100,6 +101,8 @@ pub struct Details {
     pub excerpt: Option<Excerpt>,
     /// Its featured image.
     pub featured_image: Option<FeaturedImage>,
+    /// The template of the theme that it is to be shown with, if the theme offers it.
+    pub template: Option<TemplateName>,
     /// The terms it lists, by taxonomy, as written.
     pub terms: Assignments,
     /// Its custom fields, as written; without defaults.

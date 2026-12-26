@@ -142,7 +142,7 @@ impl<I: ContentIndex> Visitors<'_, I> {
     }
 
     /// The automatic redirect of `redirect`, if its address had a holder: to the first that
-    /// visitors see.
+    /// visitors see. There is none while that one is there again, as the posts are on their page.
     fn listed_automatic(
         &self,
         redirect: &StoredRedirect,
@@ -156,8 +156,10 @@ impl<I: ContentIndex> Visitors<'_, I> {
         }
         let leads = found.is_some();
         let (to, holder) = found.unzip();
+        let from = Destination::site(redirect.address().clone());
         Ok(holder
             .or_else(|| redirect.holders().first())
+            .filter(|_| to.as_ref() != Some(&from))
             .map(|holder| ListedRedirect {
                 from: redirect.address().clone(),
                 reason: RedirectReason::Automatic,

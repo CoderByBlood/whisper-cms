@@ -10,7 +10,7 @@ use domain::configuration::{
     FeedSettings, InstanceSettings, KeySourceSettings, OutboundSettings, RepositorySource,
     ServerSettings, SiteConfiguration,
 };
-use domain::content::{ContentKind, ContentTypes, FieldDeclaration, FieldValue};
+use domain::content::{ContentId, ContentKind, ContentTypes, FieldDeclaration, FieldValue};
 use domain::html::PermittedHtml;
 use domain::ingress::{Origin, RateLimit};
 use domain::policy::{
@@ -74,16 +74,7 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     comment(&mut text, SITE_SCHEMA, "site.theme");
     text.push_str(&theme);
     text.push('\n');
-    let names = site.plugin_order().names().iter();
-    let names: Vec<_> = names.map(|id| quote(&id.to_string())).collect();
-    let order = if names.is_empty() {
-        "# plugin_order = [\"publisher/name\"]".to_owned()
-    } else {
-        format!("plugin_order = [{}]", names.join(", "))
-    };
-    comment(&mut text, SITE_SCHEMA, "site.plugin_order");
-    text.push_str(&order);
-    text.push('\n');
+    plugin_order(&mut text, site);
     comment(&mut text, SITE_SCHEMA, "environments");
     text.push_str("[environments]\n");
     for (name, branch) in site.environments().iter() {
@@ -119,11 +110,26 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     permalinks_table(&mut text, site);
     search_table(&mut text, site);
     feeds_table(&mut text, site);
+    front_page_table(&mut text, site);
     redirect_tables(&mut text, site);
     html_table(&mut text, site.html());
     rate_limit_table(&mut text, site.rate_limit());
     cors_tables(&mut text, site);
     text
+}
+
+/// Appends the order of the plugins, or an example of one.
+fn plugin_order(text: &mut String, site: &SiteConfiguration) {
+    let names = site.plugin_order().names().iter();
+    let names: Vec<_> = names.map(|id| quote(&id.to_string())).collect();
+    let order = if names.is_empty() {
+        "# plugin_order = [\"publisher/name\"]".to_owned()
+    } else {
+        format!("plugin_order = [{}]", names.join(", "))
+    };
+    comment(text, SITE_SCHEMA, "site.plugin_order");
+    text.push_str(&order);
+    text.push('\n');
 }
 
 /// Appends the `[types.<slug>]` table of each declared type, and the `[fields.<kind>.<name>]`
@@ -172,6 +178,7 @@ fn permalinks_table(text: &mut String, site: &SiteConfiguration) {
     let defaults = Permalinks {
         search: permalinks.search.clone(),
         feeds: permalinks.feeds.clone(),
+        front: permalinks.front.clone(),
         ..Permalinks::default()
     };
     let prefix = if permalinks == &defaults && automatic {
@@ -249,6 +256,27 @@ fn feeds_table(text: &mut String, site: &SiteConfiguration) {
     ] {
         comment(text, SITE_SCHEMA, &format!("feeds.{name}"));
         let _ = writeln!(text, "{prefix}{name} = {value}");
+    }
+}
+
+/// Appends the `[front_page]` table of `site`, or an example, commented out, when its latest posts are at
+/// the home address.
+fn front_page_table(text: &mut String, site: &SiteConfiguration) {
+    let front = site.permalinks().front.as_ref();
+    let path = |page: ContentId| quote(page.path().as_str());
+    let (prefix, page, posts) = front.map_or_else(
+        || ("# ", quote("welcome"), Some(quote("news"))),
+        |front| ("", path(front.page()), front.posts().map(path)),
+    );
+    let _ = write!(
+        text,
+        "\n# A page at the home address.\n{prefix}[front_page]\n"
+    );
+    for (name, value) in [("page", Some(page)), ("posts", posts)] {
+        if let Some(value) = value {
+            comment(text, SITE_SCHEMA, &format!("front_page.{name}"));
+            let _ = writeln!(text, "{prefix}{name} = {value}");
+        }
     }
 }
 

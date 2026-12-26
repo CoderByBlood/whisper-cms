@@ -183,6 +183,7 @@ pub fn site_page(html: &str) -> SitePage {
         kind: None,
         added: Vec::new(),
         feed: None,
+        chosen: None,
     }
 }
 

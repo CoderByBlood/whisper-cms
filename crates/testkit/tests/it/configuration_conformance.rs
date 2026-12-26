@@ -6,17 +6,17 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use application::configuration::{
-    ConfigurationFiles, InitializeError, Links, Node, Prepared, ReadError, RepositoryInitializer,
-    SourceFile, WriteError, WriteErrorKind,
+    ConfigurationFiles, InitializeError, Links, Node, NotAdded, Prepared, ReadError,
+    RepositoryInitializer, SourceFile, ThemeSettingFile, WriteError, WriteErrorKind,
 };
 use application::policy::{Identities, default_roles, default_signers};
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
     RepositorySource, SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle, TimeZoneName,
 };
-use domain::policy::{DisplayName, IdentityName, PolicySet, Role, SignerRule};
-use testkit::conformance::{configuration_files, repository_initializer};
-use testkit::fakes::{FakeConfigurationFiles, FakeRepositoryInitializer, Step};
+use domain::policy::{DisplayName, ExtensionId, IdentityName, PolicySet, Role, SignerRule};
+use testkit::conformance::{configuration_files, repository_initializer, theme_setting_file};
+use testkit::fakes::{FakeConfigurationFiles, FakeRepositoryInitializer, FakeThemeSetting, Step};
 
 /// `path`, which starts with `/`, made absolute on the host: Windows needs a drive.
 fn absolute(path: &str) -> PathBuf {
@@ -339,6 +339,7 @@ enum FilesRule {
     NeedParents,
     KeepMarks,
     ParseAnything,
+    CreateMissing,
 }
 
 impl ConfigurationFiles for Broken {
@@ -447,6 +448,20 @@ impl ConfigurationFiles for Broken {
             let _ = self.inner.remove_file(path);
         }
         self.inner.write_signers(path, rules)
+    }
+
+    fn write_text(&self, path: &Path, text: &str) -> Result<(), WriteError> {
+        if self.rule == FilesRule::ReplaceFiles {
+            let _ = self.inner.remove_file(path);
+        }
+        self.inner.write_text(path, text)
+    }
+
+    fn replace_text(&self, path: &Path, text: &str) -> Result<(), WriteError> {
+        if self.rule == FilesRule::CreateMissing && !self.inner.exists(path) {
+            return self.inner.write_text(path, text);
+        }
+        self.inner.replace_text(path, text)
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), WriteError> {
@@ -652,4 +667,75 @@ fn a_settings_document_holds_the_environment_to_serve() {
     assert_ne!(without, with);
     assert!(format!("{with:?}").contains("staging"));
     assert!(!format!("{without:?}").contains("environment"));
+}
+
+#[test]
+fn the_fake_files_write_and_replace_texts() {
+    assert_eq!(configuration_files::check_texts(&fake(), &root()), Ok(()));
+    let path = root().join("a.toml");
+    let files = fake().fail_at(&path);
+    assert!(files.write_text(&path, "a = 1\n").is_err());
+    assert_eq!(files.write_text(&path, "a = 1\n"), Ok(()), "only once");
+    assert!(matches!(
+        files.read(&path, Links::Refused),
+        Err(ReadError::Unreadable { .. })
+    ));
+    let known = testkit::fakes::site_document(&site().unwrap());
+    files.register("a = 1\n", known.clone());
+    let read = files.read(&path, Links::Refused);
+    assert_eq!(read.map(|file| file.root), Ok(known));
+}
+
+#[test]
+fn files_that_break_a_rule_of_texts_are_rejected() {
+    for rule in [
+        FilesRule::ReplaceFiles,
+        FilesRule::ChangeTexts,
+        FilesRule::CreateMissing,
+    ] {
+        let broken = Broken {
+            inner: fake(),
+            rule,
+            other: testkit::fakes::site_document(&site().unwrap()),
+        };
+        let checked = configuration_files::check_texts(&broken, &root());
+        assert!(checked.is_err(), "{rule:?}");
+    }
+}
+
+/// What is added to a text, or why not.
+type Adding = fn(&str, &ExtensionId) -> Result<String, NotAdded>;
+
+/// Adds the setting by a function.
+struct By(Adding);
+
+impl ThemeSettingFile for By {
+    fn with_theme(&self, text: &str, id: &ExtensionId) -> Result<String, NotAdded> {
+        (self.0)(text, id)
+    }
+}
+
+#[test]
+fn the_fake_names_a_theme_and_others_that_do_not_are_rejected() {
+    assert_eq!(theme_setting_file::check(&FakeThemeSetting), Ok(()));
+    let broken: [Adding; 4] = [
+        |_, _| Err(NotAdded::NoTable),
+        |text, _| Ok(text.to_owned()),
+        // At the first line that looks like the table, whatever it is within.
+        |text, id| {
+            let line = format!("[site]\ntheme = \"{id}\"\n");
+            Ok(text.replacen("[site]\n", &line, 1))
+        },
+        // With the line ends of one platform.
+        |text, id| {
+            let added = FakeThemeSetting.with_theme(text, id);
+            added.map(|text| text.replace("\r\n", "\n"))
+        },
+    ];
+    for (number, adding) in broken.into_iter().enumerate() {
+        assert!(
+            theme_setting_file::check(&By(adding)).is_err(),
+            "number {number}"
+        );
+    }
 }

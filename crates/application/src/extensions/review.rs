@@ -47,11 +47,17 @@ pub enum NoticeCode {
     SettingsNotInstalled,
     /// The site has a search, and names no language whose rules there are.
     SearchWithoutRules,
+    /// Visitors do not see a page that the site names for its front page.
+    HiddenFrontPage,
+    /// A template whose name looks like one that WhisperCMS chooses, and is none.
+    TemplateNeverUsed,
+    /// An item asks for a template that the site's theme does not offer for it.
+    TemplateNotOffered,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 17] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -66,6 +72,9 @@ impl NoticeCode {
         Self::NeedlessService,
         Self::SettingsNotInstalled,
         Self::SearchWithoutRules,
+        Self::HiddenFrontPage,
+        Self::TemplateNeverUsed,
+        Self::TemplateNotOffered,
     ];
 
     /// The stable name in reports.
@@ -86,6 +95,9 @@ impl NoticeCode {
             Self::NeedlessService => "needless-service",
             Self::SettingsNotInstalled => "settings-not-installed",
             Self::SearchWithoutRules => "search-without-rules",
+            Self::HiddenFrontPage => "hidden-front-page",
+            Self::TemplateNeverUsed => "template-never-used",
+            Self::TemplateNotOffered => "template-not-offered",
         }
     }
 }

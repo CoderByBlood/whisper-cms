@@ -88,6 +88,8 @@ pub enum ProblemCode {
     UnknownAuthor,
     /// A parent that is not a page.
     UnknownParent,
+    /// A setting that names a page that is not there.
+    UnknownPage,
     /// A page that is its own ancestor.
     PageCycle,
     /// A page more than ten levels deep.
@@ -247,12 +249,19 @@ pub enum ProblemCode {
     TemplateNotHtml,
     /// A theme has a route for feeds without a template of XML, or the reverse.
     FeedTemplate,
+    /// A theme that leaves the choice of templates to the host, and has no `templates/index.html`
+    /// (specs/032-default-theme).
+    HierarchyWithoutIndex,
+    /// A theme that offers authors a template which it does not have, or which makes a feed.
+    OfferWithoutTemplate,
     /// A template that names an asset which the theme does not have (specs/025-theme-runtime).
     TemplateAssetMissing,
     /// An asset whose name does not end as those of the types that assets may have.
     AssetType,
     /// A plugin that has routes, which only themes have (specs/025-theme-runtime).
     PluginRoutes,
+    /// A plugin that says something about templates, which only themes have.
+    PluginTemplates,
     /// A plugin that says what it accepts, which only themes do (specs/026-plugin-response-proposals).
     PluginAccepts,
     /// A route that is not written as routes are.
@@ -334,6 +343,7 @@ impl ProblemCode {
             Self::DuplicatePath => "duplicate-path",
             Self::UnknownAuthor => "unknown-author",
             Self::UnknownParent => "unknown-parent",
+            Self::UnknownPage => "unknown-page",
             Self::PageCycle => "page-cycle",
             Self::PageTooDeep => "page-too-deep",
             Self::UnknownTerm => "unknown-term",
@@ -412,9 +422,12 @@ impl ProblemCode {
             Self::TemplateEncoding => "template-encoding",
             Self::TemplateNotHtml => "template-not-html",
             Self::FeedTemplate => "feed-template",
+            Self::HierarchyWithoutIndex => "hierarchy-without-index",
+            Self::OfferWithoutTemplate => "offer-without-template",
             Self::TemplateAssetMissing => "template-asset-missing",
             Self::AssetType => "asset-type",
             Self::PluginRoutes => "plugin-routes",
+            Self::PluginTemplates => "plugin-templates",
             Self::PluginAccepts => "plugin-accepts",
             Self::RouteSyntax => "route-syntax",
             Self::RouteMethod => "route-method",

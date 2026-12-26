@@ -244,8 +244,19 @@ fn a_site_s_own_permalinks_and_bases_read_back_equal() {
         per_page: PerPage::new(25).unwrap(),
         search: Some(segment("find")),
         feeds: Some(segment("news")),
+        front: domain::address::FrontPage::new(
+            domain::content::ContentPath::new("welcome").unwrap(),
+            Some(domain::content::ContentPath::new("team/news").unwrap()),
+        ),
     };
-    for permalinks in [permalinks, Permalinks::default()] {
+    let alone = Permalinks {
+        front: domain::address::FrontPage::new(
+            domain::content::ContentPath::new("welcome").unwrap(),
+            None,
+        ),
+        ..permalinks.clone()
+    };
+    for permalinks in [permalinks, alone, Permalinks::default()] {
         let site = site(None)
             .unwrap()
             .with_permalinks(permalinks.clone())

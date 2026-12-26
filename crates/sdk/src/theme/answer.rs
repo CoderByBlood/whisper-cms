@@ -39,8 +39,8 @@ pub struct Answer {
 const XML: &str = ".xml";
 
 impl Answer {
-    fn new(name: &str, value: &str) -> Self {
-        let fields = std::iter::once((name.to_owned(), Value::from(value)));
+    fn new(name: &str, value: impl Into<Value>) -> Self {
+        let fields = std::iter::once((name.to_owned(), value.into()));
         Self {
             fields: fields.collect(),
             headers: Vec::new(),
@@ -59,6 +59,24 @@ impl Answer {
             answer.refused.push(why);
         }
         answer
+    }
+
+    /// A page rendered from the most specific template of the theme that fits it: for the post `hello`,
+    /// `single-post-hello`, `single-post`, `single`, `singular`, or `index`. The guide to themes has the
+    /// whole hierarchy.
+    ///
+    /// The theme needs `hierarchy = true` in `[package.metadata.whispercms.templates]` of its
+    /// `Cargo.toml`, and the template `index`.
+    ///
+    /// ```
+    /// use whispercms::theme::Answer;
+    ///
+    /// let page = Answer::hierarchy().value("post", "found.item");
+    /// assert_ne!(page, Answer::page("single-post").value("post", "found.item"));
+    /// ```
+    #[must_use]
+    pub fn hierarchy() -> Self {
+        Self::new("hierarchy", true)
     }
 
     /// A feed rendered from `template`, a template of XML such as `feed.xml` for `templates/feed.xml`. Only

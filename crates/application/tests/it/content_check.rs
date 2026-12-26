@@ -37,6 +37,7 @@ fn details(slug: &str, author: &str) -> Details {
         dates: Dates::default(),
         excerpt: None,
         featured_image: None,
+        template: None,
         terms: Assignments::default(),
     }
 }

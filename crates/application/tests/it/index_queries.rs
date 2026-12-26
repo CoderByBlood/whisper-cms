@@ -140,7 +140,7 @@ fn posts_come_newest_first_with_ties_by_path_and_undated_last() {
 fn children_come_in_slug_order() {
     let index = index();
     assert_eq!(
-        index.children(ContentKind::Page, None),
+        index.children(ContentKind::Page, None, None),
         Ok(vec![
             page("about"),
             page("docs"),
@@ -149,23 +149,23 @@ fn children_come_in_slug_order() {
         ])
     );
     assert_eq!(
-        index.children(ContentKind::Page, Some(&path("about"))),
+        index.children(ContentKind::Page, Some(&path("about")), None),
         Ok(vec![page("about/team")])
     );
     assert_eq!(
-        index.children(ContentKind::Page, Some(&path("docs"))),
+        index.children(ContentKind::Page, Some(&path("docs")), None),
         Ok(vec![page("docs/guide")])
     );
     assert_eq!(
-        index.children(ContentKind::Page, Some(&path("docs/guide"))),
+        index.children(ContentKind::Page, Some(&path("docs/guide")), None),
         Ok(vec![page("docs/guide/start")])
     );
     assert_eq!(
-        index.children(ContentKind::Page, Some(&path("docs/guide/start"))),
+        index.children(ContentKind::Page, Some(&path("docs/guide/start")), None),
         Ok(Vec::new())
     );
     assert_eq!(
-        index.children(ContentKind::Page, Some(&path("nowhere"))),
+        index.children(ContentKind::Page, Some(&path("nowhere")), None),
         Ok(Vec::new())
     );
 }
@@ -267,8 +267,9 @@ impl ContentIndex for PostsForPages {
         &self,
         kind: ContentKind,
         parent: Option<&ContentPath>,
+        at: Option<jiff::Timestamp>,
     ) -> Result<Vec<ContentId>, application::index::IndexError> {
-        self.0.children(kind, parent)
+        self.0.children(kind, parent, at)
     }
 
     fn visible(
@@ -356,6 +357,14 @@ impl ContentIndex for PostsForPages {
         key: &domain::address::AddressKey,
     ) -> Result<Option<domain::address::Target>, application::index::IndexError> {
         self.0.by_address(key)
+    }
+
+    fn around(
+        &self,
+        moment: jiff::Timestamp,
+        id: &domain::content::ContentId,
+    ) -> Result<application::index::Around, application::index::IndexError> {
+        self.0.around(moment, id)
     }
 
     fn between(

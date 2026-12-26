@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use super::FeedSettings;
 use super::SiteConfiguration;
 use crate::address::Permalinks;
+use crate::content::ContentId;
 use crate::ingress::RateLimit;
 
 /// Identifies a site configuration's values, whatever their formatting: comments, whitespace, key
@@ -247,9 +248,18 @@ impl SiteConfiguration {
             let base = permalinks.feeds.as_ref().map(ToString::to_string);
             ("feeds.base".to_owned(), base)
         });
+        // And for the front page (specs/032-default-theme data-model.md).
+        let front = permalinks.front.iter().flat_map(|front| {
+            let line = |name: &str, page: ContentId| (name.to_owned(), Some(page.to_string()));
+            let posts = front.posts().map(|page| line("front_page.posts", page));
+            [line("front_page.page", front.page())]
+                .into_iter()
+                .chain(posts)
+        });
         let others = Permalinks {
             search: defaults.search.clone(),
             feeds: defaults.feeds.clone(),
+            front: None,
             ..permalinks.clone()
         };
         let settings = (others != defaults)
@@ -297,6 +307,7 @@ impl SiteConfiguration {
         settings
             .chain(search)
             .chain(feeds)
+            .chain(front)
             .chain(type_addresses)
             .chain(taxonomy_bases)
             .collect()

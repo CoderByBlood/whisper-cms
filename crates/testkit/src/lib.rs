@@ -17,6 +17,7 @@ pub mod git;
 pub mod http;
 pub mod http2;
 pub mod packages;
+pub mod plain_hierarchy;
 pub mod plain_search;
 pub mod proxy;
 pub mod random_answers;

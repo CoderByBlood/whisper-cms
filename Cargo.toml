@@ -87,6 +87,8 @@ base64ct = { version = "1.8", default-features = false, features = ["alloc"] }
 # Content (specs/009-posts-and-pages/plan.md, Dependency Register).
 saphyr-parser = "0.4"
 unicode-normalization = "0.1"
+# Names of templates for slugs in other scripts (specs/032-default-theme/plan.md, Dependency Register).
+idna = "1.1"
 # Content index (specs/030-site-search/plan.md, Dependency Register).
 tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4-compression"] }
 # Content rendering (specs/016-content-rendering/plan.md, Dependency Register). `html5ever` follows

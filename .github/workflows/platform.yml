@@ -65,11 +65,25 @@ jobs:
             toolchain=$(sed -n 's/^miri-toolchain = "\(.*\)"/\1/p' Cargo.toml)
             rustup toolchain install "$toolchain" --profile minimal --component miri
           fi
+      # The Chromium of the guardrail `accessibility`, which fetches it where it is not there
+      # (specs/032-default-theme research R14). macOS leaves the guardrail out: the same build shows the
+      # same pages, and there are few machines of it.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: chromium
+        if: runner.os == 'Linux'
+        with:
+          path: ~/.cache/whispercms-dev/chromium
+          key: chromium-${{ hashFiles('crates/xtask/src/chromium.rs') }}
       - uses: ./.github/actions/check
         with:
-          arguments: --except tests coverage timing benchmarks
+          arguments: --except tests coverage timing benchmarks ${{ runner.os == 'macOS' && 'accessibility' || '' }}
           cache: guardrails
           save-cache: true
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.chromium.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/whispercms-dev/chromium
+          key: chromium-${{ hashFiles('crates/xtask/src/chromium.rs') }}
 
   # What the `coverage` guardrail checks where one machine runs every test: 100 % on this platform alone.
   coverage:

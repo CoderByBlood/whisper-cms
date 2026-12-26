@@ -14,6 +14,7 @@ use domain::template::TemplateLanguage;
 use super::accepts::accepts;
 use super::declared_endpoints::endpoints;
 use super::declared_services::services;
+use super::offered::templates;
 use super::plugin_events::{emits, listens};
 use super::requests::{events, requests};
 use super::routes::routes;
@@ -148,6 +149,20 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         required: false,
         default: None,
         summary: "The language of its templates, `jinja`; themes with templates only.",
+    },
+    Field {
+        name: "templates.hierarchy",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether the theme leaves the choice of templates to WhisperCMS, by their names; themes only.",
+    },
+    Field {
+        name: "templates.offers",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The templates that authors can choose for an item, each a `[templates.offers.<template>]` table; themes only.",
     },
     Field {
         name: "accepts.status",
@@ -355,6 +370,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             .map(|leaf| template_language(leaf, kind)),
         &mut problems,
     );
+    let templates = take(Some(templates(&walk, kind)), &mut problems);
     let accepts = take(Some(accepts(&walk, kind)), &mut problems);
     let place = |setting| walk.leaf(setting).map(|leaf| leaf.node.position);
     let required = id
@@ -379,6 +395,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.routes = routes.flatten();
             manifest.template_language = template_language;
             manifest.scripts = scripts.unwrap_or_default();
+            manifest.templates = templates.unwrap_or_default();
             manifest.accepts = accepts.unwrap_or_default();
             manifest
         });

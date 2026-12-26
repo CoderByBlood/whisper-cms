@@ -13,6 +13,7 @@ Start with [Using WhisperCMS](guide/usage.md).
 | [Secrets](guide/secrets.md) | The encrypted store for tokens and keys. |
 | [Policy](guide/policy.md) | Identities, roles, and what each may do. |
 | [Extensions](guide/extensions.md) | Installing, writing, and testing plugins. |
+| [The default theme](guide/default-theme.md) | A new site, a page at its front, and the theme that comes with WhisperCMS. |
 | [Themes](guide/themes.md) | Writing and testing a theme. |
 | [Templates](guide/templates.md) | The language of a theme's templates. |
 

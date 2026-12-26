@@ -6,6 +6,7 @@
   "license": "Apache-2.0",
   "devDependencies": {
     "@whispercms/sdk": "file:../../../../../..",
-    "assemblyscript": "0.28.21"
+    "assemblyscript": "0.28.21",
+    "axe-core": "4.14.1"
   }
 }

@@ -3,8 +3,8 @@
 use domain::address::{RequestPath, Resolution, Target};
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    ContentDate, ContentType, Decimal, FieldText, FieldType, FieldValue, TaxonomySlug, TermId,
-    TermPath, WrittenDate,
+    ContentDate, ContentId, ContentKind, ContentType, Decimal, FieldText, FieldType, FieldValue,
+    TaxonomySlug, TermId, TermPath, WrittenDate,
 };
 use domain::feed::Identity;
 use domain::search::{SearchTerms, Typed};
@@ -14,10 +14,10 @@ use domain::theme::{
     LookupValue, Selection, SitePath, to_json,
 };
 
-use super::facts::Listed;
+use super::facts::{Listed, fields};
 use crate::extensions::{LookupRefusal, Surroundings};
 use crate::index::{
-    Among, Condition, ContentIndex, Direction, FieldQuery, IndexError, QueryError, Test,
+    Among, Around, Condition, ContentIndex, Direction, FieldQuery, IndexError, QueryError, Test,
 };
 use crate::markup::ContentMarkup;
 use crate::search::{SearchError, SearchQuestion, search};
@@ -135,6 +135,8 @@ where
         match lookup {
             Lookup::Item { address, body } => self.item_at(&address, body),
             Lookup::Items(items) => self.items(&items),
+            Lookup::Around(address) => self.around(&address),
+            Lookup::Listings => self.listings(),
         }
     }
 
@@ -148,9 +150,8 @@ where
     }
 
     /// The item that visitors find at `address`, also when they are redirected to it.
-    fn item_at(&mut self, address: &SitePath, body: bool) -> Result<Option<Value>, Stop> {
-        let Ok(request) = RequestPath::parse(address.as_str(), self.view.site.base_address())
-        else {
+    fn id_at(&self, address: &SitePath) -> Result<Option<ContentId>, Stop> {
+        let Some(request) = self.request(address) else {
             return Ok(None);
         };
         let target = match self.view.visitors().resolve(&request)? {
@@ -158,19 +159,67 @@ where
             Resolution::Redirect { target, .. } => target,
             Resolution::NotFound => None,
         };
-        let Some(Target::Item(id)) = target.map(|paged| paged.target) else {
-            return Ok(None);
-        };
-        self.given(&[id], body)
+        Ok(target.and_then(|paged| match paged.target {
+            Target::Item(id) => Some(id),
+            _ => None,
+        }))
+    }
+
+    /// `address` as a request for it, if it can be one.
+    fn request(&self, address: &SitePath) -> Option<RequestPath> {
+        RequestPath::parse(address.as_str(), self.view.site.base_address()).ok()
+    }
+
+    /// The item at `address`, with its body if asked.
+    fn item_at(&mut self, address: &SitePath, body: bool) -> Result<Option<Value>, Stop> {
+        let id = self.id_at(address)?;
+        self.given(id.as_slice(), body)
             .map(|items| items.into_iter().next())
     }
 
+    /// The items before and after the one at `address`, if visitors find one of a dated kind there.
+    fn around(&mut self, address: &SitePath) -> Result<Option<Value>, Stop> {
+        let view = self.view;
+        let dated =
+            |id: &ContentId| view.index.build().types.is_hierarchical(id.kind()) == Some(false);
+        let Some(id) = self.id_at(address)?.filter(dated) else {
+            return Ok(None);
+        };
+        let Around { older, newer } = view.index.around(view.moment, &id)?;
+        let mut one = |id: Option<ContentId>| {
+            self.given(id.as_slice(), false)
+                .map(|items| items.into_iter().next())
+        };
+        let around = [("older", one(older)?), ("newer", one(newer)?)];
+        Ok(Some(fields(around)))
+    }
+
+    /// The name and address of each listing that visitors see.
+    fn listings(&self) -> Result<Option<Value>, Stop> {
+        let visitors = self.view.visitors();
+        let posts = visitors.posts_page()?;
+        let posts = posts.map(|page| page.item.details().title.clone());
+        let build = self.view.index.build();
+        let mut listings = Vec::new();
+        for declared in build.types.kinds().filter_map(|kind| build.types.get(kind)) {
+            let kind = declared.kind();
+            // The listing of the posts has the name of the page where it is.
+            let own = posts.as_ref().filter(|_| kind == ContentKind::Post);
+            let name = own.map_or_else(|| declared.name().as_str(), |title| title.as_str());
+            let address = visitors.address_of(&Target::Listing(kind))?;
+            listings.extend(address.map(|address| {
+                Value::fields([
+                    ("type", Value::text(kind.name())),
+                    ("name", Value::text(name)),
+                    ("address", self.view.address(&address)),
+                ])
+            }));
+        }
+        Ok(Some(Value::list(listings)))
+    }
+
     /// The items `ids` that visitors see, with their bodies if asked.
-    fn given(
-        &mut self,
-        ids: &[domain::content::ContentId],
-        bodies: bool,
-    ) -> Result<Vec<Value>, Stop> {
+    fn given(&mut self, ids: &[ContentId], bodies: bool) -> Result<Vec<Value>, Stop> {
         let view = self.view;
         let seen = ids
             .iter()
@@ -207,6 +256,7 @@ where
                 name: name.clone(),
             },
             Selection::Date(date) => Target::Date { kind, date: *date },
+            Selection::Below(address) => return self.below(asked, declared, address, size),
             Selection::Term { taxonomy, term } => match self.term(taxonomy, term)? {
                 Some(term) => Target::Term(term),
                 None => return Ok(None),
@@ -232,6 +282,39 @@ where
             }
         };
         let listed = self.view.listed(&target, &[kind], asked.page, size)?;
+        self.listing(asked, &listed)
+    }
+
+    /// The listing of what is directly below the item at `address`, or at the top for the home address,
+    /// with `size` items on a page; nothing if visitors find no item of the type there.
+    fn below(
+        &mut self,
+        asked: &LookupItems,
+        declared: &ContentType,
+        address: &SitePath,
+        size: u8,
+    ) -> Result<Option<Value>, Stop> {
+        if !declared.hierarchical() {
+            return Err(Stop::Refused(LookupRefusal::Bad(LookupProblem::BELOW)));
+        }
+        let kind = declared.kind();
+        let home = |request: RequestPath| request.address().segments().is_empty();
+        let top = address.as_str() == "/" || self.request(address).is_some_and(home);
+        let above = if top { None } else { self.id_at(address)? };
+        let above = above.filter(|id| id.kind() == kind);
+        if !top && above.is_none() {
+            return Ok(None);
+        }
+        let visitors = self.view.visitors();
+        let all = visitors.visible_children(kind, above.as_ref().map(ContentId::path))?;
+        let total = u64::try_from(all.len()).unwrap_or(u64::MAX);
+        let skip = usize::try_from(asked.page.offset(size)).unwrap_or(usize::MAX);
+        let items = all.into_iter().skip(skip).take(usize::from(size));
+        let listed = Listed {
+            items: items.collect(),
+            total,
+            pages: total.div_ceil(u64::from(size.max(1))),
+        };
         self.listing(asked, &listed)
     }
 
@@ -263,7 +346,8 @@ where
         let term;
         let mut query_of = FieldQuery::default();
         let among = match &asked.selection {
-            Selection::All => Some(Among::All),
+            // What is below another is never asked for by words.
+            Selection::All | Selection::Below(_) => Some(Among::All),
             Selection::Author(name) => Some(Among::Author(name)),
             Selection::Date(date) => {
                 let (from, until) = date.range(&build.zone);

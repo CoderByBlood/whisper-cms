@@ -1,6 +1,7 @@
 //! Checking every file under `content/` together (FR-014, FR-018 to FR-021).
 
 use super::addresses::{ItemPlace, address_problems, file_shown};
+use super::front_page::unknown_pages;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -198,6 +199,8 @@ pub fn check_content(
         &item_places,
         (places.last, &places.site),
     ));
+    let unknown = unknown_pages(rules.permalinks, &pages, &places.site);
+    problems.extend(unknown.into_iter().map(|problem| (places.last, problem)));
     problems.sort_by_key(|(entry, _)| *entry);
     let problems: Vec<Problem> = problems.into_iter().map(|(_, problem)| problem).collect();
     let valid = problems.is_empty();

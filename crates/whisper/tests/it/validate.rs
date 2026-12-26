@@ -15,7 +15,7 @@ const VALID_SITE: &str = "schema = 1\n\n[site]\ntitle = \"Example\"\nbase_addres
 /// A sandbox with a site at `work/site` made by `whisper init`, using the default settings.
 fn initialized() -> Result<(Sandbox, PathBuf), String> {
     let sandbox = Sandbox::new().map_err(|e| e.to_string())?;
-    let output = sandbox.run(&["init", "--admin", "ana", "site"], &[])?;
+    let output = sandbox.run(&["init", "--admin", "ana", "--no-theme", "site"], &[])?;
     if output.status.code() == Some(0) {
         // One component per `join`, so the path displays as whisper prints it on every platform.
         let site_toml = sandbox

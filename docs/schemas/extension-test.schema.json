@@ -320,6 +320,7 @@
             "status",
             "headers",
             "template",
+            "tried",
             "redirect",
             "built_in",
             "entries"
@@ -348,6 +349,13 @@
                 "string",
                 "null"
               ]
+            },
+            "tried": {
+              "description": "The names of templates that were tried, in order, up to the one that was used; empty for a redirect and for the built-in feed.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "redirect": {
               "description": "Where it sends the visitor; null for a page.",

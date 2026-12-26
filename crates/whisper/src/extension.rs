@@ -3,14 +3,15 @@
 //! specs/024-extension-sdk/contracts/whisper-cli.md).
 
 mod build;
+pub mod embedded;
 pub mod endpoints;
-mod install;
+pub mod install;
 mod new;
-mod report;
+pub mod report;
 mod seal;
 pub mod services;
 pub mod settings;
-mod test;
+pub mod test;
 mod validate;
 
 use std::io;

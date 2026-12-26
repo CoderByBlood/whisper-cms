@@ -7,7 +7,7 @@ use application::content::SiteRules;
 use application::index::{IndexBuild, IndexError, IndexStore, IndexedItem, IndexedTerm};
 use application::markup::Excess;
 use application::visibility::{ContentReport, ListError, RenderError, Visitors, render_content};
-use domain::address::{Permalinks, RequestPath, Resolution, Target};
+use domain::address::{FrontPage, Permalinks, RequestPath, Resolution, Target};
 use domain::configuration::{BaseAddress, TimeZoneName};
 use domain::content::{
     ContentDate, ContentId, ContentItem, ContentKind, ContentPath, Details, Page, Slug, WrittenDate,
@@ -261,6 +261,34 @@ fn every_link_of_the_sample_site_leads_where_the_model_says() {
             assert_eq!(sample.compare(moment), Ok(()), "{name}");
         }
     }
+}
+
+#[test]
+fn every_link_to_the_front_page_leads_where_the_model_says() {
+    let (_, items, _) = generated_site(Permalinks::default(), &[]);
+    let pages = items
+        .iter()
+        .filter(|item| item.item.kind() == ContentKind::Page);
+    let mut fronts = 0;
+    for page in pages {
+        let front = FrontPage::new(page.item.id().path().clone(), None);
+        let permalinks = Permalinks {
+            front,
+            ..Permalinks::default()
+        };
+        let (build, items, terms) = generated_site(permalinks, &[]);
+        let sample = Sample {
+            build,
+            items,
+            terms,
+            base: blog(),
+        };
+        for moment in moments(&sample.items, 4) {
+            assert_eq!(sample.compare(moment), Ok(()), "{:?}", page.item.id());
+        }
+        fronts += 1;
+    }
+    assert!(fronts > 0);
 }
 
 proptest::proptest! {

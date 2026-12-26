@@ -290,7 +290,7 @@ fn a_term_archive_is_found_while_its_term_exists() {
 }
 
 #[test]
-fn date_and_author_archives_and_the_listing_are_found_only_with_a_visible_item() {
+fn date_and_author_archives_are_found_only_with_a_visible_item_and_the_posts_always() {
     let index = index();
     let date = |year, month: Option<i8>| Target::Date {
         kind: ContentKind::Post,
@@ -330,11 +330,13 @@ fn date_and_author_archives_and_the_listing_are_found_only_with_a_visible_item()
         resolve(&index, today(), "/blog/author/zoe/"),
         Resolution::NotFound
     );
-    // The posts' listing is the home address, while it has a visible post.
+    // The posts' listing is the home address, also without a visible post.
     let home = Target::Listing(ContentKind::Post);
-    assert_eq!(found(&index, today(), "/blog/"), Some((home, 1)));
+    assert_eq!(found(&index, today(), "/blog/"), Some((home.clone(), 1)));
+    let early = at("2025-01-01");
+    assert_eq!(found(&index, early, "/blog/"), Some((home, 1)));
     assert_eq!(
-        resolve(&index, at("2025-01-01"), "/blog/"),
+        resolve(&index, early, "/blog/page/2/"),
         Resolution::NotFound
     );
 }

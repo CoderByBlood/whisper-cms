@@ -34,14 +34,19 @@ pub enum LookupProblem {
     /// It is not an object of JSON, or longer than [`LookupLimits::BYTES`].
     #[error("a lookup must be an object of JSON of at most 16 KiB")]
     NotJson,
-    /// It has a field that lookups do not have, or both `item` and `items`, or neither.
-    #[error("a lookup must have either `item` or `items`, and no field that lookups do not have")]
+    /// It has a field that lookups do not have, or asks for several things.
+    #[error(
+        "a lookup must have only one of `item`, `items`, `around`, and `listings`, and no field that lookups \
+         do not have"
+    )]
     UnknownField,
     /// It asks for items of every kind without words to search for.
     #[error("a lookup without `item` and `items` must have `words`")]
     NoWords,
     /// It asks for items by more than one thing.
-    #[error("a lookup may have only one of `term`, `author`, `date`, and `fields` with `order`")]
+    #[error(
+        "a lookup may have only one of `term`, `author`, `date`, `below`, and `fields` with `order`"
+    )]
     Combined,
     /// One of its fields is not what it has to be.
     #[error("`{field}` of a lookup must be {expected}")]
@@ -51,6 +56,14 @@ pub enum LookupProblem {
         /// What it has to be.
         expected: &'static str,
     },
+}
+
+impl LookupProblem {
+    /// It asks for what is below an item of a kind that has none below others, or by its words.
+    pub const BELOW: Self = Self::Field {
+        field: "below",
+        expected: "without `words`, and for a type whose items can be below others",
+    };
 }
 
 /// A question for published content.
@@ -65,6 +78,10 @@ pub enum Lookup {
     },
     /// Items of a kind, or with some words.
     Items(LookupItems),
+    /// The items of its kind just before and after the one at an address.
+    Around(SitePath),
+    /// The listings that visitors see: that of the posts, and those of the declared types.
+    Listings,
 }
 
 /// A question for a page of items.
@@ -116,6 +133,9 @@ pub enum Selection {
     Author(IdentityName),
     /// Those dated in a period.
     Date(ArchiveDate),
+    /// Those directly below the item at an address, or at the top for the home address. Only for a kind
+    /// whose items can be below others.
+    Below(SitePath),
     /// Those whose fields meet every condition, sorted by a field if one is given.
     Fields {
         /// The conditions.
@@ -188,18 +208,25 @@ impl Lookup {
         let Ok(Json::Object(mut fields)) = serde_json::from_slice(bytes) else {
             return Err(LookupProblem::NotJson);
         };
-        let lookup = match (fields.remove("item"), fields.remove("items")) {
-            (Some(item), None) => Self::Item {
-                address: item
-                    .as_str()
-                    .and_then(SitePath::new)
-                    .ok_or(LookupProblem::Field {
-                        field: "item",
-                        expected: "an address on the site that begins with `/`",
-                    })?,
+        let [item, around, listings] =
+            ["item", "around", "listings"].map(|name| fields.remove(name));
+        let lookup = match (item, around, listings) {
+            (Some(item), None, None) => Self::Item {
+                address: address(&item, "item")?,
                 body: flag(&mut fields, "body")?,
             },
-            (None, kind) => Self::Items(items(kind.as_ref(), &mut fields)?),
+            (None, Some(around), None) => Self::Around(address(&around, "around")?),
+            (None, None, Some(Json::Bool(true))) => Self::Listings,
+            (None, None, Some(_)) => {
+                return Err(LookupProblem::Field {
+                    field: "listings",
+                    expected: "true",
+                });
+            }
+            (None, None, None) => {
+                let kind = fields.remove("items");
+                Self::Items(items(kind.as_ref(), &mut fields)?)
+            }
             _ => return Err(LookupProblem::UnknownField),
         };
         if fields.is_empty() {
@@ -208,6 +235,15 @@ impl Lookup {
             Err(LookupProblem::UnknownField)
         }
     }
+}
+
+/// What an address in a lookup has to be.
+const ADDRESS: &str = "an address on the site that begins with `/`";
+
+/// The address `json`, which the field `field` has.
+fn address(json: &Json, field: &'static str) -> Result<SitePath, LookupProblem> {
+    let expected = ADDRESS;
+    { json.as_str().and_then(SitePath::new) }.ok_or(LookupProblem::Field { field, expected })
 }
 
 /// The field `name` of `fields` if it is there and not null, as `read` reads it.
@@ -261,11 +297,16 @@ fn items(
     } else {
         None
     };
+    let selection = selection(fields)?;
+    let has_none = words.is_some() || kind.is_none_or(|kind| kind == ContentKind::Post);
+    if has_none && matches!(selection, Selection::Below(_)) {
+        return Err(LookupProblem::BELOW);
+    }
     Ok(LookupItems {
         kind,
         words,
         by_date: by_date.unwrap_or_default(),
-        selection: selection(fields)?,
+        selection,
         page: take(fields, "page", "1 to 999999", |json| {
             PageNumber::parse(&json.as_u64()?.to_string())
         })?
@@ -311,6 +352,9 @@ fn selection(fields: &mut Map<String, Json>) -> Result<Selection, LookupProblem>
         "a year, a month, or a day, such as `2026-12`",
         |json| period(json.as_str()?).map(Selection::Date),
     )?;
+    let below = take(fields, "below", ADDRESS, |json| {
+        json.as_str().and_then(SitePath::new).map(Selection::Below)
+    })?;
     let conditions = take(
         fields,
         "fields",
@@ -342,7 +386,7 @@ fn selection(fields: &mut Map<String, Json>) -> Result<Selection, LookupProblem>
         conditions: conditions.unwrap_or_default(),
         order,
     });
-    let mut selections = [term, author, date, by_fields].into_iter().flatten();
+    let mut selections = [term, author, date, below, by_fields].into_iter().flatten();
     let selection = selections.next().unwrap_or(Selection::All);
     if selections.next().is_some() {
         Err(LookupProblem::Combined)

@@ -201,6 +201,7 @@ where
         ),
         help: "ask its publisher why, before you commit this version".to_owned(),
     }));
+    notices.extend(package.notices().iter().cloned());
     Ok(Installed {
         outcome,
         package,

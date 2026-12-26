@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 
 use domain::address::{
-    Address, AddressContext, Addresses, ArchiveDate, HEALTH_ADDRESS, PageNumber, Permalinks,
-    Reserved, Segment, Structure, Target,
+    Address, AddressContext, Addresses, ArchiveDate, FrontPage, HEALTH_ADDRESS, InForce,
+    PageNumber, Permalinks, Reserved, Segment, Structure, Target,
 };
 use domain::configuration::{BaseAddress, InvalidValue, TimeZoneName};
 use domain::content::{
@@ -67,6 +67,7 @@ fn details(slug: &str, date: Option<&str>, zone: &TimeZoneName) -> Result<Detail
         dates: Dates::new(date, None)?,
         excerpt: None,
         featured_image: None,
+        template: None,
         terms: Assignments::default(),
     })
 }
@@ -431,6 +432,81 @@ fn an_archive_date_covers_its_period_in_the_site_s_zone() -> TestResult {
     assert_eq!(last, jiff::Timestamp::MAX);
     let (_, last) = ArchiveDate::new(9999, Some(12), Some(31))?.range(&utc);
     assert_eq!(last, jiff::Timestamp::MAX);
+    Ok(())
+}
+
+#[test]
+fn a_front_page_takes_the_home_address_and_moves_only_the_posts() -> TestResult {
+    let (types, taxonomies, zone) = (types()?, taxonomies()?, TimeZoneName::utc());
+    let permalinks = Permalinks::default();
+    let plain = Addresses::new(&permalinks, &types, &taxonomies, &zone);
+    let page = |at: &str| -> Result<_, InvalidValue> {
+        Ok(ContentId::new(ContentKind::Page, ContentPath::new(at)?))
+    };
+    let posts = Target::Listing(ContentKind::Post);
+    let day = ArchiveDate::new(2026, Some(12), None)?;
+    let stay = [
+        Target::Date {
+            kind: ContentKind::Post,
+            date: day,
+        },
+        Target::Feed(Feed {
+            of: FeedOf::Posts,
+            format: FeedFormat::Atom,
+        }),
+        Target::Listing(kind("recipes")?),
+        Target::Search,
+    ];
+    for at in [Some(Address::new(["team", "news"])?), None] {
+        let front = InForce {
+            page: page("welcome")?,
+            posts: at.clone(),
+        };
+        let addresses = plain.at_front(Some(&front));
+        let home = Target::Item(page("welcome")?);
+        assert_eq!(addresses.target(&home), Some(Address::home()));
+        assert_eq!(addresses.target(&Target::Item(page("news")?)), None);
+        assert_eq!(addresses.listing(ContentKind::Post), at);
+        assert_eq!(addresses.target(&posts), at);
+        for target in &stay {
+            assert_eq!(addresses.target(target), plain.target(target), "{target:?}");
+        }
+        // Whatever visitors see, no item may have the address of a date or a feed.
+        for reserved in [&["2026"][..], &["feed"], &["recipes", "feed"]] {
+            let address = Address::new(reserved)?;
+            assert_eq!(addresses.reserved(&address), plain.reserved(&address));
+            assert!(addresses.reserved(&address).is_some(), "{reserved:?}");
+        }
+    }
+    let same = plain.at_front(None);
+    assert_eq!(same.target(&posts), Some(Address::home()));
+    let second = PageNumber::parse("2").map(|two| same.paged(Address::home(), two));
+    assert_eq!(path(second), Some("/page/2/".to_owned()));
+    Ok(())
+}
+
+#[test]
+fn a_front_page_is_not_its_own_posts_page() -> TestResult {
+    let at = ContentPath::new;
+    assert_eq!(FrontPage::new(at("a")?, Some(at("a")?)), None);
+    let front = FrontPage::new(at("a")?, Some(at("b")?));
+    let id = |kind, path: &str| -> Result<_, InvalidValue> { Ok(ContentId::new(kind, at(path)?)) };
+    let (a, b) = (id(ContentKind::Page, "a")?, id(ContentKind::Page, "b")?);
+    let posts = front.as_ref().and_then(FrontPage::posts);
+    assert_eq!(posts.as_ref(), Some(&b));
+    let is = |id: &ContentId| {
+        front
+            .as_ref()
+            .map(|front| (front.is(id), front.is_posts(id)))
+    };
+    assert_eq!(is(&a), Some((true, false)));
+    assert_eq!(is(&b), Some((false, true)));
+    // A post with the name of one is another item.
+    assert_eq!(is(&id(ContentKind::Post, "a")?), Some((false, false)));
+    assert_eq!(is(&id(ContentKind::Post, "b")?), Some((false, false)));
+    let alone = FrontPage::new(at("a")?, None);
+    assert_eq!(alone.as_ref().and_then(FrontPage::posts), None);
+    assert_eq!(alone.map(|front| front.is_posts(&b)), Some(false));
     Ok(())
 }
 

@@ -37,6 +37,7 @@ mod signatures;
 mod site_files;
 mod surroundings;
 mod templates;
+mod theme_setting_file;
 mod toolchain;
 
 pub use answers::{FakeAnswers, Gate, page, site_page};
@@ -76,4 +77,5 @@ pub use signatures::FakeSignatures;
 pub use site_files::FakeSiteFiles;
 pub use surroundings::FakeSurroundings;
 pub use templates::{FakeCompiled, FakeTemplates};
+pub use theme_setting_file::FakeThemeSetting;
 pub use toolchain::{FakeProject, FakeToolchain};

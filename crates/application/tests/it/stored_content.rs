@@ -82,8 +82,12 @@ fn build(
 }
 
 fn built(files: &[(String, String)]) -> FakeIndex {
+    built_with(SITE, files)
+}
+
+fn built_with(site: &str, files: &[(String, String)]) -> FakeIndex {
     let store = FakeIndexStore::default();
-    build(SITE, files, &store).unwrap();
+    build(site, files, &store).unwrap();
     store.open().unwrap()
 }
 
@@ -205,10 +209,18 @@ proptest! {
     /// At every moment, visitors get the bytes of a new rendering, and once everything that an item
     /// links to has appeared, no Markdown is rendered for it.
     #[test]
-    fn stored_content_is_that_of_a_new_rendering(posts in items(), pages in items()) {
+    fn stored_content_is_that_of_a_new_rendering(
+        posts in items(),
+        pages in items(),
+        front in 0_usize..12,
+    ) {
         let files = files(&posts, &pages);
-        let index = built(&files);
-        let site = settings(SITE);
+        // Half of the sites with six pages have one of them at the home address.
+        let front = (front < pages.len()).then(|| page(front));
+        let front = front.map_or_default(|page| format!("[front_page]\npage = \"{page}\"\n"));
+        let text = format!("{SITE}{front}");
+        let index = built_with(&text, &files);
+        let site = settings(&text);
         for (path, _) in &files {
             let (folder, path) = path
                 .trim_start_matches("content/")

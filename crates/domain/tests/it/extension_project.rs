@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::configuration::InvalidValue;
-use domain::content::FieldRules;
+use domain::content::{ContentKind, FieldRules, TypeSlug};
 use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint};
 use domain::extension::project::{
     Built, Language, ProjectSettings, RawSettings, Setting, SettingsError, SettingsProblem, compose,
 };
 use domain::extension::{
     Capability, EventName, ExtensionKind, HomePage, HostRequirement, Import, Item, ModuleShape,
-    Need, ShownText,
+    Need, ShownText, Templates,
 };
 use domain::feed::FeedPlace;
 use domain::plugin_event::{
@@ -20,7 +20,9 @@ use domain::plugin_event::{
 use domain::proposal::{AcceptanceRule, AcceptanceRules, Place};
 use domain::service::{Service, ServiceHost, Services, WrittenService};
 use domain::setting::{About, SettingDeclaration, SettingDeclarations, SettingName, SettingType};
-use domain::theme::{Route, Routes};
+use domain::template::TemplateName;
+use domain::theme::{Offer, OfferedFor, Offers, Route, Routes};
+use serde_json::json;
 
 type TestResult = Result<(), String>;
 
@@ -124,6 +126,12 @@ fn each_setting_comes_from_its_place_in_the_project() {
             "capabilities",
             "package.metadata.whispercms.scripts",
             "whispercms.scripts",
+        ),
+        (
+            Setting::Templates,
+            "templates",
+            "package.metadata.whispercms.templates",
+            "whispercms.templates",
         ),
         (
             Setting::Accepts,
@@ -885,5 +893,173 @@ fn an_extension_with_settings_requests_them_and_says_what_they_are() -> TestResu
             .contains_key(&Capability::ReadSettings)
     );
     assert_eq!(manifest.host.to_string(), "^0.3.6");
+    Ok(())
+}
+
+/// A theme that is built with only the fallback.
+fn plain_theme() -> Result<Built, String> {
+    let routes = [Route::parse("GET fallback").map_err(|error| error.to_string())?];
+    let routes = Routes::new(routes.to_vec()).map_err(|problems| format!("{problems:?}"))?;
+    Ok(Built {
+        routes: Some(routes),
+        ..built(&[])?
+    })
+}
+
+/// specs/032-default-theme contracts/configuration.md, *A theme's manifest*.
+#[test]
+fn a_theme_says_what_it_does_with_templates() -> TestResult {
+    let said = |templates: serde_json::Value, built: &Built| -> Result<_, String> {
+        let raw = RawSettings {
+            templates: Some(templates),
+            ..raw()
+        };
+        Ok(compose(&settings(&raw)?, built, &shape(Vec::new())))
+    };
+    let theme = plain_theme()?;
+    let whole = json!({
+        "hierarchy": true,
+        "offers": {
+            "wide": {"name": "Wide", "kinds": ["post", "item:recipes"]},
+            "parts/bare": {"name": "A \"bare\" one", "kinds": ["item"]},
+        },
+    });
+    let manifest = said(whole, &theme)?.map_err(|problems| format!("{problems:?}"))?;
+    assert!(manifest.templates.hierarchy);
+    assert_eq!(manifest.host.to_string(), "^0.3.9");
+    let tables = "\n[templates]\nhierarchy = true\n\
+                  \n[templates.offers.\"parts/bare\"]\nname = \"A \\\"bare\\\" one\"\nkinds = [\"item\"]\n\
+                  \n[templates.offers.\"wide\"]\nname = \"Wide\"\nkinds = [\"post\", \"item:recipes\"]\n";
+    assert!(
+        manifest.to_toml().ends_with(tables),
+        "{}",
+        manifest.to_toml()
+    );
+    // Nothing said needs nothing new.
+    for nothing in [json!({}), json!({"hierarchy": false, "offers": {}})] {
+        let manifest = said(nothing, &theme)?.map_err(|problems| format!("{problems:?}"))?;
+        assert_eq!(manifest.templates, Templates::default());
+        assert_eq!(manifest.host.to_string(), "^0.3");
+    }
+    let Err(problems) = said(json!({}), &built(&[])?)? else {
+        return Err("a plugin has templates".to_owned());
+    };
+    let message = "`package.metadata.whispercms.templates` is about templates, which only themes have; \
+                   delete it";
+    assert_eq!(
+        told(&problems),
+        [(Setting::Templates, "plugin-templates", message.to_owned())]
+    );
+    Ok(())
+}
+
+#[test]
+fn every_problem_of_what_is_said_about_templates_is_told() {
+    let problems = |templates: serde_json::Value| -> Vec<String> {
+        let raw = RawSettings {
+            templates: Some(templates),
+            ..raw()
+        };
+        let problems = ProjectSettings::new(Language::AssemblyScript, &raw).err();
+        let problems = told(&problems.unwrap_or_default());
+        let messages = problems.into_iter().map(|(setting, code, message)| {
+            assert_eq!((setting, code), (Setting::Templates, "invalid-value"));
+            message
+        });
+        // As the order of the settings depends on what reads them.
+        let mut messages: Vec<_> = messages.collect();
+        messages.sort();
+        messages
+    };
+    let of = "of `whispercms.templates`";
+    assert_eq!(
+        problems(json!(true)),
+        ["`whispercms.templates` must be a table"]
+    );
+    assert_eq!(
+        problems(json!({"hierarchy": "yes", "offer": {}, "offers": []})),
+        [
+            format!("`hierarchy` {of} must be `true` or `false`"),
+            format!("`offer` {of} is no setting of templates"),
+            format!("`offers` {of} must be a table"),
+        ]
+    );
+    let offer = |offer: serde_json::Value| problems(json!({"offers": {"wide": offer}}));
+    let kinds = "must be `post`, `page`, `item`, or `item:` and a type, such as `item:recipes`";
+    assert_eq!(
+        offer(json!(1)),
+        [format!("`offers.wide` {of} must be a table")]
+    );
+    assert_eq!(
+        offer(json!({})),
+        [
+            format!("`offers.wide.kinds` {of} is required"),
+            format!("`offers.wide.name` {of} is required"),
+        ]
+    );
+    assert_eq!(
+        offer(json!({"name": 1, "kinds": "page", "kind": "page"})),
+        [
+            format!("`offers.wide.kind` {of} is no setting of templates"),
+            format!("`offers.wide.kinds` {of} must be a list of texts"),
+            format!("`offers.wide.name` {of} must be text"),
+        ]
+    );
+    for wrong in ["home", "item:", "item:posts", "Page"] {
+        let expected = format!("`offers.wide.kinds` {of} {kinds}");
+        assert_eq!(offer(json!({"name": "W", "kinds": [wrong]})), [expected]);
+    }
+    let empty = offer(json!({"name": "W", "kinds": []}));
+    assert_eq!(
+        empty,
+        [format!(
+            "`offers.wide.kinds` {of} must have at least 1 entry"
+        )]
+    );
+    let long = offer(json!({"name": "W".repeat(201), "kinds": ["page"]}));
+    assert!(long[0].starts_with(&format!("`offers.wide.name` {of} must be at most 200")));
+    let named = problems(json!({"offers": {"../x": {"name": "W", "kinds": ["page"]}}}));
+    assert_eq!(named.len(), 1, "{named:?}");
+    let many = |count: usize| {
+        let offers =
+            (0..count).map(|at| (format!("t{at}"), json!({"name": "W", "kinds": ["page"]})));
+        let offers: serde_json::Map<_, _> = offers.collect();
+        problems(json!({"offers": offers}))
+    };
+    assert_eq!(many(50), Vec::<String>::new());
+    assert_eq!(
+        many(51),
+        [format!("`offers` {of} must have at most 50 entries")]
+    );
+}
+
+#[test]
+fn an_offer_is_for_the_kinds_that_it_names() -> TestResult {
+    let kind = |slug: &str| TypeSlug::new(slug).map(ContentKind::Custom);
+    let error = |error: InvalidValue| error.to_string();
+    let (recipes, docs) = (
+        kind("recipes").map_err(error)?,
+        kind("docs").map_err(error)?,
+    );
+    let all = [ContentKind::Post, ContentKind::Page, recipes, docs];
+    for (written, expected) in [
+        ("post", [true, false, false, false]),
+        ("page", [false, true, false, false]),
+        ("item", [false, false, true, true]),
+        ("item:recipes", [false, false, true, false]),
+    ] {
+        let read = OfferedFor::parse(written).map_err(error)?;
+        assert_eq!(read.to_string(), written);
+        let name = ShownText::new("Wide", ShownText::NAME).map_err(error)?;
+        let offer = Offer::new(name, [read]).map_err(error)?;
+        assert_eq!(offer.name().as_str(), "Wide");
+        assert_eq!(all.map(|kind| offer.is_for(kind)), expected);
+        let wide = TemplateName::new("wide").map_err(error)?;
+        let offers = Offers::new([(wide.clone(), offer)].into()).map_err(error)?;
+        assert_eq!(all.map(|kind| offers.has(&wide, kind)), expected);
+        assert_eq!(all.map(|kind| offers.for_kind(kind).count() == 1), expected);
+        let other = TemplateName::new("other").map_err(error)?;
+        assert!(!offers.has(&other, ContentKind::Page));
+    }
     Ok(())
 }

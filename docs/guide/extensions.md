@@ -129,6 +129,7 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 | `homepage` | `package.homepage` | `homepage` |
 | `capabilities` | `package.metadata.whispercms.optional` | `whispercms.optional` |
 | `capabilities` | `package.metadata.whispercms.scripts` | `whispercms.scripts` |
+| `templates` | `package.metadata.whispercms.templates` | `whispercms.templates` |
 | `accepts` | `package.metadata.whispercms.accepts` | `whispercms.accepts` |
 
 What a site can choose, the extension's own [`settings`](#settings) in the manifest, come from `setting!` and from `plugin!` or `theme!` in Rust, and
@@ -146,8 +147,8 @@ for the log, `observe-requests` when it handles the events of requests, `emit-ev
 [calls services](#calling-services). Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. A plugin that only listens to other plugins requests
 `observe-requests` as optional. `optional` may also name an event of another plugin. `host_interface` is
-the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, `^0.3.6` for one with settings, `^0.3.7` for a theme with the route `search`, and `^0.3.8` for a theme with a route for feeds. `optional` naming something that the module does not use is
-refused. `scripts` are the addresses that a plugin that adds scripts wants them from, and `accepts` is what a theme
+the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, `^0.3.6` for one with settings, `^0.3.7` for a theme with the route `search`, `^0.3.8` for a theme with a route for feeds, and `^0.3.9` for a theme that says something about its templates. `optional` naming something that the module does not use is
+refused. `scripts` are the addresses that a plugin that adds scripts wants them from, `templates` is what a theme says about its templates, and `accepts` is what a theme
 [accepts of plugins](themes.md#what-plugins-propose).
 
 ### Build
@@ -381,6 +382,9 @@ one that requests it as optional receives only the events of the system.
 | `needless-service` | A grant of a service that the plugin does not declare. | Delete it, or correct the host. |
 | `settings-not-installed` | There are settings for an extension that is not installed. | Delete them, or install the extension. |
 | `search-without-rules` | The site has a search, and names no [language](configuration.md#search), or one without rules here, so words are found only as they are written. | Write `language` under `[site]`, or leave it. |
+| `hidden-front-page` | The site names a page for its [front page](configuration.md#the-front-page) that visitors do not see: it, or one above it, is a draft, private, or has a date in the future. | Publish it, or name another page. |
+| `template-never-used` | A theme leaves the choice of its templates to WhisperCMS, and the name of this one looks like one that WhisperCMS chooses, but is none, such as `categry-news` or `category-Boats`. | Rename it as the notice says. If your code names the template, nothing is wrong. |
+| `template-not-offered` | An item asks for a [template](content.md#fields-of-a-post) that the active theme does not offer, or not for items of its kind. It is shown without it. | Name one that the notice lists, or delete `template`. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
 
 ## Settings
@@ -1169,6 +1173,7 @@ curl -sI http://127.0.0.1:8080/2025/12/17/first/
 
 ```text
 x-whisper-route: post
+x-whisper-template: post used
 x-whisper-handlers: acme/seo content.resolved completed 0.4ms, acme/shop response.answering completed 0.2ms
 x-whisper-proposals: acme/seo header x-robots-tag applied, acme/shop html body-end discarded
 ```
@@ -1176,6 +1181,7 @@ x-whisper-proposals: acme/seo header x-robots-tag applied, acme/shop html body-e
 | Header | What it has |
 | ------ | ----------- |
 | `X-Whisper-Route` | the route of the theme that answered |
+| `X-Whisper-Template` | the names of [templates](themes.md#which-template-shows-a-page) that were tried for the page, each with `-`, and last the one that is `used` |
 | `X-Whisper-Handlers` | each handler that ran, with its event, how it ended, and how long it took |
 | `X-Whisper-Proposals` | each proposal with its kind, its header or place, and its decision; and refused ones, as `refused:` and the reason |
 
@@ -2356,6 +2362,8 @@ homepage = "https://acme.example/gallery"
 | `settings` | table | no | — | What a site can set for it, each a `[settings.<name>]` table. |
 | `routes` | array of strings | no | — | The routes it answers, such as `["GET post", "GET fallback"]`; themes only, which need `GET fallback`. |
 | `template_language` | string | no | — | The language of its templates, `jinja`; themes with templates only. |
+| `templates.hierarchy` | boolean | no | false | Whether the theme leaves the choice of templates to WhisperCMS, by their names; themes only. |
+| `templates.offers` | table | no | — | The templates that authors can choose for an item, each a `[templates.offers.<template>]` table; themes only. |
 | `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
 | `accepts.redirect` | boolean | no | true | Whether the theme accepts the redirects that plugins suggest. |
 | `accepts.headers` | boolean | no | true | Whether the theme accepts the headers that plugins add, but for content policies. |
@@ -2409,6 +2417,21 @@ values = { product = "text" }
 `description` is one line of at most 500 characters. `need` is `required` unless it is given. `values` may be left out when there are none. A plugin
 does not listen to itself, and a theme has neither table.
 
+`[templates]` says what a theme does with its templates. With `hierarchy = true`, a handler can leave the choice to WhisperCMS, which takes
+the most specific template that fits the page, by its name. Each template that authors can choose for an item has a table:
+
+```toml
+[templates]
+hierarchy = true
+
+[templates.offers.landing]
+name = "Landing page, without heading and details"
+kinds = ["page"]
+```
+
+`name` is what authors see, at most 200 characters. `kinds` says what it is for: `post`, `page`, `item` for every declared type, or
+one type, as `item:recipes`. A theme offers at most 50, and a plugin has no such table.
+
 `[accepts]` says what a theme accepts of what plugins propose. It accepts everything that it does not mention. A plugin has no such table.
 
 `[endpoints.<name>]` declares an [endpoint](#declare-an-endpoint). A plugin with any requests `serve-endpoints`, and a theme has none.
@@ -2424,7 +2447,7 @@ support it.
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.8` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.9` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -2437,7 +2460,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.8. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.9. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -2826,6 +2849,9 @@ A package is refused with every problem that can be found, each with its file an
 | `endpoint` | An endpoint in `[endpoints]` has a bad name, method, path, header, size, or proof, two have some of the same addresses, there are too many, a theme has the table, or `serve-endpoints` is requested and nothing is declared. | Correct the endpoint at the place that is shown. |
 | `template-language` | A theme has templates and names no language, or one that this version does not have; or a plugin names one. | Name `jinja`, or delete `template_language` from a plugin. |
 | `plugin-routes` | A plugin has `routes`, which only themes have. | Delete `routes`, or make it a theme. |
+| `hierarchy-without-index` | A theme says `hierarchy = true` and has no `templates/index.html`, which shows whatever no other template does. | Add it, or delete the setting. |
+| `offer-without-template` | A theme offers a template to authors that it does not have, or one that makes a feed. | Add the template, or delete the offer. |
+| `plugin-templates` | A plugin has `[templates]`, which only themes have. | Delete it, or make it a theme. |
 | `plugin-accepts` | A plugin has `[accepts]`, which only themes have. | Delete it, or make it a theme. |
 | `route-syntax` | A route is not written as routes are. | Write it as `GET post`, or as `GET /projects/{name}/`. |
 | `route-method` | A route is for another method than `GET`. | Write `GET`, which also answers `HEAD`. |

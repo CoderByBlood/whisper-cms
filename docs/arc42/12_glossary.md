@@ -46,6 +46,8 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Permalink** | The public address of an item, archive, or listing, from the site's permalink settings (AD-056). |
 | **Structure** | A pattern of tokens and words, such as `/{year}/{month}/{slug}/`, from which an item's address is computed. |
 | **Canonical Address** | The one way an address is written: percent-encoded, in composed form, with a trailing `/`. A request written otherwise is redirected to it. |
+| **Front Page** | What is at the home address: the latest posts, or the page that `[front_page]` names (AD-130). |
+| **Posts Page** | The page at whose address the latest posts are when another page is at the front, with its title and text above them (AD-130). |
 | **Address Key** | An address folded to lowercase composed form, by which addresses are compared and stored (AD-056). |
 | **Archive Base** | The first segment of a term, author, or date archive's address, such as `category`; an item may not take it (AD-057). |
 | **Listing** | The items of one kind, newest first or depth first; the posts' listing is the home address. |
@@ -170,6 +172,9 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Package Signature** | The publisher's signature over an extension package's list of files, verified on install and on every load; an unsigned or mismatched package is not loaded. |
 | **Package Folder** | The folder that `whisper extension build` writes a plugin's package to, `package/` in its project by default: `extension.toml` and `module.wasm`, and, once sealed and signed, the list of files and the signature. It belongs to the build, which removes a seal that no longer matches (AD-088). |
 | **Publisher** | Who makes and signs extensions. Their name begins the names of their extensions, `publisher/name`, and the policy of a site says which publishers it trusts, with their keys (AD-075). |
+| **Default Theme** | `whispercms/default`: the theme that comes with WhisperCMS and that a new site is shown with. It is built from the starter of themes and signed by the project (AD-132). |
+| **Template Hierarchy** | The names of templates that fit a page, from the most to the least specific, as WordPress has them. The host shows the page with the first that the theme has (AD-131). |
+| **Offered Template** | A template that a theme lets authors choose for an item, such as `landing`. |
 | **Manifest** | A metadata file describing an extension's type, version, required host interface, capabilities, event subscriptions, page or endpoint routes, and agents. |
 | **Event** | Something that happens in WhisperCMS and that plugins may handle: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, or `system.stopping`. Its data is canonical JSON (AD-082). |
 | **Event Bus** | `EventBus` in `application`: takes each request through its phases and dispatches each event to its handlers, in order and within a budget; the extension host runs them. |
@@ -190,7 +195,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **SDK** | The extension SDK: the library and tools an author writes, tests, and packages a plugin with. The guest libraries are `whispercms` for Rust and `@whispercms/sdk` for AssemblyScript, with the same events and commands; the tools are `whisper extension new`, `build`, and `test` (AD-087). |
 | **Harness** | `whisper extension test`: it runs a built plugin through the server's own package check, sandbox, invocation, and budgets, with the grants each test gives, and compares what happened with what is expected. Rust tests reach it through `whispercms-test` (AD-089). |
 | **Test File** | A TOML file, the same for every language, that describes tests of a plugin without code: the grants, the events to send with their inputs, and the outcomes, lines, and denials expected. |
-| **Starter** | The new, ready-to-build plugin project in Rust or AssemblyScript that `whisper extension new` writes: a handler that logs each request's path, and a test file that expects it. |
+| **Starter** | The new, ready-to-build plugin project in Rust or AssemblyScript that `whisper extension new` writes: a handler that logs each request's path, and a test file that expects it. With `--kind theme`, the default theme under another name (AD-132). |
 
 ## 12.5 Agents and Models
 

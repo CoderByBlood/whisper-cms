@@ -135,6 +135,7 @@ fn without_only_every_guardrail_runs_and_reports() -> Result<(), String> {
             "deny",
             "audit",
             "miri",
+            "accessibility",
             "passed,"
         ],
         "{stdout}"
@@ -318,5 +319,19 @@ fn benchmarks_are_built_and_timed() -> Result<(), String> {
     std::fs::remove_file(root.join("main.rs")).map_err(|error| error.to_string())?;
     let broken = xtask(&["benchmarks", "--workspace", workspace])?;
     assert_eq!(broken.status.code(), Some(1), "{}", text(&broken.stderr));
+    Ok(())
+}
+
+/// specs/032-default-theme contracts/whisper-cli.md: in a folder without a theme, both say what is missing.
+#[test]
+fn the_default_theme_is_made_and_checked_in_the_workspace_that_is_named() -> Result<(), String> {
+    let dir = scratch("default-theme")?;
+    let workspace = dir.to_str().ok_or("temporary path is not UTF-8")?;
+    for (action, missing) in [("check", "publisher.pub"), ("build", "npm")] {
+        let output = xtask(&["default-theme", action, "--workspace", workspace])?;
+        assert_eq!(output.status.code(), Some(1), "{action}");
+        let told = text(&output.stderr);
+        assert!(told.contains(missing), "{action}: {told}");
+    }
     Ok(())
 }

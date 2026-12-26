@@ -412,6 +412,40 @@ impl Lists {
         .map(|entries| entries.into_iter().next())
     }
 
+    /// The entry in `range` that is next to `place`, which is in it too, after it or before it.
+    pub fn beside(
+        &self,
+        (start, end): &Range,
+        place: &[u8],
+        direction: Direction,
+    ) -> Result<Option<Vec<u8>>, IndexError> {
+        let range = match direction {
+            Direction::Ascending => (place.to_vec(), end.clone()),
+            Direction::Descending => (start.clone(), place.to_vec()),
+        };
+        let nearest = self.searcher.segment_readers().iter().map(|segment| {
+            let mut nearest = None;
+            let field = self.layout.list;
+            scan_towards(segment, field, &range, direction, |entry, info, index| {
+                documents(segment, index, info).map(|mut documents| {
+                    if entry != place && documents.next().is_some() {
+                        nearest = Some(entry.to_vec());
+                    }
+                    nearest.is_none()
+                })
+            })
+            .map(|()| nearest)
+        });
+        let nearest: Result<Vec<_>, _> = nearest.collect();
+        nearest.map(|nearest| {
+            let nearest = nearest.into_iter().flatten();
+            match direction {
+                Direction::Ascending => nearest.min(),
+                Direction::Descending => nearest.max(),
+            }
+        })
+    }
+
     /// The record of `key`, if there is one.
     pub fn record(&self, key: &[u8]) -> Result<Option<OwnedBytes>, IndexError> {
         self.find(key)

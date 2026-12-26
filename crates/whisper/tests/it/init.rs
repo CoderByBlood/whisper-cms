@@ -4,7 +4,7 @@ use crate::process;
 use crate::site;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use process::text;
 use site::{Sandbox, arg};
@@ -36,26 +36,61 @@ fn head(repository: &Path) -> String {
 
 #[test]
 fn init_creates_a_valid_site_and_says_what_to_do_next() {
+    creates_a_valid_site(&[]);
+}
+
+#[test]
+fn a_site_without_the_theme_is_what_it_was_before_there_was_one() {
+    creates_a_valid_site(&["--no-theme"]);
+}
+
+/// `whisper init` with `more` creates a site that is valid.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+fn creates_a_valid_site(more: &[&str]) {
     let sandbox = Sandbox::new().unwrap();
-    let output = sandbox
-        .run(&["init", "--admin", "ana", "blog"], &[])
-        .unwrap();
+    let args = [&["init", "--admin", "ana", "blog"], more].concat();
+    let output = sandbox.run(&args, &[]).unwrap();
     let stdout = text(&output.stdout);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let site = sandbox.work().join("blog");
     let repository = site.join("repository");
     let settings = sandbox.default_settings().unwrap();
-    assert_eq!(
-        stdout,
-        format!(
-            "created site directory {site}\ncreated repository {repo} (branch main, no commits)\ncreated site configuration {repo_toml}\ncreated policy {policy} (administrator admin:ana)\ncreated settings {settings}\n\nnext steps:\n  1. review {repo_toml} and {policy}\n  2. make the first signed commit:\n       git -C {repo} add site.toml policy\n       git -C {repo} commit -S -m \"Create site\"\n  3. whisper validate\n",
-            site = site.display(),
-            repo = repository.display(),
-            repo_toml = repository.join("site.toml").display(),
-            policy = repository.join("policy").display(),
-            settings = settings.display(),
-        )
+    let policy = repository.join("policy");
+    let created = format!(
+        "created site directory {site}\ncreated repository {repo} (branch main, no commits)\ncreated site configuration {toml}\ncreated policy {policy} (administrator admin:ana)\ncreated settings {settings}\n",
+        site = site.display(),
+        repo = repository.display(),
+        toml = repository.join("site.toml").display(),
+        policy = policy.display(),
+        settings = settings.display(),
     );
+    let theme_folder: PathBuf = ["extensions", "whispercms", "default"].iter().collect();
+    let theme_folder = repository.join(theme_folder);
+    let theme = format!(
+        "added the theme whispercms/default 0.1.0\n  {package}\n      its files, as their publisher signed them\n  {publisher}\n      trusts whispercms: the site accepts what is signed with this key\n  {grants}\n      lets the theme look published content up, and write to the log\n  {toml}\n      names the theme that shows the site\nTo take it back, delete the line `theme` in site.toml, and these files.\n",
+        package = theme_folder.display(),
+        publisher = policy.join("whispercms-publisher.toml").display(),
+        grants = policy.join("whispercms-grants.toml").display(),
+        toml = repository.join("site.toml").display(),
+    );
+    let next = |extensions: &str| {
+        format!(
+            "\nnext steps:\n  1. review {toml} and {policy}\n  2. make the first signed commit:\n       git -C {repo} add site.toml policy{extensions}\n       git -C {repo} commit -S -m \"Create site\"\n  3. whisper validate\n",
+            repo = repository.display(),
+            toml = repository.join("site.toml").display(),
+            policy = policy.display(),
+        )
+    };
+    let (with, without) = (next(" extensions"), next(""));
+    let expected = if more.is_empty() {
+        [created, theme, with].concat()
+    } else {
+        [created, without].concat()
+    };
+    assert_eq!(stdout, expected);
+    let themed = more.is_empty();
+    assert_eq!(repository.join("extensions").exists(), themed);
+    assert_eq!(policy.join("whispercms-grants.toml").exists(), themed);
     assert_eq!(head(&repository), "ref: refs/heads/main\n");
     assert!(
         !repository.join(".git/refs/heads/main").exists(),
@@ -66,6 +101,7 @@ fn init_creates_a_valid_site_and_says_what_to_do_next() {
     assert!(site_toml.contains("base_address = \"http://localhost:8080/\""));
     assert!(site_toml.contains("time_zone = \"UTC\""));
     assert!(site_toml.contains("production = \"main\""));
+    assert_eq!(site_toml.contains("theme = \"whispercms/default\""), themed);
 
     let roles = fs::read_to_string(repository.join("policy/roles.toml")).unwrap();
     assert!(roles.contains("[roles.administrator]"), "{roles}");

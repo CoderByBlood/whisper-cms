@@ -46,7 +46,8 @@ pub fn run(args: &ExtensionValidateArgs, metrics: &impl Metrics) -> Result<Done,
     .map_err(|error| Refusal::of_check(&folder, error))?;
     let file = args.folder.join(PackagePath::MANIFEST);
     let notice = requests_not_observed(package.manifest(), &file, policy.as_ref());
-    let notices: Vec<_> = notice.into_iter().collect();
+    let notices = package.notices().iter().cloned().chain(notice);
+    let notices: Vec<_> = notices.collect();
     tell(args.format, &notices);
     let origin = configuration
         .as_ref()

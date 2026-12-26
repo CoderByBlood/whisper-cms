@@ -2,3 +2,7 @@
 path = "boats"
 name = "Boats"
 description = "What floats"
+
+[[terms]]
+path = "boats/sails"
+name = "Sails"

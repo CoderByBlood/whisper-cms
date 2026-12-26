@@ -4,8 +4,8 @@
 
 use serde::Serialize;
 use whispercms::theme::{
-    Answer, Feed, Feeds, FieldValue, Item, Items, Link, Listing, LookupError, Request, Site,
-    SiteFacts, Term, Test,
+    Answer, Around, Feed, Feeds, FieldValue, Item, Items, Link, Listing, ListingLink, LookupError,
+    PostsPage, Request, Site, SiteFacts, Term, Test,
 };
 
 /// Values of each kind that a template can get.
@@ -79,10 +79,16 @@ impl Said {
         self.optional(&format!("{name}.date"), item.date.as_deref());
         self.optional(&format!("{name}.updated"), item.updated.as_deref());
         self.say(&format!("{name}.author"), &item.author);
+        if let Some(address) = &item.author_address {
+            self.say(&format!("{name}.author_address"), address);
+        }
         self.optional(&format!("{name}.excerpt"), item.excerpt.as_deref());
         self.say(&format!("{name}.sticky"), item.sticky == Some(true));
         self.optional(&format!("{name}.image"), item.image.as_deref());
         self.link(&format!("{name}.parent"), item.parent.as_ref());
+        for parent in &item.parents {
+            self.link(&format!("{name}.parents"), Some(parent));
+        }
         for (taxonomy, terms) in &item.terms {
             for term in terms {
                 self.term(&format!("{name}.terms.{taxonomy}"), term);
@@ -105,8 +111,10 @@ impl Said {
         self.say(&format!("{name}.page"), listing.page);
         self.say(&format!("{name}.pages"), listing.pages);
         self.say(&format!("{name}.total"), listing.total);
+        self.optional(&format!("{name}.first"), listing.first.as_deref());
         self.optional(&format!("{name}.previous"), listing.previous.as_deref());
         self.optional(&format!("{name}.next"), listing.next.as_deref());
+        self.optional(&format!("{name}.last"), listing.last.as_deref());
         self.optional(&format!("{name}.type"), listing.type_name.as_deref());
         if let Some(term) = &listing.term {
             self.term(&format!("{name}.term"), term);
@@ -116,6 +124,32 @@ impl Said {
             self.say(&format!("{name}.date.year"), date.year);
             self.say(&format!("{name}.date.month"), date.month.unwrap_or(0));
             self.say(&format!("{name}.date.day"), date.day.unwrap_or(0));
+        }
+        if let Some(posts) = &listing.posts_page {
+            self.posts_page(&format!("{name}.posts_page"), posts);
+        }
+    }
+
+    fn posts_page(&mut self, name: &str, page: &PostsPage) {
+        self.say(&format!("{name}.title"), &page.title);
+        self.say(&format!("{name}.address"), &page.address);
+        self.say(&format!("{name}.body"), page.body.is_some());
+    }
+
+    fn around(&mut self, name: &str, around: &Around) {
+        for (side, item) in [("older", &around.older), ("newer", &around.newer)] {
+            match item {
+                Some(item) => self.item(&format!("{name}.{side}"), item),
+                None => self.say(&format!("{name}.{side}"), "null"),
+            }
+        }
+    }
+
+    fn listings(&mut self, listings: &[ListingLink]) {
+        for one in listings {
+            self.say("listings.type", &one.type_name);
+            self.say("listings.name", &one.name);
+            self.say("listings.address", &one.address);
         }
     }
 
@@ -207,9 +241,10 @@ fn show(request: &Request, site: &impl Site) -> Answer {
     said.request(request);
     let found = site.found();
     said.say("found.kind", found.kind());
+    said.say("found.front", found.front());
     said.optional("found.search", found.search());
     said.feeds("found.feeds", found.feeds());
-    let mut answer = Answer::page("page").value("found", "found");
+    let mut answer = Answer::hierarchy().value("found", "found");
     if let Some(item) = found.clone().item() {
         said.item("item", &item);
         answer = answer.with("item", &item);
@@ -307,6 +342,22 @@ fn ask(request: &Request, site: &impl Site) -> Answer {
                 answer = answer.value("bodies", "lookup.7.items");
             }
             said.items(site, "nothing", &Items::all().words("nowhere"));
+        }
+        "links" => {
+            let around = site.around("/2026/12/second/").ok().flatten();
+            if let Some(around) = &around {
+                said.around("around", around);
+            }
+            answer = answer.with("item", &around.and_then(|around| around.older));
+            said.say("no item", site.around("/nothing/") == Ok(None));
+            said.say("no date", site.around("/about/") == Ok(None));
+            let listings = site.listings().unwrap_or_default();
+            said.listings(&listings);
+            answer = answer.with("listings", &listings);
+            said.items(site, "top", &Items::of("page").below("/"));
+            let below = Items::of("page").below("/about/").per_page(1);
+            said.items(site, "below", &below);
+            said.items(site, "below nothing", &Items::of("page").below("/nothing/"));
         }
         "many" => {
             for _ in 0..20 {

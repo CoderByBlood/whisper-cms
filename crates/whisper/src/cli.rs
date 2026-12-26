@@ -90,7 +90,7 @@ pub enum Command {
     /// Checks, seals, and installs extensions.
     #[command(subcommand)]
     Extension(ExtensionCommand),
-    /// Tries the templates of themes.
+    /// Adds the default theme to a site, and tries the templates of themes.
     #[command(subcommand)]
     Theme(ThemeCommand),
     /// Serves the site to its visitors over HTTP. First brings the repository up to date and
@@ -130,6 +130,8 @@ impl Command {
             Self::Extension(ExtensionCommand::Build(_)) => "extension-build",
             Self::Extension(ExtensionCommand::Test(_)) => "extension-test",
             Self::Extension(ExtensionCommand::New(_)) => "extension-new",
+            Self::Theme(ThemeCommand::Add(_)) => "theme-add",
+            Self::Theme(ThemeCommand::Names(_)) => "theme-names",
             Self::Theme(ThemeCommand::Render(_)) => "theme-render",
             Self::Serve(_) => "serve",
             Self::SelfTest(_) => "self-test",
@@ -603,9 +605,61 @@ fn environment(text: &str) -> Result<EnvironmentName, String> {
 /// The `theme` commands (specs/023-template-engine/contracts/whisper-cli.md).
 #[derive(Subcommand)]
 pub enum ThemeCommand {
+    /// Puts the default theme, which comes with WhisperCMS, in the working copy of a site: its package,
+    /// the trust in its publisher, what it is granted, and the setting that names it. Writes only what is
+    /// missing, or an older version, and commits nothing.
+    Add(ThemeAddArgs),
+    /// Prints the names of the templates that an address of a site could be shown with, the most specific one
+    /// first, and which of them the site's theme has. The first one that it has is used. Nothing is
+    /// written in the site, and nothing need be committed.
+    Names(ThemeNamesArgs),
     /// Renders a template of the theme in a folder with a context, and prints the HTML. The folder
     /// need not be signed; nothing is written, and its module is not run.
     Render(ThemeRenderArgs),
+}
+
+/// Options of `theme add`.
+#[derive(Args)]
+pub struct ThemeAddArgs {
+    /// Which site to put it in.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// Put it in this working copy of a site, without any local settings.
+    #[arg(
+        long,
+        value_name = "REPOSITORY",
+        conflicts_with_all = ["settings", "site_dir", "repository"]
+    )]
+    pub site: Option<PathBuf>,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// Options of `theme names`.
+#[derive(Args)]
+pub struct ThemeNamesArgs {
+    /// The address, such as `/category/guides/`, with its query if it has one.
+    #[arg(value_name = "ADDRESS")]
+    pub address: String,
+
+    /// Which site it is on.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// Look at this working copy of a site, without any local settings.
+    #[arg(
+        long,
+        value_name = "REPOSITORY",
+        conflicts_with_all = ["settings", "site_dir", "repository"]
+    )]
+    pub site: Option<PathBuf>,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// Options of `theme render`.
@@ -757,4 +811,9 @@ pub struct InitArgs {
     /// address.
     #[arg(long, value_name = "SOURCE")]
     pub repository: Option<String>,
+
+    /// Create the site without the default theme. Visitors then see WhisperCMS's plain built-in pages, until
+    /// the site names a theme.
+    #[arg(long)]
+    pub no_theme: bool,
 }

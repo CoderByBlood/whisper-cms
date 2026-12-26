@@ -11,6 +11,7 @@ mod parse;
 mod render;
 mod template_context;
 mod test_file;
+mod theme_setting;
 mod yaml;
 
 pub use content::ContentDirectory;

@@ -4,7 +4,9 @@
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 
 use std::fs;
+use std::path::Path;
 
+use crate::default_theme::{packaged, shown_by_default, test_site};
 use crate::extensions::{Shop, acme, publishers};
 use crate::sdk::authors_cargo;
 use crate::sdk_serve::signed;
@@ -16,7 +18,7 @@ use crate::theme_parity::site_of;
 /// An address of each kind of page of the starter's site, its status, and what its page has.
 const PAGES: [(&str, u16, &str); 15] = [
     ("/", 200, "<h1>Sea &amp; Salt</h1>"),
-    ("/page/2/", 200, "Page 2 of 2"),
+    ("/page/2/", 200, "Page 2 of 4"),
     ("/2026/12/17/first/", 200, "<h1>First</h1>"),
     ("/about/team/", 200, "<h1>Team</h1>"),
     ("/category/boats/", 200, "<p>What floats</p>"),
@@ -24,7 +26,7 @@ const PAGES: [(&str, u16, &str); 15] = [
     ("/author/ana/", 200, "<h1>By ana</h1>"),
     ("/2026/", 200, "<h1>2026</h1>"),
     ("/2026/12/", 200, "<h1>2026-12</h1>"),
-    ("/recipes/", 200, "<h1>recipes</h1>"),
+    ("/recipes/", 200, "<h1>Recipes</h1>"),
     ("/recipes/soup/", 200, "<h1>Soup</h1>"),
     (
         "/search/",
@@ -36,6 +38,24 @@ const PAGES: [(&str, u16, &str); 15] = [
     ("/nothing/", 404, "<h1>Not found</h1>"),
 ];
 
+/// What the theme in `project`, which `server` shows, has and says is what the default theme does, but for
+/// its name (specs/032-default-theme FR-029, FR-030, and SC-009).
+fn is_the_default_theme(project: &Path, server: &Serving) {
+    let named = |text: String| -> Vec<String> {
+        let lines = text.lines().map(str::to_owned);
+        let own = |line: &String| line.starts_with("id = ") || line.starts_with("name = ");
+        lines.filter(|line| !own(line)).collect()
+    };
+    let manifest = fs::read_to_string(project.join("package/extension.toml")).unwrap();
+    assert_eq!(named(manifest), named(packaged().text("extension.toml")));
+    let default = Serving::start(&shown_by_default(&test_site()), &[]);
+    for (address, ..) in PAGES {
+        let (ours, defaults) = (server.get(address), default.get(address));
+        assert_eq!(ours.status, defaults.status, "{address}");
+        assert_eq!(ours.text(), defaults.text(), "{address}");
+    }
+}
+
 /// A new theme in `language`, unchanged: it builds twice with the same bytes, its tests pass, and
 /// signed, it shows every kind of page in a server.
 fn starts_and_shows_every_page(language: &str) {
@@ -45,7 +65,7 @@ fn starts_and_shows_every_page(language: &str) {
     let module = build(&shop, &folder);
     assert_eq!(build(&shop, &folder), module, "{language}");
     let tested = shop.tested(&[&arg(&folder)], 0);
-    assert!(tested.ends_with("3 tests, 0 failed\n"), "{tested}");
+    assert!(tested.ends_with("4 tests, 0 failed\n"), "{tested}");
     if language == "rust" {
         let output = authors_cargo(&folder)
             .args(["test", "--offline"])
@@ -56,7 +76,12 @@ fn starts_and_shows_every_page(language: &str) {
     }
     let id = format!("fixtures/starter-{language}");
     let package = signed(&folder.join("package"));
-    let site = site_of(&folder.join("tests/site"), &id, &package, "\"log\"");
+    let site = site_of(
+        &folder.join("tests/site"),
+        &id,
+        &package,
+        "\"log\", \"read-content\"",
+    );
     let server = Serving::start(&site, &[]);
     for (address, status, part) in PAGES {
         let reply = server.get(address);
@@ -68,6 +93,7 @@ fn starts_and_shows_every_page(language: &str) {
         assert!(page.contains("name=\"q\""), "{language} {address}: {page}");
         assert_eq!(reply.header("set-cookie"), None, "{language} {address}");
     }
+    is_the_default_theme(&folder, &server);
     // The script of the modes is before the body, and is not put off.
     let home = server.get("/").text();
     let (head, _) = home.split_once("<body>").unwrap();

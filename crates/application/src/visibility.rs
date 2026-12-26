@@ -4,7 +4,7 @@
 
 use std::cmp::Reverse;
 
-use domain::address::{Address, Target};
+use domain::address::{Address, FrontPage, InForce, Target};
 use domain::content::{
     ContentDate, ContentId, ContentKind, ContentPath, Fields, Slug, Sticky, Taxonomy, TaxonomySlug,
     TermId, TermPath,
@@ -147,17 +147,19 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
         wanted: usize,
         found: Vec<ContentId>,
     ) -> Result<Vec<ContentId>, IndexError> {
-        self.index.children(kind, parent).and_then(|children| {
-            children.into_iter().try_fold(found, |found, id| {
-                if found.len() >= wanted {
-                    Ok(found)
-                } else {
-                    self.index
-                        .get(&id)
-                        .and_then(|item| self.below(kind, id, item, wanted, found))
-                }
+        self.index
+            .children(kind, parent, None)
+            .and_then(|children| {
+                children.into_iter().try_fold(found, |found, id| {
+                    if found.len() >= wanted {
+                        Ok(found)
+                    } else {
+                        self.index
+                            .get(&id)
+                            .and_then(|item| self.below(kind, id, item, wanted, found))
+                    }
+                })
             })
-        })
     }
 
     /// `found`, then `id` and the visible items below it, depth first, until there are `wanted`,
@@ -322,22 +324,12 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     }
 
     /// The visible items of the hierarchical `kind` under `parent`, by slug.
-    fn visible_children(
+    pub(crate) fn visible_children(
         &self,
         kind: ContentKind,
         parent: Option<&ContentPath>,
     ) -> Result<Vec<ContentId>, IndexError> {
-        self.index.children(kind, parent).and_then(|children| {
-            children
-                .into_iter()
-                .map(|id| {
-                    self.index
-                        .get(&id)
-                        .map(|found| self.visible(found).map(|_| id))
-                })
-                .filter_map(Result::transpose)
-                .collect()
-        })
+        self.index.children(kind, parent, Some(self.moment))
     }
 
     /// The first instant after the moment at which an item becomes visible, when the answers
@@ -518,7 +510,8 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     }
 
     /// The canonical address of the visible item `id`; `None` for a hidden or missing item, as
-    /// for one without an address (specs/014-permalinks-url-resolution).
+    /// for one without an address (specs/014-permalinks-url-resolution). That of the front page is the
+    /// home address.
     ///
     /// # Errors
     ///
@@ -566,8 +559,58 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
         })
     }
 
-    /// `found` if visitors see it at the moment.
+    /// `found` if visitors see it at the moment, at the address that it has for them: the home address for
+    /// the front page.
     fn visible(&self, found: Option<IndexedItem>) -> Option<IndexedItem> {
-        found.filter(|item| item.visible_from.at(self.moment))
+        let mut item = found.filter(|item| item.visible_from.at(self.moment))?;
+        let front = self.index.build().permalinks.front.as_ref();
+        if front.is_some_and(|front| front.is(&item.item.id())) {
+            item.address = Some(Address::home());
+        }
+        Some(item)
+    }
+
+    /// The front page that is in force at the moment, if the site names one and visitors see it
+    /// (specs/032-default-theme research R2). A site that names none has nothing read.
+    pub(crate) fn front(&self) -> Result<Option<InForce>, IndexError> {
+        let front = self.index.build().permalinks.front.as_ref();
+        let Some((front, page)) = front.map(|front| (front, front.page())) else {
+            return Ok(None);
+        };
+        let posts = front.posts();
+        self.address(&page).and_then(|seen| {
+            // While visitors do not see the front page, neither page counts.
+            let posts = posts.filter(|_| seen.is_some());
+            let posts = posts.map(|posts| self.address(&posts)).transpose();
+            posts.map(|posts| {
+                seen.map(|_| InForce {
+                    page,
+                    posts: posts.flatten(),
+                })
+            })
+        })
+    }
+
+    /// The posts page, if one is in force at the moment.
+    pub(crate) fn posts_page(&self) -> Result<Option<IndexedItem>, IndexError> {
+        let posts = self.index.build().permalinks.front.as_ref();
+        let posts = posts.and_then(FrontPage::posts);
+        self.front().and_then(|front| {
+            let posts = front.and_then(|front| front.posts).and(posts);
+            posts.map_or(Ok(None), |posts| self.item(&posts))
+        })
+    }
+
+    /// The address of `target` at the moment, whether or not visitors see something there; `None` for an
+    /// item but the front page, and for what has none. Whoever needs the address of the listing of the
+    /// posts asks here, as the build record does not know the moment.
+    pub(crate) fn address_now(&self, target: &Target) -> Result<Option<Address>, IndexError> {
+        let addresses = self.index.build().addresses();
+        match target {
+            Target::Listing(ContentKind::Post) => {
+                { self.front() }.map(|front| addresses.at_front(front.as_ref()).target(target))
+            }
+            _ => Ok(addresses.target(target)),
+        }
     }
 }

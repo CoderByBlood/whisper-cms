@@ -31,6 +31,12 @@ export function number(object: Json, name: string): i32 {
   return value != null && value.kind == Kind.Number && value.whole ? <i32>value.integer : 0;
 }
 
+/** Whether the member `name` of `object` is true. */
+function truth(object: Json, name: string): bool {
+  const value = object.get(name);
+  return value != null && value.boolean;
+}
+
 /** The object named `name` of `object`, or `null`. */
 export function inner(object: Json, name: string): Json | null {
   const value = object.get(name);
@@ -365,6 +371,25 @@ export class Period {
   }
 }
 
+/** The page that the owner of the site chose for the latest posts. */
+export class PostsPage {
+  /** Its title. */
+  title: string = "";
+  /** Its address, which is that of the first page of the posts. */
+  address: string = "";
+  /** Its body: on the first page of the posts only. */
+  body: Html | null = null;
+
+  /** The page as JSON. */
+  json(): string {
+    return new Fields()
+      .set("title", this.title)
+      .set("address", this.address)
+      .set("body", this.body)
+      .json();
+  }
+}
+
 /** The value of a field that the site declares for a type. */
 export class FieldValue {
   constructor(
@@ -433,6 +458,8 @@ export class Item {
   updated: string | null = null;
   /** Who wrote it. */
   author: string = "";
+  /** The address of the listing of its author, if there is one: only the item of its own page has it. */
+  authorAddress: string | null = null;
   /** Its beginning, as text. */
   excerpt: string | null = null;
   /** Whether it is kept before others. */
@@ -441,6 +468,8 @@ export class Item {
   image: string | null = null;
   /** The page above it. */
   parent: Link | null = null;
+  /** All pages above it, the highest first: only the item of its own page has them. */
+  parents: Link[] = [];
   /** Its terms, by taxonomy. */
   terms: Named<Term[]> = new Named<Term[]>();
   /** The fields that the site declares for its type. */
@@ -478,9 +507,11 @@ export class Item {
       .set("date", this.date)
       .set("updated", this.updated)
       .set("author", this.author)
+      .set("author_address", this.authorAddress)
       .set("excerpt", this.excerpt)
       .set("image", this.image)
       .set("parent", this.parent)
+      .set("parents", all<Link>(this.parents))
       .set("terms", terms)
       .set("fields", fields)
       .set("identity", this.identity)
@@ -501,12 +532,14 @@ export function item(object: Json): Item {
   item.date = optional(object, "date");
   item.updated = optional(object, "updated");
   item.author = text(object, "author");
+  item.authorAddress = optional(object, "author_address");
   item.excerpt = optional(object, "excerpt");
-  const sticky = object.get("sticky");
-  item.sticky = sticky != null && sticky.boolean;
+  item.sticky = truth(object, "sticky");
   item.image = optional(object, "image");
   const parent = inner(object, "parent");
   if (parent != null) item.parent = link(parent);
+  const parents = list(object, "parents");
+  for (let index = 0; index < parents.length; index++) item.parents.push(link(parents[index]));
   const held = inner(object, "terms");
   if (held != null) {
     for (let index = 0; index < held.names.length; index++) {
@@ -535,10 +568,14 @@ export class Listing {
   pages: i32 = 0;
   /** How many items there are on all pages. */
   total: i32 = 0;
+  /** The address of the first page, on any other. */
+  first: string | null = null;
   /** The address of the page before. */
   previous: string | null = null;
   /** The address of the page after. */
   next: string | null = null;
+  /** The address of the last page, on any other. */
+  last: string | null = null;
   /** The type of the items, in a listing. */
   type: string | null = null;
   /** The term, in an archive of one. */
@@ -547,6 +584,8 @@ export class Listing {
   author: string | null = null;
   /** The period, in an archive of one. */
   date: Period | null = null;
+  /** The page that has the latest posts, if the owner of the site chose one. */
+  postsPage: PostsPage | null = null;
 
   /** The listing as JSON. */
   json(): string {
@@ -555,12 +594,15 @@ export class Listing {
       .set("page", this.page)
       .set("pages", this.pages)
       .set("total", this.total)
+      .set("first", this.first)
       .set("previous", this.previous)
       .set("next", this.next)
+      .set("last", this.last)
       .set("type", this.type)
       .set("term", this.term)
       .set("author", this.author)
       .set("date", this.date)
+      .set("posts_page", this.postsPage)
       .json();
   }
 }
@@ -573,8 +615,10 @@ export function listing(object: Json): Listing {
   listing.page = number(object, "page");
   listing.pages = number(object, "pages");
   listing.total = number(object, "total");
+  listing.first = optional(object, "first");
   listing.previous = optional(object, "previous");
   listing.next = optional(object, "next");
+  listing.last = optional(object, "last");
   listing.type = optional(object, "type");
   listing.author = optional(object, "author");
   const about = inner(object, "term");
@@ -587,7 +631,70 @@ export function listing(object: Json): Listing {
     period.day = number(date, "day");
     listing.date = period;
   }
+  const posts = inner(object, "posts_page");
+  if (posts != null) {
+    const page = new PostsPage();
+    page.title = text(posts, "title");
+    page.address = text(posts, "address");
+    page.body = html(posts, "body");
+    listing.postsPage = page;
+  }
   return listing;
+}
+
+/** The items just before and after one, as `site.around` gives them. */
+export class Around {
+  /** The one that was published before it. */
+  older: Item | null = null;
+  /** The one that was published after it. */
+  newer: Item | null = null;
+
+  /** The items as JSON. */
+  json(): string {
+    return new Fields().set("older", this.older).set("newer", this.newer).json();
+  }
+}
+
+/** What is around an item, which `object` is. */
+export function around(object: Json): Around {
+  const around = new Around();
+  const older = inner(object, "older");
+  if (older != null) around.older = item(older);
+  const newer = inner(object, "newer");
+  if (newer != null) around.newer = item(newer);
+  return around;
+}
+
+/** The name and address of a listing, as `site.listings` gives them. */
+export class ListingLink {
+  /** The type of its items: `post`, or the name of a declared type. */
+  type: string = "";
+  /** The name of the type for people; that of the page where the posts are, if the owner chose one. */
+  name: string = "";
+  /** Its address. */
+  address: string = "";
+
+  /** The listing as JSON. */
+  json(): string {
+    return new Fields()
+      .set("type", this.type)
+      .set("name", this.name)
+      .set("address", this.address)
+      .json();
+  }
+}
+
+/** The listings that `objects` are. */
+export function listings(objects: Json[]): ListingLink[] {
+  const listings: ListingLink[] = [];
+  for (let index = 0; index < objects.length; index++) {
+    const listing = new ListingLink();
+    listing.type = text(objects[index], "type");
+    listing.name = text(objects[index], "name");
+    listing.address = text(objects[index], "address");
+    listings.push(listing);
+  }
+  return listings;
 }
 
 /** The feed that is asked for. Every address in it is a whole one. */
@@ -666,6 +773,8 @@ export class Found {
    * `date-archive`, `search`, `feed`, `not-found`, or `address` for an address of the theme's own.
    */
   kind: string = "";
+  /** Whether it is the front page of the site: the latest posts, or the page that the owner chose. */
+  front: bool = false;
   /**
    * What the visitor searches for, as it was typed, on the page of a search. Templates escape it, as every
    * value.
@@ -688,6 +797,7 @@ export class Found {
 export function found(object: Json): Found {
   const found = new Found();
   found.kind = text(object, "kind");
+  found.front = truth(object, "front");
   found.search = optional(object, "search");
   const one = inner(object, "item");
   if (one != null) found.item = item(one);

@@ -220,6 +220,7 @@ fn details(status: ContentStatus, dates: Dates) -> Result<Details, InvalidValue>
         dates,
         excerpt: None,
         featured_image: None,
+        template: None,
         terms: Assignments::default(),
     })
 }

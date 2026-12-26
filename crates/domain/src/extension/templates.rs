@@ -1,0 +1,163 @@
+//! What a theme's manifest says about its templates (specs/032-default-theme
+//! contracts/configuration.md).
+
+use std::collections::BTreeMap;
+
+use serde_json::Value as Json;
+
+use super::ShownText;
+use super::manifest::quoted;
+use crate::configuration::InvalidValue;
+use crate::template::TemplateName;
+use crate::theme::{Offer, OfferedFor, Offers};
+
+/// What a theme says about its templates: `[templates]` of its manifest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Templates {
+    /// Whether answers may leave the choice of the template to the host.
+    pub hierarchy: bool,
+    /// The templates that authors can choose for an item.
+    pub offers: Offers,
+}
+
+impl Templates {
+    /// Whether it says anything, which hosts before 0.3.9 do not know.
+    #[must_use]
+    pub fn is_used(&self) -> bool {
+        self.hierarchy || !self.offers.all().is_empty()
+    }
+
+    /// The tables of the manifest that say it, with `hierarchy` first; nothing if there is nothing to say.
+    pub(super) fn to_toml(&self) -> String {
+        let hierarchy = if self.hierarchy {
+            "\n[templates]\nhierarchy = true\n"
+        } else {
+            ""
+        };
+        let offers = self.offers.all().iter().map(|(template, offer)| {
+            let kinds: Vec<_> = offer
+                .kinds()
+                .map(|kind| quoted(&kind.to_string()))
+                .collect();
+            format!(
+                "\n[templates.offers.{}]\nname = {}\nkinds = [{}]\n",
+                quoted(template.as_str()),
+                quoted(offer.name().as_str()),
+                kinds.join(", ")
+            )
+        });
+        std::iter::once(hierarchy.to_owned())
+            .chain(offers)
+            .collect()
+    }
+
+    /// Reads the settings of a project.
+    ///
+    /// # Errors
+    ///
+    /// Each key that is wrong, and why.
+    pub(super) fn read(json: &Json) -> Result<Self, Vec<(String, InvalidValue)>> {
+        let mut read = Read::default();
+        let mut templates = Self::default();
+        for (key, value) in read.table("", json) {
+            match key.as_str() {
+                "hierarchy" => {
+                    let said = value.as_bool().ok_or(InvalidValue::Malformed {
+                        reason: "must be `true` or `false`",
+                    });
+                    templates.hierarchy = read.take(&key, said).unwrap_or_default();
+                }
+                "offers" => {
+                    let offers = read.table("offers", value);
+                    let offers = offers.into_iter().filter_map(|(name, offer)| {
+                        let place = format!("offers.{name}");
+                        let name = read.take(&place, TemplateName::new(&name));
+                        name.zip(read.offer(&place, offer))
+                    });
+                    let offers: BTreeMap<_, _> = offers.collect();
+                    let offers = read.take(&key, Offers::new(offers));
+                    templates.offers = offers.unwrap_or_default();
+                }
+                _ => read.unknown(key),
+            }
+        }
+        if read.wrong.is_empty() {
+            Ok(templates)
+        } else {
+            Err(read.wrong)
+        }
+    }
+}
+
+/// What was found wrong while reading.
+#[derive(Default)]
+struct Read {
+    wrong: Vec<(String, InvalidValue)>,
+}
+
+impl Read {
+    /// The entries of the table at `place`.
+    fn table<'a>(&mut self, place: &str, json: &'a Json) -> Vec<(String, &'a Json)> {
+        let table = json.as_object().ok_or(InvalidValue::Malformed {
+            reason: "must be a table",
+        });
+        let table = self.take(place, table).into_iter().flatten();
+        table.map(|(key, value)| (key.clone(), value)).collect()
+    }
+
+    /// The offer at `place`.
+    fn offer(&mut self, place: &str, json: &Json) -> Option<Offer> {
+        let before = self.wrong.len();
+        let (mut name, mut kinds) = (None, None);
+        for (key, value) in self.table(place, json) {
+            let inner = format!("{place}.{key}");
+            match key.as_str() {
+                "name" => {
+                    let text = value.as_str().ok_or(InvalidValue::Malformed {
+                        reason: "must be text",
+                    });
+                    let text = text.and_then(|text| ShownText::new(text, ShownText::NAME));
+                    name = Some(self.take(&inner, text));
+                }
+                "kinds" => {
+                    let malformed = || InvalidValue::Malformed {
+                        reason: "must be a list of texts",
+                    };
+                    let list = value.as_array().ok_or_else(malformed);
+                    let list = list.and_then(|list| {
+                        let list = list.iter().map(|one| {
+                            let text = one.as_str().ok_or_else(malformed);
+                            text.and_then(OfferedFor::parse)
+                        });
+                        list.collect::<Result<Vec<_>, _>>()
+                    });
+                    kinds = Some(self.take(&inner, list));
+                }
+                _ => self.unknown(inner),
+            }
+        }
+        let missing = [("name", name.is_none()), ("kinds", kinds.is_none())];
+        let missing = missing.into_iter().filter(|(_, missing)| *missing);
+        let missing = missing.map(|(key, _)| {
+            let reason = "is required";
+            (format!("{place}.{key}"), InvalidValue::Malformed { reason })
+        });
+        if self.wrong.len() == before {
+            self.wrong.extend(missing);
+        }
+        let (name, kinds) = name.flatten().zip(kinds.flatten())?;
+        self.take(&format!("{place}.kinds"), Offer::new(name, kinds))
+    }
+
+    fn unknown(&mut self, key: String) {
+        let reason = "is no setting of templates";
+        self.wrong.push((key, InvalidValue::Malformed { reason }));
+    }
+
+    /// The value, or `None` with its error kept for `place`.
+    fn take<T>(&mut self, place: &str, value: Result<T, InvalidValue>) -> Option<T> {
+        value
+            .map_err(|error| self.wrong.push((place.to_owned(), error)))
+            .ok()
+    }
+}

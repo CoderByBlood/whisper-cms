@@ -199,6 +199,10 @@ administrator's signed commits are accepted. Without `--signing-key`, add the ke
 `policy/identities.toml` before the first commit. A file that cannot be read exits 66, and one that
 does not hold a supported key exits 65; either way nothing is created.
 
+The site is shown with the [default theme](default-theme.md): the command writes its files, the trust in its publisher, and what it
+may do, and lists each. With `--no-theme` it writes none of them, and the site has the built-in pages.
+[A new site](default-theme.md#a-new-site) goes from there to a page in the browser.
+
 Sign commits with the same key: `git config gpg.format ssh` and
 `git config user.signingkey ~/.ssh/id_ed25519.pub`, then `git commit -S`. Give the id of the first
 commit to each instance as its `trusted_commit`.
@@ -632,7 +636,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.8
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.9
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -857,6 +861,38 @@ document, as `docs/schemas/theme-render.schema.json` describes.
 | 1 | The theme or the context has problems, or the rendering stopped. |
 | 2 | Bad options: an unknown time zone, or a name that is no template's. |
 | 66 | The folder or the context file does not exist or cannot be read. |
+
+### `whisper theme add [--site DIR] [--format human|json]`
+
+Puts the [default theme](default-theme.md) in the working copy of a site, the current folder without `--site`: its files, the trust in its publisher,
+what it may do, and the setting `site.theme`. It writes only what is missing, says what each file means and how to take it back, and commits
+nothing. Run it again after an update of `whisper` to get a newer version of the theme.
+
+It writes nothing at all when the theme's files in the site were changed, when they are of a newer version, or when the site trusts another key for
+`whispercms`, and says so. A site that names another theme keeps it. With `--format json`, it prints one document, as
+`docs/schemas/theme-add.schema.json` describes.
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Added, replaced, or there already. |
+| 1 | Refused; nothing was written. |
+| 2 | Bad options. |
+| 66 | `DIR` is no working copy of a site. |
+| 73 | A file cannot be written. What was there is as before. |
+| 78 | The site's configuration or policy is invalid. |
+
+### `whisper theme names <ADDRESS> [--site DIR] [--format human|json]`
+
+For theme authors: prints the names of the templates that `ADDRESS` could be shown with, the most specific one first, and which of them the theme of
+the site has. [Which template shows a page](themes.md#which-template-shows-a-page) has an example. Nothing need be committed, and nothing is
+written. With `--format json`, it prints one document, as `docs/schemas/theme-names.schema.json` describes.
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Printed. |
+| 2 | Bad options. |
+| 65 | The site, or its theme, has problems. |
+| 66 | `DIR` is no working copy of a site, or the theme is not there. |
 
 ## Addresses
 

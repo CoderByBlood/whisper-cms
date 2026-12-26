@@ -1,7 +1,7 @@
 //! `whisper extension install`: puts a package in the working copy of a site.
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use adapter_config::TomlFiles;
 use adapter_git::GixRepositories;
@@ -23,7 +23,7 @@ use super::report::{
 use super::{
     endpoints, package_folder, ports, resolved, services, settings, settings_of, site_configuration,
 };
-use crate::cli::ExtensionInstallArgs;
+use crate::cli::{ExtensionInstallArgs, InstanceArgs};
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::report::ExitStatus;
 use crate::validate::{files_json, notices_json};
@@ -31,7 +31,7 @@ use crate::validate::{files_json, notices_json};
 /// Installs the package.
 pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
     let folder = package_folder(&args.folder)?;
-    let named = site(args, metrics)?;
+    let named = site_of(args.site.as_deref(), &args.instance, metrics)?;
     let no_site = |why: String| {
         Refusal::new(
             ExitStatus::NoInput,
@@ -59,13 +59,8 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
         ..ports(&modules, metrics)
     };
     let installed = install_package(&ports, &CedarEngine, &repository, installation)
-        .map_err(|error| refusal(&installation, error))?;
-    if installed.recovered {
-        let _ = io::stderr().write_all(
-            b"warning: an earlier install had been interrupted; the extension that it had taken \
-              away was put back first\n",
-        );
-    }
+        .map_err(|error| refusal(&folder, error))?;
+    tell_recovered(&installed);
     tell(args.format, &installed.notices);
     let origin = configuration.map(|one| one.base_address().origin());
     let path = installed
@@ -112,29 +107,38 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
     })
 }
 
-/// The top of the site repository's working copy that `args` name.
-fn site(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<PathBuf, Refusal> {
-    if let Some(site) = &args.site {
-        return Ok(site.clone());
+/// Says that what an earlier install left was put right, if it was.
+pub fn tell_recovered(installed: &Installed) {
+    if installed.recovered {
+        let _ = io::stderr().write_all(
+            b"warning: an earlier install had been interrupted; the extension that it had taken \
+              away was put back first\n",
+        );
     }
-    let base = current_directory();
-    let location = settings_location(args.instance.settings.as_deref(), &base)
-        .map_err(|error| Refusal::new(ExitStatus::Usage, "no-settings", error.to_string()))?;
-    load_settings(
-        &TomlFiles,
-        metrics,
-        &location,
-        &overrides(&args.instance, base),
-    )
-    .map(|settings| settings.site_directory().repository())
-    .map_err(|invalid| Refusal::invalid_site("invalid-settings", invalid, "configuration"))
 }
 
-/// What is said of `error`.
-fn refusal(installation: &Installation<'_>, error: InstallError) -> Refusal {
+/// The top of the site repository's working copy that `site` names, or else the settings of `instance`.
+pub fn site_of(
+    site: Option<&Path>,
+    instance: &InstanceArgs,
+    metrics: &impl Metrics,
+) -> Result<PathBuf, Refusal> {
+    if let Some(site) = site {
+        return Ok(site.to_path_buf());
+    }
+    let base = current_directory();
+    let location = settings_location(instance.settings.as_deref(), &base)
+        .map_err(|error| Refusal::new(ExitStatus::Usage, "no-settings", error.to_string()))?;
+    load_settings(&TomlFiles, metrics, &location, &overrides(instance, base))
+        .map(|settings| settings.site_directory().repository())
+        .map_err(|invalid| Refusal::invalid_site("invalid-settings", invalid, "configuration"))
+}
+
+/// What is said of `error`, for the package at `folder`.
+pub fn refusal(folder: &Path, error: InstallError) -> Refusal {
     let message = error.to_string();
     match error {
-        InstallError::Check(error) => Refusal::of_check(installation.folder, error),
+        InstallError::Check(error) => Refusal::of_check(folder, error),
         InstallError::Policy(invalid) => {
             Refusal::invalid_site("invalid-policy", invalid, "the policy of the site")
         }

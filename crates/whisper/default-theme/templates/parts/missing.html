@@ -1,0 +1,8 @@
+{#- What to do where nothing is, or is any more. #}
+{%- if gone %}
+<h1>{% with word = "gone" %}{% include "parts/say" %}{% endwith %}</h1>
+<p>{% with word = "gone-why" %}{% include "parts/say" %}{% endwith %} <a href="{{ site.home }}">{% with word = "front" %}{% include "parts/say" %}{% endwith %}</a>.</p>
+{%- else %}
+<h1>{% with word = "missing" %}{% include "parts/say" %}{% endwith %}</h1>
+<p>{% with word = "missing-why" %}{% include "parts/say" %}{% endwith %} <a href="{{ site.home }}">{% with word = "front" %}{% include "parts/say" %}{% endwith %}</a>.</p>
+{%- endif %}

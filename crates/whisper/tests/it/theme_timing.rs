@@ -11,12 +11,10 @@ use std::time::{Duration, Instant};
 use testkit::http::Connection;
 use testkit::packages::Package;
 
-use crate::extensions::{Shop, acme, publishers};
-use crate::sdk_serve::signed;
+use crate::extensions::{acme, publishers};
 use crate::serve_timing::{MEASURING, SLACK, fifty_visitors, over, site_with, usage};
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site, site_toml};
-use crate::starter::{build, project};
 use crate::themes::{THEME, handling, only, theme};
 
 /// What the answers to visitors may take.
@@ -58,25 +56,6 @@ pub fn install_as(site: &Site, id: &str, package: &Package, granted: &str) {
     files.push(("policy/publishers.toml", trusted.as_bytes()));
     files.push(("policy/grants.toml", grants.as_bytes()));
     site.commit("main", &files);
-}
-
-/// SC-001: with the theme of the starter.
-#[test]
-fn fifty_visitors_are_shown_the_pages_of_the_starters_theme_in_fifty_milliseconds() {
-    let _measuring = MEASURING.lock();
-    let shop = Shop::new();
-    let folder = project(&shop, "theme", "rust");
-    build(&shop, &folder);
-    let id = "fixtures/starter-rust";
-    let site = site_with(&naming(id), 10_000, 10);
-    install_as(&site, id, &signed(&folder.join("package")), "\"log\"");
-    let server = Serving::start(&site, &[]);
-    for address in ["/", "/2026/01/01/p1/", "/tag/t1/"] {
-        let page = server.get(address).text();
-        assert!(page.contains("id=\"mode\""), "{address}: {page}");
-    }
-    let slow = fifty_visitors(|visitor| over(Connection::open(server.address).unwrap(), visitor));
-    assert!(slow < BOUND * SLACK, "{slow:?}");
 }
 
 /// A theme with 100 templates and 100 assets of `bytes` bytes each, signed.

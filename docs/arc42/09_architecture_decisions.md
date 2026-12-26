@@ -142,6 +142,11 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-127 | Themes write XML in templates of their own sort | Every value is escaped for its place |
 | AD-128 | What plugins add to feeds comes from a fixed table | Additions that readers understand |
 | AD-129 | Feeds and searches share the places for costly requests | Pages stay fast |
+| AD-130 | Site and moment decide what is at the home address | Themes cannot differ about addresses; a hidden front page is as if it was not named |
+| AD-131 | The host chooses the template by the hierarchy when the theme asks | Another look for one category is one more file, in every language |
+| AD-132 | The default theme is built from the starter, signed by the project, and held in the program | One source; a site keeps its own copy |
+| AD-133 | `whisper init` and `whisper theme add` write trust in the project | A new site has a look at once; its owner still signs that decision |
+| AD-134 | One pinned Chromium checks accessibility, locally and in CI | Every change is checked alike; people still check the rest |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1099,7 +1104,7 @@ Sites move from WordPress and must keep their addresses: posts under a structure
 - The index schema becomes 5; an index built with other permalinks is refused as built with another configuration until rebuilt.  
 - The reference model in `testkit::resolution` and the index conformance suite check every resolution and these queries on the fake and on the index; the equivalence gate's snapshot covers addresses and authors.  
 - Live updates (feature 39) must rewrite the addresses of an item, and of the pages below it, when its slug, date, category, or parent changes.  
-- An empty kind's listing, the home address included, is not found until site settings can name a front page (TD-28).
+- An empty kind's listing is not found. The home address was not either until feature 32: now it always is something (AD-130).
 
 ## 9.58 AD-057 — Address Collisions and Reserved Shapes Are Content Problems
 **Context:**  
@@ -1428,7 +1433,8 @@ Policy files of the kind `publishers` give each publisher's name their keys. A n
 
 **Consequences:**  
 - The first extension of a publisher takes one more step, with a comparison that only a person can make.  
-- Trust has no date on which it ends (TD-42).
+- Trust has no date on which it ends (TD-42).  
+- Since feature 32, two commands write trust in one publisher, the WhisperCMS project itself (AD-133). For every other publisher, all of this holds unchanged.
 
 ## 9.77 AD-076 — Modules Are Core WebAssembly 2.0, Limited by Counted Work
 **Context:**  
@@ -2333,3 +2339,82 @@ A feed takes one of the places that searches have (AD-122), waits as long, and i
 
 **Consequences:**  
 - Many costly searches can make a reader come back a second later, and the reverse.
+
+## 9.131 AD-130 — Site and Moment Decide What Is at the Home Address
+**Context:**  
+Owners want a page of theirs at the home address and the posts elsewhere. A new site has no posts at all, and answered its home address as not found (TD-28).
+
+**Decision (2026-12-25):**  
+`[front_page]` in `site.toml` names a page, and perhaps a second one at whose address the latest posts are. It is in force at a moment while visitors see the first page then. The visitors' view of the index decides it for each request, so addresses, redirects, listings, facts for themes, and commands agree. The index stores what the site says, and not what is in force. Without posts, the home address shows an empty listing. Specification: `specs/032-default-theme/`, research R1 to R3.
+
+**Rationale:**  
+- A scheduled front page appears by itself, and a hidden one leaves no trace.  
+- Every theme, and the built-in pages, have the same addresses.  
+- Rejected: a setting of the theme (addresses would change with the look); addresses in the index as they are at the rebuild (they would be wrong at the next moment).
+
+**Consequences:**  
+- Addresses of the front page and the posts are those of a moment. Whoever writes one must ask the visitors' view.  
+- A site without the setting reads nothing more.
+
+## 9.132 AD-131 — The Host Chooses the Template by the Hierarchy When the Theme Asks
+**Context:**  
+In WordPress, a file `category-news.php` changes how one category looks. Here, a handler named each template.
+
+**Decision (2026-12-25):**  
+A theme whose manifest says `hierarchy = true` may answer without naming a template. The host then takes the first name of a fixed list for the page that the theme has. The names are WordPress's; a term below others has its whole path first, and a slug in another script is written as domain names write it. An item can ask for a template that the theme offers. Specification: `specs/032-default-theme/`, research R4 to R7.
+
+**Rationale:**  
+- One more file is enough, without code, in every language.  
+- One implementation, which both SDKs, the harness, and `whisper theme names` use.  
+- Names are compared with those of compiled templates. Nothing that visitors or authors write reaches a path.  
+- Rejected: the list in each SDK (two implementations to keep alike, and more work in the sandbox).
+
+**Consequences:**  
+- The list is part of the host interface (0.3.9): names are added, and never change their order.  
+- A template with a mistyped name is never used. The build and the check say so.
+
+## 9.133 AD-132 — The Default Theme Is Built From the Starter, Signed by the Project, and Held in the Program
+**Context:**  
+A new site had only the built-in pages. The starter of themes was nearly a whole theme already.
+
+**Decision (2026-12-25):**  
+The starter in AssemblyScript, filled with the identity `whispercms/default`, is the default theme's only source. `cargo xtask default-theme build` builds it, the project's owner signs it with a key of their own, and the package is in the repository and in the program. `whisper` writes it into a site, where it is an extension like any other. A test compares the package with what the source gives, and checks its signature. Specification: `specs/032-default-theme/`, research R10, R11, R15.
+
+**Rationale:**  
+- What authors start from is what owners use, so it is tested once and stays good.  
+- The theme has no rights that others lack. The sandbox, the policy, and the signature hold for it.  
+- A site keeps its version until its owner takes a new one: no update of the program changes a site.  
+- Rejected: a theme inside the program that no site lists (it would be trusted without a decision); a download (it needs a network and a server).
+
+**Consequences:**  
+- A change of the starter or of its SDK needs a new signature (TD-60, R-40).
+
+## 9.134 AD-133 — Two Commands Write Trust in the Project
+**Context:**  
+AD-075 says that no command adds a publisher. Then a new site could show the default theme only after its owner compared a key.
+
+**Decision (2026-12-25):**  
+`whisper init` and `whisper theme add` write the project's public key and the grants of the default theme into the policy, in two files of their own. They say what each means and how to take it back. They never replace a key, commit nothing, and `--no-theme` leaves all of it out. Specification: `specs/032-default-theme/`, research R12, R13.
+
+**Rationale:**  
+- The key comes with the program that the owner runs already, and whoever could change the one could change the other.  
+- Trust still begins with a commit that a person signs, and can be reviewed and taken back.  
+- Rejected: trust that the server assumes (no commit would show it); a question at the start (nobody can compare the key with anything better).
+
+**Consequences:**  
+- For every other publisher, AD-075 holds unchanged.
+
+## 9.135 AD-134 — One Pinned Chromium Checks Accessibility
+**Context:**  
+Contrast, sizes, and what a script changes can be seen only in a browser. Results of a checker differ between versions of browsers.
+
+**Decision (2026-12-25):**  
+The guardrail `accessibility` opens every page of the default theme's test sites in one named build of Chromium, with `axe-core`. It fetches the build once, checks its SHA-256, and keeps it outside the repository, for every branch. It runs on macOS and Linux locally, and on Linux in CI. Tests without a browser check the pages on every platform. Specification: `specs/032-default-theme/`, research R14.
+
+**Rationale:**  
+- The same build finds the same everywhere, and a new one is a change that can be reviewed.  
+- Rejected: any browser that is installed (results would differ between machines); a driver for browsers (one more large dependency); no browser (nothing would look at colours).
+
+**Consequences:**  
+- Other browsers are not checked by machine.  
+- A machine finds only a part. The guide lists what people check, when, and with what.

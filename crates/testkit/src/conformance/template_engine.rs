@@ -143,6 +143,17 @@ fn rules<E: TemplateEngine>(
                 asset(engine, post, file),
                 "7: `asset` gives the address of an asset, and refuses one that is not there",
             ),
+            (
+                empty.is_ok_and(|templates| !engine.has(&templates, post))
+                    && compiled.as_ref().is_ok_and(|templates| {
+                        [about, post].iter().all(|name| engine.has(templates, name))
+                    }),
+                "8: a theme has the templates that were compiled, and no others",
+            ),
+            (
+                compiled.is_ok_and(|templates| engine.parts(&templates).next().is_none()),
+                "9: templates that name no others have no parts",
+            ),
         ],
     )
 }

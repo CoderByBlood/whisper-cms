@@ -150,6 +150,7 @@ fn an_address_has_the_page_that_visitors_get() {
         route: Some("post".to_owned()),
         status: Some(200),
         template: Some("post".to_owned()),
+        tried: Some(vec!["post".to_owned()]),
         context: [("title".to_owned(), Value::text("A"))].into(),
         page: vec!["{{ title }}".to_owned()],
         ..ExpectedAnswer::default()
@@ -193,6 +194,7 @@ fn a_redirect_of_the_theme_has_its_target_and_status() {
             status,
             headers: BTreeMap::new(),
             template: None,
+            tried: Vec::new(),
             page: None,
             redirect: Some("/about/".to_owned()),
             built_in: false,

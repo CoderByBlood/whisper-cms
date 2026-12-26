@@ -26,6 +26,7 @@ fn details(status: ContentStatus, date: Option<ContentDate>) -> Result<Details, 
         dates: Dates::new(date, None)?,
         excerpt: None,
         featured_image: None,
+        template: None,
         terms: Assignments::default(),
     })
 }

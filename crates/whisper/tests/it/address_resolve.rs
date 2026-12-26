@@ -292,7 +292,7 @@ fn every_refusal_has_its_status() {
     );
     let sandbox = site::Sandbox::new().unwrap();
     let output = sandbox
-        .run(&["init", "--admin", "ana", "site"], &[])
+        .run(&["init", "--admin", "ana", "--no-theme", "site"], &[])
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     let output = sandbox

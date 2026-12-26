@@ -18,6 +18,7 @@ mod path;
 mod phase;
 pub mod project;
 pub mod starter;
+mod templates;
 pub mod trial;
 mod version;
 mod voice;
@@ -35,6 +36,7 @@ pub use manifest::{ExtensionKind, HomePage, Manifest, ShownText, installed_at};
 pub use order::PluginOrder;
 pub use path::{FileRole, PackagePath};
 pub use phase::{HostCall, Phase, RequestBudget};
+pub use templates::Templates;
 pub use version::{ExtensionVersion, HostInterface, HostRequirement, Incompatible};
 pub use voice::{Allowance, Voice, Warning};
 

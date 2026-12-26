@@ -23,6 +23,8 @@ enum Rule {
     Encoding,
     Pure,
     Asset,
+    Has,
+    Parts,
 }
 
 /// The fake, but for one rule.
@@ -88,6 +90,15 @@ impl TemplateEngine for Broken {
     fn names<'t>(&self, templates: &'t Self::Templates) -> impl Iterator<Item = &'t TemplateName> {
         templates.1.iter()
     }
+
+    fn has(&self, templates: &Self::Templates, name: &TemplateName) -> bool {
+        self.rule == Rule::Has || templates.1.contains(name)
+    }
+
+    fn parts<'t>(&self, templates: &'t Self::Templates) -> impl Iterator<Item = &'t TemplateName> {
+        let broken = self.rule == Rule::Parts;
+        templates.1.iter().filter(move |_| broken)
+    }
 }
 
 impl Broken {
@@ -129,6 +140,8 @@ fn each_broken_rule_is_named() {
         (Rule::Encoding, "5: a template that is not UTF-8"),
         (Rule::Pure, "6: compiling and rendering twice"),
         (Rule::Asset, "7: `asset` gives the address"),
+        (Rule::Has, "8: a theme has the templates"),
+        (Rule::Parts, "9: templates that name no others"),
     ] {
         let broken = Broken {
             rule,

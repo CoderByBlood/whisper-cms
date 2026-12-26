@@ -162,7 +162,9 @@ fn a_theme_has_the_same_pages_in_each_language() {
         let paths = paths(ExtensionKind::Theme, language);
         for shared in [
             "templates/layout.html",
-            "templates/not-found.html",
+            "templates/404.html",
+            "templates/index.html",
+            "templates/parts/words.html",
             "assets/mode.js",
             "assets/site.css",
             "tests/pages.toml",

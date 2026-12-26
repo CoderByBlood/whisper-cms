@@ -5,6 +5,7 @@
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 
 use std::fs;
+use std::path::Path;
 
 use domain::configuration::BaseAddress;
 use domain::extension::Capability;
@@ -28,17 +29,41 @@ fn is_built_and_tested(docs: &'static str, kind: &str, language: &str, passed: &
     let shop = Shop::new();
     let folder = project(&shop, kind, language);
     // What the documentation says to replace.
-    for name in ["hello.toml", "hello.rs", "pages.toml", "pages.rs"] {
+    for name in [
+        "hello.toml",
+        "hello.rs",
+        "pages.toml",
+        "front-page.toml",
+        "pages.rs",
+    ] {
         let _ = fs::remove_file(folder.join("tests").join(name));
     }
     if kind == "theme" {
         fs::remove_dir_all(folder.join("templates")).unwrap();
         fs::create_dir(folder.join("templates")).unwrap();
+        offer_nothing(&folder, language);
     }
     write(docs, "proposals", language, &folder);
     build(&shop, &folder);
     let tested = shop.tested(&[&arg(&folder)], 0);
     assert!(tested.ends_with(passed), "{tested}");
+}
+
+/// Takes the offered templates out of the settings of the project in `folder`.
+fn offer_nothing(folder: &Path, language: &str) {
+    let (name, start, end) = if language == "rust" {
+        (
+            "Cargo.toml",
+            "[package.metadata.whispercms.templates.offers",
+            "\n\n",
+        )
+    } else {
+        ("package.json", ",\n      \"offers\": {", "\n      }")
+    };
+    let text = fs::read_to_string(folder.join(name)).unwrap();
+    let (before, rest) = text.split_once(start).unwrap();
+    let (_, after) = rest.split_once(end).unwrap();
+    fs::write(folder.join(name), format!("{before}{after}")).unwrap();
 }
 
 #[test]

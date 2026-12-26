@@ -26,6 +26,7 @@ mod invoke;
 mod load;
 mod manifest;
 mod matching;
+mod offered;
 pub mod outbound;
 mod plugin_events;
 mod ports;
@@ -65,6 +66,7 @@ pub use invoke::{Invocable, InvokePorts, Invoked, Judged, invoke, invoke_judged,
 pub use load::{LoadPorts, LoadedExtension, LoadedExtensions, load_installed};
 pub use manifest::{MANIFEST_SCHEMA, RESERVED_MANIFEST_SETTINGS};
 pub use matching::{Settled, Unfit, requests_not_observed, review_events, settle};
+pub use offered::OFFER_SCHEMA;
 pub use plugin_events::{EMITS_SCHEMA, LISTENS_SCHEMA};
 pub use ports::{
     Entries, FolderError, ModuleError, ModuleReader, PackageFiles, PackageFolder, PackagePlace,
@@ -84,6 +86,6 @@ pub use settings::{
 };
 pub use toolchain::{RawSettings, Toolchain, ToolchainError};
 pub use trial::{
-    StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,
-    load as load_trial, run as run_trial, run_theme as run_theme_trial,
+    Addressed, StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,
+    load as load_trial, page_names, run as run_trial, run_theme as run_theme_trial,
 };

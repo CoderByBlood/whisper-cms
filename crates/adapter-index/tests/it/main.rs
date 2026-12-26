@@ -2,6 +2,7 @@
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 
 mod archives;
+mod around;
 mod conformance;
 mod files;
 mod folder;

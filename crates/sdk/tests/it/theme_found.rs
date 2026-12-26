@@ -3,8 +3,8 @@
 
 use whispercms::feed::Format;
 use whispercms::theme::{
-    Answer, FieldValue, Found, Html, Item, Items, Link, Listing, LookupError, Period, Request,
-    Site, Term, route,
+    Answer, Around, FieldValue, Found, Html, Item, Items, Link, Listing, ListingLink, LookupError,
+    Period, PostsPage, Request, Site, Term, route,
 };
 use whispercms::{Host, Level, Recorder};
 
@@ -140,6 +140,40 @@ fn a_listing_knows_its_pages_and_what_it_is_of() {
 }
 
 #[test]
+fn an_answer_can_leave_the_template_to_whispercms() {
+    let left = Answer::hierarchy().value("post", "found.item");
+    let named = Answer::page("single-post").value("post", "found.item");
+    assert_ne!(left, named);
+    assert_ne!(format!("{left:?}"), format!("{named:?}"));
+}
+
+#[test]
+fn the_front_page_and_the_posts_page_are_known() {
+    let welcome = found(r#"{"front":true,"item":{"title":"Welcome"},"kind":"page"}"#);
+    assert_eq!(welcome, Found::of_item("page", named("Welcome")).at_front());
+    let posts = |json| {
+        let found = found(json);
+        assert!(!found.front(), "{json}");
+        found.listing().unwrap().posts_page
+    };
+    let first = posts(
+        r#"{"items":[],"kind":"home","posts_page":{"address":"/news/",
+        "body":{"$value":"found.posts_page.body"},"title":"News"}}"#,
+    );
+    let page = PostsPage {
+        title: "News".to_owned(),
+        address: "/news/".to_owned(),
+        body: Some(Html::example("found.posts_page.body")),
+    };
+    assert_eq!(first.as_ref(), Some(&page));
+    let second = posts(
+        r#"{"items":[],"kind":"home","page":2,"posts_page":{"address":"/news/","title":"News"}}"#,
+    );
+    assert_eq!(second, Some(PostsPage { body: None, ..page }));
+    assert_eq!(posts(r#"{"items":[],"kind":"home"}"#), None);
+}
+
+#[test]
 fn nothing_was_found_at_an_address_of_the_theme_s_own() {
     for json in [r#"{"kind":"address"}"#, r#"{"kind":"not-found"}"#] {
         let found = found(json);
@@ -216,6 +250,40 @@ fn a_recorder_has_the_content_that_a_test_gives() {
         assert_eq!(site.items(&all), Err(error));
         assert_eq!(site.items(&Items::of("post")), Ok(Listing::default()));
     }
+}
+
+#[test]
+fn a_recorder_answers_what_is_around_and_below_an_item_and_the_listings() {
+    let around = Around {
+        older: Some(named("First")),
+        newer: None,
+    };
+    let news = ListingLink {
+        type_name: "post".to_owned(),
+        name: "News".to_owned(),
+        address: "/news/".to_owned(),
+    };
+    let site = Recorder::new()
+        .with_items("page", vec![named("About"), named("Team"), named("Jobs")])
+        .with_around("/second/", around.clone())
+        .with_below("/", vec![named("About")])
+        .with_below("/about/", vec![named("Jobs"), named("Team")])
+        .with_listings(vec![news.clone()]);
+    assert_eq!(site.around("/second/"), Ok(Some(around)));
+    assert_eq!(site.around("/about/"), Ok(None));
+    assert_eq!(site.listings(), Ok(vec![news]));
+    let titles = |address: &str| {
+        let items = Items::of("page").below(address).per_page(1);
+        let listing = site.items(&items).unwrap();
+        let first = listing.items.first().map(|item| item.title.clone());
+        (first.unwrap_or_default(), listing.total)
+    };
+    assert_eq!(titles("/"), ("About".to_owned(), 1));
+    assert_eq!(titles("/about/"), ("Jobs".to_owned(), 2));
+    assert_eq!(titles("/about/team/"), (String::new(), 0));
+    let denied = Recorder::new().denying_content();
+    assert_eq!(denied.around("/second/"), Err(LookupError::Denied));
+    assert_eq!(denied.listings(), Err(LookupError::Denied));
 }
 
 #[test]

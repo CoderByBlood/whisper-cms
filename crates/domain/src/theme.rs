@@ -5,16 +5,18 @@
 mod answer;
 mod asset;
 pub(crate) mod header;
+pub mod hierarchy;
 mod json;
 mod kind;
 mod lookup;
+mod offers;
 mod pattern;
 mod request;
 mod route;
 
 pub use answer::{
-    AnswerLimits, AnswerProblem, ContextValue, HeaderProblem, PageStatus, SitePath, ThemeAnswer,
-    ValuePath, ValueRoot,
+    AnswerLimits, AnswerProblem, Choice, ContextValue, HeaderProblem, PageStatus, SitePath,
+    ThemeAnswer, ValuePath, ValueRoot,
 };
 pub use asset::{AssetAddresses, AssetPath, Assets};
 pub use header::{PAGE_HEADERS, PageHeader, feed_headers};
@@ -24,6 +26,7 @@ pub use lookup::{
     Lookup, LookupCondition, LookupItems, LookupLimits, LookupProblem, LookupTest, LookupValue,
     Selection,
 };
+pub use offers::{Offer, OfferedFor, Offers};
 pub use pattern::RoutePattern;
 pub use request::RouteRequest;
 pub use route::{Route, RouteMethod, RouteProblem, RouteTarget, Routes, RoutesProblem};

@@ -13,13 +13,13 @@ use crate::settings::read_targets;
 const ASSEMBLYSCRIPT_SDK: &str = "sdk/assemblyscript";
 /// The npm project of the AssemblyScript fixture plugins, which the `tests` guardrail installs and
 /// the `audit` guardrail checks when its lock file exists.
-const SDK_FIXTURES: &str = "crates/whisper/tests/fixtures/sdk/assemblyscript";
+pub(crate) const SDK_FIXTURES: &str = "crates/whisper/tests/fixtures/sdk/assemblyscript";
 /// The oldest Node.js that runs the AssemblyScript compiler for the SDK.
 const NODE_MINIMUM: Version = Version(24, 0, 0);
 /// The target of Rust plugins; the toolchain guardrail checks it is installed when it is pinned.
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
 /// `npm` as a process is started on this platform: on Windows it is a `.cmd` script.
-const NPM: &str = if cfg!(windows) { "npm.cmd" } else { "npm" };
+pub(crate) const NPM: &str = if cfg!(windows) { "npm.cmd" } else { "npm" };
 
 /// A Cargo subcommand installed separately, with the oldest version the guardrails accept.
 struct CargoTool {

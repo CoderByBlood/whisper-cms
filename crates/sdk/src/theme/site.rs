@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Found, Item, Listing, Request};
+use super::{Around, Found, Item, Listing, ListingLink, Request};
 use crate::{Host, ReadError};
 
 /// Why a lookup gave nothing.
@@ -61,7 +61,7 @@ pub enum Test {
 
 /// A question for a page of published items, as [`Site::items`] asks it.
 ///
-/// Only one of a term, an author, a date, and fields can be asked for; the host refuses more, and
+/// Only one of a term, an author, a date, what is below an item, and fields can be asked for; the host refuses more, and
 /// ends the call.
 ///
 /// ```
@@ -73,6 +73,7 @@ pub enum Test {
 /// assert_ne!(cheap, Items::of("recipes"));
 /// let boats = Items::all().words("wooden boats").newest();
 /// assert_ne!(boats, Items::all().words("wooden boats"));
+/// assert_ne!(Items::of("page").below("/about/"), Items::of("page"));
 /// ```
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Items {
@@ -86,6 +87,8 @@ pub struct Items {
     author: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    below: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     fields: Vec<(String, Test, serde_json::Value)>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -127,6 +130,7 @@ impl Items {
             term: None,
             author: None,
             date: None,
+            below: None,
             fields: Vec::new(),
             order: None,
             page: None,
@@ -169,6 +173,15 @@ impl Items {
     #[must_use]
     pub fn date(mut self, period: &str) -> Self {
         self.date = Some(period.to_owned());
+        self
+    }
+
+    /// Those directly below the item at `address`, such as `/about/`, or at the top for `/`. Only for pages,
+    /// and for a type whose items can be below others; the host refuses it for others, and ends the call.
+    /// It cannot be asked for with [`Self::words`].
+    #[must_use]
+    pub fn below(mut self, address: &str) -> Self {
+        self.below = Some(address.to_owned());
         self
     }
 
@@ -248,6 +261,18 @@ struct At<'a> {
     body: bool,
 }
 
+/// The question for the items around one.
+#[derive(Serialize)]
+struct Beside<'a> {
+    around: &'a str,
+}
+
+/// The question for the listings.
+#[derive(Serialize)]
+struct All {
+    listings: bool,
+}
+
 /// What a handler of a theme can ask of the host. In a native test it is a
 /// [`Recorder`](crate::Recorder).
 ///
@@ -318,6 +343,30 @@ pub trait Site: Host {
         let data = self.look_up(&super::json(items))?;
         let listing: Result<Option<Listing>, _> = serde_json::from_slice(&data);
         Ok(self.known(listing).unwrap_or_default())
+    }
+
+    /// The items just before and after the one at `address`, in the order of the listing of its type, where
+    /// [sticky](Item::sticky) makes no difference; `None` when visitors find no post, or item of a type with
+    /// dates, there.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError`].
+    fn around(&self, address: &str) -> Result<Option<Around>, LookupError> {
+        let data = self.look_up(&super::json(&Beside { around: address }))?;
+        let around = serde_json::from_slice(&data);
+        Ok(self.known(around))
+    }
+
+    /// The listings that visitors see: that of the posts, then those of the types that the site declares.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError`].
+    fn listings(&self) -> Result<Vec<ListingLink>, LookupError> {
+        let data = self.look_up(&super::json(&All { listings: true }))?;
+        let listings = serde_json::from_slice(&data);
+        Ok(self.known(listings))
     }
 
     /// The address of the theme's file `path` below `assets/`, such as `site.css`, with its version;

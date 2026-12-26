@@ -1,6 +1,6 @@
 {% extends "layout" %}
 
-{% block title %}{% if found.kind != "home" %}{% if found.date %}{{ found.date.year }}{% if found.date.month %}-{% if found.date.month < 10 %}0{% endif %}{{ found.date.month }}{% endif %}{% if found.date.day %}-{% if found.date.day < 10 %}0{% endif %}{{ found.date.day }}{% endif %}{% else %}{{ found.term.name|default(found.author)|default(found.type) }}{% endif %} – {% endif %}{% if found.page > 1 %}Page {{ found.page }} – {% endif %}{{ super() }}{% endblock %}
+{% block title %}{% if found.posts_page %}{{ found.posts_page.title }} – {% elif found.kind != "home" %}{% if found.date %}{{ found.date.year }}{% if found.date.month %}-{% if found.date.month < 10 %}0{% endif %}{{ found.date.month }}{% endif %}{% if found.date.day %}-{% if found.date.day < 10 %}0{% endif %}{{ found.date.day }}{% endif %}{% else %}{{ found.term.name|default(found.author)|default(found.type) }}{% endif %} – {% endif %}{% if found.page > 1 %}Page {{ found.page }} – {% endif %}{{ super() }}{% endblock %}
 
 {% block feeds %}
 {%- if found.feeds and found.kind != "home" %}
@@ -10,16 +10,19 @@
 {%- endblock %}
 
 {% block header %}
-{%- if found.kind == "home" and found.page == 1 %}
+{%- if found.front %}
 <p class="quiet">{{ site.description }}</p>
 {%- else %}{{ super() }}{% endif %}
 {%- endblock %}
 
 {% block main %}
 {%- block heading %}
-<h1>{% if found.kind == "home" %}{{ site.title }}{% else %}{% if found.date %}{{ found.date.year }}{% if found.date.month %}-{% if found.date.month < 10 %}0{% endif %}{{ found.date.month }}{% endif %}{% if found.date.day %}-{% if found.date.day < 10 %}0{% endif %}{{ found.date.day }}{% endif %}{% else %}{{ found.term.name|default(found.author)|default(found.type) }}{% endif %}{% endif %}</h1>
+<h1>{% if found.posts_page %}{{ found.posts_page.title }}{% elif found.kind == "home" %}{{ site.title }}{% else %}{% if found.date %}{{ found.date.year }}{% if found.date.month %}-{% if found.date.month < 10 %}0{% endif %}{{ found.date.month }}{% endif %}{% if found.date.day %}-{% if found.date.day < 10 %}0{% endif %}{{ found.date.day }}{% endif %}{% else %}{{ found.term.name|default(found.author)|default(found.type) }}{% endif %}{% endif %}</h1>
 {%- if found.term.description %}
 <p>{{ found.term.description }}</p>
+{%- endif %}
+{%- if found.posts_page.body %}
+{{ found.posts_page.body }}
 {%- endif %}
 {%- endblock %}
 {%- for item in found.items %}

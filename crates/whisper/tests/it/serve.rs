@@ -378,7 +378,7 @@ fn a_start_after_one_that_was_killed_while_it_moved_a_branch_is_a_normal_start()
 /// The fingerprint of the fixed site below, which every platform must give. It changes with the
 /// program's index schema and with what is indexed; then start the test, see that only that changed,
 /// and write the new one here.
-const FIXED: &str = "sha256:372afdaa636cafb53435b81ce1354137784107c6dcd74728f9562017e2e84d5a";
+const FIXED: &str = "sha256:9e2bfb7835a079df2d27a51577a057859ee14e728ae09dc2728df18f3457c77a";
 
 /// A commit of the `git fast-import` stream of the fixed site.
 fn fixed_commit(time: u32, from: &str, files: &[(&str, &str)]) -> String {

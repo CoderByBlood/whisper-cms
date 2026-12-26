@@ -8,10 +8,13 @@
 //! `specs/018-server-runtime/contracts/library-api.md`. Pure functions turn inputs (metadata,
 //! sources, allowlist, tool output) into findings; external programs run through [`ToolRunner`].
 
+mod accessibility;
 mod allowlist;
 mod benchmarks;
+mod chromium;
 mod commands;
 mod coverage;
+mod default_theme;
 mod dependency_graph;
 mod miri;
 mod mobile;
@@ -29,17 +32,20 @@ mod workspace;
 use std::path::Path;
 use std::time::Instant;
 
+pub use accessibility::accessibility_guardrail;
 pub use allowlist::{Allowlist, DynEntry, UnsafeEntry, allowlist_findings, parse_allowlist};
 pub use benchmarks::{
     Allowance, BenchmarkDescription, BenchmarksError, Bound, Comparison, Explanation, Measurement,
     Tolerance, Verdict, benchmarks_command, benchmarks_guardrail, compare, instructions,
     new_explanations, parse_descriptions, parse_explanations,
 };
+pub use chromium::{CHROMIUM_BUILD, Machine, chromium};
 pub use coverage::{
     CoverageExport, CoverageRegion, MergedCoverage, Metric, coverage_export_command,
     coverage_merge_command, export_from_json, export_from_llvm_json, export_to_json,
     merge_coverage, merge_coverage_files, write_coverage_export,
 };
+pub use default_theme::{DEFAULT_THEME, DefaultTheme, default_theme_command};
 pub use dependency_graph::{
     BANNED_CORE_CRATES, BannedList, Category, dependency_graph_findings, parse_banned_list,
     request_path_graph_findings,
@@ -132,5 +138,6 @@ fn run<R: ToolRunner>(
         GuardrailName::Deny => tools::deny(root, runner),
         GuardrailName::Audit => tools::audit(root, runner),
         GuardrailName::Miri => miri::guardrail(root, runner),
+        GuardrailName::Accessibility => accessibility_guardrail(root, &Machine::this(), runner),
     }
 }

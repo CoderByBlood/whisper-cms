@@ -187,6 +187,7 @@ fn items_are_chosen_by_one_thing() {
         ("term", json!("tags:a")),
         ("author", json!("ana")),
         ("date", json!("2026")),
+        ("below", json!("/about/")),
         ("order", json!(["price", "ascending"])),
     ];
     for (at, (one, value)) in ways.iter().enumerate() {
@@ -375,6 +376,48 @@ fn a_lookup_of_another_shape_is_refused() {
         expected: "a number",
     };
     assert_eq!(field.to_string(), "`page` of a lookup must be a number");
+}
+
+#[test]
+fn the_items_around_one_and_the_listings_are_asked_for_alone() {
+    let address = SitePath::new("/2026/12/17/first/").unwrap();
+    let around = json!({"around": "/2026/12/17/first/"});
+    assert_eq!(parse(&around), Ok(Lookup::Around(address)));
+    assert_eq!(parse(&json!({"listings": true})), Ok(Lookup::Listings));
+    for bad in [json!("first"), json!(1), json!(null)] {
+        assert_eq!(wrong(&json!({"around": bad})), "around", "{bad}");
+    }
+    for bad in [json!(false), json!("post"), json!(null)] {
+        assert_eq!(wrong(&json!({"listings": bad})), "listings", "{bad}");
+    }
+    for more in [
+        json!({"around": "/a/", "item": "/a/"}),
+        json!({"around": "/a/", "listings": true}),
+        json!({"around": "/a/", "items": "post"}),
+        json!({"around": "/a/", "body": true}),
+        json!({"listings": true, "items": "post"}),
+        json!({"listings": true, "page": 2}),
+    ] {
+        assert_eq!(parse(&more), Err(LookupProblem::UnknownField), "{more}");
+    }
+}
+
+#[test]
+fn what_is_below_an_item_is_asked_for_by_its_address() {
+    for kind in ["page", "guides"] {
+        let below = json!({"items": kind, "below": "/about/", "page": 2});
+        let address = SitePath::new("/about/").unwrap();
+        assert_eq!(selection(&below), Some(Selection::Below(address)));
+    }
+    assert_eq!(wrong(&json!({"items": "page", "below": "about"})), "below");
+    // Posts are never below others, and what is below one is not searched for.
+    for refused in [
+        json!({"items": "post", "below": "/a/"}),
+        json!({"items": "page", "below": "/a/", "words": "a"}),
+        json!({"below": "/a/", "words": "a"}),
+    ] {
+        assert_eq!(parse(&refused), Err(LookupProblem::BELOW), "{refused}");
+    }
 }
 
 proptest! {

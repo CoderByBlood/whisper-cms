@@ -45,20 +45,20 @@ fn the_podcast_is_built_and_tested(language: &str) {
     if language == "rust" {
         replace(
             "src/lib.rs",
-            "    search: search,\n",
-            "    search: search,\n    feed(\"rss\"): rss,\n",
+            "    fallback: show,\n",
+            "    fallback: show,\n    feed(\"rss\"): rss,\n",
         );
     } else {
-        let line = "\"routes\": {";
+        let line = "\"templates\": {";
         replace(
             "package.json",
             line,
-            &format!("{line}\n      \"feed:rss\": \"rss\","),
+            &format!("\"routes\": {{ \"feed:rss\": \"rss\" }},\n    {line}"),
         );
     }
     build(&shop, &folder);
     let tested = shop.tested(&[&arg(&folder)], 0);
-    assert!(tested.ends_with("4 tests, 0 failed\n"), "{tested}");
+    assert!(tested.ends_with("5 tests, 0 failed\n"), "{tested}");
 }
 
 #[test]

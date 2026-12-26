@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use domain::address::{Address, Addresses, Target};
+use domain::address::{Address, Addresses, InForce, Target};
 use domain::configuration::{Fingerprint, SiteConfiguration};
 use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentType, MAX_PAGE_LEVELS, Page,
@@ -78,6 +78,25 @@ fn whole(pages: &Pages<'_>, page: &Page) -> bool {
     })
     .take(MAX_PAGE_LEVELS)
     .any(|page| page.parent().is_none())
+}
+
+/// The addresses of a site with `settings`.
+const fn addresses_of(settings: &SiteConfiguration) -> Addresses<'_> {
+    Addresses::new(
+        settings.permalinks(),
+        settings.content_types(),
+        settings.taxonomies(),
+        settings.time_zone(),
+    )
+}
+
+/// Whether visitors see what they see from `visible` on just before `time`.
+fn before(visible: VisibleFrom, time: Timestamp) -> bool {
+    match visible {
+        VisibleFrom::Always => true,
+        VisibleFrom::From(instant) => instant < time,
+        VisibleFrom::Never => false,
+    }
 }
 
 /// The `changed` items of `pages` and every page below one of them, in any order.
@@ -280,9 +299,82 @@ impl Past {
         }
         self.read_items(reader, &ids)?;
         let definitions = self.read_terms(reader)?;
+        let front = self.front(reader, time)?;
         Ok(self.settings.as_ref().map_or_else(Vec::new, |settings| {
-            self.seen(settings, &ids, definitions, moved || terms, time)
+            let addresses = addresses_of(settings).at_front(front.as_ref());
+            let mut found = self.seen(settings, addresses, &ids, definitions, moved || terms, time);
+            // Visitors see these two whatever else there is.
+            let named = settings.permalinks().front.as_ref();
+            let named = named
+                .is_some_and(|named| { ids.iter() }.any(|id| named.is(id) || named.is_posts(id)));
+            if moved || named {
+                let front = front.iter().map(|front| Target::Item(front.page.clone()));
+                found.extend(
+                    front
+                        .chain([Target::Listing(ContentKind::Post)])
+                        .filter_map(|target| {
+                            addresses.target(&target).map(|address| (target, address))
+                        }),
+                );
+            }
+            let host = settings.base_address();
+            { found.into_iter() }
+                .map(|(target, address)| (target, address.on_host(host)))
+                .collect()
         }))
+    }
+
+    /// The front page that visitors saw just before `time`, if the settings name one.
+    fn front<R: SiteRepository, F: ConfigurationFiles, M: FrontMatter>(
+        &mut self,
+        reader: &Reader<'_, R, F, M>,
+        time: Timestamp,
+    ) -> Result<Option<InForce>, GitError> {
+        let named = { self.settings.as_ref() }.and_then(|now| now.permalinks().front.clone());
+        let Some(named) = named else {
+            return Ok(None);
+        };
+        let page = named.page();
+        if self.page_seen(reader, &page, time)?.is_none() {
+            return Ok(None);
+        }
+        let posts = match named.posts() {
+            Some(posts) => self.page_seen(reader, &posts, time)?,
+            None => None,
+        };
+        Ok(Some(InForce { page, posts }))
+    }
+
+    /// The own address of the page `id`, if visitors saw it just before `time`. Only it and the pages above
+    /// it are read.
+    fn page_seen<R: SiteRepository, F: ConfigurationFiles, M: FrontMatter>(
+        &mut self,
+        reader: &Reader<'_, R, F, M>,
+        id: &ContentId,
+        time: Timestamp,
+    ) -> Result<Option<Address>, GitError> {
+        let mut next = Some(id.clone());
+        for _ in 0..MAX_PAGE_LEVELS {
+            let Some(above) = next.take() else {
+                break;
+            };
+            self.read_items(reader, std::slice::from_ref(&above))?;
+            if let Some(ContentItem::Page(page)) = self.item(&above) {
+                let parent = page.parent().cloned();
+                next = parent.map(|parent| ContentId::new(above.kind(), parent));
+            }
+        }
+        let pages = self.pages(&BTreeSet::from([id.kind()]));
+        Ok(match self.item(id) {
+            Some(item @ ContentItem::Page(page))
+                if whole(&pages, page) && before(page_visibility(&pages, page), time) =>
+            {
+                let context = item_context(&pages, &TermSet::default(), item);
+                let settings = self.settings.as_ref();
+                settings.and_then(|settings| addresses_of(settings).item(item, &context))
+            }
+            _ => None,
+        })
     }
 
     /// The addresses of `ids` that visitors could see just before `time` with `settings`, with those of the
@@ -290,17 +382,12 @@ impl Past {
     fn seen(
         &self,
         settings: &SiteConfiguration,
+        addresses: Addresses<'_>,
         ids: &[ContentId],
         definitions: Vec<(TaxonomySlug, Vec<Term>)>,
         defined: bool,
         time: Timestamp,
     ) -> Vec<(Target, Address)> {
-        let addresses = Addresses::new(
-            settings.permalinks(),
-            settings.content_types(),
-            settings.taxonomies(),
-            settings.time_zone(),
-        );
         let items: Vec<&ContentItem> = ids.iter().filter_map(|id| self.item(id)).collect();
         let pages = self.pages(&self.hierarchical(items.iter().map(|item| item.kind())));
         let terms = TermSet::of(settings.taxonomies(), definitions, &items);
@@ -313,12 +400,7 @@ impl Past {
                 ContentItem::Page(page) if whole(&pages, page) => page_visibility(&pages, page),
                 ContentItem::Page(_) => VisibleFrom::Never,
             };
-            let seen = match visible {
-                VisibleFrom::Always => true,
-                VisibleFrom::From(instant) => instant < time,
-                VisibleFrom::Never => false,
-            };
-            if seen {
+            if before(visible, time) {
                 let id = item.id();
                 listings.insert(id.kind());
                 archives.extend(terms.item_terms(&id).iter().flat_map(|term| {
@@ -345,9 +427,6 @@ impl Past {
             .filter_map(|target| addresses.target(&target).map(|address| (target, address)));
         found.extend(shared);
         found
-            .into_iter()
-            .map(|(target, address)| (target, address.on_host(settings.base_address())))
-            .collect()
     }
 
     /// Becomes the site after the commit that makes `changes`, with the site configuration `next`

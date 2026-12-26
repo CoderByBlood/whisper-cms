@@ -14,6 +14,7 @@ use domain::html::PermittedHtml;
 use domain::policy::IdentityName;
 use domain::redirect::Redirects;
 use domain::search::Language;
+use domain::template::TemplateName;
 
 use super::fields::{item_fields, moved_field_help};
 use super::terms::path_help;
@@ -322,6 +323,10 @@ fn build(
         leaf("featured_image").map(|l| string(l).and_then(|s| checked(l, FeaturedImage::parse(s)))),
         &mut problems,
     );
+    let template = take(
+        text(leaf("template"), |name| page_template(&name)),
+        &mut problems,
+    );
     let sticky = take(
         Some(leaf("sticky").map_or(Ok(false), |l| boolean(l))),
         &mut problems,
@@ -347,6 +352,7 @@ fn build(
         dates,
         excerpt,
         featured_image,
+        template,
         terms,
     };
     let path_in_kind = id.path().clone();
@@ -357,6 +363,16 @@ fn build(
     }
     .map_err(|error| undated(path, &error, leaf("status").map(|l| l.node.position)))?;
     Ok((item, places))
+}
+
+/// The name of a template that shows pages, which one of XML does not.
+fn page_template(name: &str) -> Result<TemplateName, InvalidValue> {
+    TemplateName::new(name).and_then(|name| {
+        let none = InvalidValue::Malformed {
+            reason: "must be the name of a template that shows pages, without its ending, such as `landing`",
+        };
+        Some(name).filter(|name| !name.is_xml()).ok_or(none)
+    })
 }
 
 /// The problem of an item that needs a date and has none, `error`, at its `status`.

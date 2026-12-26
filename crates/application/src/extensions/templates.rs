@@ -1,14 +1,38 @@
 //! Compiling a theme's templates as part of its check (specs/023-template-engine research R8, R16).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use domain::extension::{ExtensionKind, Manifest, PackagePath};
 use domain::template::{TemplateLanguage, TemplateName};
-use domain::theme::{AssetPath, Routes};
+use domain::theme::{
+    AssetPath, Routes,
+    hierarchy::{Never, never},
+};
 
 use super::contents::{Contents, at};
+use super::{Notice, NoticeCode};
 use crate::configuration::{Problem, ProblemCode};
 use crate::templates::{TemplateEngine, TemplateSource};
+
+/// What came of compiling the templates `T` of a theme.
+pub(super) struct Compiled<T> {
+    /// The templates, of a theme that has them and no problem.
+    pub(super) templates: Option<T>,
+    pub(super) problems: Vec<Problem>,
+    /// What the theme's author may want to know.
+    pub(super) notices: Vec<Notice>,
+}
+
+impl<T> Compiled<T> {
+    const fn nothing(problems: Vec<Problem>) -> Self {
+        Self {
+            templates: None,
+            problems,
+            notices: Vec::new(),
+        }
+    }
+}
 
 /// The compiled templates of the theme in `folder` whose manifest is `manifest`, and the problems
 /// of its assets and templates. A package that is no theme, has no templates, or whose manifest could not be
@@ -18,10 +42,10 @@ pub(super) fn compile_templates<E: TemplateEngine>(
     manifest: Option<&Manifest>,
     contents: &Contents,
     folder: &Path,
-) -> (Option<E::Templates>, Vec<Problem>) {
+) -> Compiled<E::Templates> {
     let theme = manifest.filter(|manifest| manifest.kind == ExtensionKind::Theme);
     let Some(theme) = theme else {
-        return (None, Vec::new());
+        return Compiled::nothing(Vec::new());
     };
     let (mut assets, mut problems) = (Vec::new(), Vec::new());
     for path in contents.assets() {
@@ -31,12 +55,13 @@ pub(super) fn compile_templates<E: TemplateEngine>(
         }
     }
     problems.extend(unmatched(theme, contents, folder));
+    problems.extend(unchosen(theme, contents, folder));
     if contents.templates().is_empty() {
-        return (None, problems);
+        return Compiled::nothing(problems);
     }
     let Some(language) = theme.template_language else {
         problems.push(unnamed(folder));
-        return (None, problems);
+        return Compiled::nothing(problems);
     };
     let named: Vec<(TemplateName, &PackagePath, &[u8])> = contents
         .templates()
@@ -60,13 +85,44 @@ pub(super) fn compile_templates<E: TemplateEngine>(
         .collect();
     let assets: Vec<&str> = assets.iter().map(AssetPath::name).collect();
     match engine.compile(language, &sources, &assets) {
-        Ok(compiled) if problems.is_empty() => (Some(compiled), problems),
-        Ok(_) => (None, problems),
+        Ok(compiled) if problems.is_empty() => {
+            let parts: BTreeSet<_> = engine.parts(&compiled).collect();
+            let named = named.iter().map(|(name, _, _)| name);
+            let named = named.filter(|name| !parts.contains(name));
+            Compiled {
+                notices: never_used(theme, named, folder),
+                templates: Some(compiled),
+                problems,
+            }
+        }
+        Ok(_) => Compiled::nothing(problems),
         Err(found) => {
             problems.extend(found.into_iter().map(Problem::from));
-            (None, problems)
+            Compiled::nothing(problems)
         }
     }
+}
+
+/// What to know of the templates `named` that no other includes, which a `theme` whose templates are
+/// chosen by their names has for nothing. One that is offered is chosen by authors.
+fn never_used<'n>(
+    theme: &Manifest,
+    named: impl Iterator<Item = &'n TemplateName>,
+    folder: &Path,
+) -> Vec<Notice> {
+    let offers = theme.templates.offers.all();
+    let chosen = named.filter(|name| theme.templates.hierarchy && !offers.contains_key(*name));
+    let found = chosen.filter_map(|name| Some(name).zip(never(name)));
+    let notice = |(name, never): (&TemplateName, Never)| Notice {
+        code: NoticeCode::TemplateNeverUsed,
+        file: at(folder, &name.file()),
+        message: format!("WhisperCMS never chooses the template `{name}`, whatever a page shows"),
+        help: format!(
+            "if it is meant to be `{}`, rename it; if your code names it, nothing is wrong",
+            never.closest()
+        ),
+    };
+    found.map(notice).collect()
 }
 
 /// The problem of a `theme` that has routes for feeds and no template of XML to answer with, or such a
@@ -92,6 +148,51 @@ fn unmatched(theme: &Manifest, contents: &Contents, folder: &Path) -> Option<Pro
     };
     let problem = Problem::new(ProblemCode::FeedTemplate, &at(folder, file), message);
     Some(problem.help(Some(help.to_owned())))
+}
+
+/// The problems of a `theme` whose manifest names templates that it does not have: the last one of the
+/// hierarchy, or one that it offers.
+fn unchosen(theme: &Manifest, contents: &Contents, folder: &Path) -> Vec<Problem> {
+    let has = |name: &TemplateName| {
+        let mut all = contents.templates().keys().filter_map(TemplateName::of);
+        all.any(|one| one == *name)
+    };
+    let problem = |code, message: String, setting: String, help: &str| {
+        Problem::new(code, &at(folder, PackagePath::MANIFEST), message)
+            .setting(setting)
+            .help(Some(help.to_owned()))
+    };
+    let index = TemplateName::new("index").ok();
+    let index = index.filter(|index| theme.templates.hierarchy && !has(index));
+    let index = index.map(|index| {
+        let message = format!(
+            "the theme leaves the choice of templates to WhisperCMS, and does not have `{}`, which shows \
+             every page that no other template fits",
+            index.file()
+        );
+        problem(
+            ProblemCode::HierarchyWithoutIndex,
+            message,
+            "templates.hierarchy".to_owned(),
+            "add the template, or delete `hierarchy`",
+        )
+    });
+    let offers = theme.templates.offers.all().keys();
+    let offers = offers.filter(|name| name.is_xml() || !has(name));
+    let offers = offers.map(|name| {
+        let what = if name.is_xml() {
+            "is a template for feeds"
+        } else {
+            "is not in the theme"
+        };
+        problem(
+            ProblemCode::OfferWithoutTemplate,
+            format!("the theme offers authors the template `{name}`, which {what}"),
+            format!("templates.offers.\"{name}\""),
+            "correct its name, add the template, or delete the offer",
+        )
+    });
+    index.into_iter().chain(offers).collect()
 }
 
 /// The problem of a theme with templates whose manifest does not name their language.

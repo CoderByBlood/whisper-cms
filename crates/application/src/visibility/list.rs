@@ -14,6 +14,7 @@ use domain::repository::CommitId;
 use jiff::Timestamp;
 use tracing::Span;
 
+use super::Visitors;
 use crate::index::{ContentIndex, IndexBuild, IndexError, IndexStore, IndexedItem};
 
 /// One item as `list_content` lists it.
@@ -276,21 +277,22 @@ fn kind_items(
         ids.into_iter()
             .map(|id| index.get(&id))
             .filter_map(Result::transpose)
-            .map(|item| item.map(|item| listed(&item, moment)))
+            .map(|item| item.map(|item| listed(index, &item, moment)))
             .collect()
     })
 }
 
 /// `indexed` as listed at `moment`.
-fn listed(indexed: &IndexedItem, moment: Timestamp) -> ListedItem {
+fn listed(index: &impl ContentIndex, indexed: &IndexedItem, moment: Timestamp) -> ListedItem {
+    let visible = Visitors::new(index, moment).visible(Some(indexed.clone()));
     let details = indexed.item.details();
     ListedItem {
         id: indexed.item.id(),
         status: details.status,
         date: details.dates.date().copied(),
         sticky: matches!(&indexed.item, ContentItem::Post(post) if post.sticky()),
-        visible: indexed.visible_from.at(moment),
-        address: indexed.address.clone(),
+        visible: visible.is_some(),
+        address: visible.map_or_else(|| indexed.address.clone(), |item| item.address),
     }
 }
 
@@ -309,7 +311,7 @@ fn below(
     seen: &mut BTreeSet<ContentId>,
     pages: &mut Vec<ContentId>,
 ) -> Result<(), IndexError> {
-    index.children(kind, parent).and_then(|children| {
+    index.children(kind, parent, None).and_then(|children| {
         let new: Vec<ContentId> = children
             .into_iter()
             .filter(|child| seen.insert(child.clone()))

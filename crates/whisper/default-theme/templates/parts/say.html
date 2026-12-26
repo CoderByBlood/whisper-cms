@@ -1,0 +1,3 @@
+{#- The word that `word` names, of parts/words.html. On a site in another language it is marked, so that screen
+    readers say it in its own: `marked` is then that language. #}
+{%- if marked %}<span lang="{{ marked }}">{% include "parts/words" %}</span>{% else %}{% include "parts/words" %}{% endif -%}

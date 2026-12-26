@@ -14,6 +14,7 @@ use domain::content::{
 use domain::feed::{Feed, FeedFormat, FeedLimits, FeedOf, Identity, xml_length};
 use domain::template::{CleanedHtml, Decimal, Value};
 use domain::theme::PageKind;
+use domain::theme::hierarchy::Step;
 
 use crate::configuration::redirects::site_path;
 use crate::feeds::Found;
@@ -24,6 +25,9 @@ use crate::telemetry::Metrics;
 
 /// The words of an excerpt that is made of an item's text.
 const EXCERPT: usize = 55;
+
+/// The most items above one that its page is told of.
+const MOST_ABOVE: usize = 100;
 
 /// A value that may not be there, with its name.
 pub(crate) type Named<'a> = (&'a str, Option<Value>);
@@ -114,19 +118,25 @@ where
             .map(|(rss, atom)| Value::fields([("rss", rss), ("atom", atom)]))
     }
 
-    /// What is at an address that shows `found`, which is of `kind`.
-    pub(super) fn found(&self, kind: &PageKind, found: &Paged) -> Result<Found, AnswerError> {
+    /// What is at an address that shows `found`, which is of `kind`. What only themes show is looked up
+    /// if it is `for_theme`.
+    pub(super) fn found(
+        &self,
+        kind: &PageKind,
+        found: &Paged,
+        for_theme: bool,
+    ) -> Result<Found, AnswerError> {
         let Paged { target, page } = found;
         let (name, about) = match target {
-            Target::Item(id) => return self.shown_item(kind, id).map(Found::from),
+            Target::Item(id) => return self.shown_item(kind, id, for_theme),
             Target::Term(term) => ("archive", vec![("term", self.term(term)?)]),
+            Target::Listing(kind @ ContentKind::Custom(_)) => {
+                ("listing", vec![("type", text(kind.name()))])
+            }
             Target::Listing(kind) => {
-                let name = if matches!(kind, ContentKind::Custom(_)) {
-                    "listing"
-                } else {
-                    "home"
-                };
-                (name, vec![("type", text(kind.name()))])
+                let mut about = vec![("type", text(kind.name()))];
+                about.extend(self.where_posts_are(*page)?);
+                ("home", about)
             }
             Target::Date { date, .. } => ("date-archive", vec![("date", Some(period(*date)))]),
             Target::Author { name, .. } => {
@@ -134,23 +144,44 @@ where
                 ("author-archive", vec![("author", author)])
             }
             Target::Feed(feed) => return self.feed(feed),
-            Target::Search => return self.found_by(&Searched::default()).map(Found::from),
+            Target::Search => return self.found_by(&Searched::default()),
         };
+        let front = { about.iter() }.any(|(name, value)| *name == "front" && value.is_some());
         let kinds = self.visitors().kinds(target);
         let size = self.index.build().permalinks.per_page.get();
         let listed = self.listed(target, &kinds, *page, size)?;
         let items = self.items(&listed.items)?;
-        let around = self.around(target, *page, listed.pages, "");
+        let around = self.around(target, *page, listed.pages, "")?;
         let values = listed.values(*page, items);
         let feeds = FeedOf::of(target).and_then(|of| self.feeds(&of));
         let named = [("kind", text(name)), ("feeds", feeds)]
             .into_iter()
             .chain(about);
-        Ok(fields(named.chain(values).chain(around)).into())
+        let step = Step::of(Some(target)).map(|step| step.at_front(front));
+        let found = Found::from(fields(named.chain(values).chain(around)));
+        Ok(found.at(step))
+    }
+
+    /// What tells the listing of the posts at the home address, or that on the posts page, whose text is
+    /// above the first `page` of the posts.
+    fn where_posts_are(&self, page: PageNumber) -> Result<[Named<'static>; 2], AnswerError> {
+        let posts = self.visitors().posts_page()?;
+        let at_front = posts.is_none() && page == PageNumber::FIRST;
+        let posts = posts.map(|posts| {
+            let mut room = usize::MAX;
+            let room = (page == PageNumber::FIRST).then_some(&mut room);
+            let item = self.item(&posts, room)?;
+            let part = |name| (name, item.part(name).cloned());
+            Ok::<_, AnswerError>(fields(["title", "address", "body"].map(part)))
+        });
+        Ok([
+            ("front", at_front.then_some(Value::Bool(true))),
+            ("posts_page", posts.transpose()?),
+        ])
     }
 
     /// What the search page shows for `searched`.
-    pub(super) fn found_by(&self, searched: &Searched) -> Result<Value, AnswerError> {
+    pub(super) fn found_by(&self, searched: &Searched) -> Result<Found, AnswerError> {
         let Searched { typed, page, found } = searched;
         let listed = Listed {
             items: found.items.iter().map(|(id, _)| id.clone()).collect(),
@@ -161,43 +192,78 @@ where
         let words = Some(typed.text()).filter(|typed| !typed.is_empty());
         let named = [("kind", text("search")), ("search", words.and_then(text))];
         let query = format!("?{}", typed.as_form(SEARCH_FIELD));
-        let around = self.around(&Target::Search, *page, found.pages, &query);
         let values = listed.values(*page, items);
-        Ok(fields(named.into_iter().chain(values).chain(around)))
+        self.around(&Target::Search, *page, found.pages, &query)
+            .map(|around| {
+                let found = Found::from(fields(named.into_iter().chain(values).chain(around)));
+                found.at(Step::of(Some(&Target::Search)))
+            })
+            .map_err(AnswerError::from)
     }
 
-    /// The addresses of the pages before and after page `page` of the `pages` of `target`, each with
-    /// `query` after it.
+    /// The addresses of the pages before and after page `page` of the `pages` of `target`, and where there
+    /// is one, of the first and the last, each with `query` after it.
     fn around(
         &self,
         target: &Target,
         page: PageNumber,
         pages: u64,
         query: &str,
-    ) -> [Named<'static>; 2] {
+    ) -> Result<[Named<'static>; 4], IndexError> {
         let next = u64::from(page.get()) < pages;
-        let next = next.then(|| page.get() + 1);
-        [
-            (
-                "previous",
-                self.page_of(target, page.get().checked_sub(1), query),
-            ),
-            ("next", self.page_of(target, next, query)),
-        ]
+        let previous = page.get().checked_sub(1).filter(|page| *page > 0);
+        let last = u32::try_from(pages).ok().filter(|_| next);
+        let numbers = [
+            ("first", previous.map(|_| 1)),
+            ("previous", previous),
+            ("next", next.then(|| page.get() + 1)),
+            ("last", last),
+        ];
+        let addresses = self.index.build().addresses();
+        self.visitors().address_now(target).map(|address| {
+            numbers.map(|(name, page)| {
+                let page = page.and_then(|page| PageNumber::parse(&page.to_string()));
+                let link = address.clone().zip(page).map(|(address, page)| {
+                    let address = addresses.paged(address, page);
+                    let path = site_path(&address, self.site.base_address());
+                    Value::text(&(self.written(path) + query))
+                });
+                (name, link)
+            })
+        })
     }
 
-    /// The item `id`, which a page of `kind` shows.
-    fn shown_item(&self, kind: &PageKind, id: &ContentId) -> Result<Value, AnswerError> {
+    /// The item `id`, which a page of `kind` shows, with [`Self::more`] if it is `for_theme`.
+    fn shown_item(
+        &self,
+        kind: &PageKind,
+        id: &ContentId,
+        for_theme: bool,
+    ) -> Result<Found, AnswerError> {
         let item = self.visitors().item(id)?;
+        let slug = item.as_ref().map(|item| &item.item.details().slug);
+        let address = item.as_ref().and_then(|item| item.address.as_ref());
+        let front = address.is_some_and(|address| address.segments().is_empty());
+        let chosen = { item.as_ref() }.and_then(|item| item.item.details().template.clone());
+        let step = slug.map(|slug| {
+            let step = Step::item(id.kind(), slug.clone()).at_front(front);
+            step.with_offered(chosen)
+        });
         let item = item
-            .map(|item| self.item(&item, Some(&mut usize::MAX.clone())))
+            .map(|item| {
+                let more = for_theme.then(|| self.more(&item)).transpose()?;
+                let more = more.into_iter().flatten();
+                self.item_with(&item, Some(&mut usize::MAX.clone()), more)
+            })
             .transpose()?;
         let kind = if matches!(kind, PageKind::Item(_)) {
             "item".to_owned()
         } else {
             kind.to_string()
         };
-        Ok(fields([("kind", text(&kind)), ("item", item)]))
+        let front = front.then_some(Value::Bool(true));
+        let named = [("kind", text(&kind)), ("front", front), ("item", item)];
+        Ok(Found::from(fields(named)).at(step))
     }
 
     /// Page `page`, of `size` items of each of `kinds`, of the listing or archive `target`.
@@ -237,17 +303,6 @@ where
             .collect()
     }
 
-    /// The address of page `page` of `target` with `query` after it, if there is such a page.
-    fn page_of(&self, target: &Target, page: Option<u32>, query: &str) -> Option<Value> {
-        let page = page.and_then(|page| PageNumber::parse(&page.to_string()));
-        let addresses = self.index.build().addresses();
-        page.zip(addresses.target(target)).map(|(page, address)| {
-            let address = addresses.paged(address, page);
-            let path = site_path(&address, self.site.base_address());
-            Value::text(&(self.written(path) + query))
-        })
-    }
-
     /// `address` as a link to it has it.
     pub(crate) fn address(&self, address: &Address) -> Value {
         Value::text(&self.written(site_path(address, self.site.base_address())))
@@ -259,6 +314,47 @@ where
         &self,
         item: &IndexedItem,
         room: Option<&mut usize>,
+    ) -> Result<Value, AnswerError> {
+        self.item_with(item, room, [])
+    }
+
+    /// What the visible `item` has only on its own page: the address of the listing of its author, if
+    /// visitors see one, and the items that it is below, the highest first.
+    fn more(&self, item: &IndexedItem) -> Result<[Named<'static>; 2], IndexError> {
+        let kind = item.item.kind();
+        let name = item.item.details().author.clone();
+        let author = self.visitors().address_of(&Target::Author { kind, name })?;
+        let above = |item: &IndexedItem| match &item.item {
+            ContentItem::Page(page) => page.parent().map(|path| ContentId::new(kind, path.clone())),
+            ContentItem::Post(_) => None,
+        };
+        let mut parents = Vec::new();
+        let mut next = above(item);
+        // No item is below itself, so that there is an end; a limit makes sure of it.
+        while let Some(id) = next.filter(|_| parents.len() < MOST_ABOVE) {
+            let parent = self.visitors().item(&id)?;
+            next = parent.as_ref().and_then(above);
+            parents.extend(parent.map(|parent| self.link(&parent)));
+        }
+        parents.reverse();
+        Ok([
+            (
+                "author_address",
+                author.map(|address| self.address(&address)),
+            ),
+            (
+                "parents",
+                (!parents.is_empty()).then(|| Value::list(parents)),
+            ),
+        ])
+    }
+
+    /// [`Self::item`], with `more` of what is known of it.
+    fn item_with(
+        &self,
+        item: &IndexedItem,
+        room: Option<&mut usize>,
+        more: impl IntoIterator<Item = Named<'static>>,
     ) -> Result<Value, AnswerError> {
         let subscriber = self.reader == Reader::Subscriber;
         let texts = !subscriber || self.site.feeds().text == FeedText::Full;
@@ -311,7 +407,7 @@ where
             }
         };
         let image = details.featured_image.as_ref();
-        Ok(fields([
+        let known: [Named<'_>; 17] = [
             ("kind", text(kind)),
             ("type", text(its_type.name())),
             ("title", text(details.title.as_str())),
@@ -329,19 +425,23 @@ where
             ("identity", identity.and_then(|one| text(one.as_str()))),
             ("summary", summary),
             ("body", html),
-        ]))
+        ];
+        Ok(fields(known.into_iter().chain(more)))
     }
 
     /// The title and address of the item `id`, if visitors see it.
     fn linked(&self, id: &ContentId) -> Result<Option<Value>, IndexError> {
-        let item = self.visitors().item(id)?;
-        Ok(item.map(|item| {
-            let address = item.address.as_ref();
-            fields([
-                ("title", text(item.item.details().title.as_str())),
-                ("address", address.map(|address| self.address(address))),
-            ])
-        }))
+        let item = self.visitors().item(id);
+        item.map(|item| item.map(|item| self.link(&item)))
+    }
+
+    /// The title and address of the visible `item`.
+    fn link(&self, item: &IndexedItem) -> Value {
+        let address = item.address.as_ref();
+        fields([
+            ("title", text(item.item.details().title.as_str())),
+            ("address", address.map(|address| self.address(address))),
+        ])
     }
 
     /// Where `image` is.

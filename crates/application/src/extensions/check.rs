@@ -4,8 +4,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use domain::extension::{
-    Digest, ExtensionKind, FileList, FileRole, HostInterface, Incompatible, Manifest, ModuleShape,
-    PackageFingerprint, PackagePath,
+    Digest, ExtensionKind, FileList, FileRole, HostInterface, HostRequirement, Incompatible,
+    Manifest, ModuleShape, PackageFingerprint, PackagePath,
 };
 use domain::policy::{ExtensionId, KeyFingerprint, PolicySet, SigningKey};
 use domain::theme::Routes;
@@ -16,7 +16,7 @@ use super::manifest::{ManifestRead, read_manifest};
 use super::requests::{OF_ENDPOINTS, OF_EVENTS, OF_OUTCOMES, Wanted, misuses};
 use super::settings::SiteSettings;
 use super::templates::compile_templates;
-use super::{ModuleError, ModuleReader, PackageFiles};
+use super::{ModuleError, ModuleReader, Notice, PackageFiles};
 use crate::configuration::load::read_problems;
 use crate::configuration::walk::shown_up_to;
 use crate::configuration::{ConfigurationFiles, Invalid, Position, Problem, ProblemCode};
@@ -122,12 +122,14 @@ const BEFORE_MANIFEST: [ProblemCode; 15] = [
 ];
 
 /// The problems after those of the manifest, in the order of the checks.
-const AFTER_MANIFEST: [ProblemCode; 31] = [
+const AFTER_MANIFEST: [ProblemCode; 33] = [
     ProblemCode::WrongPlace,
     ProblemCode::IncompatibleHost,
     ProblemCode::AssetType,
     ProblemCode::TemplateNotHtml,
     ProblemCode::FeedTemplate,
+    ProblemCode::HierarchyWithoutIndex,
+    ProblemCode::OfferWithoutTemplate,
     ProblemCode::TemplateTooMany,
     ProblemCode::TemplateTooLarge,
     ProblemCode::TemplateEncoding,
@@ -192,6 +194,7 @@ pub struct CheckedPackage {
     signature: Digest,
     trust: Trust,
     size: u64,
+    notices: Vec<Notice>,
 }
 
 impl CheckedPackage {
@@ -229,6 +232,12 @@ impl CheckedPackage {
     #[must_use]
     pub const fn size(&self) -> u64 {
         self.size
+    }
+
+    /// What its author may want to know, though nothing is wrong.
+    #[must_use]
+    pub fn notices(&self) -> &[Notice] {
+        &self.notices
     }
 
     /// Whether `other` is the same package, with the same signature.
@@ -375,6 +384,7 @@ pub(super) struct Prepared<T> {
     pub(super) module: Option<Vec<u8>>,
     /// The compiled templates of a theme that has them.
     pub(super) templates: Option<T>,
+    notices: Vec<Notice>,
     module_path: std::path::PathBuf,
     wanted: Wanted,
     problems: Vec<Problem>,
@@ -420,6 +430,7 @@ impl<T> Prepared<T> {
             signature,
             trust: self.trust,
             size: self.size,
+            notices: self.notices,
         })
     }
 }
@@ -531,13 +542,13 @@ where
         calls: described.calls,
     };
     problems.extend(describe_problems(described, &contents, folder));
-    let (templates, found) =
-        compile_templates(ports.templates, manifest.as_ref(), &contents, folder);
-    problems.extend(found);
+    let compiled = compile_templates(ports.templates, manifest.as_ref(), &contents, folder);
+    problems.extend(compiled.problems);
     let signature = contents.bytes(FileRole::Signature).map(Digest::of);
     Ok(Prepared {
         module: contents.take_module(),
-        templates,
+        templates: compiled.templates,
+        notices: compiled.notices,
         module_path: at(folder, PackagePath::MODULE),
         wanted,
         problems,
@@ -682,19 +693,26 @@ pub(super) fn describe_problems(
     let routes = manifest.iter().flat_map(|manifest| &manifest.routes);
     let says = { manifest.iter() }.any(|manifest| manifest.accepts.of_feeds().next().is_some());
     let feeds = says || { routes.flat_map(Routes::all) }.any(|route| route.target.is_feed());
-    let early = host.as_ref().and_then(|(range, position)| {
-        let needed = Some(range.with_feeds()).filter(|needed| feeds && needed != range)?;
-        Some((range, *position, needed))
+    let chooses = { manifest.iter() }.any(|manifest| manifest.templates.is_used());
+    let templates: (_, fn(&HostRequirement) -> HostRequirement) = (
+        "says something about its templates, which came with host interface 0.3.9",
+        HostRequirement::with_templates,
+    );
+    let feeds = feeds.then_some((
+            "has a route for feeds or says what it accepts for them, which came with host interface 0.3.8",
+            HostRequirement::with_feeds as _,
+        ));
+    let needs = chooses.then_some(templates).or(feeds);
+    let early = host.as_ref().zip(needs);
+    let early = early.and_then(|((range, position), (why, since))| {
+        let needed = Some(since(range)).filter(|needed| needed != range)?;
+        Some((range, *position, why, needed))
     });
-    problems.extend(early.map(|(range, position, needed)| {
+    problems.extend(early.map(|(range, position, why, needed)| {
         Problem::new(
             ProblemCode::IncompatibleHost,
             &at(folder, PackagePath::MANIFEST),
-            format!(
-                "the theme has a route for feeds or says what it accepts for them, which came with host \
-                 interface 0.3.8, but \
-                 `host_interface` is {range}"
-            ),
+            format!("the theme {why}, but `host_interface` is {range}"),
         )
         .at(position)
         .setting("host_interface")

@@ -1,0 +1,23 @@
+schema = 1
+id = "whispercms/default"
+version = "0.1.0"
+kind = "theme"
+host_interface = "^0.3.9"
+name = "Default"
+description = "Shows every kind of page, in a light and a dark mode."
+license = "Apache-2.0"
+routes = ["GET fallback"]
+template_language = "jinja"
+
+[capabilities.log]
+need = "optional"
+
+[capabilities.read-content]
+need = "optional"
+
+[templates]
+hierarchy = true
+
+[templates.offers."landing"]
+name = "Landing page, without heading and details"
+kinds = ["page"]

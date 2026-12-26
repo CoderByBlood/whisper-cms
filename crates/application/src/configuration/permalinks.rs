@@ -6,6 +6,7 @@ use domain::configuration::InvalidValue;
 use domain::content::{ContentTypes, Taxonomies};
 
 use super::feeds::feeds_base;
+use super::front_page::front_page;
 use super::search::search_base;
 use super::walk::{Layer, Leaf, Walk, take};
 use super::{Position, Problem, ProblemCode, SourceFile, TAXONOMY_SCHEMA, TYPE_SCHEMA};
@@ -79,6 +80,7 @@ pub(super) fn site_permalinks(walk: &Walk<'_>, problems: &mut Vec<Problem>) -> O
         per_page: per_page?,
         search: search_base(walk, problems),
         feeds: feeds_base(walk, problems),
+        front: front_page(walk, problems),
     })
 }
 

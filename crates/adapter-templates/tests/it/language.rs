@@ -517,3 +517,45 @@ fn an_asset_without_an_address_shows_nothing() {
     let rendered = Templates.render(&compiled.unwrap(), &name, &context, &settings, &mut out);
     assert_eq!((rendered, out.as_str()), (Ok(()), "[]"));
 }
+
+/// specs/032-default-theme/contracts/configuration.md: a template that others use is never said to be
+/// unused, however they name it.
+#[test]
+fn the_templates_that_others_include_or_build_on_are_known() {
+    let texts = [
+        ("layout", "{% block main %}{% endblock %}"),
+        (
+            "page",
+            "{% extends \"layout\" %}{% block main %}{% include \"parts/item\" %}{% endblock %}",
+        ),
+        (
+            "parts/item",
+            "{% if a %}{% include \"parts/deep\" %}{% endif %}",
+        ),
+        ("parts/deep", "x"),
+        ("category-Boats", "y"),
+    ];
+    let named: Vec<(TemplateName, PathBuf, &str)> = texts
+        .iter()
+        .map(|(name, text)| {
+            let name = TemplateName::new(name).unwrap();
+            (name.clone(), PathBuf::from(name.file()), *text)
+        })
+        .collect();
+    let sources: Vec<TemplateSource<'_>> = named
+        .iter()
+        .map(|(name, file, text)| TemplateSource {
+            name,
+            file,
+            text: text.as_bytes(),
+        })
+        .collect();
+    let compiled = Templates
+        .compile(TemplateLanguage::Jinja, &sources, &[])
+        .unwrap();
+    let parts: Vec<String> = Templates
+        .parts(&compiled)
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(parts, ["layout", "parts/deep", "parts/item"]);
+}

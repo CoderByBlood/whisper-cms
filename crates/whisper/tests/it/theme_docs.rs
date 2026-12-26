@@ -70,6 +70,7 @@ pub fn codes(cell: &'static str) -> impl Iterator<Item = &'static str> {
 /// Puts the documentation's theme in the place of the starter's, as it says.
 fn follow(language: &str, folder: &Path) {
     fs::remove_file(folder.join("tests/pages.toml")).unwrap();
+    fs::remove_file(folder.join("tests/front-page.toml")).unwrap();
     if language == "rust" {
         fs::remove_file(folder.join("tests/pages.rs")).unwrap();
     }
@@ -89,8 +90,12 @@ pub fn write(docs: &'static str, kind: &str, language: &str, folder: &Path) {
             "Cargo.toml" => {
                 let (_, line) = text.split_once('\n').unwrap();
                 let settings = fs::read_to_string(&file).unwrap();
-                assert!(settings.contains("\noptional = []\n"), "{settings}");
-                settings.replace("optional = []\n", line)
+                let of_starter = [
+                    "\noptional = []\n",
+                    "\noptional = [\"log\", \"read-content\"]\n",
+                ];
+                let there = of_starter.into_iter().find(|one| settings.contains(one));
+                settings.replace(there.unwrap(), &format!("\n{line}"))
             }
             "package.json" => {
                 let mut settings: Value =
@@ -133,7 +138,7 @@ fn the_theme_in_assemblyscript_is_built_and_tested() {
 fn what_is_shown_of_the_starter_is_there() {
     let starters = Path::new(env!("CARGO_MANIFEST_DIR")).join("starters");
     let parts = blocks(DOCS, "part");
-    assert_eq!(parts.len(), 9);
+    assert_eq!(parts.len(), 5);
     for (path, part) in parts {
         let file = fs::read_to_string(starters.join(path)).unwrap();
         // The documentation shows lines without what they are indented by in the file.

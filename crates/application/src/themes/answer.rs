@@ -9,9 +9,10 @@ use domain::extension::{Ending, InvocationLimits};
 use domain::feed::FeedFormat;
 use domain::proposal::{AddedHeader, ErrorStatus, Joining};
 use domain::template::{RenderFailure, TemplateName, Value};
+use domain::theme::hierarchy::{Step, names};
 use domain::theme::{
-    AnswerProblem, PAGE_HEADERS, PageHeader, PageKind, RouteMethod, RouteRequest, RouteTarget,
-    ThemeAnswer, feed_headers, to_json,
+    AnswerProblem, Choice, PAGE_HEADERS, PageHeader, PageKind, RouteMethod, RouteRequest,
+    RouteTarget, ThemeAnswer, feed_headers, to_json,
 };
 
 use super::lookup::Asking;
@@ -70,6 +71,8 @@ pub struct SitePage {
     /// What a feed was made from, if plugins can add to it: it is the theme's, or the theme has no route for it
     /// and works.
     pub feed: Option<Box<FeedSource>>,
+    /// How its template was chosen, for the headers of development mode; `None` for a built-in page.
+    pub chosen: Option<Box<Chosen>>,
 }
 
 impl SitePage {
@@ -174,13 +177,23 @@ pub(crate) struct Watched<'a> {
     /// The route that answered.
     pub(crate) route: Option<&'a RouteTarget>,
     /// The template of the theme's page, and what it got.
-    pub(crate) template: Option<(TemplateName, Value)>,
+    pub(crate) template: Option<(Chosen, Value)>,
     /// What the sandbox gave; `None` when the handler did not run.
     pub(crate) invocation: Option<Invocation>,
 }
 
+/// The template of a page of the theme, and how it was chosen. It is for the harness and the authors of
+/// themes, and never in a page (specs/032-default-theme).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    /// The template.
+    pub template: TemplateName,
+    /// The names that were tried, in their order; the last one is the template's.
+    pub tried: Vec<TemplateName>,
+}
+
 /// The template of a page of the theme, and what that got.
-type Of = Option<(TemplateName, Value)>;
+type Of = Option<(Chosen, Value)>;
 
 /// What came of asking the theme.
 enum Told {
@@ -262,17 +275,19 @@ where
     let span = answer_span(route.map(|(_, target)| target), feed);
     span.in_scope(|| {
         let started = Instant::now();
-        let Found { value, feed } = found(site, kind.as_ref(), of_theme)?;
+        let Found { value, feed, step } = found(site, kind.as_ref(), of_theme, route.is_some())?;
         let page = Page {
             themes,
             site,
             about: site.about.of(reader, || site.about()),
             found: value,
             feed,
+            step,
             instead,
+            span: &span,
         };
         let (told, invocation) = if let (Some(theme), Some(route)) = (&themes.active, route) {
-            page.ask(theme, route, of_theme, asked, &span)
+            page.ask(theme, route, of_theme, asked)
         } else {
             let (why, reason) = if themes.active.is_some() {
                 (
@@ -296,12 +311,15 @@ where
             (Told::Unread(error), _) => Err(error),
             (Told::Without(why, _), Some(kind)) => {
                 let found = if instead.is_some() {
-                    found(site, Some(&kind), wanted)
+                    found(site, Some(&kind), wanted, false)
                 } else {
-                    let (value, feed) = (page.found.clone(), page.feed.clone());
-                    Ok(Found { value, feed })
+                    let feed = page.feed.clone();
+                    Ok(Found {
+                        feed,
+                        ..Found::from(page.found.clone())
+                    })
                 };
-                found.map(|Found { value, feed }| {
+                found.map(|Found { value, feed, .. }| {
                     let works = why == WithoutTheme::NoRoute && themes.works();
                     let source = feed.filter(|_| works).map(|handed| {
                         let entries = handed.entries.clone();
@@ -338,6 +356,7 @@ fn answer_span(route: Option<&RouteTarget>, feed: bool) -> tracing::Span {
         "whisper.theme.answer",
         route = route.map(ToString::to_string).or(built_in),
         outcome = tracing::field::Empty,
+        template = tracing::field::Empty,
         lookups = tracing::field::Empty,
     )
 }
@@ -382,11 +401,12 @@ fn route<'a, L, C>(
     }
 }
 
-/// The value of what was found.
+/// The value of what was found, with what only themes show if it is `for_theme`.
 fn found<I, K, P, M>(
     site: &SiteView<'_, I, K, P, M>,
     kind: Option<&PageKind>,
     wanted: &Wanted<'_>,
+    for_theme: bool,
 ) -> Result<Found, AnswerError>
 where
     I: ContentIndex,
@@ -396,9 +416,9 @@ where
 {
     let only = |kind: &str| Value::fields([("kind", Value::text(kind))]);
     match (wanted, kind) {
-        (Wanted::Page(Some(shown)), Some(kind)) => site.found(kind, shown),
-        (Wanted::Page(_), _) => Ok(only("not-found").into()),
-        (Wanted::Search(searched), _) => site.found_by(searched).map(Found::from),
+        (Wanted::Page(Some(shown)), Some(kind)) => site.found(kind, shown, for_theme),
+        (Wanted::Page(_), _) => Ok(Found::from(only("not-found")).at(Step::of(None))),
+        (Wanted::Search(searched), _) => site.found_by(searched),
         (
             Wanted::Own {
                 target: RouteTarget::OwnFeed(format, _),
@@ -411,6 +431,20 @@ where
     }
 }
 
+/// The step of `wanted` in the template hierarchy; `None` for a feed, and for an address of a theme's own.
+pub(crate) fn step_of<I, K, P, M>(
+    site: &SiteView<'_, I, K, P, M>,
+    wanted: &Wanted<'_>,
+) -> Result<Option<Step>, AnswerError>
+where
+    I: ContentIndex,
+    K: RenderedItems,
+    P: ContentMarkup + FeedMarkup,
+    M: Metrics,
+{
+    found(site, wanted.kind().as_ref(), wanted, false).map(|found| found.step)
+}
+
 /// What one page is made from.
 struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M> {
     themes: &'a Themes<S, T, E>,
@@ -421,8 +455,12 @@ struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M> {
     found: Value,
     /// What its feed is compared with, if it is one.
     feed: Option<Handed>,
+    /// Its step in the template hierarchy, if it is a page of the site.
+    step: Option<Step>,
     /// The status that a plugin proposed.
     instead: Option<ErrorStatus>,
+    /// The span of the answer.
+    span: &'a tracing::Span,
 }
 
 impl<S, T, E, I, K, P, M> Page<'_, S, T, E, I, K, P, M>
@@ -442,7 +480,6 @@ where
         (number, target): (usize, &RouteTarget),
         wanted: &Wanted<'_>,
         asked: &RequestFacts,
-        span: &tracing::Span,
     ) -> (Told, Option<Invocation>) {
         let headers = asked.headers.iter();
         let headers: Vec<(&str, &[u8])> = headers
@@ -495,7 +532,7 @@ where
                 None => self.judge(theme, result, asking, (route, kind)).map(Ok),
             },
         );
-        span.record("lookups", asking.lookups.len());
+        self.span.record("lookups", asking.lookups.len());
         let told = match judged {
             Judged::Done(Ok((shown, of))) => Told::Good(shown, of),
             Judged::Done(Err(error)) => Told::Unread(error),
@@ -550,14 +587,15 @@ where
                 template,
                 ..
             } => {
-                match (&self.feed, template.is_xml()) {
+                let templates = theme
+                    .templates()
+                    .ok_or_else(|| "the theme has no templates".to_owned())?;
+                let chosen = self.choose(theme, templates, template).map_err(says)?;
+                match (&self.feed, chosen.template.is_xml()) {
                     (Some(_), false) => return Err(says(AnswerProblem::FeedTemplate)),
                     (None, true) => return Err(says(AnswerProblem::PageTemplate)),
                     _ => {}
                 }
-                let templates = theme
-                    .templates()
-                    .ok_or_else(|| "the theme has no templates".to_owned())?;
                 let settings = RenderSettings {
                     time_zone: self.site.site.time_zone(),
                     assets: theme.assets(),
@@ -568,7 +606,7 @@ where
                     metrics,
                     theme.id(),
                     templates,
-                    &template,
+                    &chosen.template,
                     &context,
                     &settings,
                 )
@@ -586,11 +624,43 @@ where
                         kind,
                         added: Vec::new(),
                         feed,
+                        chosen: Some(Box::new(chosen.clone())),
                     };
-                    (Shown::Page(page), Some((template, context)))
+                    (Shown::Page(page), Some((chosen, context)))
                 })
             }
         }
+    }
+
+    /// The template of a page that is answered with `choice`: the one that it names, or the most specific one of
+    /// `templates` that fits the page. Only names of compiled templates are compared, so nothing is read,
+    /// and nothing that a visitor sends can name a file.
+    fn choose(
+        &self,
+        theme: &ActiveTheme<S::Module, E::Templates>,
+        templates: &E::Templates,
+        choice: Choice,
+    ) -> Result<Chosen, AnswerProblem> {
+        let step = match choice {
+            Choice::Named(template) => {
+                let tried = vec![template.clone()];
+                return Ok(Chosen { template, tried });
+            }
+            Choice::Hierarchy if !theme.templates_said().hierarchy => {
+                return Err(AnswerProblem::NoHierarchy);
+            }
+            Choice::Hierarchy => self.step.clone().ok_or(AnswerProblem::NoStep)?,
+        };
+        let step = step.within(&theme.templates_said().offers);
+        let mut tried = Vec::new();
+        for template in names(&step) {
+            tried.push(template.clone());
+            if self.themes.engine.has(templates, &template) {
+                self.span.record("template", step.reason(&template));
+                return Ok(Chosen { template, tried });
+            }
+        }
+        Err(AnswerProblem::NoTemplate)
     }
 
     /// What a template `made`, which for a feed keeps to the rules of feeds, with what it was made from, or the
@@ -646,6 +716,7 @@ where
                         kind: Some(kind),
                         added: Vec::new(),
                         feed,
+                        chosen: None,
                     },
                     why,
                 },

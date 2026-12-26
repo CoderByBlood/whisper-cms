@@ -26,12 +26,13 @@ pub use codec::{
 pub use commit_content::CommitContent;
 pub use history::{FormerAddresses, former_addresses};
 pub use ports::{
-    ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
+    Around, ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
     IndexedItem, IndexedTerm, StoredContent,
 };
 pub use query::{
     Condition, Direction, FieldQuery, MAX_CONDITIONS, QueryError, Test, order, sort_bytes,
 };
+pub(crate) use rebuild::page_visibility;
 pub use rebuild::{RebuildError, Rebuilt, index_commit, index_files, rebuild_index};
 pub use searching::{Among, Matches, Search};
 pub use snapshot::{

@@ -364,6 +364,19 @@
 - `whisper address resolve` names feeds, `whisper theme render` renders templates of XML, and test files expect the `entries` of a feed.
 - The host interface is 0.3.8. Extensions made before run unchanged. The index has schema version 11: run `whisper rebuild-index`, or start the server.
 - `roxmltree` reads finished feeds.
+- **WhisperCMS has a default theme**, `whispercms/default`, which a new site is shown with: posts, pages, items of your own types, archives, the search, and what is not found, on small and large screens,
+  in light and in dark, made for WCAG 2.2 AA. `whisper init` adds it, with the trust in its publisher and what it may do, unless it is told `--no-theme`. `whisper theme add` puts it, or a newer version, in a
+  site that exists. See `docs/guide/default-theme.md`.
+- **A page can be the front page**: `[front_page]` in `site.toml` names it, and another page at whose address the latest posts are. While visitors do not see it, the home address has the posts.
+- **The home address is always found**, also while a site has no posts.
+- **A theme can leave the choice of its templates to WhisperCMS**, by their names, as in WordPress: `category-news.html` shows the category `news`, without a change of code. `whisper theme names` lists the names for an
+  address, `X-Whisper-Template` those that were tried, and test files expect them with `expect.tried`. The build and `whisper validate` warn of a name that no page can have.
+- Posts, pages, and items can ask for a template that the theme offers, with `template`. **`template` is now a field of its own**: a taxonomy can no longer have that name.
+- Themes can ask for the posts before and after one (`site.around`), for the pages below one (`Items::of("page").below(…)`), and for the listings of a site (`site.listings`). `found` has `front`, `posts_page`, and the addresses of the
+  `first` and `last` page of a list, and the item of a page has `author_address` and `parents`.
+- The starter of themes is the default theme under another name. Its tests show every kind of page. Themes made from the former one go on as they are.
+- `cargo xtask check` has one more guardrail, `accessibility`, which opens every page of the default theme in a browser.
+- The host interface is 0.3.9. Extensions made before run unchanged. The index has schema version 13: run `whisper rebuild-index`, or start the server.
 
 ## v0.0.1
 

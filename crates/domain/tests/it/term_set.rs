@@ -86,6 +86,7 @@ fn details(name: &str, listed: Listed<'_>) -> Result<Details, InvalidValue> {
         dates: Dates::default(),
         excerpt: None,
         featured_image: None,
+        template: None,
         terms: assignments(listed)?,
     })
 }

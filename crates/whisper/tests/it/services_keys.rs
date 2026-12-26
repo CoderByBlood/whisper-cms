@@ -97,9 +97,9 @@ fn a_key_goes_to_its_service_and_nowhere_else() {
 #[test]
 fn without_its_key_a_service_is_not_called() {
     let Called { keyed, free, site } = called("{ bearer = \"mail\" }", Answering::Echo);
-    for (secret, why) in [
-        (None, "no secret `plugin.acme.shop.mail` is stored"),
-        (Some("short"), ""),
+    for (calls, secret, why) in [
+        (1, None, "no secret `plugin.acme.shop.mail` is stored"),
+        (2, Some("short"), ""),
     ] {
         if let Some(secret) = secret {
             store(&site, NAME, "production", secret);
@@ -115,8 +115,9 @@ fn without_its_key_a_service_is_not_called() {
         let available = services.as_array().unwrap().iter();
         let available = available.filter(|one| one["available"] == true).count();
         assert_eq!(available, 1, "{services}");
+        // The other service is called after the refusal, which a server that stops at once would not get to.
+        assert_eq!(received(&free, calls).len(), calls);
     }
-    assert_eq!(received(&free, 2).len(), 2);
     assert_eq!(keyed.connections(), 0);
 }
 

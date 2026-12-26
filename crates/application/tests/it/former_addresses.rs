@@ -607,6 +607,27 @@ fn a_site_of_one_commit_has_no_former_address() {
     assert!(!calls.contains(&"read_blob"), "{calls:?}");
 }
 
+/// At how many of its readings the repository of `history` can fail. Each of them must be an error.
+fn failures(history: &History) -> usize {
+    let clean = history.former().unwrap();
+    let error = || GitError::Damaged {
+        reason: "a bad disk".to_owned(),
+    };
+    let mut failed = 0;
+    loop {
+        history.repositories().fail_after(failed + 1, error());
+        match history.former() {
+            Ok(former) => {
+                assert_eq!(former, clean);
+                break;
+            }
+            Err(found) => assert!(found.to_string().contains("a bad disk"), "{found}"),
+        }
+        failed += 1;
+    }
+    failed
+}
+
 #[test]
 fn a_repository_that_cannot_be_read_is_an_error_wherever_it_fails() {
     let categories = terms(&["news"]);
@@ -624,23 +645,8 @@ fn a_repository_that_cannot_be_read_is_an_error_wherever_it_fails() {
             (CATEGORIES, &terms(&["other"])),
         ],
     ]);
-    let clean = history.former().unwrap();
-    let error = || GitError::Damaged {
-        reason: "a bad disk".to_owned(),
-    };
-    let mut failed = 0;
-    loop {
-        history.repositories().fail_after(failed + 1, error());
-        match history.former() {
-            Ok(former) => {
-                assert_eq!(former, clean);
-                break;
-            }
-            Err(found) => assert!(found.to_string().contains("a bad disk"), "{found}"),
-        }
-        failed += 1;
-    }
     // The line, both commits' changes, and each blob once.
+    let failed = failures(&history);
     assert!(failed > 6, "{failed}");
 }
 
@@ -666,6 +672,91 @@ fn a_missing_history_says_what_to_do() {
     let gone = GitError::NoRepository { path };
     history.repositories().fail("line", gone.clone());
     assert_eq!(history.former(), Err(gone));
+}
+
+/// `[front_page]` with `page` and, if it is not empty, `posts`.
+fn front(page: &str, posts: &str) -> String {
+    let posts = if posts.is_empty() {
+        String::new()
+    } else {
+        format!("posts = \"{posts}\"\n")
+    };
+    site(&format!("[front_page]\npage = \"{page}\"\n{posts}"))
+}
+
+#[test]
+fn a_front_page_that_cannot_be_read_is_an_error_wherever_it_fails() {
+    let history = History::of(&[
+        &[
+            ("site.toml", &front("about", "news")),
+            (HELLO, &post("hello", "Hi\n")),
+            (ABOUT, &page("about", false)),
+            ("content/pages/news.md", &page("news", false)),
+        ],
+        // Only a post, so that nothing else has read the two pages.
+        &[(HELLO, &post("moved", "Hi\n"))],
+        &[("site.toml", SITE)],
+    ]);
+    let failed = failures(&history);
+    assert!(failed > 6, "{failed}");
+}
+
+#[test]
+fn the_listing_of_the_posts_leaves_the_posts_page() {
+    let news = "content/pages/news.md";
+    let first: &[(&str, &str)] = &[
+        ("site.toml", &front("about", "news")),
+        (HELLO, &post("hello", "Hi\n")),
+        (ABOUT, &page("about", false)),
+        (news, &page("news", false)),
+    ];
+    let hidden = |slug: &str| page(slug, false).replace("published", "draft");
+    // Another posts page, none, no front page at all, or a front page that visitors do not see.
+    for (path, text) in [
+        ("site.toml", front("about", "about/team")),
+        ("site.toml", front("about", "")),
+        ("site.toml", site("")),
+        (ABOUT, hidden("about")),
+    ] {
+        let found = History::of(&[first, &[(path, &text)]]).found();
+        let news = found.iter().find(|line| line.starts_with("/news/: "));
+        let kept = news.is_some_and(|line| line.contains("listing posts until 1"));
+        assert!(kept, "{path}: {found:?}");
+    }
+    // The page takes the listing to its new address.
+    let found = History::of(&[first, &[(news, &page("journal", false))]]).found();
+    assert_eq!(found, ["/news/: page news until 1, listing posts until 1"]);
+    // While the front page is hidden, there was nothing but the page.
+    let mut early = first.to_vec();
+    let draft = hidden("about");
+    early.retain(|(path, _)| *path != ABOUT);
+    early.push((ABOUT, &draft));
+    let found = History::of(&[&early, &[("site.toml", SITE)]]).found();
+    assert!(
+        !found.iter().any(|line| line.contains("listing")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_front_page_keeps_the_addresses_that_led_to_it() {
+    let blog = |more: String| more.replace("example.com/", "example.com/blog/");
+    let history = History::of(&[
+        &[
+            ("site.toml", &blog(front("about", ""))),
+            (ABOUT, &page("about", false)),
+        ],
+        &[(ABOUT, &page("welcome", false))],
+        &[("site.toml", &front("about", ""))],
+    ]);
+    assert_eq!(
+        history.found(),
+        [
+            "/blog/: page about until 2",
+            "/blog/about/: page about until 1",
+            "/blog/welcome/: page about until 2",
+        ]
+    );
 }
 
 mod reference {
@@ -748,6 +839,10 @@ mod reference {
                 .replace("\"UTC\"\n", "\"UTC\"\ndefault_category = \"news\"\n"),
             // Not readable: the last one that is stands in.
             "broken".to_owned(),
+            with("[front_page]\npage = \"a\"\nposts = \"b\"\n"),
+            with("[front_page]\npage = \"b\"\n"),
+            with("[front_page]\npage = \"c\"\nposts = \"a\"\n")
+                .replace("example.com/", "example.com/blog/"),
         ]
     }
 

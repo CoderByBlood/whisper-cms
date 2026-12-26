@@ -101,7 +101,7 @@ fn a_dry_run_leaves_every_page_as_it_is_without_plugins() {
         assert_eq!(reply.status, without.status);
         assert_eq!(reply.text(), without.text());
         let others = |reply: &Reply| {
-            let own = |name: &str| HEADERS.contains(&name) || name == "date";
+            let own = |name: &str| name.starts_with("x-whisper-") || name == "date";
             let sent = reply.headers.iter().filter(|(name, _)| !own(name));
             sent.cloned().collect::<Vec<_>>()
         };

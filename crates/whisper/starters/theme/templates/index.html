@@ -1,0 +1,6 @@
+{#- Any page for which there is no other template: an item, a list, or neither. #}
+{% extends "layout" %}
+
+{% block main %}
+{%- if item %}{% include "parts/item" %}{% elif list %}{% include "parts/list" %}{% else %}{% include "parts/missing" %}{% endif %}
+{% endblock %}

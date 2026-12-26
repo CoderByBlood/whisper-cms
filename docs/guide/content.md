@@ -104,6 +104,7 @@ levels deep.
 | `updated` | date-time | no | — | When it was last changed: a date and time in UTC, not before `date`, which it needs. |
 | `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
 | `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
+| `template` | string | no | — | The template to show it with: one that the site's theme offers for its kind, such as `landing`. |
 | `sticky` | boolean | no | `false` | Whether it is kept at the top of lists: `true` or `false`. |
 | `categories` | array of strings | no | `site.default_category`, if set | The categories it is filed under: each a defined category's path, such as `guides/rust`, or its last slug when no other category ends with it; at most 100. |
 | `tags` | array of strings | no | — | Its tags: each a slug, such as `release`, defined in `content/taxonomies/tags.toml` or not; at most 100. |
@@ -121,6 +122,7 @@ levels deep.
 | `updated` | date-time | no | — | When it was last changed: a date and time in UTC, not before `date`, which it needs. |
 | `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
 | `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
+| `template` | string | no | — | The template to show it with: one that the site's theme offers for its kind, such as `landing`. |
 | `parent` | string | no | — | The page it is below: that page's path under `content/pages/`, without `.md`. |
 | `fields` | table | no | — | The values of the custom fields its kind declares in `site.toml`, keyed by name. |
 
@@ -128,6 +130,11 @@ levels deep.
 problem that says where the file belongs. A page has the field of each [custom
 taxonomy](#taxonomies) that classifies pages. A slug taken from the file name is put in composed
 form first; a file name that is not a valid slug, such as `Hello World.md`, needs a `slug` field.
+
+A theme may offer templates to choose from, such as one without a heading for landing pages. `template` names
+one of them. If the active theme does not offer it, or not for items of that kind, `whisper validate` warns with
+`template-not-offered` and says which it does offer, and the item is shown as if the field was not there. So an
+item keeps working when the site changes its theme.
 
 ## Custom content types
 

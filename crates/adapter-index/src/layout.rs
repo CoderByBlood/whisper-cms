@@ -241,7 +241,13 @@ pub fn visible_instant(visible: VisibleFrom) -> Timestamp {
 /// length has a key that is over [`LONGEST_KEY`].
 fn entry_end(indexed: &IndexedItem) -> Vec<u8> {
     let path = indexed.item.path().as_str().as_bytes();
-    let from = ascending(visible_instant(indexed.visible_from)).to_be_bytes();
+    // One that visitors never see is after every moment, and only lists of all items have it.
+    let from = if indexed.visible_from == VisibleFrom::Never {
+        u128::MAX
+    } else {
+        ascending(visible_instant(indexed.visible_from))
+    };
+    let from = from.to_be_bytes();
     let length = u16::try_from(path.len()).unwrap_or(u16::MAX).to_be_bytes();
     [path, &[0], &from, &length].concat()
 }

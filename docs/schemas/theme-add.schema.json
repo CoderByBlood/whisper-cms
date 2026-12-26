@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper theme add --format json",
+  "description": "What `whisper theme add` did (specs/032-default-theme/contracts/whisper-cli.md). `outcome` is `refused` when nothing was done.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["format", "outcome", "theme", "version", "package", "publisher", "grants", "setting"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": 1 },
+        "outcome": {
+          "description": "`unchanged` when no file was written, and `replaced` when an older version gave way.",
+          "enum": ["added", "replaced", "unchanged"]
+        },
+        "theme": { "description": "The id of the theme.", "type": "string" },
+        "version": { "description": "Its version, in the site now.", "type": "string" },
+        "package": { "$ref": "#/$defs/change" },
+        "publisher": { "$ref": "#/$defs/change" },
+        "grants": { "$ref": "#/$defs/change" },
+        "setting": { "$ref": "#/$defs/change" }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["format", "outcome", "reason", "message", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": 1 },
+        "outcome": { "const": "refused" },
+        "reason": {
+          "description": "`package-changed`, `package-newer`, `publisher-differs`, `not-added`, `no-site`, `invalid-configuration`, `invalid-policy`, `invalid-settings`, `no-settings`, `busy`, `unwritable`, `not-found`, or `unreadable`.",
+          "type": "string"
+        },
+        "message": { "type": "string" },
+        "files": {
+          "description": "The files of the site that have problems, as `whisper extension install` reports them.",
+          "type": "array",
+          "items": { "type": "object" }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "change": {
+      "description": "What was done with one part of the site.",
+      "type": "object",
+      "required": ["change", "before", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "description": "`left` is only for the setting: the site names another theme, which stays.",
+          "enum": ["added", "replaced", "unchanged", "left"]
+        },
+        "before": {
+          "description": "The version that gave way, or the other theme that stays.",
+          "type": ["string", "null"]
+        },
+        "path": { "description": "The file or folder.", "type": "string" }
+      }
+    }
+  }
+}

@@ -8,9 +8,9 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use application::index::{
-    Condition, ContentIndex, Direction, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild, IndexError,
-    IndexRebuild, IndexStore, IndexedItem, IndexedTerm, MAX_CONDITIONS, StoredContent, Test,
-    snapshot,
+    Around, Condition, ContentIndex, Direction, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild,
+    IndexError, IndexRebuild, IndexStore, IndexedItem, IndexedTerm, MAX_CONDITIONS, StoredContent,
+    Test, snapshot,
 };
 use domain::address::{Address, Target};
 use domain::configuration::TimeZoneName;
@@ -159,6 +159,34 @@ fn answers_addresses(index: &impl ContentIndex, addresses: &[(Address, Target)])
         .filter(|key| !keys.contains(key))
         .all(|key| index.by_address(&key) == Ok(None));
     found && absent
+}
+
+/// Whether `children` lists the items of `kind` below each parent and at the top, by slug: all of them, and
+/// at every moment worth asking about, those visible then.
+fn lists_children(index: &impl ContentIndex, items: &[IndexedItem], kind: ContentKind) -> bool {
+    let mut children: BTreeMap<Option<&ContentPath>, Vec<&IndexedItem>> = BTreeMap::new();
+    children.entry(None).or_default();
+    for item in items {
+        if let ContentItem::Page(page) = &item.item {
+            children.entry(page.parent()).or_default();
+            if page.kind() == kind {
+                children.entry(page.parent()).or_default().push(item);
+            }
+        }
+    }
+    let at: Vec<Option<Timestamp>> = { moments(items).into_iter().map(Some) }
+        .chain([None])
+        .collect();
+    children.into_iter().all(|(parent, mut children)| {
+        children.sort_by(|a, b| a.item.details().slug.cmp(&b.item.details().slug));
+        at.iter().all(|at| {
+            let seen = children
+                .iter()
+                .filter(|item| at.is_none_or(|at| item.visible_from.at(at)));
+            let expected: Vec<ContentId> = seen.map(|item| item.item.id()).collect();
+            index.children(kind, parent, *at).as_ref() == Ok(&expected)
+        })
+    })
 }
 
 /// The items of a dated `kind` of `items` visible at `moment` that `keep` keeps, newest first:
@@ -313,24 +341,7 @@ fn answers(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
         let newest = pages(&expected, &[1, 2, 7], |offset, limit| {
             index.newest_first(kind, offset, limit)
         });
-        let parents = items.iter().filter_map(|item| match &item.item {
-            ContentItem::Page(page) => Some(page.parent()),
-            ContentItem::Post(_) => None,
-        });
-        let children = parents.chain([None]).all(|parent| {
-            let mut expected: Vec<&IndexedItem> = items
-                .iter()
-                .filter(|item| {
-                    item.item.kind() == kind
-                        && matches!(&item.item, ContentItem::Page(page) if page.parent() == parent)
-                })
-                .collect();
-            expected.sort_by(|a, b| a.item.details().slug.cmp(&b.item.details().slug));
-            let expected: Vec<ContentId> =
-                expected.into_iter().map(|item| item.item.id()).collect();
-            index.children(kind, parent).as_ref() == Ok(&expected)
-        });
-        unknown && newest && children
+        unknown && newest && lists_children(index, items, kind)
     }) && every_item
         && slugs
 }
@@ -393,6 +404,37 @@ fn lists_visible(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
                         index.visible(moment, kind, which, offset, limit)
                     })
                 })
+        })
+    })
+}
+
+/// Whether `around` gives, at every moment worth asking about, the items before and after each of
+/// `items` in the list of its kind, whole of which `visible` is shown to give, and none for an item
+/// that is not in it.
+fn finds_neighbours(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
+    let unknown = ContentPath::new("no-such-item")
+        .into_iter()
+        .flat_map(|path| {
+            kinds(index)
+                .into_iter()
+                .map(move |kind| (kind, path.clone()))
+        })
+        .map(|(kind, path)| ContentId::new(kind, path));
+    let asked: Vec<ContentId> = { items.iter().map(|item| item.item.id()) }
+        .chain(unknown)
+        .collect();
+    moments(items).into_iter().all(|moment| {
+        kinds(index).into_iter().all(|kind| {
+            let listed = visible_at(items, moment, kind, Sticky::Any);
+            let mut expected: BTreeMap<&ContentId, Around> = BTreeMap::new();
+            for (newer, older) in listed.iter().zip(listed.iter().skip(1)) {
+                expected.entry(newer).or_default().older = Some(older.clone());
+                expected.entry(older).or_default().newer = Some(newer.clone());
+            }
+            { asked.iter().filter(|id| id.kind() == kind) }.all(|id| {
+                let expected = expected.get(id).cloned().unwrap_or_default();
+                index.around(moment, id) == Ok(expected)
+            })
         })
     })
 }
@@ -1076,13 +1118,17 @@ pub fn check<S: IndexStore>(
     let missing = matches!(store.open(), Err(IndexError::Missing));
     let built = replace(&store, items, terms, &first).is_ok();
     let opened = store.open();
-    let (round_trip, visible, next) = opened.as_ref().map_or((false, false, false), |index| {
-        (
-            index.build() == &first && answers(index, items),
-            lists_visible(index, items),
-            finds_next_change(index, items),
-        )
-    });
+    let (round_trip, visible, near, next) =
+        opened
+            .as_ref()
+            .map_or((false, false, false, false), |index| {
+                (
+                    index.build() == &first && answers(index, items),
+                    lists_visible(index, items),
+                    finds_neighbours(index, items),
+                    finds_next_change(index, items),
+                )
+            });
     let (termed, archived, filtered) = opened.as_ref().map_or((false, false, false), |index| {
         (
             answers_terms(index, terms),
@@ -1115,6 +1161,10 @@ pub fn check<S: IndexStore>(
             (
                 built && visible,
                 "visible must list the items of a dated kind visible at the moment, newest first, that the filter takes, in windows without repeats or gaps, and none of a hierarchical kind",
+            ),
+            (
+                built && near,
+                "around must give the items before and after a visible one in the list of its kind, and none for any other",
             ),
             (
                 built && next,

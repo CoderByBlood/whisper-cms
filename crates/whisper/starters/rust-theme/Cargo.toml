@@ -24,8 +24,17 @@ unsafe_code = "deny"
 [package.metadata.whispercms]
 id = "{{id}}"
 name = "{{name}}"
-# The capabilities the theme can do without, such as "log".
-optional = []
+# The capabilities the theme can do without: it writes to the log of the site only when it fails.
+optional = ["log", "read-content"]
+
+# WhisperCMS chooses each page's template by the names of the files in templates/.
+[package.metadata.whispercms.templates]
+hierarchy = true
+
+# What an author of the site can choose with `template = "landing"` in a page.
+[package.metadata.whispercms.templates.offers.landing]
+name = "Landing page, without heading and details"
+kinds = ["page"]
 
 # A project of its own, even in the folder of another.
 [workspace]

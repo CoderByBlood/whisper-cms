@@ -418,6 +418,13 @@ fn values_the_domain_refuses_are_damaged() {
     // A page whose parent is not a content path.
     let record = with_text(&encode_item(&sample_at("docs/guide")), "docs", "../docs");
     assert!(is_damaged(&decode_item(&record, &types())));
+    // A template whose name no template can have.
+    let asking = sample_indexed_items()
+        .into_iter()
+        .find(|item| item.item.details().template.is_some())
+        .unwrap();
+    let record = with_text(&encode_item(&asking), "landing", "../landing");
+    assert!(is_damaged(&decode_item(&record, &types())));
     // A published post without a date.
     let draft = sample_at("undated-a");
     let record = with_text(&encode_item(&draft), "draft", "published");
@@ -735,7 +742,17 @@ fn permalinks_length(permalinks: &domain::address::Permalinks) -> usize {
     let feeds = permalinks.feeds.as_ref();
     let feeds = feeds.map_or(0, |base| 4 + base.as_str().len());
     // After them, that there is no language, and the digest of the permitted HTML.
-    texts + 1 + date + 1 + 1 + search + 1 + feeds + 1 + 32 + 4
+    let front = permalinks.front.as_ref();
+    let pages = [
+        front.map(domain::address::FrontPage::page),
+        front.and_then(domain::address::FrontPage::posts),
+    ];
+    let pages = pages
+        .iter()
+        .flatten()
+        .map(|page| 4 + page.path().as_str().len());
+    let front = 2 + pages.sum::<usize>();
+    texts + 1 + date + 1 + 1 + search + 1 + feeds + front + 1 + 32 + 4
 }
 
 #[test]
@@ -1327,6 +1344,10 @@ fn addressed_build() -> IndexBuild {
             per_page: PerPage::new(100).unwrap(),
             search: Some(segment("find")),
             feeds: Some(segment("news")),
+            front: domain::address::FrontPage::new(
+                domain::content::ContentPath::new("welcome").unwrap(),
+                Some(domain::content::ContentPath::new("team/news").unwrap()),
+            ),
         },
         language: domain::search::Language::new("pt-BR").ok(),
         ..base
@@ -1354,6 +1375,10 @@ fn a_build_record_keeps_its_permalinks_and_bases() {
         ("cuisine", "by"),
         ("manual", "2026"),
         ("archive", ""),
+        // One page cannot be at two addresses, and each is a page's path.
+        ("team/news", "welcome"),
+        ("team/news", "../news"),
+        ("welcome", "/welcome"),
     ] {
         assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
     }

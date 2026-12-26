@@ -64,6 +64,9 @@ pub fn fields(item: &ContentItem) -> Vec<(String, FieldValue)> {
     if let Some(image) = &details.featured_image {
         fields.push(("featured_image", text(image.as_str())));
     }
+    if let Some(template) = &details.template {
+        fields.push(("template", text(template.as_str())));
+    }
     match item {
         ContentItem::Post(post) if post.sticky() => {
             fields.push(("sticky", FieldValue::Boolean(true)));

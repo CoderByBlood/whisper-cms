@@ -1,0 +1,3 @@
+{#- The date `day`: with the English name of its month, or in numbers on a site in another language. -#}
+<time datetime="{{ day }}">{% if marked %}{{ day|date("%Y-%m-%d") }}{% else %}{{ day|date("%-d %B %Y") }}{% endif %}</time>
+{#- No space after it, as text may follow. -#}

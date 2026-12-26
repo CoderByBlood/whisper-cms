@@ -7,7 +7,7 @@ use url::Url;
 
 use super::{
     Capability, EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, HostRequirement,
-    MANIFEST_SCHEMA, Requests, path,
+    MANIFEST_SCHEMA, Requests, Templates, path,
 };
 use crate::configuration::{InvalidValue, text};
 use crate::endpoint::{Endpoint, EndpointMethod, EndpointName, Endpoints, MessageLimit};
@@ -196,6 +196,8 @@ pub struct Manifest {
     pub routes: Option<Routes>,
     /// The language its templates are written in; themes only (feature 23).
     pub template_language: Option<TemplateLanguage>,
+    /// What it says about its templates; themes only (specs/032-default-theme).
+    pub templates: Templates,
     /// What it accepts of what plugins propose; only that of a theme matters.
     pub accepts: AcceptanceRules,
 }
@@ -232,6 +234,7 @@ impl Manifest {
             settings: SettingDeclarations::default(),
             routes: None,
             template_language: None,
+            templates: Templates::default(),
             accepts: AcceptanceRules::default(),
         })
     }
@@ -260,7 +263,7 @@ impl Manifest {
     /// The manifest as `extension.toml` has it, in a fixed order: the settings of
     /// [`MANIFEST_SCHEMA`] in the order of the schema, those that are not set left out, and then
     /// each capability's table in the order of the names (specs/024-extension-sdk/data-model.md), and
-    /// what a theme does not accept.
+    /// what a theme says about its templates and does not accept.
     ///
     /// ```
     /// use domain::extension::{ExtensionKind, ExtensionVersion, HostRequirement, Manifest};
@@ -361,6 +364,7 @@ impl Manifest {
             .chain(endpoints)
             .chain(services)
             .chain(declared)
+            .chain(std::iter::once(self.templates.to_toml()))
             .chain(accepts.into_iter().chain(refused))
             .chain(feeds.into_iter().chain(said))
             .collect()
@@ -435,7 +439,7 @@ fn values(shape: &EventShape) -> String {
 
 /// `text` as a basic string of TOML. No value of a manifest has a control character, which is all
 /// that a basic string cannot hold but for these two.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);
     quoted.push('"');
     for character in text.chars() {

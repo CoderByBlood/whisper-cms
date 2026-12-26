@@ -30,6 +30,21 @@ same rule is fine, dropping the check is not. Decisions recorded here are explai
   `cargo install --locked cargo-nextest cargo-llvm-cov cargo-deny cargo-audit`. CI installs exact
   versions: `cargo-nextest` 0.9.111, `cargo-llvm-cov` 0.9.4, `cargo-deny` 0.22.3, `cargo-audit` 0.23.0, and, for the weekly
   mutation run, `cargo-mutants` 27.1.0.
+- The **default theme** is the starter of themes, built: `crates/whisper/default-theme/` is generated, so never edit it
+  (AD-132). After a change of the AssemblyScript starter (`crates/whisper/starters/{theme,assemblyscript-theme}/`), of the
+  SDK in `sdk/assemblyscript/assembly/`, or of how `whisper extension build` writes a package, run `cargo xtask default-theme
+  build`. When it says that files were written, the project's owner signs the list with the command that it prints. Tests
+  fail until both are done, and refuse a key whose comment is `throwaway`, which serves while a change is not finished.
+  A new file of the theme also gets a line in `starter.rs` of `application`, and in `new.rs` and `embedded.rs` of
+  `whisper`, and needs an empty file in the package before the first build, as the program that builds it holds it.
+- Tools of the guardrail `accessibility`, never part of WhisperCMS (specs/032-default-theme research R14): one named
+  build of Chromium, and `axe-core` 4.14.1, exact in the same lock file as AssemblyScript. Nobody installs them: the
+  first run fetches Chromium with `curl`, checks its SHA-256, and unpacks it with `unzip` to
+  `~/Library/Caches/whispercms-dev/chromium/<build>/` on macOS or `~/.cache/whispercms-dev/chromium/<build>/` on Linux
+  (or in `XDG_CACHE_HOME`). It stays there for every branch and feature, and can be deleted at any time. The Chromium
+  project has no build for Linux on ARM: install one there, for example with `apt-get install chromium`, and name its
+  program in `WHISPER_CHROMIUM`, which wins on every system. To change the build, set `CHROMIUM_BUILD` in
+  `crates/xtask/src/chromium.rs` and the SHA-256 of its three archives.
 - Tools of the extension SDKs' build, never part of WhisperCMS (specs/024-extension-sdk research R19): Node.js 24 or later
   with npm, which runs the AssemblyScript compiler, and AssemblyScript `0.28.21` with the Binaryen it installs, exact in
   the lock file of `crates/whisper/tests/fixtures/sdk/assemblyscript/`. CI installs Node.js 24 with `actions/setup-node`.
@@ -40,7 +55,7 @@ same rule is fine, dropping the check is not. Decisions recorded here are explai
 
 `cargo xtask check` runs every guardrail below and reports each as `PASS`, `FAIL`, or `N/A`:
 `toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `timing`, `benchmarks`, `mobile`,
-`dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`, and `miri`. It runs all of them even when one fails,
+`dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`, `miri`, and `accessibility`. It runs all of them even when one fails,
 and exits with status 1 if any failed. `--only <guardrail>...` runs a subset. CI calls the same
 command, so local and CI results agree. The `xtask` crate implements it
 (`specs/001-workspace-guardrails/contracts/`, `specs/002-ci-pipeline/contracts/`,
@@ -54,6 +69,11 @@ required checks run every merge gate in parallel and decide whether the pull req
 (*Continuous integration*). Run any of them locally only to find the cause of a failure in CI, or
 when a change could affect speed on a platform that CI does not time.
 
+- `accessibility` has a test of `whisper` write every page of the default theme's two test sites, and Chromium without
+  a window show each at 320 and 1,280 pixels, in light and in dark. `axe-core` checks each view against WCAG 2.2, levels
+  A and AA, and none may be wider than its screen. One more page is wrong on purpose, and the guardrail fails unless
+  that is found. It takes seconds after the build, applies on macOS and Linux, and is not applicable on Windows. What it
+  cannot judge, such as reading order and use with a screen reader, is checked by hand.
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
   in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, `adapter-secrets`, `adapter-signing`,
   `adapter-index`, `adapter-markup`, `adapter-wasm`, `adapter-sandbox`, and `adapter-templates`) for every Android and iOS
@@ -363,6 +383,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 | Coverage | `cargo-llvm-cov`: lines, regions, and functions at 100 %, merged across the platform matrix | XVII |
 | No coverage exclusions | `cargo xtask check` (`source-rules`): exclusion attributes and `ignore-filename-regex` | XVII.3 |
 | Mutation testing | `cargo-mutants`, weekly on `main`; surviving mutants are filed as defects | XVII |
+| Accessibility of the default theme | `cargo xtask check` (`accessibility`): `axe-core` in a pinned Chromium, on macOS and Linux; and without a browser, on every platform, the test module `accessibility` of `whisper` | — |
 | Undefined behavior | Miri on allowlisted `unsafe` crates, through `cargo xtask check` (`miri`) | XIV.5 |
 | No target-specific `cfg` in the core | `cargo xtask check` (`source-rules`), parsing `domain` and `application` | XVIII.3 |
 
@@ -375,7 +396,7 @@ commands, so a failing check is reproduced locally with the same command.
 | Check | Runner | What runs |
 | ----- | ------ | --------- |
 | `check (linux)` | `ubuntu-latest` | every guardrail but `timing` and `benchmarks`, including the mobile builds and Miri, on several runners at once: the tests in 2 parts (`--only tests --part 1/2`), and the others |
-| `check (macos)` | `macos-latest` | the same, with the tests in 3 parts |
+| `check (macos)` | `macos-latest` | the same but for `accessibility`, with the tests in 3 parts |
 | `check (windows)` | `windows-latest` | the same, with the tests in 5 parts |
 | `timing (linux)` | `ubuntu-latest` | `cargo xtask check --only timing` in 5 parts, at the same time as `check` |
 | `benchmarks (linux)` | `ubuntu-latest` | `cargo xtask check --only benchmarks`, at the same time as `check`, with the whole history and `valgrind` from the runner's packages |

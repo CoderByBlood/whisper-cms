@@ -11,6 +11,7 @@ use crate::markup::ContentMarkup;
 use crate::serving::{AnswerError, RenderedItems, SiteView};
 use crate::telemetry::Metrics;
 use domain::theme::PageKind;
+use domain::theme::hierarchy::Step;
 
 use crate::themes::facts::{Named, fields, text};
 
@@ -21,6 +22,15 @@ pub(crate) struct Found {
     pub(crate) value: Value,
     /// What its feed is compared with, if it is one.
     pub(crate) feed: Option<Handed>,
+    /// Its step in the template hierarchy, if it is a page of the site.
+    pub(crate) step: Option<Step>,
+}
+
+impl Found {
+    /// This, at `step` of the hierarchy.
+    pub(crate) fn at(self, step: Option<Step>) -> Self {
+        Self { step, ..self }
+    }
 }
 
 /// What WhisperCMS handed over for a feed, besides the texts in its values.
@@ -38,7 +48,11 @@ pub(crate) struct Handed {
 
 impl From<Value> for Found {
     fn from(value: Value) -> Self {
-        Self { value, feed: None }
+        Self {
+            value,
+            feed: None,
+            step: None,
+        }
     }
 }
 
@@ -91,7 +105,10 @@ where
             page: Some(kind),
             entries,
         });
-        Ok(Found { value, feed })
+        Ok(Found {
+            feed,
+            ..value.into()
+        })
     }
 
     /// What is known of the feed in `format` that a theme has at its own `address`.
@@ -110,7 +127,10 @@ where
             page: None,
             entries: Vec::new(),
         });
-        Found { value, feed }
+        Found {
+            feed,
+            ..value.into()
+        }
     }
 
     /// What the feed of `of` lists, with its title and its description, which readers take for HTML; without

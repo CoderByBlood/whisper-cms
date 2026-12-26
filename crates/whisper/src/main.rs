@@ -21,6 +21,8 @@ mod secret;
 mod self_test;
 mod serve;
 mod taxonomy_list;
+mod theme_add;
+mod theme_names;
 mod theme_render;
 mod type_list;
 mod validate;
@@ -127,7 +129,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Secret(command) => secret::run(command, metrics),
         Command::Pull(args) => repository::run(args, metrics),
         Command::Integrity(args) => repository::integrity(args, metrics),
-        Command::Init(args) => init::run(args),
+        Command::Init(args) => init::run(args, metrics),
         Command::RebuildIndex(args) => rebuild_index::run(args, metrics),
         Command::Content(ContentCommand::List(args)) => content_list::run(args, metrics),
         Command::Content(ContentCommand::Render(args)) => content_render::run(args, metrics),
@@ -137,6 +139,8 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Search(args) => search::run(args, metrics),
         Command::Redirect(RedirectCommand::List(args)) => redirect_list::run(args, metrics),
         Command::Extension(command) => extension::run(command, metrics),
+        Command::Theme(ThemeCommand::Add(args)) => theme_add::run(args, metrics),
+        Command::Theme(ThemeCommand::Names(args)) => theme_names::run(args, metrics),
         Command::Theme(ThemeCommand::Render(args)) => theme_render::run(args, metrics),
         Command::Serve(args) => serve::run(args, metrics),
         Command::SelfTest(args) => match self_test::run(args) {

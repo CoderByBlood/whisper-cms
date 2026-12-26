@@ -9,6 +9,7 @@ use adapter_config::TomlFiles;
 use adapter_git::GixRepositories;
 use application::configuration::{CreatedSite, NewSite, Origin, init, starter_title};
 use application::policy::Identities;
+use application::telemetry::Metrics;
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InvalidValue, RepositorySource,
     SiteConfiguration, SiteDirectory, SiteTitle, TimeZoneName,
@@ -18,6 +19,7 @@ use domain::policy::{DisplayName, IdentityId, IdentityName, SigningKey};
 use crate::cli::InitArgs;
 use crate::instance::{current_directory, settings_location};
 use crate::report::ExitStatus;
+use crate::theme_add;
 
 /// An option's value was refused. The value itself is never shown.
 #[derive(Debug, thiserror::Error)]
@@ -74,7 +76,7 @@ fn refused(option: &'static str) -> impl FnOnce(InvalidValue) -> InvalidOption {
 }
 
 /// Runs `init` and writes what it created.
-pub fn run(args: &InitArgs) -> ExitStatus {
+pub fn run(args: &InitArgs, metrics: &impl Metrics) -> ExitStatus {
     let base = current_directory();
     let location = match settings_location(args.settings.as_deref(), &base) {
         Ok(location) => location,
@@ -88,7 +90,12 @@ pub fn run(args: &InitArgs) -> ExitStatus {
         Ok(request) => request,
         Err(error) => return crate::fail(&error, ExitStatus::Usage),
     };
-    match init(&TomlFiles, &GixRepositories::default(), &request) {
+    let theme = |repository: &Path| {
+        let wanted = (!args.no_theme).then_some(repository);
+        let added = wanted.map(|repository| theme_add::add(repository, metrics));
+        added.transpose()
+    };
+    match init(&TomlFiles, &GixRepositories::default(), &request, theme) {
         Ok(created) => {
             let administrator = request
                 .identities
@@ -177,6 +184,14 @@ fn output(created: &CreatedSite, administrator: &str, default_settings: bool) ->
         created.policy.display()
     );
     let _ = writeln!(text, "created settings {}", created.settings.display());
+    let theme = created.theme.as_ref();
+    let theme = theme.map(|added| theme_add::lines(added, &created.repository));
+    text.extend(theme);
+    let extensions = if created.theme.is_some() {
+        " extensions"
+    } else {
+        ""
+    };
     let validate = if default_settings {
         "whisper validate".to_owned()
     } else {
@@ -185,7 +200,7 @@ fn output(created: &CreatedSite, administrator: &str, default_settings: bool) ->
     let _ = write!(
         text,
         "\nnext steps:\n  1. review {} and {}\n  2. make the first signed commit:\n       git -C \
-         {repository} add site.toml policy\n       git -C {repository} commit -S -m \"Create \
+         {repository} add site.toml policy{extensions}\n       git -C {repository} commit -S -m \"Create \
          site\"\n  3. {validate}\n",
         created.site_configuration.display(),
         created.policy.display()

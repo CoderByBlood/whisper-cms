@@ -109,6 +109,18 @@ export class Answer {
   }
 
   /**
+   * A page rendered from the most specific template of the theme that fits it: for the post `hello`,
+   * `single-post-hello`, `single-post`, `single`, `singular`, or `index`. The guide to themes has the
+   * whole hierarchy. The theme needs `whispercms.templates.hierarchy` in its `package.json`, and the
+   * template `index`.
+   */
+  static hierarchy(): Answer {
+    const answer = new Answer();
+    answer.fields.set("hierarchy", true);
+    return answer;
+  }
+
+  /**
    * A feed rendered from `template`, a template of XML such as `feed.xml` for `templates/feed.xml`. Only the
    * exported `feed`, and functions that `whispercms.routes` binds to routes such as `feed:rss` or
    * `feed:rss /podcast/`, answer with one.

@@ -1,7 +1,7 @@
 //! What a request address names for visitors (specs/014-permalinks-url-resolution research R5,
 //! specs/015-redirects research R5).
 
-use domain::address::{Address, Addresses, PageNumber, Paged, RequestPath, Resolution, Target};
+use domain::address::{Address, FrontPage, PageNumber, Paged, RequestPath, Resolution, Target};
 use domain::content::{ContentKind, TermId};
 use domain::feed::{Feed, FeedFormat, FeedOf};
 use domain::redirect::{
@@ -240,14 +240,14 @@ impl<I: ContentIndex> Visitors<'_, I> {
     /// What visitors see at `request`: a trailing numbered page is split off, then the rest is
     /// looked up as an address the index stores, or else read as the shape of a date or author
     /// archive. An item is found while visitors see it, and has only its first page; a term's
-    /// archive while the term is defined or holds a visible item; a listing, a date or author
-    /// archive, and each numbered page while it holds a visible item.
+    /// archive while the term is defined or holds a visible item; the listing of the posts always;
+    /// another listing, a date or author archive, and each numbered page while it holds a visible item.
     fn present(&self, request: &RequestPath) -> Result<Option<Seen>, IndexError> {
         let (rest, page) = request
             .clone()
             .split_page(&self.index.build().permalinks.page_base);
         let page = page.unwrap_or(PageNumber::FIRST);
-        self.named(&rest)
+        self.named(&rest, page)
             .and_then(|target| self.seen(target, page, RedirectReason::Canonical))
     }
 
@@ -257,13 +257,14 @@ impl<I: ContentIndex> Visitors<'_, I> {
         let Some((rest, format)) = self.split_feed(request) else {
             return Ok(None);
         };
-        // The site has its feed also before its first post.
-        let of = match self.named(&rest)? {
-            Some(target) if target == FeedOf::Posts.page() => Some(Paged {
-                target,
+        // The feed of the posts stays at the top, whatever is at the home address.
+        let of = if rest.segments().is_empty() {
+            Some(Paged {
+                target: FeedOf::Posts.page(),
                 page: PageNumber::FIRST,
-            }),
-            _ => self.present(&rest)?.map(|page| page.target),
+            })
+        } else {
+            self.present(&rest)?.map(|page| page.target)
         };
         self.feed_of(of.as_ref(), format, RedirectReason::Canonical)
     }
@@ -323,12 +324,35 @@ impl<I: ContentIndex> Visitors<'_, I> {
         })
     }
 
-    /// What has the address of `request`, seen or not.
-    fn named(&self, request: &RequestPath) -> Result<Option<Target>, IndexError> {
+    /// What has the address of `request`, seen or not, for page `page` of it. The index has the listing of
+    /// the posts at the home address: its first page is the front page while one is in force, and the
+    /// others are the listing's still, wherever it is.
+    fn named(&self, request: &RequestPath, page: PageNumber) -> Result<Option<Target>, IndexError> {
         let addresses = self.index.build().addresses();
-        self.index
-            .by_address(&request.key())
-            .map(|stored| stored.or_else(|| addresses.shape(request.segments())))
+        self.index.by_address(&request.key()).and_then(|stored| {
+            let named = stored.or_else(|| addresses.shape(request.segments()));
+            match named {
+                Some(Target::Listing(ContentKind::Post)) if page == PageNumber::FIRST => self
+                    .front()
+                    .map(|front| front.map_or(named, |front| Some(Target::Item(front.page)))),
+                named => Ok(named),
+            }
+        })
+    }
+
+    /// What is at the address of `target`: the listing of the posts for the posts page, while it is in
+    /// force.
+    fn stands_for(&self, target: Target) -> Result<Target, IndexError> {
+        let front = self.index.build().permalinks.front.as_ref();
+        let is_posts =
+            |front: &FrontPage| matches!(&target, Target::Item(id) if front.is_posts(id));
+        if !front.is_some_and(is_posts) {
+            return Ok(target);
+        }
+        self.front().map(|front| {
+            let posts = front.and_then(|front| front.posts);
+            posts.map_or(target, |_| Target::Listing(ContentKind::Post))
+        })
     }
 
     /// Page `page` of `target`, if visitors see it.
@@ -341,14 +365,15 @@ impl<I: ContentIndex> Visitors<'_, I> {
         let Some(target) = target else {
             return Ok(None);
         };
-        self.shown(self.index.build().addresses(), &target, page)
-            .map(|address| {
+        self.stands_for(target).and_then(|target| {
+            self.shown(&target, page).map(|address| {
                 address.map(|address| Seen {
                     target: Paged { target, page },
                     address,
                     reason,
                 })
             })
+        })
     }
 
     /// Where the declared redirect that applies to `request` leads, and whether for good: one
@@ -371,7 +396,7 @@ impl<I: ContentIndex> Visitors<'_, I> {
 
     /// The address of `target`, if visitors see it.
     pub(crate) fn address_of(&self, target: &Target) -> Result<Option<Address>, IndexError> {
-        self.shown(self.index.build().addresses(), target, PageNumber::FIRST)
+        self.shown(target, PageNumber::FIRST)
     }
 
     /// What `request` named in an earlier commit: as a whole; or as a numbered page, with the
@@ -388,7 +413,7 @@ impl<I: ContentIndex> Visitors<'_, I> {
             if let (rest, Some(page)) = request.clone().split_page(page_base) {
                 // Only an archive or a listing has numbered pages.
                 let paged = self
-                    .named(&rest)?
+                    .named(&rest, page)?
                     .filter(|target| !matches!(target, Target::Item(_)));
                 return match self.seen(paged, page, RedirectReason::Automatic)? {
                     Some(seen) => Ok(Some(seen)),
@@ -414,19 +439,17 @@ impl<I: ContentIndex> Visitors<'_, I> {
 
     /// The canonical address of `target`'s page `page`, if visitors see it. The index is read
     /// through combinators rather than `?`, as its failures come only from a damaged index.
-    fn shown(
-        &self,
-        addresses: Addresses<'_>,
-        target: &Target,
-        page: PageNumber,
-    ) -> Result<Option<Address>, IndexError> {
+    fn shown(&self, target: &Target, page: PageNumber) -> Result<Option<Address>, IndexError> {
         let build = self.index.build();
+        let addresses = build.addresses();
         let offset = page.offset(build.permalinks.per_page.get());
         let first = page == PageNumber::FIRST;
         let any = |found: Vec<_>| !found.is_empty();
         let holds = match target {
             Target::Item(id) => return self.address(id).map(|address| address.filter(|_| first)),
             Target::Term(id) => self.term_holds(id, offset, first),
+            // It is there also before the first post.
+            Target::Listing(ContentKind::Post) if first => Ok(true),
             Target::Listing(kind) | Target::Date { kind, .. } | Target::Author { kind, .. } => {
                 self.held(target, *kind, offset, 1).map(any)
             }
@@ -436,15 +459,16 @@ impl<I: ContentIndex> Visitors<'_, I> {
             // Any other feed exists while its page does.
             Target::Feed(feed) => {
                 return self
-                    .shown(addresses, &feed.of.page(), PageNumber::FIRST)
+                    .shown(&feed.of.page(), PageNumber::FIRST)
                     .map(|page| page.and_then(|_| addresses.feed(feed)));
             }
         };
-        holds.map(|holds| {
-            holds
-                .then(|| addresses.target(target))
-                .flatten()
-                .map(|address| addresses.paged(address, page))
+        holds.and_then(|holds| {
+            if !holds {
+                return Ok(None);
+            }
+            let address = self.address_now(target);
+            address.map(|address| address.map(|address| addresses.paged(address, page)))
         })
     }
 

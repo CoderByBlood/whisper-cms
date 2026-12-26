@@ -1,0 +1,11 @@
+{#- The links to the pages directly `below` this one. #}
+{%- if below.items %}
+<nav aria-labelledby="below">
+<h2 id="below">{% with word = "below" %}{% include "parts/say" %}{% endwith %}</h2>
+<ul>
+{%- for one in below.items %}
+<li><a href="{{ one.address }}">{{ one.title }}</a></li>
+{%- endfor %}
+</ul>
+</nav>
+{%- endif %}

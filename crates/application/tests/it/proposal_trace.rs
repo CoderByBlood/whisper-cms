@@ -3,9 +3,10 @@
 
 use application::extensions::{Invocation, RequestPhases, TraceHeaders};
 use application::proposals::{Made, Mode};
-use application::themes::SitePage;
+use application::themes::{Chosen, SitePage};
 use domain::extension::{Ending, HostCall};
 use domain::proposal::{AcceptanceRule, AcceptanceRules, Detour, Place, ProposalRefusal};
+use domain::template::TemplateName;
 use testkit::fakes::{FakeSandbox, site_page};
 
 use crate::proposal_events::{Bus, PAGE, answer_facts, bus_with, facts, making, text};
@@ -194,6 +195,49 @@ fn a_site_without_plugins_is_traced_too() {
     assert_eq!(trace, [("x-whisper-route", "GET post".to_owned())]);
     let none = traced(&[], FakeSandbox::default(), Mode::Serving);
     assert_eq!(visit(&none, PAGE).2, []);
+}
+
+/// The header with the names that were tried for a page that `mode` traces: `tried`, and the last is used.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn templates(mode: Mode, tried: &[String]) -> Option<String> {
+    let bus = traced(&[], FakeSandbox::default(), mode);
+    let names: Vec<_> = tried
+        .iter()
+        .map(|name| TemplateName::new(name).unwrap())
+        .collect();
+    let mut page = SitePage {
+        chosen: Some(Box::new(Chosen {
+            template: names.last().unwrap().clone(),
+            tried: names,
+        })),
+        ..site_page(PAGE)
+    };
+    let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")));
+    let (answered, _) = bus.answer(proposed, || page.clone(), answer_facts);
+    let (_, trace) = bus.apply(answered, Made::Page(&mut page));
+    header(&trace, "x-whisper-template")
+}
+
+/// specs/032-default-theme/contracts/http.md, *Development mode*, and FR-020.
+#[test]
+fn the_names_of_templates_that_were_tried_are_told_in_development_only() {
+    let tried = ["category-guides/boats", "category-boats", "category"].map(str::to_owned);
+    assert_eq!(
+        templates(TRACED, &tried).as_deref(),
+        Some("category-guides/boats -, category-boats -, category used")
+    );
+    assert_eq!(templates(Mode::Serving, &tried), None);
+    let many: Vec<_> = (0..100)
+        .map(|n| format!("{}-{n}", "a".repeat(80)))
+        .collect();
+    let told = templates(DRY, &many).unwrap();
+    assert!(told.len() <= 4_096, "{}", told.len());
+    let (shown, left) = told.rsplit_once(", +").unwrap();
+    let shown = shown.split(", ").count();
+    assert_eq!(left, format!("{} more", many.len() - shown));
 }
 
 #[test]

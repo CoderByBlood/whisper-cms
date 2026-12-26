@@ -1,0 +1,35 @@
+{#- The `item` with its details, its text, and what is around it. #}
+{% include "parts/above" %}
+<article>
+<h1>{{ item.title }}</h1>
+<p class="quiet">{% if item.date %}{% with day = item.date %}{% include "parts/date" %}{% endwith %} {% endif %}{% with word = "by" %}{% include "parts/say" %}{% endwith %} {% if item.author_address %}<a href="{{ item.author_address }}" rel="author">{{ item.author }}</a>{% else %}{{ item.author }}{% endif %}
+{%- if item.updated %} · {% with word = "updated" %}{% include "parts/say" %}{% endwith %} {% with day = item.updated %}{% include "parts/date" %}{% endwith %}{% endif %}</p>
+{%- if item.image %}
+<img class="picture" src="{{ item.image }}" alt="">
+{%- endif %}
+<div class="text">{{ item.body }}</div>
+{%- for taxonomy, terms in item.terms|items if terms %}
+<div class="terms">
+<p id="terms-{{ taxonomy }}">{% if taxonomy == "categories" %}{% with word = "in" %}{% include "parts/say" %}{% endwith %}{% elif taxonomy == "tags" %}{% with word = "tags" %}{% include "parts/say" %}{% endwith %}{% else %}{{ taxonomy }}{% endif %}</p>
+<ul class="row" aria-labelledby="terms-{{ taxonomy }}">
+{%- for term in terms %}
+<li><a href="{{ term.address }}" rel="tag">{{ term.name }}</a></li>
+{%- endfor %}
+</ul>
+</div>
+{%- endfor %}
+</article>
+{% include "parts/below" %}
+{%- if around.older or around.newer %}
+<nav aria-labelledby="around">
+<h2 id="around">{% with word = "around" %}{% include "parts/say" %}{% endwith %}</h2>
+<ul>
+{%- if around.newer %}
+<li>{% with word = "newer" %}{% include "parts/say" %}{% endwith %}: <a href="{{ around.newer.address }}" rel="next">{{ around.newer.title }}</a></li>
+{%- endif %}
+{%- if around.older %}
+<li>{% with word = "older" %}{% include "parts/say" %}{% endwith %}: <a href="{{ around.older.address }}" rel="prev">{{ around.older.title }}</a></li>
+{%- endif %}
+</ul>
+</nav>
+{%- endif %}

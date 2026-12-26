@@ -396,7 +396,7 @@ states.
 
 ### 32. Default theme and template hierarchy
 
-**Status:** Planned
+**Status:** Implemented — specs/032-default-theme/
 
 Ship a first-party default theme. It implements the WordPress-equivalent template hierarchy:
 

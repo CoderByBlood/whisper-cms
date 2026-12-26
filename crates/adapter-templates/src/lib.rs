@@ -48,6 +48,8 @@ pub struct Templates;
 pub struct Compiled {
     environment: Environment<'static>,
     names: Vec<TemplateName>,
+    /// The names of those that others include or build on.
+    parts: Vec<TemplateName>,
     /// The text of each template and what the guard added to it, by name.
     sources: Sources,
 }
@@ -104,6 +106,11 @@ impl TemplateEngine for Templates {
                 Err(problem) => problems.push(problem),
             }
         }
+        let parts: BTreeSet<_> = checked
+            .iter()
+            .flat_map(|item| edges(&item.nodes))
+            .map(|edge| edge.target)
+            .collect();
         links(&mut checked);
         let mut environment = environment::environment();
         let mut compiled = BTreeMap::new();
@@ -141,9 +148,13 @@ impl TemplateEngine for Templates {
             problems.extend(text_problems.into_iter().map(|found| problem(item, found)));
         }
         if problems.is_empty() {
+            let names = || compiled.values().map(|(name, _, _)| name.clone());
             Ok(Compiled {
                 environment,
-                names: compiled.values().map(|(name, _, _)| name.clone()).collect(),
+                parts: names()
+                    .filter(|name| parts.contains(name.as_str()))
+                    .collect(),
+                names: names().collect(),
                 sources: compiled,
             })
         } else {
@@ -180,6 +191,14 @@ impl TemplateEngine for Templates {
 
     fn names<'t>(&self, templates: &'t Compiled) -> impl Iterator<Item = &'t TemplateName> {
         templates.names.iter()
+    }
+
+    fn has(&self, templates: &Compiled, name: &TemplateName) -> bool {
+        templates.sources.contains_key(name.as_str())
+    }
+
+    fn parts<'t>(&self, templates: &'t Compiled) -> impl Iterator<Item = &'t TemplateName> {
+        templates.parts.iter()
     }
 }
 

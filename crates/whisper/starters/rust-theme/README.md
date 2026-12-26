@@ -2,11 +2,15 @@
 
 The WhisperCMS theme `{{id}}`. It shows every kind of page of a site, in a light and a dark mode.
 
-- `src/lib.rs` has a handler for each kind of page. It chooses the template and its values.
-- `templates/` has the pages, and `templates/layout.html` what is around each.
+- `src/lib.rs` has one handler for every kind of page. It gives the values, and WhisperCMS chooses the template.
+- `templates/` has the pages, each named after what it shows: add `category-news.html`, and the category `news` looks as you
+  write it, without a change of code. `templates/layout.html` is what is around each, and `templates/parts/words.html` has
+  every word of the theme's own.
+- `templates/landing.html` is offered to authors: a page with `template = "landing"` is shown with it.
 - `assets/` has the style and the script of the modes. The device decides between light and dark, until
   the visitor presses the button; the browser keeps that choice, without a cookie.
-- `tests/pages.toml` asks for every kind of page of the small site in `tests/site`.
+- `tests/pages.toml` asks for every kind of page of the small site in `tests/site`, and `tests/front-page.toml`
+  for a site with a front page of its own.
 
 You need Rust with the target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`)
 and `whisper`.

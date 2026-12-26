@@ -29,7 +29,7 @@ use super::{FieldQuery, Matches, Search};
 /// version 10 is an index of `tantivy` (specs/030-site-search research R15); version 11 keeps the
 /// segment of feeds in its build record (specs/031-feeds research R3); version 12 sorts by a field by
 /// the tags of its values, without lists of their own (docs/arc42 AD-055).
-pub const INDEX_SCHEMA_VERSION: u32 = 12;
+pub const INDEX_SCHEMA_VERSION: u32 = 13;
 
 /// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
 /// moment (specs/030-site-search research R17).
@@ -292,6 +292,15 @@ pub trait IndexRebuild {
     fn commit(self, build: &IndexBuild) -> Result<(), IndexError>;
 }
 
+/// The items just before and after one, in the order of their kind.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Around {
+    /// The next one in the list, which visitors have seen for longer.
+    pub older: Option<ContentId>,
+    /// The one before it in the list.
+    pub newer: Option<ContentId>,
+}
+
 /// The queries of the index on one snapshot of it (FR-007). Any query may fail with
 /// [`IndexError::Damaged`] when a record cannot be decoded.
 pub trait ContentIndex {
@@ -343,7 +352,8 @@ pub trait ContentIndex {
     ) -> Result<Vec<ContentId>, IndexError>;
 
     /// The identities of the items of a hierarchical `kind` whose parent is `parent` (`None`: the
-    /// top ones), by slug. Empty for a dated kind.
+    /// top ones), by slug: all of them, or with a moment `at`, those whose `visible_from` is at or before it.
+    /// Empty for a dated kind.
     ///
     /// # Errors
     ///
@@ -352,6 +362,7 @@ pub trait ContentIndex {
         &self,
         kind: ContentKind,
         parent: Option<&ContentPath>,
+        at: Option<Timestamp>,
     ) -> Result<Vec<ContentId>, IndexError>;
 
     /// At most `limit` identities of the items of a dated `kind` whose `visible_from` is at or
@@ -455,6 +466,16 @@ pub trait ContentIndex {
     ///
     /// [`IndexError::Damaged`].
     fn by_address(&self, key: &AddressKey) -> Result<Option<Target>, IndexError>;
+
+    /// The items just before and after `id` among those of its kind visible at `moment`, in the order
+    /// that [`ContentIndex::visible`] gives them with [`Sticky::Any`]: whether an item is sticky makes
+    /// no difference. None for an item that is not visible or not there, and for a hierarchical kind,
+    /// which has no such order (specs/032-default-theme/contracts/library-api.md).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn around(&self, moment: Timestamp, id: &ContentId) -> Result<Around, IndexError>;
 
     /// At most `limit` identities of the items of a dated `kind` visible at `moment` whose
     /// `visible_from` is in `[from, until)`, from position `offset`, newest first as

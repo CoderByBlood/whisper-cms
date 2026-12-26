@@ -7,11 +7,13 @@ mod fixtures;
 #[path = "support/temp.rs"]
 mod temp;
 
+mod accessibility;
 mod allowlist;
 mod benchmarks;
 mod check;
 mod cli;
 mod coverage;
+mod default_theme;
 mod dependency_graph;
 mod doc_engine;
 mod doc_links;
