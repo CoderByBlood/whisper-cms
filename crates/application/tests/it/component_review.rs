@@ -90,7 +90,7 @@ impl Uses {
         let at = (&self.files, Path::new(TOP));
         let (problems, notices) = review(at, markup, rules, &self.checked, installed);
         let notices = notices.iter().map(|one| {
-            let file = one.file.strip_prefix(TOP).unwrap().display();
+            let file = below_top(&one.file);
             format!("{file} {} {} | {}", one.code, one.message, one.help)
         });
         (problems.iter().map(line).collect(), notices.collect())
@@ -106,9 +106,15 @@ impl Uses {
     }
 }
 
+/// `file` below the site, as every platform writes it.
+fn below_top(file: &Path) -> String {
+    let file = file.strip_prefix(TOP).unwrap();
+    file.to_string_lossy().replace('\\', "/")
+}
+
 /// `problem` in a line, its file below the site.
 pub fn line(problem: &Problem) -> String {
-    let file = problem.file.strip_prefix(TOP).unwrap().display();
+    let file = below_top(&problem.file);
     let Position { line, column } = problem.position.unwrap();
     let help = problem.help.as_deref().unwrap();
     format!(

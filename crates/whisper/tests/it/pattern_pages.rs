@@ -163,6 +163,7 @@ fn missing_and_looping_patterns_are_told_and_left_out() {
     let told = site.whisper(&["validate"], &[], None);
     assert_status(&told, 78);
     let told = text(&told.stdout) + &text(&told.stderr);
+    let told = told.replace('\\', "/");
     for part in [
         "content/posts/one.md:9:1",
         "did you mean `letters`?",

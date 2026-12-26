@@ -64,6 +64,7 @@ fn every_mistake_is_told_with_its_place() {
     let told = site.whisper(&validate, &[], None);
     assert_status(&told, 78);
     let told = text(&told.stdout) + &text(&told.stderr);
+    let told = told.replace('\\', "/");
     for part in [
         "content/posts/value.md:7:1",
         "must be one of `note` or `warning`",

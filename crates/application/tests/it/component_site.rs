@@ -68,7 +68,7 @@ fn nothing_but_manifests_is_read_where_none_has_components() {
     let read = shop.files.reads();
     let read: Vec<_> = read
         .iter()
-        .map(|(path, _)| path.display().to_string())
+        .map(|(path, _)| path.to_string_lossy().replace('\\', "/"))
         .collect();
     assert_eq!(
         read,
