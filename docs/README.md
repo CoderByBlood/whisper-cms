@@ -9,6 +9,7 @@ Start with [Using WhisperCMS](guide/usage.md).
 | [Usage](guide/usage.md) | The `whisper` commands, from creating a site to serving it. |
 | [Configuration](guide/configuration.md) | The site configuration and the settings of each machine. |
 | [Content](guide/content.md) | Posts, pages, custom content types, fields, and taxonomies. |
+| [Components](guide/components.md) | Components and patterns in the text of posts: using them, offering them in a plugin, and showing them in a theme. |
 | [HTTPS](guide/https.md) | Certificates, and how the server encrypts. |
 | [Secrets](guide/secrets.md) | The encrypted store for tokens and keys. |
 | [Policy](guide/policy.md) | Identities, roles, and what each may do. |

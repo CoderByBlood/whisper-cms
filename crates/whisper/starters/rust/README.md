@@ -1,6 +1,7 @@
 # {{name}}
 
-The WhisperCMS plugin `{{id}}`. It logs the path of each request.
+The WhisperCMS plugin `{{id}}`. It logs the path of each request, and has a component for content,
+`<{{package}}-notice>`, which shows a notice.
 
 You need Rust with the target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`)
 and `whisper`.

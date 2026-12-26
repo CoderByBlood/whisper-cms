@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use ammonia::{Builder, UrlRelative};
 use domain::html::{AddressUse, OutlineEntry, PermittedHtml, candidates};
 
+use crate::components::{NUMBER, PLACE};
 use crate::finish::{NOWHERE, contained, tidy};
 use crate::tags::{Token, read, write};
 
@@ -43,13 +44,28 @@ const MOST_PASSES: usize = 8;
 /// A browser moves elements that are in the wrong place, and reads the result in yet another way.
 /// So the sanitizer reads its own result until it no longer changes.
 pub(crate) fn sanitize(tokens: &[Token], permitted: &PermittedHtml) -> (String, Vec<OutlineEntry>) {
-    settle(tokens, permitted, tidy)
+    settle(tokens, &sanitizer(permitted), tidy)
+}
+
+/// `tokens` as [`sanitize`] gives them, with the marks of the places of components in them.
+pub(crate) fn sanitize_marked(
+    tokens: &[Token],
+    permitted: &PermittedHtml,
+) -> (String, Vec<OutlineEntry>) {
+    let mut sanitizer = sanitizer(permitted);
+    sanitizer
+        .add_tags([PLACE])
+        .add_tag_attributes(PLACE, [NUMBER]);
+    settle(tokens, &sanitizer, tidy)
 }
 
 /// `tokens` as [`sanitize`] gives them, but with identifiers and headings as they are: a piece of a
 /// page cannot know which identifiers the rest has.
 pub(crate) fn whole(tokens: &[Token], permitted: &PermittedHtml) -> String {
-    settle(tokens, permitted, |tokens| (contained(tokens), ())).0
+    settle(tokens, &sanitizer(permitted), |tokens| {
+        (contained(tokens), ())
+    })
+    .0
 }
 
 /// The names, as written, of the properties that the value of a `style` attribute sets.
@@ -64,10 +80,9 @@ pub(crate) fn styles(value: &str) -> impl Iterator<Item = &str> {
 /// Sanitizes `tokens`, and what `arrange` makes of the result, until nothing changes.
 fn settle<T>(
     tokens: &[Token],
-    permitted: &PermittedHtml,
+    sanitizer: &Builder<'_>,
     arrange: impl Fn(Vec<Token>) -> (Vec<Token>, T),
 ) -> (String, T) {
-    let sanitizer = sanitizer(permitted);
     let clean = |tokens: &[Token]| sanitizer.clean(&write(tokens)).to_string();
     let mut html = clean(tokens);
     let mut passes = 1;
@@ -113,7 +128,8 @@ fn sanitizer(permitted: &PermittedHtml) -> Builder<'_> {
         .strip_comments(true)
         .filter_style_properties(PermittedHtml::style_properties().collect())
         .attribute_filter(move |element, attribute, value| {
-            (attribute == NOWHERE || stays(&judge, element, attribute, value)).then(|| value.into())
+            (attribute == NOWHERE || element == PLACE || stays(&judge, element, attribute, value))
+                .then(|| value.into())
         });
     if !permitted.permits_attribute("input", "type", "text") {
         builder

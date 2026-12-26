@@ -4,7 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use adapter_markup::Markdown;
-use application::markup::{ContentMarkup, LinkAnswer};
+use application::markup::{ContentMarkup, LinkAnswer, MarkupRules};
 use domain::html::{AddressUse, PermittedHtml, RenderedContent};
 
 /// `body` rendered, and the addresses asked for, each answered by `answer`.
@@ -14,12 +14,16 @@ fn answered(
 ) -> (RenderedContent, Vec<(String, AddressUse)>) {
     let mut asked = Vec::new();
     let content = Markdown
-        .render(body, &PermittedHtml::built_in(), |written, used| {
-            asked.push((written.to_owned(), used));
-            answer(written)
-        })
+        .render(
+            body,
+            MarkupRules::html(&PermittedHtml::built_in()),
+            |written: &str, used| {
+                asked.push((written.to_owned(), used));
+                answer(written)
+            },
+        )
         .unwrap();
-    (content, asked)
+    (content.content, asked)
 }
 
 fn html(body: &str) -> String {
@@ -342,9 +346,9 @@ fn each_address_of_an_element_is_answered_by_itself() {
         ("<p src=\"/a.jpg\">x</p>", "<p>x</p>"),
     ] {
         let rendered = Markdown
-            .render(body, &PermittedHtml::built_in(), known)
+            .render(body, MarkupRules::html(&PermittedHtml::built_in()), known)
             .unwrap();
-        let html = rendered.html.replace("<p>", "").replace("</p>", "");
+        let html = rendered.content.html.replace("<p>", "").replace("</p>", "");
         let expected = expected.replace("<p>", "").replace("</p>", "");
         assert_eq!(html.trim(), expected, "{body}");
     }

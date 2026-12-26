@@ -1,12 +1,15 @@
 //! The manifest of an extension: every setting, and every problem at its place
 //! (specs/020-extension-packages/contracts/manifest.md).
 
-use application::configuration::{Problem, ProblemCode};
+use application::configuration::{Key, Node, Position, Problem, ProblemCode, Value};
 use application::extensions::{
     CAPABILITY_SCHEMA, MANIFEST_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS,
+    component_declarations,
 };
 use std::collections::BTreeSet;
+use std::path::Path;
 
+use domain::component::OfferedComponents;
 use domain::extension::{
     Capability, EventName, ExtensionKind, HomePage, Need, Requests, Templates,
 };
@@ -1524,4 +1527,241 @@ fn a_plugin_offers_widgets_to_owners() {
         told(theme("\"^0.3.11\"")),
         one("host_interface", ProblemCode::IncompatibleHost)
     );
+}
+
+/// A manifest of `id` with `more`, for host interface `host`.
+fn with_components(id: &str, host: &str, more: &str) -> Vec<Problem> {
+    let package = Package::plugin(id, "1.0.0").manifest_with("\"^0.3\"", host);
+    let checked = Shop::with(&signed(package.stating(more))).check(None, None);
+    checked.map_or_else(|refused| problems(Err::<(), _>(refused)), |_| Vec::new())
+}
+
+/// specs/036-content-components contracts/configuration.md, *`extension.toml` of a plugin*.
+#[test]
+fn a_plugin_declares_components() {
+    let facts = "[components.facts]\ndescription = \"Facts\"\n\
+                 form = \"<p>{{ time }}{% if kind == 'easy' %}!{% endif %}{{ at|date('%Y') }}</p>\"\n\
+                 [components.facts.values.time]\ntype = \"integer\"\ndescription = \"Minutes\"\nrequired = true\nmin = 1\n\
+                 [components.facts.values.kind]\ntype = \"choice\"\nvalues = [\"easy\", \"hard\"]\ndefault = \"easy\"\n\
+                 [components.facts.values.at]\ntype = \"date\"\nmin = 2020-01-01T00:00:00Z\n\
+                 [components.key]\ndescription = \"A key\"\ninside = true\ninline = true\nform = \"<kbd>{{ inside }}</kbd>\"\n";
+    let package = Package::plugin("acme/shop", "1.0.0").manifest_with("\"^0.3\"", "\"^0.3.13\"");
+    let good = Shop::with(&signed(package.stating(facts)))
+        .check(None, None)
+        .unwrap();
+    assert!(good.manifest().capabilities.is_empty());
+    let [first, key] = good.manifest().components.all() else {
+        panic!("{:?}", good.manifest().components);
+    };
+    assert_eq!((key.has_inside(), key.is_inline()), (true, true));
+    assert_eq!((first.has_inside(), first.is_inline()), (false, false));
+    assert_eq!(first.description().as_str(), "Facts");
+    let values = first.values().iter();
+    let values: Vec<_> = values
+        .map(|one| (one.name().as_str(), one.of().as_str(), one.about().required))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("time", "integer", true),
+            ("kind", "choice", false),
+            ("at", "date", false)
+        ]
+    );
+    // Older versions of the host interface have none.
+    let old = with_components("acme/shop", "\"^0.3.12\"", facts);
+    let [old] = old.as_slice() else {
+        panic!("{old:?}");
+    };
+    assert_eq!(old.code, ProblemCode::IncompatibleHost);
+    assert_eq!(
+        old.message,
+        "the plugin has components, which came with host interface 0.3.13, but `host_interface` is ^0.3.12"
+    );
+    assert_eq!(
+        old.help.as_deref(),
+        Some("write `host_interface = \"^0.3.13\"`")
+    );
+    // Only plugins have them.
+    let theme = Package::theme("acme/plain", "1.0.0").manifest_with("\"^0.3\"", "\"^0.3.13\"");
+    let theme = problems(Shop::with(&signed(theme.stating(facts))).check(None, None));
+    let why = "a theme has `[components]`, which only plugins have";
+    assert!(theme.iter().any(|one| one.message == why), "{theme:?}");
+    // A tag begins with a letter.
+    let digit = with_components("4acme/shop", "\"^0.3.13\"", facts);
+    let settings: Vec<_> = digit.iter().map(|one| one.setting.as_deref()).collect();
+    assert_eq!(
+        settings,
+        [Some("components.\"facts\""), Some("components.\"key\"")]
+    );
+}
+
+/// Each mistake in a declaration, with the setting that it is at.
+#[test]
+fn every_problem_of_a_component_is_told_at_its_place() {
+    let told = |more: &str| {
+        let found = with_components("acme/shop", "\"^0.3.13\"", more).into_iter();
+        let found = found.map(|one| {
+            assert!(one.position.is_some(), "{one:?}");
+            (one.setting.unwrap_or_default(), one.code)
+        });
+        found.collect::<Vec<_>>()
+    };
+    let one = |setting: &str, code| [(setting.to_owned(), code)];
+    let of = |part: &str| format!("components.\"facts\"{part}");
+    let table = "[components.facts]\n";
+    let head = format!("{table}description = \"x\"\n");
+    let form = format!("{head}form = \"<p>{{{{ v }}}}</p>\"\n");
+    let (value, typed) = (ProblemCode::InvalidValue, ProblemCode::WrongType);
+    let (missing, unknown) = (ProblemCode::MissingSetting, ProblemCode::UnknownSetting);
+    assert_eq!(told("components = 1\n"), one("components", typed));
+    assert_eq!(told("[components]\nfacts = 1\n"), one(&of(""), typed));
+    assert_eq!(told(&head), one(&of(".form"), missing));
+    let bare = format!("{table}form = \"<p>x</p>\"\n");
+    assert_eq!(told(&bare), one(&of(".description"), missing));
+    for (more, setting, code) in [
+        ("inside = 1\n", ".inside", typed),
+        ("inline = \"x\"\n", ".inline", typed),
+        ("title = \"x\"\n", ".title", unknown),
+        ("values = 1\n", ".values", typed),
+    ] {
+        let more = format!("{head}form = \"<p>x</p>\"\n{more}");
+        assert_eq!(told(&more), one(&of(setting), code), "{more}");
+    }
+    let odd = head.replace("facts", "Facts") + "form = \"<p>x</p>\"\n";
+    assert_eq!(told(&odd), one("components.\"Facts\"", value));
+    let listed = format!("{head}form = [\"<p>x</p>\"]\n");
+    assert_eq!(told(&listed), one(&of(".form"), typed));
+    let number = format!("{table}description = 1\nform = \"<p>x</p>\"\n");
+    assert_eq!(told(&number), one(&of(".description"), typed));
+    let empty = format!("{table}description = \"\"\nform = \"<p>x</p>\"\n");
+    assert_eq!(told(&empty), one(&of(".description"), value));
+    // The values.
+    let one_value = |more: &str| told(&format!("{form}[components.facts.values.v]\n{more}"));
+    let of_value = |part: &str| format!("components.\"facts\".values.v{part}");
+    for (more, part, code) in [
+        ("", ".type", missing),
+        ("type = 1\n", ".type", typed),
+        ("type = \"colour\"\n", ".type", value),
+        ("type = \"secret\"\n", ".type", value),
+        ("type = \"group\"\n", ".type", value),
+        ("type = \"text\"\nlist = true\n", ".list", unknown),
+        ("type = \"text\"\nlabel = \"x\"\n", ".label", unknown),
+        ("type = \"text\"\nmin = 1\n", ".min", unknown),
+        ("type = \"choice\"\n", "", missing),
+        ("type = \"integer\"\ndefault = \"x\"\n", ".default", typed),
+        (
+            "type = \"text\"\nrequired = true\ndefault = \"x\"\n",
+            ".default",
+            value,
+        ),
+        ("type = \"text\"\ndescription = 1\n", ".description", typed),
+    ] {
+        assert_eq!(one_value(more), one(&of_value(part), code), "{more}");
+    }
+    let inside =
+        format!("{head}form = \"<p>x</p>\"\n[components.facts.values.inside]\ntype = \"text\"\n");
+    assert_eq!(told(&inside), one(&of(".values.inside"), value));
+    let odd = format!("{head}form = \"<p>x</p>\"\n[components.facts.values.V]\ntype = \"text\"\n");
+    assert_eq!(told(&odd), one(&of(".values.V"), value));
+    let many = |count: usize| {
+        let values =
+            (0..count).map(|at| format!("[components.facts.values.v{at}]\ntype = \"text\"\n"));
+        let shown = (0..count).map(|at| format!("{{{{ v{at} }}}}"));
+        let shown: String = shown.collect();
+        told(&format!(
+            "{head}form = \"<p>{shown}</p>\"\n{}",
+            values.collect::<String>()
+        ))
+    };
+    assert_eq!(many(32), []);
+    assert_eq!(many(33), one(&of(".values"), value));
+    let many = |count: usize| {
+        let all = (0..count).map(|at| {
+            form.replace("facts", &format!("c{at}"))
+                .replace("{{ v }}", "x")
+        });
+        told(&all.collect::<String>())
+    };
+    assert_eq!(many(32), []);
+    assert_eq!(many(33), one("components", value));
+}
+
+/// What a project's `package.json` says of one component `facts` with `form` and the value `since`.
+fn project_components(form: Value) -> Result<OfferedComponents, Vec<Problem>> {
+    let at = |value| Node {
+        position: Position::new(1, 1),
+        value,
+    };
+    let table = |entries: Vec<(&str, Value)>| {
+        let entries = entries.into_iter().map(|(name, value)| {
+            let key = Key {
+                name: name.to_owned(),
+                position: Position::new(1, 1),
+            };
+            (key, at(value))
+        });
+        Value::Table(entries.collect())
+    };
+    let text = |text: &str| Value::String(text.to_owned());
+    let since = table(vec![
+        ("type", text("date")),
+        ("min", text("2020-01-01T00:00:00Z")),
+    ]);
+    let facts = table(vec![
+        ("description", text("Facts")),
+        ("form", form),
+        ("values", table(vec![("since", since)])),
+    ]);
+    let node = at(table(vec![("facts", facts)]));
+    component_declarations(Path::new(""), "whispercms.components", &node)
+}
+
+/// Every mistake in a form, with its line and column in the form.
+#[test]
+fn the_problems_of_a_plain_form_have_its_lines_and_columns() {
+    let form = Value::String("<p>{{ since }}{{ a }}</p>\n<b>".to_owned());
+    let found = project_components(form).unwrap_err();
+    let found: Vec<_> = found
+        .iter()
+        .map(|one| {
+            assert_eq!(one.code, ProblemCode::ComponentForm);
+            assert_eq!(one.code.as_str(), "component-form");
+            let help = one.help.as_ref();
+            assert!(help.is_some_and(|help| help.contains("components.md")));
+            let setting = "whispercms.components.\"facts\".form";
+            assert_eq!(one.setting.as_deref(), Some(setting));
+            one.message.as_str()
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "`whispercms.components.\"facts\".form`, line 1, column 15: `a` is not a value of this component",
+            "`whispercms.components.\"facts\".form`, line 2, column 1: `<b>` is not closed",
+        ]
+    );
+}
+
+/// specs/036-content-components contracts/sdk.md: a project says the same in JSON, where a form may be a list
+/// of lines and a date is a text.
+#[test]
+fn a_project_declares_components_as_a_manifest_does() {
+    let text = |text: &str| Value::String(text.to_owned());
+    let at = |value| Node {
+        position: Position::new(1, 1),
+        value,
+    };
+    let lines = vec![at(text("<p>")), at(text("{{ since }}</p>"))];
+    let listed = project_components(Value::Array(lines)).unwrap();
+    let written = project_components(text("<p>\n{{ since }}</p>"));
+    assert_eq!(written, Ok(listed.clone()));
+    assert_eq!(listed.all()[0].form().as_str(), "<p>\n{{ since }}</p>");
+    for wrong in [Value::Array(vec![at(Value::Integer(1))]), Value::Integer(1)] {
+        let problems = project_components(wrong).unwrap_err();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].code, ProblemCode::WrongType);
+        let setting = "whispercms.components.\"facts\".form";
+        assert_eq!(problems[0].setting.as_deref(), Some(setting));
+    }
 }

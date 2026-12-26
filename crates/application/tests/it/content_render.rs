@@ -69,6 +69,7 @@ impl Sample {
             base: &self.base,
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         }
     }
 
@@ -377,6 +378,7 @@ fn an_item_is_rendered_with_its_outline_whether_or_not_visitors_see_it() {
                     text: "Team".to_owned(),
                     anchor: Anchor::of("Team"),
                 }],
+                uses: Vec::new(),
             },
         };
         let store = sample.store();

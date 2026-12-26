@@ -398,6 +398,12 @@
 - **Plugins can offer widgets**: they declare them, `[widgets.<name>]`, owners place them, and `Widget` in Rust and AssemblyScript gives what each shows for a page, in `request.received` and `content.resolved`. They are proposals, so a theme can
   refuse them, with `widgets = false` below `accepts`.
 - The host interface is 0.3.12. Extensions made before run unchanged. The index stays as it is.
+- **Posts can use components**: plugins declare them, `[components.<name>]`, with typed values and a plain form, and authors write them as tags, `<acme-shop-notice kind="warning">`, with Markdown inside. No code of a plugin runs for them, and they need
+  no grant. `whisper validate` names every mistake with its place, `whisper component list` lists what there is and where it is used, and a mistake or a missing plugin costs visitors no word of the author. See `docs/guide/components.md`.
+- **Patterns** are pieces of text in `content/patterns/` that posts show with `<use-pattern name="…" />`: change the file, and every post changes. **`patterns` is now a reserved name**: a content type can no longer have it.
+- **Themes and child themes can show a component in their own way**, with a template `templates/components/<tag>.html`. Feeds and the built-in pages have the plain form.
+- Test files can test components, with `component`, and new plugins begin with one, `notice`.
+- The host interface is 0.3.13. Extensions made before run unchanged. The index has schema version 14: run `whisper rebuild-index`, or start the server.
 
 ## v0.0.1
 

@@ -35,6 +35,8 @@ fn build(schema_version: u32) -> IndexBuild {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
+        components: domain::component::Components::NONE.digest(),
+        not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
@@ -61,6 +63,7 @@ fn rules(zone: &TimeZoneName) -> SiteRules<'_> {
         base: testkit::content::sample_base(),
         html: testkit::content::default_html(),
         language: None,
+        components: domain::component::Components::NONE,
     }
 }
 
@@ -230,6 +233,25 @@ fn an_index_of_another_commit_or_time_zone_is_refused() {
     );
 }
 
+/// specs/036-content-components research R9: its content shows other components than the site has.
+#[test]
+fn an_index_with_other_components_is_refused() {
+    let components = testkit::components::of_plugins(&["acme/shop"]);
+    let (store, zone) = (store_of(&sample_indexed_items()), zone());
+    let commit = CommitId::from_bytes(COMMIT);
+    let list = |components| {
+        let rules = rules(&zone).with_components(components);
+        list_content(&store, &commit, rules, Timestamp::UNIX_EPOCH, None)
+    };
+    assert!(list(domain::component::Components::NONE).is_ok());
+    let refused = list(&components).unwrap_err();
+    assert_eq!(refused, ListError::OtherConfiguration);
+    assert!(
+        refused.to_string().contains("with other components"),
+        "{refused}"
+    );
+}
+
 #[test]
 fn a_missing_stale_or_damaged_index_is_refused() {
     let items = sample_indexed_items();
@@ -310,6 +332,7 @@ fn custom_kinds_follow_pages_by_slug_each_in_its_shape_s_order() {
         base: testkit::content::sample_base(),
         html: testkit::content::default_html(),
         language: None,
+        components: domain::component::Components::NONE,
     };
     let moment = at("2026-12-17T12:00:00Z");
     let commit = CommitId::from_bytes(COMMIT);

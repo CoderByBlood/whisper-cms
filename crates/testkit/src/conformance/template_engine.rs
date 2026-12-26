@@ -584,6 +584,7 @@ fn context() -> Value {
     let html = CleanedHtml::from(RenderedContent {
         html: "<p>x</p>".to_owned(),
         outline: Vec::new(),
+        uses: Vec::new(),
     });
     Value::fields([
         ("title", text("Tom & \"Jerry\" <b>")),

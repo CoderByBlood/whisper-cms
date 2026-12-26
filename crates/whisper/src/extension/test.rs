@@ -30,6 +30,7 @@ use application::extensions::{
 use application::index::{IndexError, IndexStore, RebuildError, index_files};
 use application::proposals::{InsertionMarkup as _, Mode, Proposing};
 use application::telemetry::Metrics;
+use domain::component::Components;
 use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::extension::trial::{Answered, Difference, MadeCall, Replied, Sent, TestFile};
 use domain::html::PermittedHtml;
@@ -45,6 +46,7 @@ use tempfile::TempDir;
 use super::report::{Done, Refusal};
 use super::resolved;
 use crate::cli::ExtensionTestArgs;
+use crate::component;
 use crate::instance::current_directory;
 use crate::parent::{self, Found};
 use crate::report::ExitStatus;
@@ -211,18 +213,21 @@ fn run_file<M: Metrics>(
     let Some(site) = &file.site else {
         return Ok(BaseAddress::parse(TestFile::BASE).map_or_default(|base| {
             let proposing = proposing(<_>::default(), base, PermittedHtml::default());
-            run_trial(&ports(sandbox, metrics, &proposing), package, file)
+            let ports = ports(sandbox, metrics, &proposing);
+            run_trial(&ports, &Markdown, package, file)
         }));
     };
     let place = folder.join(site);
     let (site, _) = load_site(&TomlFiles, metrics, &place)
         .map_err(|invalid| Refusal::invalid_files("invalid-site", invalid, TESTED))?;
     // The folder of the index is removed when the tests are over.
-    let (_folder, index) = indexed(&place, &site, TESTED, metrics)?;
+    let components = component::of_folder(&place, metrics);
+    let (_folder, index) = indexed(&place, (&site, &components), TESTED, metrics)?;
     let trial = TrialSite {
         engine: &Templates,
         index: &index,
         site: &site,
+        components: &components,
         rendered: &MemoryItems::new(RENDERED_BYTES),
         markup: &Markdown,
         built_in: &crate::serve::PAGES,
@@ -251,11 +256,11 @@ fn run_file<M: Metrics>(
 /// What the files that have problems belong to.
 const TESTED: &str = "the site of the tests";
 
-/// An index of the content of `site`, whose folder is `place`, in a folder of its own that is removed with the value.
+/// An index of the content of `site`, which has `components`, whose folder is `place`, in a folder of its own that is removed with the value.
 /// `subject` says which site it is when its content has problems.
 pub fn indexed(
     place: &Path,
-    site: &SiteConfiguration,
+    (site, components): (&SiteConfiguration, &Components),
     subject: &'static str,
     metrics: &impl Metrics,
 ) -> Result<(TempDir, <SiteIndex as IndexStore>::Index), Refusal> {
@@ -265,7 +270,7 @@ pub fn indexed(
     };
     let commit = CommitId::from_bytes([0; 20]);
     let source = (&ContentDirectory, place);
-    let rules = SiteRules::of(site);
+    let rules = SiteRules::of(site).with_components(components);
     tempfile::tempdir()
         .map_err(|error| {
             RebuildError::Index(IndexError::Unwritable {

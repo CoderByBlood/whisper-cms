@@ -19,6 +19,7 @@ use domain::address::{Address, FrontPage, PerPage, Permalinks, Segment, Structur
 use domain::configuration::{Fingerprint, TimeZoneName};
 use std::collections::{BTreeMap, BTreeSet};
 
+use domain::component::ComponentTag;
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
     ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage,
@@ -26,22 +27,23 @@ use domain::content::{
     Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName,
     TermPath, TypeSlug, VisibleFrom,
 };
-use domain::html::{Anchor, OutlineEntry, RenderedContent};
+use domain::html::{Anchor, KeptUse, OutlineEntry, RenderedContent};
 use domain::policy::IdentityName;
 use domain::redirect::{Declared, Destination, Holder, StoredRedirect};
 use domain::repository::CommitId;
 use domain::search::Language;
-use domain::template::TemplateName;
+use domain::template::{Decimal, TemplateName, Value as Shown};
 use jiff::Timestamp;
 
 use super::ports::{
     INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm, StoredContent,
+    UsesNotShown,
 };
 use crate::configuration::{Node, Position, Value};
 use crate::content::fields::field_value;
 
 /// The version of the record layout below; part of `INDEX_SCHEMA_VERSION`.
-const RECORD_VERSION: u8 = 5;
+const RECORD_VERSION: u8 = 6;
 const DATED: u8 = 0;
 const HIERARCHICAL: u8 = 1;
 const ALWAYS: u8 = 0;
@@ -301,6 +303,8 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 ///         .digest(&domain::configuration::BaseAddress::parse("https://example.com/").unwrap()),
 ///     html: domain::html::PermittedHtml::built_in().digest(),
 ///     language: None,
+///     components: domain::component::Components::NONE.digest(),
+///     not_shown: application::index::UsesNotShown::default(),
 ///     former_page_bases: Vec::new(),
 ///     digest: domain::configuration::Fingerprint::of(b"items"),
 /// };
@@ -371,6 +375,11 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     record.optional(build.language.as_ref().map(Language::as_str));
     record.0.extend_from_slice(build.redirects.as_bytes());
     record.0.extend_from_slice(build.html.as_bytes());
+    record.0.extend_from_slice(build.components.as_bytes());
+    let not_shown = build.not_shown;
+    for count in [not_shown.mistakes, not_shown.missing] {
+        record.0.extend_from_slice(&count.to_le_bytes());
+    }
     record.length(build.former_page_bases.len());
     for base in &build.former_page_bases {
         record.text(base.as_str());
@@ -416,24 +425,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
         .try_fold(types, |types, (kind, fields)| {
             types.with_fields(kind, fields).map_err(invalid)
         })?;
-    let custom = (0..reader.length()?)
-        .map(|_| {
-            let slug = TypeSlug::new(reader.text()?).map_err(invalid)?;
-            let count = u64::from_le_bytes(reader.array()?);
-            Ok((slug, count))
-        })
-        .collect::<Result<Vec<_>, IndexError>>()?;
-    let counted = custom.len();
-    let custom: BTreeMap<TypeSlug, u64> = custom.into_iter().collect();
-    if custom.len() < counted
-        || custom
-            .keys()
-            .any(|slug| types.get(ContentKind::Custom(*slug)).is_none())
-    {
-        return Err(damaged(
-            "the counts of kinds are repeated or of unknown kinds",
-        ));
-    }
+    let custom = reader.custom_counts(&types)?;
     let default_category = reader
         .optional()?
         .map(TermPath::new)
@@ -467,6 +459,8 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     let language = language.map(Language::new).transpose().map_err(invalid)?;
     let redirects = Fingerprint::from_bytes(reader.array()?);
     let html = Fingerprint::from_bytes(reader.array()?);
+    let components = Fingerprint::from_bytes(reader.array()?);
+    let not_shown = reader.uses_not_shown()?;
     let former_page_bases = reader.former_page_bases(&permalinks.page_base)?;
     let digest = Fingerprint::from_bytes(reader.array()?);
     reader.end()?;
@@ -483,14 +477,17 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
         language,
         redirects,
         html,
+        components,
+        not_shown,
         former_page_bases,
         digest,
     })
 }
 
 /// `stored` as one record: the version byte, whether there is a moment from which it is right and
-/// that moment, its HTML, then its outline, each entry its level, its text, and its anchor
-/// (specs/030-site-search research R17).
+/// that moment, its HTML, its outline, each entry its level, its text, and its anchor
+/// (specs/030-site-search research R17), then its components, each its tag, its values, and its places
+/// (specs/036-content-components research R8).
 ///
 /// ```
 /// use application::index::{StoredContent, decode_content, encode_content};
@@ -498,7 +495,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
 ///
 /// let heading = OutlineEntry { level: 2, text: "Tea".to_owned(), anchor: Anchor::of("Tea") };
 /// let html = "<h2 id=\"tea\">Tea</h2>".to_owned();
-/// let content = RenderedContent { html, outline: vec![heading] };
+/// let content = RenderedContent { html, outline: vec![heading], uses: Vec::new() };
 /// let stored = StoredContent { content, from: Some(jiff::Timestamp::UNIX_EPOCH) };
 /// assert_eq!(decode_content(&encode_content(&stored)), Ok(stored));
 /// ```
@@ -515,6 +512,10 @@ pub fn encode_content(stored: &StoredContent) -> Vec<u8> {
         record.byte(entry.level);
         record.text(&entry.text);
         record.text(entry.anchor.as_str());
+    }
+    record.length(stored.content.uses.len());
+    for one in &stored.content.uses {
+        record.kept_use(one);
     }
     record.0
 }
@@ -547,10 +548,19 @@ pub fn decode_content(bytes: &[u8]) -> Result<StoredContent, IndexError> {
             })
         })
         .collect::<Result<Vec<_>, IndexError>>()?;
-    reader.end().map(|()| StoredContent {
-        content: RenderedContent { html, outline },
-        from,
-    })
+    let uses = (0..reader.length()?)
+        .map(|_| reader.kept_use())
+        .collect::<Result<Vec<_>, IndexError>>()?;
+    reader.end()?;
+    let content = RenderedContent {
+        html,
+        outline,
+        uses,
+    };
+    if !content.is_whole() {
+        return Err(damaged("a component is in no place of its item"));
+    }
+    Ok(StoredContent { content, from })
 }
 
 /// `target`, as the addresses table stores it: the version byte, a tag byte, then an item's kind
@@ -929,6 +939,37 @@ impl Record {
         }
     }
 
+    /// A component in the HTML of an item: its tag, its values by their names, and the bytes that it and its inside
+    /// take.
+    fn kept_use(&mut self, one: &KeptUse) {
+        self.text(one.tag.as_str());
+        self.length(one.values.len());
+        for (name, value) in &one.values {
+            self.text(name);
+            match value {
+                Shown::Integer(number) => self.value(&FieldValue::Integer(*number)),
+                Shown::Decimal(number) => {
+                    self.byte(DECIMAL);
+                    self.0
+                        .extend_from_slice(&number.get().to_bits().to_le_bytes());
+                }
+                Shown::Bool(value) => self.value(&FieldValue::Boolean(*value)),
+                // Every other value of a component is text.
+                other => {
+                    self.byte(TEXT);
+                    self.text(other.written().unwrap_or_default());
+                }
+            }
+        }
+        self.length(one.whole.start);
+        self.length(one.whole.end);
+        self.byte(u8::from(one.inside.is_some()));
+        if let Some(inside) = &one.inside {
+            self.length(inside.start);
+            self.length(inside.end);
+        }
+    }
+
     /// An optional custom field value, after a byte saying whether it is present.
     fn optional_value(&mut self, value: Option<&FieldValue>) {
         self.byte(u8::from(value.is_some()));
@@ -1031,6 +1072,89 @@ impl<'a> Reader<'a> {
 
     fn length(&mut self) -> Result<u32, IndexError> {
         self.array().map(u32::from_le_bytes)
+    }
+
+    /// How many items there are of each kind of `types` that has any.
+    fn custom_counts(
+        &mut self,
+        types: &ContentTypes,
+    ) -> Result<BTreeMap<TypeSlug, u64>, IndexError> {
+        let custom = (0..self.length()?)
+            .map(|_| {
+                let slug = TypeSlug::new(self.text()?).map_err(invalid)?;
+                let count = u64::from_le_bytes(self.array()?);
+                Ok((slug, count))
+            })
+            .collect::<Result<Vec<_>, IndexError>>()?;
+        let counted = custom.len();
+        let custom: BTreeMap<TypeSlug, u64> = custom.into_iter().collect();
+        if custom.len() < counted
+            || custom
+                .keys()
+                .any(|slug| types.get(ContentKind::Custom(*slug)).is_none())
+        {
+            return Err(damaged(
+                "the counts of kinds are repeated or of unknown kinds",
+            ));
+        }
+        Ok(custom)
+    }
+
+    fn uses_not_shown(&mut self) -> Result<UsesNotShown, IndexError> {
+        let mut count = || self.array().map(u64::from_le_bytes);
+        Ok(UsesNotShown {
+            mistakes: count()?,
+            missing: count()?,
+        })
+    }
+
+    /// A component [`Record::kept_use`] wrote.
+    fn kept_use(&mut self) -> Result<KeptUse, IndexError> {
+        let tag = self.text()?;
+        let tag = ComponentTag::parse(tag).filter(|parsed| parsed.as_str() == tag);
+        let tag = tag.ok_or_else(|| damaged("a component without a tag"))?;
+        let values = (0..self.length()?)
+            .map(|_| {
+                let name = self.text()?.to_owned();
+                let value = match self.byte()? {
+                    TEXT => Shown::text(self.text()?),
+                    INTEGER => Shown::Integer(i64::from_le_bytes(self.array()?)),
+                    DECIMAL => {
+                        let number = f64::from_bits(u64::from_le_bytes(self.array()?));
+                        Shown::Decimal(Decimal::new(number).map_err(invalid)?)
+                    }
+                    BOOLEAN => Shown::Bool(self.flag()?),
+                    _ => return Err(damaged("a component has a value of no type")),
+                };
+                Ok((name, value))
+            })
+            .collect::<Result<Vec<_>, IndexError>>()?;
+        let given = values.len();
+        let values: BTreeMap<_, _> = values.into_iter().collect();
+        if values.len() < given {
+            return Err(damaged("a component has a value twice"));
+        }
+        let whole = self.range()?;
+        let inside = if self.flag()? {
+            Some(self.range()?)
+        } else {
+            None
+        };
+        Ok(KeptUse {
+            tag,
+            values,
+            whole,
+            inside,
+        })
+    }
+
+    /// The bytes from one place to another.
+    fn range(&mut self) -> Result<std::ops::Range<usize>, IndexError> {
+        let mut place = || {
+            self.length()
+                .map(|at| usize::try_from(at).unwrap_or(usize::MAX))
+        };
+        Ok(place()?..place()?)
     }
 
     /// The declared content types of a build record, each with its base and structure.

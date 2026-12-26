@@ -270,6 +270,28 @@ pub enum ProblemCode {
     PluginRoutes,
     /// A plugin that says something about templates, which only themes have.
     PluginTemplates,
+    /// A mistake in the plain form of a component (specs/036-content-components).
+    ComponentForm,
+    /// A tag of a plugin that has no such component (specs/036-content-components).
+    UnknownComponent,
+    /// A tag that two plugins of the site have.
+    ComponentTaken,
+    /// A value that a component does not have, or one that is given twice.
+    UnknownValue,
+    /// A value that does not fit what its component declares.
+    InvalidComponentValue,
+    /// A value that a component needs.
+    MissingValue,
+    /// A component that is not closed, has no beginning, or stands where it cannot.
+    MisplacedComponent,
+    /// A pattern that is not there.
+    UnknownPattern,
+    /// A pattern that shows itself.
+    PatternLoop,
+    /// More components or patterns than one body can show.
+    TooManyComponents,
+    /// A pattern with front matter.
+    PatternFrontMatter,
     /// A plugin that says what it accepts, which only themes do (specs/026-plugin-response-proposals).
     PluginAccepts,
     /// A route that is not written as routes are.
@@ -460,6 +482,17 @@ impl ProblemCode {
             Self::AssetType => "asset-type",
             Self::PluginRoutes => "plugin-routes",
             Self::PluginTemplates => "plugin-templates",
+            Self::ComponentForm => "component-form",
+            Self::UnknownComponent => "unknown-component",
+            Self::ComponentTaken => "component-taken",
+            Self::UnknownValue => "unknown-value",
+            Self::InvalidComponentValue => "invalid-component-value",
+            Self::MissingValue => "missing-value",
+            Self::MisplacedComponent => "misplaced-component",
+            Self::UnknownPattern => "unknown-pattern",
+            Self::PatternLoop => "pattern-loop",
+            Self::TooManyComponents => "too-many-components",
+            Self::PatternFrontMatter => "pattern-front-matter",
             Self::PluginAccepts => "plugin-accepts",
             Self::RouteSyntax => "route-syntax",
             Self::RouteMethod => "route-method",

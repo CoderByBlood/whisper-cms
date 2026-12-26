@@ -11,6 +11,7 @@ use application::index::{
     encode_content, encode_item, encode_redirect, encode_target, encode_term,
 };
 use domain::address::{Address, Target};
+use domain::content::PatternName;
 use domain::content::{ContentId, ContentTypes, VisibleFrom};
 use domain::redirect::StoredRedirect;
 use domain::search::{ItemWords, Place};
@@ -252,6 +253,10 @@ impl IndexRebuild for SiteRebuild {
 
     fn put_content(&mut self, id: &ContentId, content: &StoredContent) -> Result<(), IndexError> {
         self.write_plain(Record::Content, &item_key(id), &encode_content(content))
+    }
+
+    fn put_pattern(&mut self, name: &PatternName, body: &str) -> Result<(), IndexError> {
+        self.write_plain(Record::Pattern, name.as_str().as_bytes(), body.as_bytes())
     }
 
     fn put_term(&mut self, term: &IndexedTerm) -> Result<(), IndexError> {

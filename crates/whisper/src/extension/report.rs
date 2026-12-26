@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use super::{endpoints, places, services, settings};
 use crate::cli::ReportFormat;
+use crate::component;
 use crate::report::ExitStatus;
 use crate::validate::{files_json, notice_lines, report_invalid};
 
@@ -305,6 +306,7 @@ pub fn description(package: &CheckedPackage, on: OnSite<'_>) -> String {
     text.push_str(&routes(package));
     text.push_str(&places::lines_of(&manifest.templates));
     text.push_str(&places::widgets_of([manifest]));
+    text.push_str(&component::lines_of([manifest]));
     text.push_str(&refusals(manifest));
     text
 }
@@ -550,6 +552,7 @@ pub fn extension_json(package: &CheckedPackage, on: OnSite<'_>) -> Value {
         "locations": places::json_of(manifest.templates.locations.all()),
         "regions": places::json_of(manifest.templates.regions.all()),
         "widgets": places::json_of(manifest.widgets.all()),
+        "components": component::json_of(manifest),
         "not_accepted": manifest.accepts.refused().map(AcceptanceRule::key).collect::<Vec<_>>(),
         "not_accepted_in_feeds": in_feeds,
         "events": manifest.events.iter().map(|event| json!({

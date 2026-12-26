@@ -36,11 +36,16 @@ fn site(posts: usize, commits: usize) -> Site {
 
 /// [`site`], whose `site.toml` is `toml`.
 pub fn site_with(toml: &str, posts: usize, commits: usize) -> Site {
+    let body = "A line of the body of a post, long enough to give it some weight.\n".repeat(150);
+    site_of(toml, posts, commits, |_| body.clone())
+}
+
+/// [`site_with`], whose posts have the bodies that `body` gives for their numbers.
+pub fn site_of(toml: &str, posts: usize, commits: usize, body: impl Fn(usize) -> String) -> Site {
     let site = Site::new(ONE);
     if toml != site_toml(ONE) {
         site.commit("main", &[("site.toml", toml.as_bytes())]);
     }
-    let body = "A line of the body of a post, long enough to give it some weight.\n".repeat(150);
     let mut stream = format!("reset refs/heads/plain\nfrom {}\n\n", site.head("main"));
     let picture = inline("media/picture.jpg", &"p".repeat(PICTURE));
     for commit in 0..commits {
@@ -52,8 +57,9 @@ pub fn site_with(toml: &str, posts: usize, commits: usize) -> Site {
         for index in (commit..posts).step_by(commits) {
             let text = format!(
                 "+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\nstatus = \"published\"\n\
-                 date = 2026-01-01T00:00:00Z\ntags = [\"t{}\"]\n+++\n{body}",
-                index % 50
+                 date = 2026-01-01T00:00:00Z\ntags = [\"t{}\"]\n+++\n{}",
+                index % 50,
+                body(index)
             );
             stream.push_str(&inline(&format!("content/posts/p{index}.md"), &text));
         }

@@ -25,6 +25,8 @@ fn index() -> FakeIndex {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
+        components: domain::component::Components::NONE.digest(),
+        not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
@@ -232,6 +234,13 @@ impl ContentIndex for PostsForPages {
 
     fn build(&self) -> &IndexBuild {
         self.0.build()
+    }
+
+    fn pattern(
+        &self,
+        name: &domain::content::PatternName,
+    ) -> Result<Option<String>, application::index::IndexError> {
+        self.0.pattern(name)
     }
 
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, application::index::IndexError> {

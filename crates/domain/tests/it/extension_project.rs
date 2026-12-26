@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use domain::component::{Component, ComponentName, OfferedComponents};
 use domain::configuration::InvalidValue;
 use domain::content::{ContentKind, FieldRules, TypeSlug};
 use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint};
@@ -23,6 +24,7 @@ use domain::setting::{About, SettingDeclaration, SettingDeclarations, SettingNam
 use domain::template::TemplateName;
 use domain::theme::{Offer, OfferedFor, Offers, Route, Routes};
 use domain::widget::WidgetName;
+
 use serde_json::json;
 
 type TestResult = Result<(), String>;
@@ -139,6 +141,12 @@ fn each_setting_comes_from_its_place_in_the_project() {
             "widgets",
             "package.metadata.whispercms.widgets",
             "whispercms.widgets",
+        ),
+        (
+            Setting::Components,
+            "components",
+            "package.metadata.whispercms.components",
+            "whispercms.components",
         ),
         (
             Setting::Accepts,
@@ -1205,6 +1213,53 @@ fn a_plugin_offers_widgets() -> TestResult {
             [(Setting::Widgets, "invalid-value", message)]
         );
     }
+    Ok(())
+}
+
+/// specs/036-content-components contracts/sdk.md: components need the host interface that has them, and no
+/// capability.
+#[test]
+fn a_plugin_has_components() -> TestResult {
+    let error = |error| format!("{error}");
+    let name = ComponentName::new("key").map_err(error)?;
+    let about = ShownText::new("A \"key\"", ShownText::DESCRIPTION).map_err(error)?;
+    let key = Component::new(
+        name,
+        about,
+        Vec::new(),
+        (true, true),
+        "<kbd>{{ inside }}</kbd>",
+    );
+    let key = key.map_err(|unfit| format!("{unfit:?}"))?;
+    let components = OfferedComponents::new(vec![key]).map_err(error)?;
+    let having = |id: &str| RawSettings {
+        id: Some(id.to_owned()),
+        components: components.clone(),
+        ..raw()
+    };
+    let composed = |raw: &RawSettings, built: &Built| -> Result<_, String> {
+        Ok(compose(&settings(raw)?, built, &shape(Vec::new())))
+    };
+    let manifest = composed(&having("acme/hello"), &built(&[])?)?
+        .map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(manifest.components, components);
+    assert_eq!(manifest.host.to_string(), "^0.3.13");
+    assert!(manifest.capabilities.is_empty());
+    let table = "\n[components.key]\ndescription = \"A \\\"key\\\"\"\ninside = true\ninline = true\n\
+                 form = \"<kbd>{{ inside }}</kbd>\"\n";
+    let written = manifest.to_toml();
+    assert!(written.ends_with(table), "{written}");
+    let Err(problems) = composed(&having("acme/hello"), &plain_theme()?)? else {
+        return Err("a theme had components".to_owned());
+    };
+    let message = "`package.metadata.whispercms.components` has components, which only plugins have; delete it";
+    let one = |message: String| [(Setting::Components, "invalid-value", message)];
+    assert_eq!(told(&problems), one(message.to_owned()));
+    // No tag begins with a digit.
+    let read = ProjectSettings::new(Language::AssemblyScript, &having("4acme/hello")).err();
+    let why = "`key` of `whispercms.components` cannot be a component: its tag, `publisher-plugin-component`, has \
+               to begin with a letter and must not be a name that HTML has for itself";
+    assert_eq!(told(&read.unwrap_or_default()), one(why.to_owned()));
     Ok(())
 }
 

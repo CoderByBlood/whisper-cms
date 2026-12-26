@@ -52,6 +52,7 @@ fn told(
         engine: &served.themes.engine,
         index: &served.index,
         site: &served.site,
+        components: domain::component::Components::NONE,
         rendered: &served.rendered,
         markup: &served.markup,
         built_in: &SOURCES,

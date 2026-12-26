@@ -7,8 +7,8 @@ use application::extensions::{TrialLoadPorts, TrialPorts, load_trial, run_trial}
 use domain::extension::trial::{Expectation, Inputs, Outcome, Sent, Step, TestFile, Trial};
 use domain::extension::{Capability, EventName, Need};
 use testkit::fakes::{
-    FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader, FakePackageFiles,
-    FakeSandbox, FakeTemplates, proposing,
+    FakeConfigurationFiles, FakeExtensionStates, FakeMarkup, FakeMetrics, FakeModuleReader,
+    FakePackageFiles, FakeSandbox, FakeTemplates, proposing,
 };
 use testkit::packages::{Package, modules};
 use testkit::telemetry::capture;
@@ -65,7 +65,7 @@ fn a_run_records_the_plugin_and_its_tests() {
             trial("fails", Outcome::Fault),
         ],
     };
-    let (_, captured) = capture(|_| run_trial(&ports, &loaded, &file));
+    let (_, captured) = capture(|_| run_trial(&ports, &FakeMarkup, &loaded, &file));
     let spans: Vec<[String; 3]> = captured
         .spans
         .iter()

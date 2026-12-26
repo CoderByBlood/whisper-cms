@@ -61,6 +61,7 @@ use serde_json::{Value, json};
 
 use crate::certificate::{Keeper, KeptFor, NoCertificate};
 use crate::cli::{ReportFormat, ServeArgs};
+use crate::component;
 use crate::extension::endpoints::{json, lines};
 use crate::extension::{places, services, settings};
 use crate::instance::{current_directory, overrides, settings_location, variable};
@@ -346,12 +347,8 @@ fn prepare(
         },
     )
     .map_err(|error| refuse_start(format, &error))?;
-    let files = CommitFiles::open(
-        &directory.repository(),
-        &state.commit,
-        &directory.media_cache(),
-    )
-    .map_err(|error| {
+    let folders = (&directory.repository(), &directory.media_cache());
+    let files = CommitFiles::open(folders.0, &state.commit, folders.1).map_err(|error| {
         // The repository was read a moment ago, so it is the folder that cannot be used.
         refuse(format, "unwritable", &render(&error), &error.to_string());
         ExitStatus::CannotCreate
@@ -376,6 +373,7 @@ fn prepare(
     let site = ServedSite {
         index,
         site,
+        components: std::mem::take(&mut extensions.components),
         about: AboutSite::default(),
         files,
         rendered: MemoryItems::new(RENDERED_BYTES),
@@ -883,6 +881,9 @@ fn warning_text(warning: &StartWarning) -> String {
                 missing.join(", ")
             )
         }
+        StartWarning::ComponentsNotShown(uses) => {
+            format!("warning: {}", component::not_shown(*uses))
+        }
         StartWarning::WidgetsNotShown(unshown) => unshown_text(unshown),
         StartWarning::RoutesHidden { theme, routes } => {
             let routes: Vec<_> = routes.iter().map(|route| format!("`{route}`")).collect();
@@ -1061,11 +1062,12 @@ fn extensions_line(found: &Extensions) -> Option<String> {
         ([], []) => None,
         ([], _) => Some("extensions  none\n".to_owned()),
         _ => Some(format!(
-            "extensions  {}\n{}{}{}",
+            "extensions  {}\n{}{}{}{}",
             loaded.join(", "),
             handlers_line(found),
             plugin_events_line(found),
             places::widgets_of(found.loaded.iter().map(|one| one.package.manifest())),
+            component::lines_of(found.loaded.iter().map(|one| one.package.manifest())),
         )),
     }
 }
@@ -1142,6 +1144,7 @@ fn extensions_json(
                 "denied": names(extension.access.denied()),
                 "events": registered(found, extension.id()),
                 "widgets": places::json_of(manifest.widgets.all()),
+                "components": component::json_of(manifest),
             })
         })
         .collect();

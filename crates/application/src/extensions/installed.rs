@@ -24,9 +24,6 @@ use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
 use crate::themes::{Parts, ResolvedTheme, Unfit, inherit, without_parent};
 
-/// The most files, and folders, that all installed packages may have together.
-const MOST: usize = 50 * PackageLimits::FILES;
-
 /// The files with rules for Git that an install keeps beside the packages (research R12).
 const RULES: [&str; 2] = [".gitattributes", ".gitignore"];
 
@@ -306,10 +303,11 @@ where
     M: Metrics,
     T: TemplateEngine,
 {
-    let entries = match ports.files.entries(top, MOST) {
+    let most = PackageLimits::INSTALLED;
+    let entries = match ports.files.entries(top, most) {
         Ok(entries) if entries.complete => entries.found,
         Ok(_) => {
-            let reason = format!("there are more than {MOST} files or folders below this one");
+            let reason = format!("there are more than {most} files or folders below this one");
             return none_of(top, ProblemCode::TooManyFiles, reason);
         }
         Err(ReadError::NotFound) => return Vec::new(),

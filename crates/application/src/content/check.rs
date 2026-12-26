@@ -6,21 +6,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
+use domain::component::{Components, Found};
 use domain::content::{
     Conflict, ContentConflict, ContentId, ContentItem, ContentKind, ContentPath, ContentSet,
-    ContentType, ContentTypes, MAX_PAGE_LEVELS, Taxonomies, Taxonomy, TaxonomySlug, Term,
-    TermConflict, TermPath, TermPlace, TermReason, TermSet,
+    ContentType, ContentTypes, MAX_PAGE_LEVELS, PatternName, Taxonomies, Taxonomy, TaxonomySlug,
+    Term, TermConflict, TermPath, TermPlace, TermReason, TermSet,
 };
 use domain::policy::{IdentityName, PolicySet};
 
-use super::links::{FileLinks, body_problems, unknown_links};
+use super::links::{FileLinks, FoundInBody, body_problems, unknown_links};
+use super::patterns::{PATTERNS_DIRECTORY, Patterns, identify_pattern};
+use super::split::split;
 use super::terms::{TAXONOMIES_DIRECTORY, term_file};
 use super::validate::{Places, SiteRules, inspect};
 use super::{ContentEntry, ContentFiles, EntryKind, Formats, FrontMatter};
 use super::{KIND_LABELS, kind_label};
 use crate::configuration::walk::{shown, suggestion};
 use crate::configuration::{Invalid, Position, Problem, ProblemCode, ReadError};
-use crate::markup::ContentMarkup;
+use crate::markup::{ContentMarkup, FoundUse, Used};
 use crate::repository::READ_LIMIT;
 use crate::telemetry::catalogue::CONTENT_ITEMS;
 use crate::telemetry::{Label, Metrics};
@@ -48,8 +51,46 @@ pub struct CheckedContent {
     /// The file of each item that could be read. Its name may write an accent as a character of its
     /// own, while the item's path is always composed, so the one does not give the other.
     pub files: BTreeMap<ContentId, PathBuf>,
+    /// The bodies of the patterns (specs/036-content-components research R7).
+    pub patterns: BTreeMap<PatternName, String>,
+    /// The bodies that use components or patterns, and what they use, in path order. A mistake in it is no problem
+    /// here, as it must never keep a site from being served.
+    pub uses: Vec<Document>,
     /// Every problem, grouped by file in path order, if there is any.
     pub invalid: Option<Invalid>,
+}
+
+/// A body that uses components or patterns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Document {
+    /// Its file.
+    pub file: PathBuf,
+    /// The same from the top of the repository, in the letters that links use.
+    pub path: String,
+    /// The pattern that it is, if it is no item.
+    pub pattern: Option<PatternName>,
+    /// How many lines of the file are before it.
+    pub before: u32,
+    /// What it uses, in order.
+    pub uses: Vec<FoundUse>,
+}
+
+impl CheckedContent {
+    /// Everything that is used, with the body that uses it.
+    pub fn used(&self) -> impl Iterator<Item = (&Document, &FoundUse)> {
+        { self.uses.iter() }
+            .flat_map(|document| document.uses.iter().map(move |one| (document, one)))
+    }
+
+    /// How many uses there are of components that are missing where a site has `components`.
+    #[must_use]
+    pub fn missing(&self, components: &Components) -> usize {
+        let is_missing = |used: &Used| match used {
+            Used::Component(tag) => components.find(tag) == Found::Missing,
+            Used::Pattern(_) => false,
+        };
+        self.used().filter(|(_, one)| is_missing(&one.used)).count()
+    }
 }
 
 /// One item read, and where it came from.
@@ -124,21 +165,28 @@ pub fn check_content(
     let mut read = Vec::new();
     let mut others = Vec::new();
     let mut defined = TermFiles::default();
+    let mut patterns = Patterns::default();
     for (index, entry) in entries.iter().enumerate() {
         let file = root.join(&entry.path);
         match identify(entry, rules) {
             Identified::Hidden => {}
             Identified::Problem(problem) => problems.push((index, problem.at_file(&file))),
             Identified::Terms(taxonomy) => {
-                let checked = files
-                    .read(&file, READ_LIMIT)
+                let checked = { files.read(&file, READ_LIMIT) }
                     .map_err(|error| vec![read_problem(&file, error)])
                     .and_then(|bytes| term_file(&file, &bytes, formats.front_matter, &taxonomy));
                 let slug = taxonomy.slug().clone();
                 defined.add(index, file, slug, checked, &mut problems);
             }
+            Identified::Pattern(name) => {
+                let found = patterns.read((files, formats.markup), index, (name, file), rules);
+                problems.extend(found.into_iter().map(|problem| (index, problem)));
+            }
             Identified::Item(id) => match read_item(files, formats, &id, &file, rules) {
-                Ok((item, places, links, found)) => {
+                Ok((item, places, found)) => {
+                    let links = found.links;
+                    patterns.uses.extend(found.uses);
+                    let found = found.problems;
                     problems.extend(found.into_iter().map(|problem| (index, problem)));
                     read.push(Read {
                         entry: index,
@@ -158,25 +206,20 @@ pub fn check_content(
     }
     let links = read
         .iter()
-        .map(|read| (read.entry, &read.file, &read.links));
+        .map(|read| (read.entry, &read.file, &read.links))
+        .chain(patterns.links());
     let known = read.iter().map(|read| &read.id).chain(&others);
     problems.extend(unknown_links(links, known));
     let authors: Option<BTreeSet<IdentityName>> =
         policy.map(|set| set.admins().map(|admin| admin.name().clone()).collect());
     let pages = page_paths(&items, &others);
     let (set, conflicts) = ContentSet::check(items, &others, authors.as_ref());
-    let mut by_item: BTreeMap<usize, Vec<&ContentConflict>> = BTreeMap::new();
-    for conflict in &conflicts {
-        by_item.entry(conflict.index).or_default().push(conflict);
-    }
-    let mut looked_up = 0;
-    for (place, read) in read.iter().enumerate() {
-        for conflict in by_item.remove(&place).into_iter().flatten() {
-            let problem =
-                conflict_problem(conflict, read, authors.as_ref(), &pages, &mut looked_up);
-            problems.push((read.entry, problem));
-        }
-    }
+    problems.extend(conflict_problems(
+        &read,
+        &conflicts,
+        authors.as_ref(),
+        &pages,
+    ));
     record(metrics, &set, &others, &conflicts);
     let (terms, term_conflicts) = TermSet::check(rules.taxonomies, defined.definitions, &set);
     let places = TermPlaces {
@@ -209,26 +252,56 @@ pub fn check_content(
         set,
         terms,
         files: read.into_iter().map(|read| (read.id, read.file)).collect(),
+        patterns: patterns.bodies,
+        uses: patterns.uses,
         invalid: (!valid).then(|| Invalid::new(problems)),
     }
 }
 
-/// The item `id` in `file`, where its fields are, its links to content files, and the problems of
-/// its body; or the problems that leave no item.
+/// The problem of each of `conflicts` between the items `read`, with its entry. `authors` are those that the site has,
+/// if that is known, and `pages` its pages.
+fn conflict_problems(
+    read: &[Read],
+    conflicts: &[ContentConflict],
+    authors: Option<&BTreeSet<IdentityName>>,
+    pages: &[String],
+) -> Vec<(usize, Problem)> {
+    let mut by_item: BTreeMap<usize, Vec<&ContentConflict>> = BTreeMap::new();
+    for conflict in conflicts {
+        by_item.entry(conflict.index).or_default().push(conflict);
+    }
+    let mut looked_up = 0;
+    let mut problems = Vec::new();
+    for (place, read) in read.iter().enumerate() {
+        for conflict in by_item.remove(&place).into_iter().flatten() {
+            let problem = conflict_problem(conflict, read, authors, pages, &mut looked_up);
+            problems.push((read.entry, problem));
+        }
+    }
+    problems
+}
+
+/// The body of the item in `file`; `None` if it cannot be read any more.
+pub(crate) fn body_of(files: &impl ContentFiles, file: &Path) -> Option<String> {
+    let bytes = files.read(file, READ_LIMIT).ok()?;
+    split(&bytes).ok().map(|parts| parts.body.to_owned())
+}
+
+/// The item `id` in `file`, where its fields are, and what is found in its body; or the problems that leave no item.
 fn read_item(
     files: &impl ContentFiles,
     formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
     id: &ContentId,
     file: &Path,
     rules: SiteRules<'_>,
-) -> Result<(ContentItem, Places, FileLinks, Vec<Problem>), Vec<Problem>> {
+) -> Result<(ContentItem, Places, FoundInBody), Vec<Problem>> {
     files
         .read(file, READ_LIMIT)
         .map_err(|error| vec![read_problem(file, error)])
         .and_then(|bytes| {
             inspect(id, file, &bytes, formats.front_matter, rules).map(|(_, item, places, body)| {
-                let (problems, links) = body_problems(formats.markup, (id, file), body, rules);
-                (item, places, links, problems)
+                let found = body_problems(formats.markup, (&id.to_string(), file), body, rules);
+                (item, places, found)
             })
         })
 }
@@ -255,7 +328,7 @@ fn check_span(root: &Path) -> tracing::Span {
 }
 
 /// What an entry of the content folder is.
-enum Identified {
+pub(super) enum Identified {
     /// A name starting with `.`, which is ignored.
     Hidden,
     /// Not a content file.
@@ -264,6 +337,8 @@ enum Identified {
     Item(ContentId),
     /// The term file of this declared taxonomy.
     Terms(Taxonomy),
+    /// The file of this pattern.
+    Pattern(PatternName),
 }
 
 /// What a file of the content folder is to its site.
@@ -282,17 +357,22 @@ pub(crate) fn site_file(path: &Path, rules: SiteRules<'_>) -> Option<SiteFile> {
         kind: EntryKind::File,
     };
     match identify(&entry, rules) {
-        Identified::Hidden | Identified::Problem(_) => None,
+        // A pattern has no address, and nothing links to it.
+        Identified::Hidden | Identified::Problem(_) | Identified::Pattern(_) => None,
         Identified::Item(id) => Some(SiteFile::Item(id)),
         Identified::Terms(taxonomy) => Some(SiteFile::Terms(taxonomy)),
     }
 }
 
 /// A problem whose file is not known yet.
-struct Placed(Problem);
+pub(super) struct Placed(Problem);
 
 impl Placed {
-    fn new(code: ProblemCode, message: impl Into<String>, help: impl Into<String>) -> Self {
+    pub(super) fn new(
+        code: ProblemCode,
+        message: impl Into<String>,
+        help: impl Into<String>,
+    ) -> Self {
         Self(Problem::new(code, Path::new(""), message).help(Some(help.into())))
     }
 
@@ -362,6 +442,9 @@ fn identify(entry: &ContentEntry, rules: SiteRules<'_>) -> Identified {
     if text.first() == Some(&TAXONOMIES_DIRECTORY) {
         return identify_terms(&text, rules.taxonomies);
     }
+    if text.first() == Some(&PATTERNS_DIRECTORY) {
+        return identify_pattern(&text);
+    }
     let kind = text.first().and_then(|folder| rules.types.kind_of(folder));
     let (Some(kind), true) = (kind, text.len() > 1) else {
         return Identified::Problem(unexpected_folder(&text, rules.types));
@@ -396,7 +479,7 @@ fn unexpected_folder(text: &[&str], types: &ContentTypes) -> Placed {
     let folders: Vec<String> = types
         .kinds()
         .map(|kind| format!("`{}`", kind.folder()))
-        .chain(std::iter::once(format!("`{TAXONOMIES_DIRECTORY}`")))
+        .chain([TAXONOMIES_DIRECTORY, PATTERNS_DIRECTORY].map(|name| format!("`{name}`")))
         .collect();
     let message = format!(
         "only the folders {} may be in `content/`",
@@ -640,7 +723,7 @@ fn term_problem(
 }
 
 /// The problem for a content file, or the content folder, that cannot be read.
-fn read_problem(file: &Path, error: ReadError) -> Problem {
+pub(super) fn read_problem(file: &Path, error: ReadError) -> Problem {
     let (code, message, help) = match error {
         ReadError::IsLink => (
             ProblemCode::IsLink,

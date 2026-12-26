@@ -23,6 +23,7 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::cli::ThemeNamesArgs;
+use crate::component;
 use crate::extension::install::site_of;
 use crate::extension::report::{Done, Refusal, finish};
 use crate::extension::test::{RENDERED_BYTES, indexed, media};
@@ -97,11 +98,13 @@ fn tell(args: &ThemeNamesArgs, metrics: &impl Metrics) -> Result<Done, Refusal> 
         .map_err(|invalid| Refusal::invalid_files("invalid-site", invalid, SITE))?;
     let theme = { site.theme() }.map(|id| theme_of(&place, id, metrics));
     let theme = theme.transpose()?;
-    let (_folder, index) = indexed(&place, &site, SITE, metrics)?;
+    let components = component::of_folder(&place, metrics);
+    let (_folder, index) = indexed(&place, (&site, &components), SITE, metrics)?;
     let trial = TrialSite {
         engine: &Templates,
         index: &index,
         site: &site,
+        components: &components,
         rendered: &MemoryItems::new(RENDERED_BYTES),
         markup: &Markdown,
         built_in: &crate::serve::PAGES,

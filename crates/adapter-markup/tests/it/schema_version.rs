@@ -5,9 +5,9 @@
 
 use adapter_markup::Markdown;
 use application::index::INDEX_SCHEMA_VERSION;
-use application::markup::{ContentMarkup, Excess};
+use application::markup::{ContentMarkup, Excess, MarkupRules};
 use domain::configuration::Fingerprint;
-use domain::html::PermittedHtml;
+use domain::html::{PermittedHtml, RenderedContent};
 
 use crate::examples::{EXAMPLES, Example, below_the_site};
 
@@ -18,12 +18,20 @@ fn rendered() -> String {
         examples
     });
     let rendered = examples.map(|example| {
-        let content: Result<_, Excess> = Markdown.render(
+        let rendered: Result<_, Excess> = Markdown.render(
             &example.markdown,
-            &PermittedHtml::built_in(),
+            MarkupRules::html(&PermittedHtml::built_in()),
             below_the_site,
         );
-        format!("{} {content:?}\n", example.number)
+        let content = rendered.map(|rendered| rendered.content);
+        let content = content.map(|RenderedContent { html, outline, .. }| {
+            format!("RenderedContent {{ html: {html:?}, outline: {outline:?} }}")
+        });
+        let content = content.map_or_else(
+            |excess| format!("Err({excess:?})"),
+            |one| format!("Ok({one})"),
+        );
+        format!("{} {content}\n", example.number)
     });
     rendered.collect::<Vec<_>>().concat()
 }
@@ -35,7 +43,7 @@ fn html_that_changed_has_a_new_schema_version() {
         Fingerprint::of(rendered().as_bytes()).to_string(),
     );
     let known = (
-        13,
+        14,
         "sha256:ec33c57b498f80fd53f1d6564eca63493d2d6661b337f1a44c3012831bcd2f60".to_owned(),
     );
     assert_eq!(

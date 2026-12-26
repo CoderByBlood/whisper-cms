@@ -90,6 +90,9 @@ pub enum Command {
     /// Works with the regions of the site's theme and the widgets in them.
     #[command(subcommand)]
     Region(RegionCommand),
+    /// Works with the components that plugins offer to the site's content.
+    #[command(subcommand)]
+    Component(ComponentCommand),
     /// Works with the site's redirects.
     #[command(subcommand)]
     Redirect(RedirectCommand),
@@ -131,6 +134,7 @@ impl Command {
             Self::Search(_) => "search",
             Self::Menu(MenuCommand::Show(_)) => "menu-show",
             Self::Region(RegionCommand::Show(_)) => "region-show",
+            Self::Component(ComponentCommand::List(_)) => "component-list",
             Self::Redirect(RedirectCommand::List(_)) => "redirect-list",
             Self::Extension(ExtensionCommand::Validate(_)) => "extension-validate",
             Self::Extension(ExtensionCommand::Seal(_)) => "extension-seal",
@@ -232,6 +236,39 @@ pub struct RegionShowArgs {
     /// The options of every listing.
     #[command(flatten)]
     pub list: ContentListArgs,
+}
+
+/// The `component` commands (specs/036-content-components/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum ComponentCommand {
+    /// Lists every component that the site's plugins offer to its content, with its values, an example of its use,
+    /// and how often content uses it.
+    List(ComponentListArgs),
+}
+
+/// Options of `component list`.
+#[derive(Args)]
+pub struct ComponentListArgs {
+    /// The component to list, as content writes it, with each place where it is used; also one that is missing
+    /// [default: every component].
+    #[arg(value_name = "NAME")]
+    pub name: Option<String>,
+
+    /// Which site to read.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// Read this repository, without any local settings.
+    #[arg(
+        long,
+        value_name = "REPOSITORY",
+        conflicts_with_all = ["settings", "site_dir", "repository"]
+    )]
+    pub site: Option<PathBuf>,
+
+    /// How to write the list.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// The `redirect` commands (specs/015-redirects/contracts/whisper-cli.md).

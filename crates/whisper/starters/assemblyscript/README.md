@@ -1,6 +1,7 @@
 # {{name}}
 
-The WhisperCMS plugin `{{id}}`. It logs the path of each request.
+The WhisperCMS plugin `{{id}}`. It logs the path of each request, and has a component for content,
+`<{{package}}-notice>`, which shows a notice.
 
 You need Node.js and `whisper`. Install the compiler and the SDK once:
 

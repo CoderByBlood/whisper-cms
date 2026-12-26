@@ -1,6 +1,9 @@
 //! The port through which an item's body becomes safe HTML, whatever it is written in
 //! (specs/016-content-rendering contracts/library-api.md).
 
+use domain::component::{ComponentTag, Components, ValueProblem};
+use domain::configuration::TimeZoneName;
+use domain::content::PatternName;
 use domain::html::{AddressUse, PermittedHtml, RenderedContent};
 
 use crate::configuration::Position;
@@ -23,13 +26,172 @@ pub enum Excess {
     Text,
 }
 
-/// Where an address in a body leads, as the caller of [`ContentMarkup::render`] answers.
+/// Where an address in a body leads, as a [`Source`] answers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LinkAnswer {
     /// To this address.
     Leads(String),
     /// Nowhere: the link's content, or the image's alternative text, is shown alone.
     Nowhere,
+    /// Nowhere, as it is no address that content may have, for this reason. Shown as [`Self::Nowhere`]; a component
+    /// with such a value is not shown (specs/036-content-components).
+    Refused(String),
+}
+
+/// What a site gives to the HTML of a body.
+#[derive(Clone, Copy, Debug)]
+pub struct MarkupRules<'a> {
+    /// The HTML that is permitted.
+    pub html: &'a PermittedHtml,
+    /// The components in force, and the time zone in which they show dates. `None` where components and patterns are
+    /// not for: a tag of one is then as any that HTML does not have.
+    pub components: Option<(&'a Components, &'a TimeZoneName)>,
+}
+
+impl<'a> MarkupRules<'a> {
+    /// Rules for HTML that is no content, where components are not shown.
+    #[must_use]
+    pub const fn html(html: &'a PermittedHtml) -> Self {
+        let components = None;
+        Self { html, components }
+    }
+}
+
+/// What a body needs to know of its site.
+pub trait Source {
+    /// Where `written` leads, an address in the pattern `document`, or in the body itself without one.
+    fn address(
+        &mut self,
+        document: Option<&PatternName>,
+        written: &str,
+        used: AddressUse,
+    ) -> LinkAnswer;
+
+    /// The body of the pattern `name`; `None` if there is none.
+    fn pattern(&mut self, name: &PatternName) -> Option<String>;
+}
+
+/// A function that answers addresses is a source without patterns.
+impl<F: FnMut(&str, AddressUse) -> LinkAnswer> Source for F {
+    fn address(&mut self, _: Option<&PatternName>, written: &str, used: AddressUse) -> LinkAnswer {
+        self(written, used)
+    }
+
+    fn pattern(&mut self, _: &PatternName) -> Option<String> {
+        None
+    }
+}
+
+/// What a tag in a body stands for, if it is no element of HTML.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Used {
+    /// A component, whether the site has it or not.
+    Component(ComponentTag),
+    /// The pattern of this name; `None` without a name that a pattern can have.
+    Pattern(Option<PatternName>),
+}
+
+impl Used {
+    /// The tag that shows a pattern, with its name as the value `name`.
+    pub const PATTERN: &'static str = "use-pattern";
+}
+
+impl std::fmt::Display for Used {
+    /// The tag as authors write it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Component(tag) => write!(f, "<{tag}>"),
+            Self::Pattern(_) => write!(f, "<{}>", Self::PATTERN),
+        }
+    }
+}
+
+/// The use of a component or a pattern in a body: its tag, or an end tag before which none of it is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundUse {
+    /// What is used.
+    pub used: Used,
+    /// Where its tag starts.
+    pub position: Position,
+    /// Whether its inside is text that is not read as Markdown, for want of an empty line before it.
+    pub unformatted: bool,
+}
+
+/// A bound of what one body can show (specs/036-content-components FR-029).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum Bound {
+    /// Components inside each other.
+    #[error("more than {} components are inside each other", Self::COMPONENTS)]
+    Components,
+    /// Patterns inside each other.
+    #[error("more than {} patterns are inside each other", Self::PATTERNS)]
+    Patterns,
+    /// Components and patterns.
+    #[error("there are more than {} components and patterns", Self::USES)]
+    Uses,
+    /// What forms and patterns add.
+    #[error("components and patterns add more than 1 MiB")]
+    Bytes,
+    /// A limit of every body, which this one keeps without its components.
+    #[error("with its components and patterns, the body {0}")]
+    Body(Excess),
+}
+
+impl Bound {
+    /// The most components inside each other.
+    pub const COMPONENTS: usize = 16;
+    /// The most patterns inside each other.
+    pub const PATTERNS: usize = 4;
+    /// The most components and patterns, those that patterns bring included.
+    pub const USES: usize = 1_000;
+    /// The most bytes that forms and patterns add.
+    pub const BYTES: usize = 1 << 20;
+}
+
+/// Why a component or a pattern is not shown. Visitors get what stands between its tags.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UseFault {
+    /// Its plugin has components, and no such one.
+    Unknown,
+    /// Several plugins have it.
+    Taken,
+    /// A value of it does not fit the declaration.
+    Value(ValueProblem),
+    /// Its beginning has no end in the same element, or the end is after the end of one around it.
+    Unclosed,
+    /// It is an end without a beginning.
+    Unopened,
+    /// It has something between its tags, and cannot have that.
+    Inside,
+    /// It is for blocks, and stands in a sentence or in another place that holds none.
+    InText,
+    /// There is no pattern of this name, or it has none.
+    NoPattern,
+    /// It is a pattern that shows itself, in this way.
+    Loop(Vec<PatternName>),
+    /// It is the first beyond a bound.
+    Bound(Bound),
+}
+
+/// A component or a pattern that is not shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UseProblem {
+    /// What was used.
+    pub used: Used,
+    /// Where its tag starts.
+    pub position: Position,
+    /// Why it is not shown.
+    pub fault: UseFault,
+}
+
+/// The HTML of a body, and what of it is not shown as its author meant it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rendered {
+    /// The HTML, its outline, and its components.
+    pub content: RenderedContent,
+    /// The mistakes in the body itself, in its order. One within a pattern is a mistake of the pattern; but a use that
+    /// brings more than a bound permits is a mistake here.
+    pub problems: Vec<UseProblem>,
 }
 
 /// An address found in a body.
@@ -76,30 +238,38 @@ pub struct MarkupReport {
     pub refused: Vec<RefusedHtml>,
     /// The limit it is over, for which [`ContentMarkup::render`] refuses it.
     pub excess: Option<Excess>,
+    /// Every component and pattern that is used, in order. Values that are addresses are not among the links:
+    /// [`ContentMarkup::render`] asks for them.
+    pub uses: Vec<FoundUse>,
 }
 
 /// A source format: what a body written in it holds, and its safe HTML. Both methods are pure:
 /// the same arguments give the same result, and neither reads or keeps anything else.
 pub trait ContentMarkup {
-    /// Every address in `body`, and every element and attribute that `permitted` does not permit,
+    /// Every address in `body`, every component, and every element and attribute that `rules` do not permit,
     /// in order, each at its line and character counted from the start of `body`. A body it
     /// reports nothing about loses no element or attribute in [`ContentMarkup::render`], but for
     /// what the caller answers about its links. HTML comments are not reported.
-    fn inspect(&self, body: &str, permitted: &PermittedHtml) -> MarkupReport;
+    fn inspect(&self, body: &str, rules: MarkupRules<'_>) -> MarkupReport;
 
-    /// The HTML of `body`, holding only what `permitted` permits, well formed on its own, and
-    /// its outline. `answer` is asked where each address leads, in order, with the address as
+    /// The HTML of `body`, holding only what `rules` permit, well formed on its own, and
+    /// its outline. `source` is asked where each address leads, in order, with the address as
     /// written or percent-encoded, once for each place it is used. Every heading has an
     /// identifier that is unique in the result. Rendering the result again as HTML changes
     /// nothing, and an empty body gives an empty result.
     ///
+    /// Components and patterns are shown in their place. The result says where each component is. One with a mistake
+    /// is left out, and what stands between its tags stays. A value of a component is never read as HTML. A body
+    /// without them gives what it gives where they are not for (specs/036-content-components).
+    ///
     /// # Errors
     ///
-    /// The [`Excess`] that [`ContentMarkup::inspect`] reports, exactly when it reports one.
+    /// The [`Excess`] that [`ContentMarkup::inspect`] reports, exactly when it reports one: that of the body without
+    /// its components.
     fn render(
         &self,
         body: &str,
-        permitted: &PermittedHtml,
-        answer: impl FnMut(&str, AddressUse) -> LinkAnswer,
-    ) -> Result<RenderedContent, Excess>;
+        rules: MarkupRules<'_>,
+        source: impl Source,
+    ) -> Result<Rendered, Excess>;
 }

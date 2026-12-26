@@ -55,7 +55,7 @@ fn is_the_same(docs: &'static str, kind: &str, ending: &str, setting: &str) {
 #[test]
 fn the_plugin_is_built_and_tested_in_both_languages() {
     let docs = include_str!("../../../../docs/guide/extensions.md");
-    is_the_same(docs, "plugin", "3 tests, 0 failed\n", "currency");
+    is_the_same(docs, "plugin", "5 tests, 0 failed\n", "currency");
 }
 
 #[test]

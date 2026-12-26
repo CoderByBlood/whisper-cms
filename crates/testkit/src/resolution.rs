@@ -671,6 +671,8 @@ pub fn generated_site(
         permalinks,
         redirects: crate::content::default_redirects().digest(crate::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
+        components: domain::component::Components::NONE.digest(),
+        not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Segment::new("seite").into_iter().collect(),
         digest: domain::configuration::Fingerprint::of(b"index"),

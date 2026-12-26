@@ -128,6 +128,7 @@ impl Site {
                 base: testkit::content::sample_base(),
                 html: testkit::content::default_html(),
                 language: None,
+                components: domain::component::Components::NONE,
             },
             None,
         )
@@ -149,6 +150,8 @@ fn earlier() -> (FakeIndexStore, Vec<IndexedItem>) {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
+        components: domain::component::Components::NONE.digest(),
+        not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
@@ -186,6 +189,8 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
             redirects: testkit::content::default_redirects()
                 .digest(testkit::content::sample_base()),
             html: domain::html::PermittedHtml::built_in().digest(),
+            components: domain::component::Components::NONE.digest(),
+            not_shown: application::index::UsesNotShown::default(),
             language: None,
             former_page_bases: Vec::new(),
             digest: rebuilt.build.digest,
@@ -296,6 +301,7 @@ fn a_post_s_address_takes_its_first_category_or_the_default() {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         None,
     )
@@ -334,6 +340,14 @@ struct RecordingRebuild {
 }
 
 impl IndexRebuild for RecordingRebuild {
+    fn put_pattern(
+        &mut self,
+        name: &domain::content::PatternName,
+        body: &str,
+    ) -> Result<(), IndexError> {
+        self.inner.put_pattern(name, body)
+    }
+
     fn put(
         &mut self,
         item: &IndexedItem,
@@ -460,6 +474,7 @@ fn a_site_without_content_builds_an_empty_index() {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         None,
     )
@@ -491,6 +506,7 @@ fn a_missing_repository_is_refused_first() {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         None,
     );
@@ -943,6 +959,7 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         None,
     )

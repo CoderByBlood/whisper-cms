@@ -2,12 +2,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 
-use std::thread;
-use std::time::{Duration, Instant};
-
-use jiff::{SignedDuration, Timestamp};
 use testkit::http::Reply;
 
+use crate::moment::before_and_after;
 use crate::searching::{asking, post, settings, titles};
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site};
@@ -95,29 +92,16 @@ fn a_site_with_hidden_items_answers_every_search_as_the_site_without_them() {
 /// Scenario 2: without anything being done, from its moment on.
 #[test]
 fn a_scheduled_post_is_found_from_its_moment_on() {
-    let moment = Timestamp::now() + SignedDuration::from_secs(8);
-    let moment = moment.round(jiff::Unit::Second).unwrap();
-    let text = post(9, "The merger", "", "Words").replace("published", "scheduled");
-    let text = text.replace("2025-12-09T00:00:00Z", &moment.to_string());
-    let server = Serving::start(&site(&[("content/posts/later.md", &text)]), &[]);
-    let mut before = 0;
-    let began = Instant::now();
-    loop {
-        let asked = Timestamp::now();
-        let found = titles(&server, "merger");
-        let answered = Timestamp::now();
-        if answered < moment {
-            assert_eq!(found, [""; 0]);
-            before += 1;
-        } else if asked >= moment {
-            assert_eq!(found, ["The merger"]);
-            break;
-        }
-        assert!(began.elapsed() < Duration::from_mins(1));
-        thread::sleep(Duration::from_millis(50));
-    }
-    assert!(
-        before > 0,
-        "the server started too late to be asked before the moment"
+    before_and_after(
+        |moment| {
+            let text = post(9, "The merger", "", "Words").replace("published", "scheduled");
+            let text = text.replace("2025-12-09T00:00:00Z", &moment.to_string());
+            Serving::start(&site(&[("content/posts/later.md", &text)]), &[])
+        },
+        |server| titles(server, "merger"),
+        |found, come| {
+            let expected: &[&str] = if come { &["The merger"] } else { &[] };
+            assert_eq!(found, expected);
+        },
     );
 }

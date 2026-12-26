@@ -17,6 +17,7 @@ use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
 
 use crate::cli::{RebuildIndexArgs, ReportFormat};
+use crate::component;
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::report::ExitStatus;
 use crate::repository::git_status;
@@ -50,6 +51,7 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
         Err(invalid) => return refuse_invalid(args.format, &invalid, "policy"),
     };
     let store = SiteIndex::new(directory.index());
+    let components = component::of_site(&path, Some(&policy.set), metrics);
     let rebuilt = rebuild_index(
         &repository,
         &TomlFiles,
@@ -59,7 +61,7 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
         },
         &store,
         metrics,
-        SiteRules::of(&loaded.site),
+        SiteRules::of(&loaded.site).with_components(&components),
         Some(&policy.set),
     );
     match rebuilt {
@@ -112,7 +114,7 @@ fn human(rebuilt: &Rebuilt) -> String {
     let build = &rebuilt.build;
     let commit = build.commit.as_str();
     format!(
-        "indexed {}, {} {}, {} {}, {} declared and {} automatic redirects from {} (schema {}) in {:.1} s\n",
+        "indexed {}, {} {}, {} {}, {} declared and {} automatic redirects from {} (schema {}) in {:.1} s\n{}",
         items(build),
         rebuilt.terms,
         noun(rebuilt.terms, "term", "terms"),
@@ -123,6 +125,7 @@ fn human(rebuilt: &Rebuilt) -> String {
         commit.get(..12).unwrap_or(commit),
         build.schema_version,
         rebuilt.elapsed.as_secs_f64(),
+        component::not_shown(build.not_shown),
     )
 }
 
@@ -165,6 +168,10 @@ fn built_json(rebuilt: &Rebuilt) -> serde_json::Value {
         "addresses": rebuilt.addresses,
         "declared_redirects": rebuilt.declared,
         "automatic_redirects": rebuilt.automatic,
+        "components_not_shown": {
+            "mistakes": build.not_shown.mistakes,
+            "missing": build.not_shown.missing,
+        },
         "seconds": rebuilt.elapsed.as_secs_f64(),
     })
 }

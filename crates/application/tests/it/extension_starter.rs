@@ -30,6 +30,7 @@ fn each_language_has_its_own_fixed_files() {
             "Cargo.toml",
             "src/lib.rs",
             "tests/hello.toml",
+            "tests/notice.toml",
             "tests/hello.rs",
             "README.md",
             ".gitignore"
@@ -42,6 +43,7 @@ fn each_language_has_its_own_fixed_files() {
             "assembly/index.ts",
             "assembly/tsconfig.json",
             "tests/hello.toml",
+            "tests/notice.toml",
             "README.md",
             ".gitignore"
         ]

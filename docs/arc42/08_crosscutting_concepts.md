@@ -253,6 +253,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - What names a missing term or plugin, or has HTML that is not permitted, is an error of `whisper validate` and a warning of the server, which goes on without it (R-43).
   - A plugin declares each widget that it offers. Only the owner places one. A theme can refuse those of plugins, and a plugin is told neither where its widgets are nor whether they are shown.
   - Limits: 16 regions with 32 widgets each, 16 KiB for the HTML of one, 500 categories, and 16 widgets for a plugin.
+
+- **Components and patterns** ([docs/guide/components.md](../guide/components.md)): what an author writes belongs to the content, what it means to a plugin, and how it looks to the theme (AD-145).
+  - A component is a tag in Markdown with values as attributes. No code of the plugin runs for it, so it needs no grant and gives the plugin nothing.
+  - Values are text wherever they are shown, and addresses are answered as links are: one of a hidden item leads nowhere and tells nothing. The sanitizer comes last, after every component and pattern.
+  - A wrong use is an error of `whisper validate` with its line and column. A server shows the rest of the item, always with what stands inside the component, and says once at its start how many it could not show (AD-146).
+  - Limits for an item: 1,000 components and patterns, 16 components and 4 patterns inside each other, and 1 MiB of text that they add. The forms of a theme write at most 8 MiB for a page.
   - Pages being made or sent take at most 64 MiB together; a page waits until there is room.
   - A failure is one of the theme, not of the site: visitors get the content on built-in pages (AD-096).
 

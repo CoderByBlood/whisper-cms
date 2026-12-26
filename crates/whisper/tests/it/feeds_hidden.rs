@@ -1,10 +1,6 @@
 //! Process tests that a feed tells nothing of what visitors do not see (specs/031-feeds US2).
 
-use std::thread;
-use std::time::{Duration, Instant};
-
-use jiff::{SignedDuration, Timestamp};
-
+use crate::moment::before_and_after;
 use crate::serving::Serving;
 use crate::site_repository::Site;
 use crate::subscribing::{feeding, post, subscribed};
@@ -107,33 +103,26 @@ fn a_link_to_a_hidden_item_is_only_its_words() {
 /// had the feed before get it anew.
 #[test]
 fn a_scheduled_post_is_in_the_feed_from_its_moment_on() {
-    let moment = Timestamp::now() + SignedDuration::from_secs(8);
-    let moment = moment.round(jiff::Unit::Second).unwrap();
-    let text = post(9, "The merger", "", "Words").replace("published", "scheduled");
-    let text = text.replace("2025-12-09T00:00:00Z", &moment.to_string());
-    let server = Serving::start(&site("/about/", &[("content/posts/later.md", &text)]), &[]);
-    let (mut versions, began) = (Vec::new(), Instant::now());
-    loop {
-        let asked = Timestamp::now();
-        let reply = server.get("/feed/");
-        let answered = Timestamp::now();
-        let version = reply.header("etag").unwrap().to_owned();
-        let feed = subscribed(&reply);
-        if answered < moment {
-            assert_eq!(feed.titles(), ["Two", "One"]);
-            versions.push(version);
-        } else if asked >= moment {
-            assert_eq!(feed.titles(), ["The merger", "Two", "One"]);
-            assert!(!versions.contains(&version));
-            break;
-        }
-        assert!(began.elapsed() < Duration::from_mins(1));
-        thread::sleep(Duration::from_millis(50));
-    }
-    versions.dedup();
-    assert_eq!(
-        versions.len(),
-        1,
-        "the server started too late to be asked before the moment, or the version changed"
+    let mut versions = Vec::new();
+    before_and_after(
+        |moment| {
+            let text = post(9, "The merger", "", "Words").replace("published", "scheduled");
+            let text = text.replace("2025-12-09T00:00:00Z", &moment.to_string());
+            Serving::start(&site("/about/", &[("content/posts/later.md", &text)]), &[])
+        },
+        |server| server.get("/feed/"),
+        |reply, come| {
+            let version = reply.header("etag").unwrap().to_owned();
+            let feed = subscribed(&reply);
+            if come {
+                assert_eq!(feed.titles(), ["The merger", "Two", "One"]);
+                assert!(!versions.contains(&version));
+            } else {
+                assert_eq!(feed.titles(), ["Two", "One"]);
+                versions.push(version);
+            }
+        },
     );
+    versions.dedup();
+    assert_eq!(versions.len(), 1, "the version changed");
 }

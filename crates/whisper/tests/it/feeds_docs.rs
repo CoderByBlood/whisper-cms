@@ -80,7 +80,7 @@ fn the_plugin_is_built_and_tested(language: &str) {
     write(PLUGINS, "feeds", language, &folder);
     build(&shop, &folder);
     let tested = shop.tested(&[&arg(&folder)], 0);
-    assert!(tested.ends_with("1 test, 0 failed\n"), "{tested}");
+    assert!(tested.ends_with("3 tests, 0 failed\n"), "{tested}");
 }
 
 #[test]

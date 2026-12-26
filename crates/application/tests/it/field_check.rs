@@ -96,6 +96,7 @@ fn validate_with(
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
     )
 }
@@ -531,6 +532,7 @@ fn check_site(recipes: Vec<(&str, Vec<(Key, Node)>)>) -> CheckedContent {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         None,
     )

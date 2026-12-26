@@ -434,7 +434,7 @@ search box, archives, and custom HTML, and the default theme provides a sidebar 
 
 ### 36. Content components
 
-**Status:** Planned
+**Status:** Implemented — specs/036-content-components/
 
 Support typed, declarative components inside content: the equivalent of WordPress shortcodes,
 blocks, and reusable patterns. Components are validated against the schemas of the extensions

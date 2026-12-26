@@ -4,7 +4,8 @@
 //! specs/081-plugin-events/contracts/test-file.md,
 //! specs/027-plugin-endpoints/contracts/test-file.md,
 //! specs/028-outbound-network/contracts/test-file.md,
-//! specs/029-extension-configuration/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
+//! specs/029-extension-configuration/contracts/test-file.md,
+//! specs/036-content-components/contracts/sdk.md): TOML read into a [`TestFile`], with every problem
 //! at its line and column.
 
 mod services;
@@ -12,13 +13,14 @@ mod services;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use application::configuration::{Key, Node, Position, Value};
+use application::components::PROBLEMS;
+use application::configuration::{Key, Node, Position, ProblemCode, Value};
 use application::extensions::trial_settings;
 use domain::configuration::BaseAddress;
 use domain::content::{ContentDate, ContentKind, TypeSlug};
 use domain::extension::trial::{
-    EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, GivenSettings, Inputs, Level,
-    Line, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
+    ComponentUse, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, GivenSettings,
+    Inputs, Level, Line, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, ExtensionKind, HostCall, Manifest};
 use domain::feed::FeedFormat;
@@ -106,9 +108,13 @@ pub fn test_file(
     }
 }
 
+/// The keys of a test of a component, and what it expects.
+const COMPONENT_KEYS: [&str; 3] = ["name", "component", "expect"];
+const SHOWN_KEYS: [&str; 2] = ["html", "problems"];
+
 /// The keys of a file, a test, and an expectation.
 const FILE_KEYS: [&str; 4] = ["format", "site", "settings", "test"];
-const TEST_KEYS: [&str; 9] = [
+const TEST_KEYS: [&str; 10] = [
     "name",
     "moment",
     "secrets",
@@ -118,6 +124,7 @@ const TEST_KEYS: [&str; 9] = [
     "refused_settings",
     "start",
     "step",
+    "component",
 ];
 const EXPECT_KEYS: [&str; 6] = [
     "outcome",
@@ -464,7 +471,12 @@ where
 
     fn trial(&mut self, node: &Node) -> Trial {
         let entries = self.table(node, "a test");
-        self.keys(entries, &TEST_KEYS, "a test");
+        let component = get(entries, "component");
+        if component.is_some() {
+            self.keys(entries, &COMPONENT_KEYS, "a test with `component`");
+        } else {
+            self.keys(entries, &TEST_KEYS, "a test");
+        }
         let missing = "a test must have a `name`";
         let name = self
             .required(entries, "name", node.position, missing)
@@ -475,6 +487,13 @@ where
                 }
                 text
             });
+        if let Some(component) = component {
+            return Trial {
+                name,
+                component: Some(self.component(component, get(entries, "expect"))),
+                ..Trial::default()
+            };
+        }
         let grants = get(entries, "grants").map(|grants| self.grants(grants));
         let scripts = get(entries, "scripts").and_then(|scripts| self.scripts(scripts));
         let observing = Capability::ObserveRequests;
@@ -506,6 +525,7 @@ where
             refused_settings,
             start,
             steps,
+            component: None,
         };
         if get(entries, "moment").is_none() && (trial.asks() || trial.calls()) {
             let key = if trial.asks() { "get" } else { "call" };
@@ -516,6 +536,48 @@ where
             self.problem(node.position, message);
         }
         trial
+    }
+
+    /// The Markdown of `node`, which uses components of the plugin, and what must come of it by `expect`.
+    fn component(&mut self, node: &Node, expect: Option<&Node>) -> ComponentUse {
+        if self.theme() {
+            let message = "`component` is only for the tests of a plugin".to_owned();
+            self.problem(node.position, message);
+        }
+        let body = self.string(node, "`component`").unwrap_or_default();
+        let entries = expect.map_or_default(|expect| self.table(expect, "`expect`"));
+        self.keys(entries, &SHOWN_KEYS, "`expect` of a test with `component`");
+        let html = get(entries, "html").and_then(|html| self.string(html, "`html`"));
+        let problems = get(entries, "problems").map(|problems| self.component_problems(problems));
+        if get(entries, "html").is_none() && problems.is_none() {
+            let message = "a test with `component` must say in `expect` what visitors get, as `html`, or which \
+                           `problems` there are";
+            self.problem(expect.unwrap_or(node).position, message.to_owned());
+        }
+        ComponentUse {
+            body,
+            html,
+            problems: problems.unwrap_or_default(),
+        }
+    }
+
+    /// The codes of `node`, each of something that can be wrong with a use of a component.
+    fn component_problems(&mut self, node: &Node) -> Vec<String> {
+        let known = PROBLEMS.map(ProblemCode::as_str);
+        let items = self.array(node, "`problems`").iter();
+        items
+            .filter_map(|item| {
+                let code = self.string(item, "a problem")?;
+                if !known.contains(&code.as_str()) {
+                    let message = format!(
+                        "`{code}` is nothing that can be wrong with a component; it is one of {}",
+                        listed(&known)
+                    );
+                    self.problem(item.position, message);
+                }
+                Some(code)
+            })
+            .collect()
     }
 
     /// The settings of a test that has those of `own`, setting by setting before those for every test. What

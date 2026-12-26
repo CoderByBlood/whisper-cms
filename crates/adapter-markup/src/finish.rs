@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use application::markup::LinkAnswer;
 use domain::html::{AddressUse, Anchor, OutlineEntry, PermittedHtml, candidates};
 
+use crate::components::is_place;
 use crate::tags::{Pair, Token};
 
 /// Marks a link that leads nowhere, until the sanitizer has read it. Taking its tags out before
@@ -45,30 +46,38 @@ fn level(name: &str) -> Option<u8> {
     }
 }
 
+/// `token` with its addresses answered, if they are permitted. `None` for what cannot be left without its address.
+pub(crate) fn led(
+    token: Token,
+    permitted: &PermittedHtml,
+    answer: &mut impl Answer,
+) -> Option<Token> {
+    let Token::Open(name, mut attributes) = token else {
+        return Some(token);
+    };
+    if name == "input" && !permits_input(permitted, &attributes) {
+        return None;
+    }
+    attributes.retain(|(attribute, _)| attribute != NOWHERE);
+    let alternative = value(&attributes, "alt").unwrap_or_default().to_owned();
+    let (attributes, lost) = answered(&name, attributes, permitted, answer);
+    Some(match (name.as_str(), lost) {
+        ("a", true) => Token::Open(name, vec![(NOWHERE.to_owned(), String::new())]),
+        ("img", true) => Token::Text(alternative),
+        _ => Token::Open(name, attributes),
+    })
+}
+
 /// `tokens` with every address that is permitted answered, and an anchor on every heading.
 pub(crate) fn resolve(
     tokens: Vec<Token>,
     permitted: &PermittedHtml,
     answer: &mut impl Answer,
 ) -> Vec<Token> {
-    let mut resolved = Vec::with_capacity(tokens.len());
-    for token in tokens {
-        let Token::Open(name, mut attributes) = token else {
-            resolved.push(token);
-            continue;
-        };
-        if name == "input" && !permits_input(permitted, &attributes) {
-            continue;
-        }
-        attributes.retain(|(attribute, _)| attribute != NOWHERE);
-        let alternative = value(&attributes, "alt").unwrap_or_default().to_owned();
-        let (attributes, lost) = answered(&name, attributes, permitted, answer);
-        resolved.push(match (name.as_str(), lost) {
-            ("a", true) => Token::Open(name, vec![(NOWHERE.to_owned(), String::new())]),
-            ("img", true) => Token::Text(alternative),
-            _ => Token::Open(name, attributes),
-        });
-    }
+    let tokens = tokens.into_iter();
+    let mut resolved: Vec<_> = tokens
+        .filter_map(|token| led(token, permitted, answer))
+        .collect();
     anchors(&mut resolved);
     resolved
 }
@@ -95,14 +104,14 @@ fn answered(
                     .into_iter()
                     .filter_map(|(address, size)| match answer(address, used) {
                         LinkAnswer::Leads(to) => Some(format!("{to} {size}").trim().to_owned()),
-                        LinkAnswer::Nowhere => None,
+                        LinkAnswer::Nowhere | LinkAnswer::Refused(_) => None,
                     })
                     .collect();
                 return (!led.is_empty()).then(|| (attribute, led.join(", ")));
             }
             match answer(&written, used) {
                 LinkAnswer::Leads(to) => Some((attribute, to)),
-                LinkAnswer::Nowhere => {
+                LinkAnswer::Nowhere | LinkAnswer::Refused(_) => {
                     lost = lost || matches!(attribute.as_str(), "href" | "src");
                     None
                 }
@@ -167,7 +176,8 @@ pub(crate) fn contained(tokens: Vec<Token>) -> Vec<Token> {
                 true
             }
             Token::Text(text) => {
-                if matches!(kept.last(), Some(Token::Open(name, _)) if name == "pre") {
+                let mut before = kept.iter().rev().filter(|token| !is_place(token));
+                if matches!(before.next(), Some(Token::Open(name, _)) if name == "pre") {
                     let trimmed = text.trim_start_matches('\n').len();
                     text.drain(..text.len() - trimmed);
                 }
@@ -183,7 +193,7 @@ pub(crate) fn contained(tokens: Vec<Token>) -> Vec<Token> {
 
 /// Removes identifiers that are empty, have spaces, or were given before, gives each heading
 /// without one its anchor, and returns the outline.
-fn anchors(tokens: &mut [Token]) -> Vec<OutlineEntry> {
+pub(crate) fn anchors(tokens: &mut [Token]) -> Vec<OutlineEntry> {
     let mut taken: BTreeSet<String> = BTreeSet::new();
     for token in tokens.iter_mut() {
         if let Token::Open(_, attributes) = token {

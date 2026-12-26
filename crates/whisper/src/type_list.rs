@@ -21,8 +21,13 @@ pub fn run(args: &TypeListArgs, metrics: &impl Metrics) -> ExitStatus {
         None,
         args.format,
         metrics,
-        |store, commit, site, _| {
-            list_types(store, commit, SiteRules::of(site)).map_err(Refusal::from)
+        |store, commit, (site, components), _| {
+            list_types(
+                store,
+                commit,
+                SiteRules::of(site).with_components(components),
+            )
+            .map_err(Refusal::from)
         },
         human,
         json,

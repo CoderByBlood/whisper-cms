@@ -18,6 +18,7 @@ fn html(text: &str) -> Value {
     Value::Html(CleanedHtml::from(RenderedContent {
         html: text.to_owned(),
         outline: Vec::new(),
+        uses: Vec::new(),
     }))
 }
 

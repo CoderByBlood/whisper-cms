@@ -319,7 +319,7 @@ fn listed(
     list_regions(
         &index,
         &checked.commit,
-        &checked.site,
+        (&checked.site, domain::component::Components::NONE),
         both,
         &FakeMarkup,
         asked,
@@ -510,7 +510,7 @@ fn a_read_that_fails_fails_the_list_and_the_search_for_what_is_wrong() {
         list_regions(
             &store(left),
             &checked.commit,
-            &checked.site,
+            (&checked.site, domain::component::Components::NONE),
             both,
             &FakeMarkup,
             asked,

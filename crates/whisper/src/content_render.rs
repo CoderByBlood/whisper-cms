@@ -18,8 +18,8 @@ pub fn run(args: &ContentRenderArgs, metrics: &impl Metrics) -> ExitStatus {
         args.at.as_deref(),
         args.format,
         metrics,
-        |store, commit, site, moment| {
-            let rules = SiteRules::of(site);
+        |store, commit, (site, components), moment| {
+            let rules = SiteRules::of(site).with_components(components);
             item_named(&args.item, rules.types)
                 .ok_or(RenderError::NotFound)
                 .and_then(|id| render_content(store, &Markdown, commit, rules, &id, moment))

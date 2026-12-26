@@ -5,6 +5,7 @@ use std::borrow::Borrow;
 use std::sync::{Arc, OnceLock};
 
 use domain::address::{PageNumber, Target};
+use domain::component::Components;
 use domain::configuration::SiteConfiguration;
 use domain::content::{ContentId, ContentKind, VisibleFrom};
 use domain::html::RenderedContent;
@@ -68,6 +69,8 @@ pub struct SiteView<'a, I, K, P, M> {
     pub index: &'a I,
     /// The configuration of the commit.
     pub site: &'a SiteConfiguration,
+    /// The components of the plugins that are loaded.
+    pub components: &'a Components,
     /// What is told of it as a whole.
     pub about: &'a AboutSite,
     /// What was rendered and counted before.
@@ -228,7 +231,11 @@ where
     /// The content of `item`, rendered now.
     fn made(&self, item: &IndexedItem) -> Result<Kept, AnswerError> {
         self.visitors()
-            .render_noting(self.markup, SiteRules::of(self.site), item)
+            .render_noting(
+                self.markup,
+                SiteRules::of(self.site).with_components(self.components),
+                item,
+            )
             .map_err(AnswerError::from)
             .and_then(|rendering| {
                 let validity = rendering.validity;

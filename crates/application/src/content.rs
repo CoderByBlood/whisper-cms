@@ -11,6 +11,7 @@ pub(crate) mod fields;
 mod front_page;
 mod links;
 pub(crate) use links::refused_words;
+mod patterns;
 mod ports;
 mod schema;
 mod split;
@@ -20,8 +21,8 @@ mod validate;
 mod write;
 
 pub(crate) use addresses::{Pages, item_context, named_addresses, pages_of, reserved_words};
-pub use check::{CONTENT_DIRECTORY, CheckedContent, check_content};
-pub(crate) use check::{SiteFile, site_file};
+pub use check::{CONTENT_DIRECTORY, CheckedContent, Document, check_content};
+pub(crate) use check::{SiteFile, body_of, site_file};
 pub use front_page::review_front_page;
 pub use ports::{ContentEntry, ContentFiles, EntryKind, Formats, FrontMatter, FrontMatterFormat};
 pub use schema::{CONTENT_SCHEMA_VERSION, PAGE_SCHEMA, POST_SCHEMA};
@@ -29,8 +30,8 @@ pub use split::{MAX_FRONT_MATTER, Split, SplitError, split};
 pub use templates::review_templates;
 pub(crate) use terms::term_file;
 pub use terms::{MAX_TERMS_A_FILE, TAXONOMIES_DIRECTORY, TERM_SCHEMA, TERMS_SCHEMA};
-pub(crate) use validate::inspect;
 pub use validate::{ContentFile, SiteRules, validate_content_file};
+pub(crate) use validate::{inspect, moved};
 pub use write::{FieldValue, custom_fields, document, fields, write_content_file};
 
 /// The values of the `kind` label of content metrics: posts, pages, and every declared type

@@ -9,6 +9,7 @@ pub mod attackers;
 pub mod blog;
 pub mod certificates;
 pub mod collector;
+pub mod components;
 pub mod conformance;
 pub mod content;
 pub mod endpoints;

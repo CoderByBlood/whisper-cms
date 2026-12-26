@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use domain::address::{Address, Addresses, FrontPage, Target};
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE};
+use domain::content::PatternName;
 use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentSet, ContentTypes, MAX_PAGE_LEVELS,
     Page, Taxonomies, TermSet, VisibleFrom,
@@ -21,11 +22,12 @@ use super::commit_content::CommitContent;
 use super::digest::Digested;
 use super::ports::{
     INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
-    IndexedTerm,
+    IndexedTerm, UsesNotShown,
 };
 use super::redirects::{Kept, Present, declared_redirects, kept_redirects};
 use super::rendered::{Linked, final_content};
 use super::words::Texts;
+use crate::components::wrong_in_patterns;
 use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::content::{
     CONTENT_DIRECTORY, ContentFiles, Formats, FrontMatter, SiteRules, check_content, split,
@@ -392,9 +394,15 @@ fn build(
     };
     let searched = rules.permalinks.search.as_ref();
     let mut vocabulary = searched.map(|_| Vocabulary::new(rules.language));
+    let mut mistakes = wrong_in_patterns(formats.markup, rules.markup(), &checked.patterns);
     for (item, (id, (visible_from, address))) in checked.set.items().zip(&listed) {
         let body = body(files, &checked.files, item)?;
-        let content = final_content(formats.markup, rules, &linked, id, &body);
+        let site = (&linked, &checked.patterns);
+        let content = final_content(formats.markup, rules, site, id, &body);
+        let content = content.map(|(content, wrong)| {
+            mistakes += wrong;
+            content
+        });
         let words = vocabulary.as_mut().map(|vocabulary| {
             let text = content.as_ref().map(|content| content.content.text());
             texts.words(vocabulary, item, &text.unwrap_or_default())
@@ -409,14 +417,18 @@ fn build(
         };
         stored.and_then(|()| rebuild.put(&item, words.as_ref()))?;
     }
-    for term in &terms {
-        rebuild.put_term(term)?;
-    }
+    put_patterns_and_terms(&mut rebuild, &checked.patterns, &terms)?;
     let stored = put_addresses(&mut rebuild, &targets)?;
     for redirect in &kept.redirects {
         rebuild.put_redirect(redirect)?;
     }
-    let build = build_record(commit.clone(), rules, &checked.set, &kept);
+    let build = IndexBuild {
+        not_shown: UsesNotShown {
+            mistakes: number(mistakes),
+            missing: number(checked.missing(rules.components)),
+        },
+        ..build_record(commit.clone(), rules, &checked.set, &kept)
+    };
     Ok(Rebuilt {
         build: rebuild.commit(build)?,
         terms: number(terms.len()),
@@ -488,6 +500,8 @@ fn build_record(
         language: rules.language.cloned(),
         redirects: rules.redirects.digest(rules.base),
         html: rules.html.digest(),
+        components: rules.components.digest(),
+        not_shown: UsesNotShown::default(),
         former_page_bases: kept.page_bases.clone(),
         // The digest of nothing: the commit replaces it by that of what was put.
         digest: Fingerprint::of(b""),
@@ -563,6 +577,16 @@ fn body(
         })?;
     // The check has split these very bytes already: a commit's files cannot change.
     Ok(split(&bytes).map_or_default(|parts| parts.body.to_owned()))
+}
+
+/// Puts all `patterns` and `terms` into `rebuild`.
+fn put_patterns_and_terms<R: IndexRebuild>(
+    rebuild: &mut Digested<R>,
+    patterns: &BTreeMap<PatternName, String>,
+    terms: &[IndexedTerm],
+) -> Result<(), IndexError> {
+    let put = { patterns.iter() }.try_for_each(|(name, body)| rebuild.put_pattern(name, body));
+    put.and_then(|()| terms.iter().try_for_each(|term| rebuild.put_term(term)))
 }
 
 /// Records the items written and the time taken.

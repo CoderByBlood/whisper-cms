@@ -318,7 +318,13 @@ fn an_owner_is_told_of_menus_and_locations_that_are_not_shown() {
 /// The menus of `checked` at `at`, or the one called `only`.
 fn listed(checked: &Checked, at: &str, only: Option<&str>) -> Result<Vec<ListedMenu>, MenuError> {
     let (index, commit) = (&checked.index, &checked.commit);
-    list_menus(index, commit, &checked.site, moment(at), only)
+    list_menus(
+        index,
+        commit,
+        (&checked.site, domain::component::Components::NONE),
+        moment(at),
+        only,
+    )
 }
 
 /// A line for each entry of `menu`.
@@ -416,11 +422,23 @@ fn a_menu_or_an_index_that_is_not_there_is_refused() {
     );
     assert_eq!(refused("zzz"), "the site has no menu `zzz`");
     let (commit, site) = (&checked.commit, &checked.site);
-    let empty = list_menus(&FakeIndexStore::default(), commit, site, moment(NOW), None);
+    let empty = list_menus(
+        &FakeIndexStore::default(),
+        commit,
+        (site, domain::component::Components::NONE),
+        moment(NOW),
+        None,
+    );
     let missing = MenuError::List(ListError::Index(IndexError::Missing));
     assert_eq!(empty, Err(missing));
     let other = CommitId::parse(&"f".repeat(40)).unwrap();
-    let other = list_menus(&checked.index, &other, site, moment(NOW), None);
+    let other = list_menus(
+        &checked.index,
+        &other,
+        (site, domain::component::Components::NONE),
+        moment(NOW),
+        None,
+    );
     assert!(matches!(
         other,
         Err(MenuError::List(ListError::OtherCommit { .. }))
@@ -439,7 +457,15 @@ fn a_read_that_fails_fails_the_list_and_the_search_for_missing_targets() {
         store: &checked.index,
         left,
     };
-    let list = |left| list_menus(&store(left), commit, site, moment(NOW), None);
+    let list = |left| {
+        list_menus(
+            &store(left),
+            commit,
+            (site, domain::component::Components::NONE),
+            moment(NOW),
+            None,
+        )
+    };
     let failure = MenuError::List(ListError::Index(Nth::<()>::failure()));
     let failed = (0..).take_while(|left| list(*left).as_ref() == Err(&failure));
     let failed = failed.count();

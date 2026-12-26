@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use application::configuration::{Field, ProblemCode};
 use application::extensions::{
-    MANIFEST_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS, SETTING_SCHEMA, SETTINGS_FILE_SCHEMA,
-    WIDGET_SCHEMA,
+    COMPONENT_SCHEMA, MANIFEST_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS, SETTING_SCHEMA,
+    SETTINGS_FILE_SCHEMA, VALUE_SCHEMA, WIDGET_SCHEMA,
 };
 use domain::extension::project::{Language, Setting};
 use domain::extension::{
@@ -56,6 +56,16 @@ fn the_manifest_table_matches_the_schema() {
 #[test]
 fn the_table_of_a_widget_is_what_is_read() {
     assert_eq!(rows("\n### Widgets\n"), documented(WIDGET_SCHEMA));
+}
+
+/// specs/036-content-components.
+#[test]
+fn the_tables_of_a_component_are_what_is_read() {
+    let mut declared = rows("\n### Components\n");
+    let values = declared.split_off(COMPONENT_SCHEMA.len());
+    assert_eq!(declared, documented(COMPONENT_SCHEMA));
+    // Without the head of the second table.
+    assert_eq!(values[2..], documented(VALUE_SCHEMA));
 }
 
 /// specs/029-extension-configuration FR-024.

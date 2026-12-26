@@ -86,6 +86,7 @@ fn problems<S: AsRef<str>>(sources: &[(&[S], bool)]) -> Vec<(String, String)> {
             base: sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         None,
     );

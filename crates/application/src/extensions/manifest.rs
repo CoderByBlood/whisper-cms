@@ -12,6 +12,7 @@ use domain::policy::ExtensionId;
 use domain::template::TemplateLanguage;
 
 use super::accepts::accepts;
+use super::components::components;
 use super::declared_endpoints::endpoints;
 use super::declared_services::services;
 use super::offered::{templates, widgets};
@@ -206,6 +207,13 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         required: false,
         default: None,
         summary: "The widgets that it offers to owners, each a `[widgets.<widget>]` table; plugins only.",
+    },
+    Field {
+        name: "components",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The [components](components.md) that it gives authors, each a `[components.<component>]` table; plugins only.",
     },
     Field {
         name: "accepts.status",
@@ -435,6 +443,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
     );
     let templates = take(Some(templates(&walk, kind)), &mut problems);
     let widgets = widgets(&walk, kind, capabilities.as_ref(), &mut problems);
+    let components = components(&walk, kind, own, &mut problems);
     let accepts = take(Some(accepts(&walk, kind)), &mut problems);
     let place = |setting| walk.leaf(setting).map(|leaf| leaf.node.position);
     let required = id
@@ -462,6 +471,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.scripts = scripts.unwrap_or_default();
             manifest.templates = templates.unwrap_or_default();
             manifest.widgets = widgets.unwrap_or_default();
+            manifest.components = components.unwrap_or_default();
             manifest.accepts = accepts.unwrap_or_default();
             manifest
         });

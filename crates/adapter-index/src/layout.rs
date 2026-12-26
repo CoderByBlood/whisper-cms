@@ -119,6 +119,8 @@ pub enum Record {
     Address = b'a',
     /// The redirects from an address, by its `AddressKey`.
     Redirect = b'r',
+    /// The body of a pattern, by its name.
+    Pattern = b'p',
 }
 
 /// The lists of the items of one kind, each the byte after the kind in its entries.

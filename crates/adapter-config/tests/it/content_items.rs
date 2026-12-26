@@ -25,6 +25,7 @@ fn read(kind: ContentKind, text: &str) -> ContentFile {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
     )
     .unwrap()

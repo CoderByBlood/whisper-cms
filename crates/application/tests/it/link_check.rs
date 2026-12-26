@@ -14,12 +14,14 @@ use application::content::{
     CheckedContent, ContentFile, Formats, FrontMatterFormat, SiteRules, check_content,
     write_content_file,
 };
-use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport, Refused, RefusedHtml};
+use application::markup::{
+    ContentMarkup, Excess, MarkupReport, MarkupRules, Refused, RefusedHtml, Rendered, Source,
+};
 use domain::configuration::TimeZoneName;
 use domain::content::{
     ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle, Details, Page, Post, Slug,
 };
-use domain::html::{AddressUse, AttributeName, ElementName, PermittedHtml, RenderedContent};
+use domain::html::{AttributeName, ElementName, PermittedHtml};
 use domain::policy::IdentityName;
 use support::abs;
 use testkit::fakes::{FakeContentFiles, FakeFrontMatter, FakeMarkup, FakeMetrics};
@@ -109,6 +111,7 @@ impl Site {
                 base: testkit::content::sample_base(),
                 html: &self.html,
                 language: None,
+                components: domain::component::Components::NONE,
             },
             None,
         )
@@ -132,17 +135,12 @@ impl Site {
 struct Fixed(MarkupReport);
 
 impl ContentMarkup for Fixed {
-    fn inspect(&self, _: &str, _: &PermittedHtml) -> MarkupReport {
+    fn inspect(&self, _: &str, _: MarkupRules<'_>) -> MarkupReport {
         self.0.clone()
     }
 
-    fn render(
-        &self,
-        _: &str,
-        _: &PermittedHtml,
-        _: impl FnMut(&str, AddressUse) -> LinkAnswer,
-    ) -> Result<RenderedContent, Excess> {
-        Ok(RenderedContent::default())
+    fn render(&self, _: &str, _: MarkupRules<'_>, _: impl Source) -> Result<Rendered, Excess> {
+        Ok(Rendered::default())
     }
 }
 

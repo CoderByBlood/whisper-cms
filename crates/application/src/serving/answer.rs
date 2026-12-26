@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use domain::address::{Malformed, RequestPath, Resolution, Target};
+use domain::component::Components;
 use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::feed::{Feed, FeedFormat, FeedOf};
 use domain::media::MediaPath;
@@ -37,6 +38,8 @@ pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> {
     pub index: I,
     /// The configuration of the commit.
     pub site: SiteConfiguration,
+    /// The components of its plugins.
+    pub components: Components,
     /// What is told of the site as a whole.
     pub about: AboutSite,
     /// The media files and assets of the commit.
@@ -60,6 +63,7 @@ impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> ServedSite<I, F, K, P, M, 
         SiteView {
             index: &self.index,
             site: &self.site,
+            components: &self.components,
             about: &self.about,
             rendered: &self.rendered,
             markup: &self.markup,

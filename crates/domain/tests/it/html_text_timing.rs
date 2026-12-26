@@ -11,6 +11,7 @@ fn excerpt(words: usize) -> Duration {
     let content = RenderedContent {
         html,
         outline: Vec::new(),
+        uses: Vec::new(),
     };
     let times = (0..200).map(|_| {
         let began = Instant::now();

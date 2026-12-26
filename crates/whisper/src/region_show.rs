@@ -11,7 +11,7 @@ use application::extensions::{InstalledExtensions, check_installed};
 use application::policy::load_policy;
 use application::regions::{ListedRegion, ListedWidget, Seen, list_regions};
 use application::telemetry::Metrics;
-use domain::configuration::{SiteConfiguration, TimeZoneName};
+use domain::configuration::TimeZoneName;
 use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::policy::PolicySet;
 use domain::repository::CommitId;
@@ -50,11 +50,11 @@ pub fn run(args: &RegionShowArgs, metrics: &impl Metrics) -> ExitStatus {
         args.list.at.as_deref(),
         args.list.format,
         metrics,
-        |folder, store, commit, site: &SiteConfiguration, moment| {
+        |folder, store, commit, (site, components), moment| {
             let (installed, policy) = plugins(folder, metrics);
             let plugins = (&installed, policy.as_ref());
             let asked = (moment, only);
-            list_regions(store, commit, site, plugins, &Markdown, asked)
+            list_regions(store, commit, (site, components), plugins, &Markdown, asked)
                 .map(|regions| Shown {
                     commit: commit.clone(),
                     moment,

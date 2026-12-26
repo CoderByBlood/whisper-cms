@@ -198,6 +198,8 @@ fn build() -> IndexBuild {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
+        components: domain::component::Components::NONE.digest(),
+        not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
@@ -752,7 +754,7 @@ fn permalinks_length(permalinks: &domain::address::Permalinks) -> usize {
         .flatten()
         .map(|page| 4 + page.path().as_str().len());
     let front = 2 + pages.sum::<usize>();
-    texts + 1 + date + 1 + 1 + search + 1 + feeds + front + 1 + 32 + 4
+    texts + 1 + date + 1 + 1 + search + 1 + feeds + front + 1 + 32 + 4 + 48
 }
 
 #[test]
@@ -1382,10 +1384,10 @@ fn a_build_record_keeps_its_permalinks_and_bases() {
     ] {
         assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
     }
-    // The number of items a page lists, before the digests of redirects and HTML, the empty list of
+    // The number of items a page lists, before the digests of redirects, HTML, and components, what is not shown, the empty list of
     // former page bases and the digest, out of range.
     let mut none = record.clone();
-    let at = none.len() - 32 - 4 - 32 - 32 - 1;
+    let at = none.len() - 32 - 4 - 48 - 32 - 32 - 1;
     *none.get_mut(at).unwrap() = 0;
     assert!(damaged(&none));
 }
@@ -1468,6 +1470,8 @@ fn a_build_record_keeps_its_redirects_and_former_page_bases() {
     let build = IndexBuild {
         redirects: declared.digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
+        components: domain::component::Components::NONE.digest(),
+        not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: vec![segment("seite"), segment("blatt")],
         digest: domain::configuration::Fingerprint::of(b"another"),
@@ -1588,6 +1592,7 @@ fn stored_content_cut_short_followed_by_bytes_or_changed_is_damaged() {
     let content = RenderedContent {
         html: "<p>Größe</p>".to_owned(),
         outline: vec![heading(1, "Größe"), heading(6, "")],
+        uses: Vec::new(),
     };
     for from in [None, Some(Timestamp::MIN), Some(Timestamp::MAX)] {
         let stored = StoredContent {
@@ -1631,4 +1636,90 @@ fn a_build_record_without_items_on_a_page_is_damaged() {
         decode_build(&changed),
         Err(IndexError::Damaged { .. })
     ));
+}
+
+/// What an item shows of components: one with an inside, in which another is, and values of every type.
+#[expect(clippy::unwrap_used, reason = "a failure fails the test")]
+fn with_components() -> application::index::StoredContent {
+    use domain::component::ComponentTag;
+    use domain::html::{KeptUse, RenderedContent};
+    use domain::template::{Decimal, Value};
+    let tag = |tag| ComponentTag::parse(tag).unwrap();
+    let outer = KeptUse {
+        tag: tag("acme-shop-notice"),
+        values: [
+            ("kind", Value::text("größer")),
+            ("open", Value::Bool(true)),
+            ("time", Value::Integer(-5)),
+            ("weight", Value::Decimal(Decimal::new(1.5).unwrap())),
+        ]
+        .map(|(name, value)| (name.to_owned(), value))
+        .into(),
+        whole: 3..23,
+        inside: Some(8..17),
+    };
+    let inner = KeptUse {
+        tag: tag("acme-shop-key"),
+        values: std::collections::BTreeMap::new(),
+        whole: 9..12,
+        inside: None,
+    };
+    application::index::StoredContent {
+        content: RenderedContent {
+            html: "<p><div><b>x</b>y</div></p>".to_owned(),
+            outline: Vec::new(),
+            uses: vec![outer, inner],
+        },
+        from: None,
+    }
+}
+
+#[test]
+fn stored_components_round_trip_and_are_damaged_when_cut_or_out_of_place() {
+    use application::index::{decode_content, encode_content};
+    let stored = with_components();
+    let record = encode_content(&stored);
+    assert_eq!(decode_content(&record), Ok(stored.clone()));
+    let damaged = |record: &[u8]| matches!(decode_content(record), Err(IndexError::Damaged { .. }));
+    for end in 0..record.len() {
+        assert!(damaged(record.get(..end).unwrap()), "{end}");
+    }
+    // Whatever a byte is changed to, what is read is damaged, or has every component in its place.
+    for at in 0..record.len() {
+        for byte in [0, 1, 2, 5, 0x41, 0x7f, 0xff] {
+            let mut changed = record.clone();
+            *changed.get_mut(at).unwrap() = byte;
+            match decode_content(&changed) {
+                Ok(read) => assert!(read.content.is_whole(), "{at} = {byte}: {read:?}"),
+                Err(error) => assert!(matches!(error, IndexError::Damaged { .. }), "{error:?}"),
+            }
+        }
+    }
+    for (old, new) in [
+        ("acme-shop-key", "acme shop key"),
+        ("acme-shop-key", "ACME-shop-key"),
+        ("open", "kind"),
+    ] {
+        assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
+    }
+    // A number that is none.
+    let number = with_bytes(&record, &1.5_f64.to_le_bytes(), &f64::NAN.to_le_bytes());
+    assert!(damaged(&number));
+    // Places outside of the content, within a character, or outside of the component around it.
+    let (start, end) = (9, 12);
+    for (whole, inside) in [
+        (9..99, None),
+        (end..start, None),
+        (9..12, Some(9..13)),
+        (18..20, None),
+        (2..4, None),
+    ] {
+        let mut wrong = stored.clone();
+        let one = wrong.content.uses.get_mut(1).unwrap();
+        (one.whole, one.inside) = (whole, inside);
+        assert!(damaged(&encode_content(&wrong)), "{wrong:?}");
+    }
+    let mut within = stored;
+    within.content.html = within.content.html.replace("<b", "é");
+    assert!(damaged(&encode_content(&within)));
 }

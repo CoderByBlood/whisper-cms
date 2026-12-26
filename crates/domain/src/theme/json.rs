@@ -11,7 +11,7 @@ use crate::template::Value;
 /// use domain::template::{CleanedHtml, Value};
 /// use domain::theme::to_json;
 ///
-/// let body = RenderedContent { html: "<p>Hi</p>".to_owned(), outline: Vec::new() };
+/// let body = RenderedContent { html: "<p>Hi</p>".to_owned(), outline: Vec::new(), uses: Vec::new() };
 /// let item = Value::fields([
 ///     ("title", Value::text("A \"b\"")),
 ///     ("body", Value::Html(CleanedHtml::from(body))),

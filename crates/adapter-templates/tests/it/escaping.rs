@@ -42,6 +42,7 @@ fn render_as(name: &str, text: &str, x: &Value) -> Result<String, Vec<ProblemCod
     let html = CleanedHtml::from(RenderedContent {
         html: "<b>cleaned</b>".to_owned(),
         outline: Vec::new(),
+        uses: Vec::new(),
     });
     let context = Value::fields([
         ("x", x.clone()),
@@ -151,6 +152,7 @@ fn styles() -> Vec<(Value, Option<&'static str>)> {
     let html = CleanedHtml::from(RenderedContent {
         html: "#fff".to_owned(),
         outline: Vec::new(),
+        uses: Vec::new(),
     });
     vec![
         (Value::text("#0a84ff"), Some("#0a84ff")),

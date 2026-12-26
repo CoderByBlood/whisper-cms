@@ -24,8 +24,8 @@ use domain::policy::ExtensionId;
 use domain::proposal::Decision;
 use domain::template::{TemplateName, Value};
 use testkit::fakes::{
-    FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader, FakePackageFiles,
-    FakeSandbox, FakeTemplates, proposing, written_proposal,
+    FakeConfigurationFiles, FakeExtensionStates, FakeMarkup, FakeMetrics, FakeModuleReader,
+    FakePackageFiles, FakeSandbox, FakeTemplates, proposing, written_proposal,
 };
 use testkit::packages::{Package, modules};
 
@@ -142,6 +142,7 @@ pub fn run_of(
         engine: &served.themes.engine,
         index: &served.index,
         site: &served.site,
+        components: domain::component::Components::NONE,
         rendered: &served.rendered,
         markup: &served.markup,
         built_in: &SOURCES,
@@ -449,7 +450,7 @@ fn events_are_sent_to_a_theme_as_to_a_plugin_and_addresses_need_a_site() {
             ..Trial::default()
         }],
     };
-    let report = run_trial(&ports, &loaded, &file).remove(0);
+    let report = run_trial(&ports, &FakeMarkup, &loaded, &file).remove(0);
     assert_eq!(outcomes(&report), [Outcome::NotCalled]);
 }
 

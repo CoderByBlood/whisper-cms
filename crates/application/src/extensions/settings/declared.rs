@@ -1,6 +1,7 @@
 //! What an extension declares about its settings: in its manifest, and in its project, from which the
 //! manifest is made (specs/029-extension-configuration contracts/configuration.md, *Manifest*).
 
+use domain::component::ComponentValue;
 use domain::configuration::InvalidValue;
 use domain::content::{FieldRules, FieldValue, NotOfType, Written};
 use domain::extension::{Capability, Requests, ShownText};
@@ -120,6 +121,74 @@ pub const SETTING_SCHEMA: &[Field] = &[
     },
 ];
 
+/// The settings of a value of a component, a `[components.<component>.values.<value>]` table of a manifest
+/// (specs/036-content-components contracts/configuration.md).
+pub const VALUE_SCHEMA: &[Field] = &[
+    Field {
+        name: "type",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "`text`, `integer`, `decimal`, `boolean`, `choice`, `date`, `address`, or `media`.",
+    },
+    Field {
+        name: "description",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "What it is, on one line of at most 500 characters.",
+    },
+    Field {
+        name: "required",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether every use must give it; not with a `default`.",
+    },
+    Field {
+        name: "default",
+        kind: FieldKind::FieldValue,
+        required: false,
+        default: None,
+        summary: "The value when a use gives none. That of an `address` is a full `https` one or begins with `/`, that of a `media` is an `https` one.",
+    },
+    Field {
+        name: "min",
+        kind: FieldKind::FieldValue,
+        required: false,
+        default: None,
+        summary: "The least `integer`, `decimal`, or `date`.",
+    },
+    Field {
+        name: "max",
+        kind: FieldKind::FieldValue,
+        required: false,
+        default: None,
+        summary: "The greatest `integer`, `decimal`, or `date`.",
+    },
+    Field {
+        name: "min_length",
+        kind: FieldKind::Integer,
+        required: false,
+        default: None,
+        summary: "The fewest characters of a `text`.",
+    },
+    Field {
+        name: "max_length",
+        kind: FieldKind::Integer,
+        required: false,
+        default: None,
+        summary: "The most characters of a `text`; at most 10000.",
+    },
+    Field {
+        name: "values",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The values of a `choice`, which needs 1 to 100.",
+    },
+];
+
 /// The help of a problem inside a declaration that has none of its own.
 const HELP: &str = "a setting has a `type`, and optionally `label`, `description`, `required` or `default`, \
      `list`, and the rules of its type (docs/guide/extensions.md#settings)";
@@ -186,9 +255,54 @@ const MANIFEST_FIELD: &Field = &Field {
     summary: "",
 };
 
+/// How the values of something are declared, and how problems with that are told.
+struct Declares {
+    /// The settings of a declaration.
+    schema: &'static [Field],
+    /// The types that one can have, without `group`.
+    types: &'static [SettingType],
+    /// The help of a problem inside a declaration that has none of its own.
+    help: &'static str,
+}
+
+/// The settings of an extension.
+const SETTINGS: Declares = Declares {
+    schema: SETTING_SCHEMA,
+    types: &SettingType::ALL,
+    help: HELP,
+};
+
+/// The values of a component.
+const VALUES: Declares = Declares {
+    schema: VALUE_SCHEMA,
+    types: &ComponentValue::TYPES,
+    help: "a value has a `type`, and optionally `description`, `required` or `default`, and the rules of its \
+           type (docs/guide/components.md#values)",
+};
+
+/// The values that the table `leaf` of a component declares.
+pub(in super::super) fn values(
+    leaf: &Leaf<'_>,
+    dates: Dates,
+) -> Result<Vec<ComponentValue>, Vec<Problem>> {
+    all(leaf, |setting, key, node| {
+        with_leaves(
+            &VALUES,
+            leaf,
+            (setting, key, node),
+            |leaves, name, problems| {
+                let field = single(&VALUES, leaves, key, name, dates, problems)?;
+                let value = ComponentValue::new(field);
+                let value = value.map_err(|error| vec![fields::refused(leaves, key, &error)]);
+                take(Some(value), problems)
+            },
+        )
+    })
+}
+
 /// How dates are written.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Dates {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum Dates {
     /// As TOML has them, without quotes.
     OfToml,
     /// As texts.
@@ -238,9 +352,12 @@ impl Dates {
 /// The settings that the table `leaf` declares.
 fn read(leaf: &Leaf<'_>, dates: Dates) -> Result<SettingDeclarations, Vec<Problem>> {
     let declared = all(leaf, |setting, key, node| {
-        with_leaves(leaf, setting, key, node, |leaves, name, problems| {
-            declared(leaves, key, name, dates, problems)
-        })
+        with_leaves(
+            &SETTINGS,
+            leaf,
+            (setting, key, node),
+            |leaves, name, problems| declared(leaves, key, name, dates, problems),
+        )
     })?;
     SettingDeclarations::new(declared).map_err(|error| {
         let code = match error {
@@ -279,10 +396,9 @@ fn all<T>(
 /// What `read` makes of the declaration at `node`, which `leaf` has as `setting`, given its settings and
 /// its name. A problem of either refuses it.
 fn with_leaves<T>(
+    declares: &Declares,
     leaf: &Leaf<'_>,
-    setting: &str,
-    key: &Key,
-    node: &Node,
+    (setting, key, node): (&str, &Key, &Node),
     read: impl FnOnce(&FieldLeaves<'_>, Option<SettingName>, &mut Vec<Problem>) -> Option<T>,
 ) -> Result<T, Vec<Problem>> {
     let name = field_name(leaf, "setting", setting, key);
@@ -297,15 +413,15 @@ fn with_leaves<T>(
     let leaves = FieldLeaves {
         file: leaf.file,
         setting: setting.to_owned(),
-        walk: Walk::new(&file, SETTING_SCHEMA, leaf.layer, &[]),
+        walk: Walk::new(&file, declares.schema, leaf.layer, &[]),
         layer: leaf.layer,
-        help: HELP,
+        help: declares.help,
     };
     let mut problems: Vec<Problem> = leaves
         .walk
         .problems
         .iter()
-        .map(|problem| nested(problem, setting, key.position, HELP))
+        .map(|problem| nested(problem, setting, key.position, declares.help))
         .collect();
     // A name that is refused does not hide what else is wrong.
     let name = take(Some(name), &mut problems);
@@ -329,7 +445,7 @@ fn declared(
     if is_group {
         group(leaves, key, name, dates, problems)
     } else {
-        single(leaves, key, name, dates, problems).map(SettingDeclaration::from)
+        single(&SETTINGS, leaves, key, name, dates, problems).map(SettingDeclaration::from)
     }
 }
 
@@ -363,12 +479,14 @@ fn counted(leaves: &FieldLeaves<'_>, name: &str, problems: &mut Vec<Problem>) ->
 }
 
 /// The type that `leaf` names.
-fn setting_type(leaf: &Leaf<'_>) -> Result<SettingType, Vec<Problem>> {
+fn setting_type(declares: &Declares, leaf: &Leaf<'_>) -> Result<SettingType, Vec<Problem>> {
     leaf.string().and_then(|text| {
-        SettingType::parse(text).ok_or_else(|| {
-            let types = SettingType::ALL.iter().map(|one| one.as_str());
-            let types: Vec<_> = types.chain([GROUP]).collect();
-            let message = if text == GROUP {
+        let of = SettingType::parse(text).filter(|of| declares.types.contains(of));
+        of.ok_or_else(|| {
+            let groups = declares.schema.iter().any(|field| field.name == "fields");
+            let types = declares.types.iter().map(|one| one.as_str());
+            let types: Vec<_> = types.chain(groups.then_some(GROUP)).collect();
+            let message = if text == GROUP && groups {
                 format!(
                     "`{}` is `group`, and a group has no groups in it",
                     leaf.setting
@@ -388,6 +506,7 @@ fn setting_type(leaf: &Leaf<'_>) -> Result<SettingType, Vec<Problem>> {
 
 /// The setting, or field of a group, that `leaves` declares with a single value or a list.
 fn single(
+    declares: &Declares,
     leaves: &FieldLeaves<'_>,
     key: &Key,
     name: Option<SettingName>,
@@ -395,11 +514,19 @@ fn single(
     problems: &mut Vec<Problem>,
 ) -> Option<GroupField> {
     let about = about(leaves, problems);
-    let of = take(leaves.get("type").as_ref().map(setting_type), problems)?;
+    let of = leaves.get("type");
+    let of = take(
+        of.as_ref().map(|leaf| setting_type(declares, leaf)),
+        problems,
+    )?;
     let list = flag(leaves, "list", problems);
     let mut bound = |name: &str| {
         let leaf = leaves.get(name);
-        take(leaf.as_ref().map(|leaf| bound(leaf, of, dates)), problems)
+        take(
+            leaf.as_ref()
+                .map(|leaf| bound(leaf, of, dates, leaves.help)),
+            problems,
+        )
     };
     let (min, max) = (bound("min"), bound("max"));
     let values = take(leaves.get("values").as_ref().map(strings), problems);
@@ -448,9 +575,12 @@ fn group(
     problems.extend(foreign(leaves, &single_only, GROUP));
     let fields = leaves.get("fields").map(|leaf| {
         all(&leaf, |setting, key, node| {
-            with_leaves(&leaf, setting, key, node, |leaves, name, problems| {
-                single(leaves, key, name, dates, problems)
-            })
+            with_leaves(
+                &SETTINGS,
+                &leaf,
+                (setting, key, node),
+                |leaves, name, problems| single(&SETTINGS, leaves, key, name, dates, problems),
+            )
         })
     });
     let fields = fields.unwrap_or_else(|| {
@@ -509,15 +639,20 @@ fn made<T>(
 fn foreign(leaves: &FieldLeaves<'_>, names: &[&str], of: &'static str) -> Vec<Problem> {
     let there = names.iter().filter_map(|name| leaves.get(name));
     there
-        .map(|leaf| rule_problem(&leaf, leaf.field.name, of, HELP))
+        .map(|leaf| rule_problem(&leaf, leaf.field.name, of, leaves.help))
         .collect()
 }
 
 /// A `min` or `max`: a value of the type, for a type with a range.
-fn bound(leaf: &Leaf<'_>, of: SettingType, dates: Dates) -> Result<FieldValue, Vec<Problem>> {
+fn bound(
+    leaf: &Leaf<'_>,
+    of: SettingType,
+    dates: Dates,
+    help: &str,
+) -> Result<FieldValue, Vec<Problem>> {
     let field_type = of.field_type();
     if !field_type.has_range() {
-        return Err(foreign_rule(leaf, of));
+        return Err(vec![rule_problem(leaf, leaf.field.name, of.as_str(), help)]);
     }
     let value = dates.written(leaf.node, of);
     field_type.read(&value).map_err(|reason| {
@@ -538,9 +673,4 @@ fn bound(leaf: &Leaf<'_>, of: SettingType, dates: Dates) -> Result<FieldValue, V
             .expected(of.expected()),
         }]
     })
-}
-
-/// The problem with the rule at `leaf`, which settings of `of` do not have.
-fn foreign_rule(leaf: &Leaf<'_>, of: SettingType) -> Vec<Problem> {
-    vec![rule_problem(leaf, leaf.field.name, of.as_str(), HELP)]
 }

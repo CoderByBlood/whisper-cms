@@ -4,6 +4,176 @@
   "description": "What `whisper serve --format json` writes, one line for each document: one when the site is served, or one when the server does not start (specs/018-server-runtime contracts/whisper-cli.md, specs/019-ingress-controller contracts/library-api.md, specs/020-extension-packages contracts/whisper-cli.md, specs/021-extension-sandbox-host contracts/whisper-cli.md).",
   "oneOf": [{ "$ref": "#/$defs/serving" }, { "$ref": "#/$defs/refused" }],
   "$defs": {
+    "component": {
+      "description": "A component that content can use (docs/guide/components.md).",
+      "type": "object",
+      "required": [
+        "tag",
+        "description",
+        "inside",
+        "inline",
+        "values",
+        "example"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tag": {
+          "description": "What an author writes between `<` and `>`.",
+          "type": "string"
+        },
+        "description": {
+          "description": "What it is for, in the words of its author.",
+          "type": "string"
+        },
+        "inside": {
+          "description": "Whether something stands between its tags.",
+          "type": "boolean"
+        },
+        "inline": {
+          "description": "Whether it stands in a sentence. Any other stands on its own.",
+          "type": "boolean"
+        },
+        "values": {
+          "description": "Its values, in the order of the declaration, each as a field of a group of settings.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        },
+        "example": {
+          "description": "A use of it, with the values that it needs.",
+          "type": "string"
+        }
+      }
+    },
+    "field": {
+      "description": "A field.",
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "list",
+        "label",
+        "description",
+        "required",
+        "default",
+        "min",
+        "max",
+        "min_length",
+        "max_length",
+        "min_count",
+        "max_count",
+        "values",
+        "fields"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Its name in the manifest.",
+          "type": "string"
+        },
+        "type": {
+          "description": "What its value is.",
+          "enum": [
+            "text",
+            "long_text",
+            "integer",
+            "decimal",
+            "boolean",
+            "date",
+            "choice",
+            "color",
+            "address",
+            "media"
+          ]
+        },
+        "list": {
+          "description": "Whether it takes a list of them.",
+          "type": "boolean"
+        },
+        "label": {
+          "description": "What people call it, if the manifest says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "What it is for, if the manifest says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "required": {
+          "description": "Whether it needs a value.",
+          "type": "boolean"
+        },
+        "default": {
+          "description": "What it is without a value of its own; `null` when it has no default."
+        },
+        "min": {
+          "description": "The least number or the first date.",
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "description": "The greatest number or the last date.",
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "min_length": {
+          "description": "The fewest characters.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_length": {
+          "description": "The most characters.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "min_count": {
+          "description": "The fewest values of a list, or entries of a group.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_count": {
+          "description": "The most values of a list, or entries of a group.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "values": {
+          "description": "What a choice is one of. Empty for the other types.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "description": "Empty: a field has none.",
+          "type": "array",
+          "maxItems": 0
+        }
+      }
+    },
     "serving": {
       "type": "object",
       "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "mode", "theme", "proxy", "extensions"],
@@ -398,7 +568,7 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["id", "version", "kind", "package", "capabilities", "denied", "events", "widgets"],
+                "required": ["id", "version", "kind", "package", "capabilities", "denied", "events", "widgets", "components"],
                 "additionalProperties": false,
                 "properties": {
                   "id": { "description": "Its name, `<publisher>/<name>`.", "type": "string" },
@@ -408,7 +578,8 @@
                   "capabilities": { "description": "What it requests and the policy grants it.", "type": "array", "items": { "type": "string" } },
                   "denied": { "description": "What it requests, can do without, and is not granted.", "type": "array", "items": { "type": "string" } },
                   "events": { "description": "The events it was registered for, in their order: those it subscribes to, without those it is not granted what they need for.", "type": "array", "items": { "type": "string" } },
-                  "widgets": { "description": "The widgets that it offers, by name (specs/035-theme-regions-widgets). Empty for a theme.", "type": "array", "items": { "type": "object", "required": ["name", "description"], "additionalProperties": false, "properties": { "name": { "description": "Its name in the plugin; `site.toml` has it as `publisher/name:widget`.", "type": "string" }, "description": { "description": "What it is for, in the words of its author.", "type": "string" } } } }
+                  "widgets": { "description": "The widgets that it offers, by name (specs/035-theme-regions-widgets). Empty for a theme.", "type": "array", "items": { "type": "object", "required": ["name", "description"], "additionalProperties": false, "properties": { "name": { "description": "Its name in the plugin; `site.toml` has it as `publisher/name:widget`.", "type": "string" }, "description": { "description": "What it is for, in the words of its author.", "type": "string" } } } },
+                  "components": { "description": "The components that it offers to content, in the order of their names (specs/036-content-components). Empty for a theme.", "type": "array", "items": { "$ref": "#/$defs/component" } }
                 }
               }
             },

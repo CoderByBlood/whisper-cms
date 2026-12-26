@@ -27,5 +27,22 @@ name = "{{name}}"
 # The capabilities the plugin can do without, such as "log".
 optional = []
 
+# A component for the content of sites: an author writes `<{{package}}-notice>`, an empty line, the
+# text, an empty line, and `</{{package}}-notice>`. It is data: none of the plugin's code runs for it.
+[package.metadata.whispercms.components.notice]
+description = "A notice that stands out from the text around it"
+inside = true
+form = '''
+<div>
+<p><strong>{% if kind == "warning" %}Warning{% else %}Note{% endif %}</strong></p>
+{{ inside }}
+</div>'''
+
+[package.metadata.whispercms.components.notice.values.kind]
+type = "choice"
+values = ["note", "warning"]
+default = "note"
+description = "How much it matters"
+
 # A project of its own, even in the folder of another.
 [workspace]

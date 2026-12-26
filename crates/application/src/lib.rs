@@ -5,6 +5,7 @@
 //! code (Principle XVIII).
 
 pub mod certificates;
+pub mod components;
 pub mod configuration;
 pub mod content;
 pub mod extensions;

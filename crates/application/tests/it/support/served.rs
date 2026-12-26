@@ -56,6 +56,7 @@ pub fn serve(store: &FakeIndexStore, settings: SiteConfiguration) -> Served {
     ServedSite {
         index: Nth::never(store.open().unwrap()),
         site: settings,
+        components: domain::component::Components::default(),
         about: AboutSite::default(),
         files: FakeSiteFiles::default(),
         rendered: FakeRenderedItems::new(1 << 20),

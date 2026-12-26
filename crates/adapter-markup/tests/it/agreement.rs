@@ -3,7 +3,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use adapter_markup::Markdown;
-use application::markup::{ContentMarkup, LinkAnswer, MarkupReport, Refused};
+use application::markup::{ContentMarkup, LinkAnswer, MarkupReport, MarkupRules, Refused};
 use domain::html::{AddressUse, AttributeName, ElementName, PermittedHtml};
 use proptest::prelude::*;
 
@@ -33,7 +33,7 @@ fn more() -> PermittedHtml {
 /// What is refused in `body`, as kind, line, and column.
 fn refused(body: &str, permitted: &PermittedHtml) -> Vec<(Refused, u32, u32)> {
     Markdown
-        .inspect(body, permitted)
+        .inspect(body, MarkupRules::html(permitted))
         .refused
         .into_iter()
         .map(|found| (found.what, found.position.line, found.position.column))
@@ -157,7 +157,7 @@ fn addresses_are_found_in_order_at_the_start_of_their_link() {
     let report = Markdown.inspect(
         "é [a](b.md) ![c](d.jpg)\n\n<a href=\"e.md\">f</a> [g][h] <https://i.example>\n\n\
          <img src=\"j.jpg\" srcset=\"k.jpg 1x, l.jpg 2x\"><button href=\"m\">\n\n[h]: n.md\n",
-        &PermittedHtml::built_in(),
+        MarkupRules::html(&PermittedHtml::built_in()),
     );
     let found: Vec<(&str, AddressUse, u32, u32)> = report
         .links
@@ -186,7 +186,7 @@ fn addresses_are_found_in_order_at_the_start_of_their_link() {
 fn names_that_html_does_not_have_are_never_given() {
     let report = Markdown.inspect(
         "<secret-name secret-name=\"secret\">x</secret-name>\n\n<b secret>x</b>",
-        &PermittedHtml::built_in(),
+        MarkupRules::html(&PermittedHtml::built_in()),
     );
     assert_eq!(report.refused.len(), 2);
     assert!(!format!("{report:?}").contains("secret"));
@@ -252,10 +252,11 @@ proptest! {
     ) {
         let permitted = if additions { more() } else { PermittedHtml::built_in() };
         let body = elements.concat();
-        let MarkupReport { refused, excess, .. } = Markdown.inspect(&body, &permitted);
+        let MarkupReport { refused, excess, .. } = Markdown.inspect(&body, MarkupRules::html(&permitted));
         let content = Markdown
-            .render(&body, &permitted, |to, _| LinkAnswer::Leads(to.to_owned()))
-            .unwrap();
+            .render(&body, MarkupRules::html(&permitted), |to: &str, _| LinkAnswer::Leads(to.to_owned()))
+            .unwrap()
+            .content;
         prop_assert_eq!(excess, None);
         let complete = kept(&content.html) == kept(&body);
         prop_assert_eq!(complete, refused.is_empty(), "{}\n{}\n{:?}", body, content.html, refused);

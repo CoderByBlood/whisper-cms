@@ -6,8 +6,8 @@ use application::extensions::CheckedSettings;
 use domain::content::{FieldRules, FieldValue};
 use domain::extension::{Manifest, ShownText};
 use domain::setting::{
-    About, SETTINGS_DIRECTORY, SettingChange, SettingDeclaration, SettingName, SettingType,
-    SettingValue, Shape, Single, Source,
+    About, GroupField, SETTINGS_DIRECTORY, SettingChange, SettingDeclaration, SettingName,
+    SettingType, SettingValue, Shape, Single, Source,
 };
 use serde_json::{Value, json};
 
@@ -227,11 +227,7 @@ fn json(one: &SettingDeclaration) -> Value {
                 max_count,
                 ..FieldRules::default()
             };
-            let fields = group.fields().iter().map(|field| {
-                let default = field.single().default().map(SettingValue::to_json);
-                of_single(field.name(), field.about(), field.single(), default)
-            });
-            let fields: Vec<_> = fields.collect();
+            let fields: Vec<_> = group.fields().iter().map(field).collect();
             object(
                 one.name(),
                 one.about(),
@@ -242,6 +238,12 @@ fn json(one: &SettingDeclaration) -> Value {
             )
         }
     }
+}
+
+/// One field of a group, or one value of a component, which has the same rules.
+pub fn field(field: &GroupField) -> Value {
+    let default = field.single().default().map(SettingValue::to_json);
+    of_single(field.name(), field.about(), field.single(), default)
 }
 
 fn of_single(name: &SettingName, about: &About, one: &Single, default: Option<String>) -> Value {

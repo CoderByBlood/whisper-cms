@@ -98,7 +98,7 @@ fn a_valid_site_counts_its_posts_and_pages() {
     let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
         report["content"],
-        serde_json::json!({ "posts": 2, "pages": 1, "custom": {} })
+        serde_json::json!({ "posts": 2, "pages": 1, "custom": {}, "patterns": 0 })
     );
     assert_eq!(snapshot(&repository), before);
 }
@@ -449,7 +449,7 @@ fn items_of_declared_types_are_checked_and_counted_by_kind() {
     let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
         report["content"],
-        serde_json::json!({ "posts": 1, "pages": 0, "custom": { "docs": 1, "recipes": 2 } })
+        serde_json::json!({ "posts": 1, "pages": 0, "custom": { "docs": 1, "recipes": 2 }, "patterns": 0 })
     );
 }
 

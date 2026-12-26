@@ -245,6 +245,9 @@ fn shown(step: &StartStep<'_, Vec<u8>, FakeCompiled>) -> String {
             let unshown = unshown.iter().map(|(at, why)| format!("{at} {why}"));
             unshown.collect::<Vec<_>>().join(", ")
         }
+        StartStep::Warning(StartWarning::ComponentsNotShown(uses)) => {
+            format!("components {} {}", uses.mistakes, uses.missing)
+        }
         StartStep::Warning(StartWarning::Theme { theme, why }) => format!("{theme} {why:?}"),
         StartStep::Warning(StartWarning::RoutesHidden { theme, routes }) => {
             let routes: Vec<_> = routes.iter().map(ToString::to_string).collect();
@@ -475,9 +478,19 @@ fn an_index_that_cannot_be_used_is_replaced_and_one_in_use_is_not() {
     };
     let other = application::index::IndexBuild {
         zone: domain::configuration::TimeZoneName::utc(),
-        ..index
+        ..index.clone()
+    };
+    // Those of a plugin that the site no longer has (specs/036-content-components research R9).
+    let components = application::index::IndexBuild {
+        components: testkit::components::of_plugins(&["acme/shop"]).digest(),
+        ..other.clone()
+    };
+    let components = application::index::IndexBuild {
+        zone: index.zone,
+        ..components
     };
     for store in [
+        FakeIndexStore::default().with_index(components, &[]),
         FakeIndexStore::default().with_index(stale, &[]),
         FakeIndexStore::default().with_index(other, &[]),
         FakeIndexStore::default().damaged(),

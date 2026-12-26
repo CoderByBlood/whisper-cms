@@ -1,14 +1,10 @@
 //! A menu tells nothing of what visitors do not see (specs/034-navigation-menus US2, SC-003).
 
-use std::fmt::Write as _;
-use std::thread;
-use std::time::{Duration, Instant};
-
-use jiff::{SignedDuration, Timestamp};
-
 use crate::default_theme::test_site;
 use crate::menu_pages::{links, serve, site_with};
+use crate::moment::before_and_after;
 use crate::site_repository::Site;
+use std::fmt::Write as _;
 
 /// A page of every kind.
 const PAGES: [&str; 11] = [
@@ -130,31 +126,24 @@ fn a_scheduled_page_is_in_the_menu_from_its_moment_on() {
             "{ item = \"pages/about\" }, { item = \"pages/soon\", below = [{ item = \"pages/team\" }] }",
         ),
     );
-    let moment = Timestamp::now() + SignedDuration::from_secs(8);
-    let moment = moment.round(jiff::Unit::Second).unwrap();
-    let text = merger(&format!("status: scheduled\ndate: {moment}\n"));
-    site.commit("main", &[("content/pages/soon.md", text.as_bytes())]);
-    let server = serve(&site);
-    let (before, after) = (
-        ["About /about/"],
-        ["About /about/", "The merger /soon/", "Team /about/team/"],
+    before_and_after(
+        |moment| {
+            let text = merger(&format!("status: scheduled\ndate: {moment}\n"));
+            site.commit("main", &[("content/pages/soon.md", text.as_bytes())]);
+            serve(&site)
+        },
+        |server| server.get("/recipes/").text(),
+        |page, come| {
+            let menu = links(&page, "menu").unwrap();
+            if come {
+                assert_eq!(
+                    menu,
+                    ["About /about/", "The merger /soon/", "Team /about/team/"]
+                );
+            } else {
+                assert_eq!(menu, ["About /about/"]);
+                assert!(!page.contains("merger"), "{page}");
+            }
+        },
     );
-    let (mut asked_before, began) = (0, Instant::now());
-    loop {
-        let asked = Timestamp::now();
-        let page = server.get("/recipes/").text();
-        let answered = Timestamp::now();
-        let menu = links(&page, "menu").unwrap();
-        if answered < moment {
-            assert_eq!(menu, before);
-            assert!(!page.contains("merger"), "{page}");
-            asked_before += 1;
-        } else if asked >= moment {
-            assert_eq!(menu, after);
-            break;
-        }
-        assert!(began.elapsed() < Duration::from_mins(1));
-        thread::sleep(Duration::from_millis(50));
-    }
-    assert!(asked_before > 0, "the server started too late");
 }

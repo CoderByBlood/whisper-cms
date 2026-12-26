@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use adapter_markup::{Insertions, Markdown};
-use application::markup::{ContentMarkup, LinkAnswer};
+use application::markup::{ContentMarkup, LinkAnswer, MarkupRules};
 use application::proposals::InsertionMarkup;
 use domain::html::PermittedHtml;
 
@@ -171,9 +171,13 @@ fn body(first: &str, repeated: &str, size: usize) -> String {
 fn taken(body: &str) -> Duration {
     let permitted = PermittedHtml::built_in();
     let start = Instant::now();
-    let report = Markdown.inspect(body, &permitted);
-    let leads = Markdown.render(body, &permitted, |to, _| LinkAnswer::Leads(to.into()));
-    let nowhere = Markdown.render(body, &permitted, |_, _| LinkAnswer::Nowhere);
+    let report = Markdown.inspect(body, MarkupRules::html(&permitted));
+    let leads = Markdown.render(body, MarkupRules::html(&permitted), |to: &str, _| {
+        LinkAnswer::Leads(to.into())
+    });
+    let nowhere = Markdown.render(body, MarkupRules::html(&permitted), |_: &str, _| {
+        LinkAnswer::Nowhere
+    });
     let taken = start.elapsed();
     assert_eq!(leads.err(), report.excess);
     assert_eq!(nowhere.err(), report.excess);

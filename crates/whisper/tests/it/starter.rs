@@ -14,6 +14,7 @@ use std::process::Command;
 use crate::extensions::{Shop, acme, publishers};
 use crate::sdk::authors_cargo;
 use crate::sdk_serve::{BOTH, said_by, served, signed, site_with};
+use crate::serving::Serving;
 use crate::site::arg;
 
 /// The checkout of WhisperCMS that the new projects get the SDK from.
@@ -99,6 +100,7 @@ fn only_the_folder_is_written_and_the_sdk_is_this_version_by_default() {
             "Cargo.toml",
             "src/lib.rs",
             "tests/hello.toml",
+            "tests/notice.toml",
             "tests/hello.rs",
             "README.md",
             ".gitignore"
@@ -225,7 +227,7 @@ fn starts_and_runs(language: &str) {
         module.len()
     );
     let tested = shop.tested(&[&arg(&folder)], 0);
-    assert!(tested.ends_with("1 test, 0 failed\n"), "{tested}");
+    assert!(tested.ends_with("3 tests, 0 failed\n"), "{tested}");
     if language == "rust" {
         let output = authors_cargo(&folder)
             .args(["test", "--offline"])
@@ -247,6 +249,14 @@ fn starts_and_runs(language: &str) {
     let site = site_with(&[(id.clone(), signed(&package))], &[(id.clone(), BOTH)]);
     let shown = served(&site, &[("/hello", &[])], "text=\"/hello\"");
     assert_eq!(said_by(&shown, &id), ["/hello"], "{language}");
+    // Its component is for every author of the site.
+    let tag = format!("fixtures-starter-{language}-notice");
+    let page = "---\ntitle: Tin\nauthor: ana\nstatus: published\n---\n";
+    let page = format!("{page}<{tag} kind=\"warning\">\n\nDo not shake.\n\n</{tag}>\n");
+    site.commit("main", &[("content/pages/tin.md", page.as_bytes())]);
+    let page = Serving::start(&site, &[]).get("/tin/").text();
+    let shown = "<div>\n<p><strong>Warning</strong></p>\n\n<p>Do not shake.</p>\n\n</div>";
+    assert!(page.contains(shown), "{language}: {page}");
 }
 
 #[test]

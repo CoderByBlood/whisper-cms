@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use domain::component::Components;
 use domain::configuration::{
     BranchName, EnvironmentName, Environments, Fingerprint, InstanceSettings, SiteConfiguration,
     StateFingerprint,
@@ -24,7 +25,7 @@ use crate::extensions::{
     subscriptions_left_out,
 };
 use crate::index::{
-    CommitContent, ContentIndex, IndexBuild, IndexStore, RebuildError, index_commit,
+    CommitContent, ContentIndex, IndexBuild, IndexStore, RebuildError, UsesNotShown, index_commit,
 };
 use crate::markup::ContentMarkup;
 use crate::menus::missing_targets;
@@ -119,6 +120,8 @@ pub enum StartWarning {
     /// Widgets of the site cannot be shown until something is corrected: the setting that is wrong of each, and why
     /// (specs/035-theme-regions-widgets FR-012).
     WidgetsNotShown(Vec<(String, WhyNotShown)>),
+    /// Components and patterns in the content cannot be shown (specs/036-content-components FR-011, FR-012).
+    ComponentsNotShown(UsesNotShown),
     /// Content or a redirect has the addresses of these routes of the theme's own, and wins
     /// (specs/025-theme-runtime US6).
     RoutesHidden {
@@ -255,6 +258,29 @@ fn warnings_of<T, L>(extensions: &LoadedExtensions<T, L>) -> Vec<StartWarning> {
     warnings.collect()
 }
 
+/// What the operator is told of the content: the entries of menus that are `missing`, the widgets that are `unshown`,
+/// how many components are `not_shown`, and the routes of the theme that are hidden.
+fn warnings_of_content(
+    missing: Vec<(String, String)>,
+    unshown: Vec<(String, WhyNotShown)>,
+    not_shown: UsesNotShown,
+    theme: Option<(&ExtensionId, Vec<Route>)>,
+) -> Vec<StartWarning> {
+    let menus = Some(missing).filter(|missing| !missing.is_empty());
+    let widgets = Some(unshown).filter(|unshown| !unshown.is_empty());
+    let uses = Some(not_shown).filter(|uses| *uses != UsesNotShown::default());
+    let theme = theme.filter(|(_, routes)| !routes.is_empty());
+    { menus.into_iter() }
+        .map(StartWarning::MenusLeadNowhere)
+        .chain(widgets.map(StartWarning::WidgetsNotShown))
+        .chain(uses.map(StartWarning::ComponentsNotShown))
+        .chain(theme.map(|(theme, routes)| StartWarning::RoutesHidden {
+            theme: theme.clone(),
+            routes,
+        }))
+        .collect()
+}
+
 /// Prepares the site of `settings` to be served, in this order, telling `observer` of each step once
 /// it is done: gets the repository, cloned or brought up to date with the configured remote, and
 /// verifies every environment's commits; checks its integrity; loads the configuration and the
@@ -330,40 +356,35 @@ where
         let routes = active.and_then(|one| one.package.manifest().routes.as_ref());
         let ((index, index_use), hidden, missing, unshown) =
             step_span("content").in_scope(|| {
-                open_index(ports, &repository, &served.commit, &site, &policy)
-                    .and_then(|opened| {
-                        let hidden = routes.map_or(Ok(Vec::new()), |routes| {
-                            hidden_routes(routes, &opened.0, &site)
-                        });
-                        let missing = missing_targets(&opened.0, &site);
-                        let offers = |widget: &PluginWidget| extensions.offers(widget);
-                        let unshown =
-                            regions::not_shown(&opened.0, &site, ports.formats.markup, offers);
-                        hidden
-                            .and_then(|hidden| missing.map(|missing| (hidden, missing)))
-                            .and_then(|(hidden, missing)| {
-                                unshown.map(|unshown| (opened, hidden, missing, unshown))
-                            })
-                            .map_err(RebuildError::from)
-                    })
-                    .map_err(StartError::Index)
+                {
+                    let of = (&site, &extensions.components);
+                    open_index(ports, &repository, &served.commit, of, &policy)
+                }
+                .and_then(|opened| {
+                    let hidden = routes.map_or(Ok(Vec::new()), |routes| {
+                        hidden_routes(routes, &opened.0, &site)
+                    });
+                    let missing = missing_targets(&opened.0, &site);
+                    let offers = |widget: &PluginWidget| extensions.offers(widget);
+                    let unshown =
+                        regions::not_shown(&opened.0, &site, ports.formats.markup, offers);
+                    hidden
+                        .and_then(|hidden| missing.map(|missing| (hidden, missing)))
+                        .and_then(|(hidden, missing)| {
+                            unshown.map(|unshown| (opened, hidden, missing, unshown))
+                        })
+                        .map_err(RebuildError::from)
+                })
+                .map_err(StartError::Index)
             })?;
         observer(StartStep::Content {
             build: index.build(),
             index: index_use,
         });
-        if !missing.is_empty() {
-            observer(StartStep::Warning(&StartWarning::MenusLeadNowhere(missing)));
-        }
-        if !unshown.is_empty() {
-            observer(StartStep::Warning(&StartWarning::WidgetsNotShown(unshown)));
-        }
-        let theme = theme.cloned().filter(|_| !hidden.is_empty());
-        if let Some(theme) = theme {
-            observer(StartStep::Warning(&StartWarning::RoutesHidden {
-                theme,
-                routes: hidden,
-            }));
+        let not_shown = index.build().not_shown;
+        let theme = theme.map(|theme| (theme, hidden));
+        for warning in warnings_of_content(missing, unshown, not_shown, theme) {
+            observer(StartStep::Warning(&warning));
         }
         let fingerprint = StateFingerprint::of(
             &served.environment,
@@ -615,12 +636,12 @@ where
     packages.failure().map_or(Ok(installed), Err)
 }
 
-/// The index of `commit` with the settings of `site`: the one there is, or a new one.
+/// The index of `commit` with the settings of `site` and its `components`: the one there is, or a new one.
 fn open_index<R, S, F, E, P, K, W, X, I, M, Y>(
     ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
     repository: &impl SiteRepository,
     commit: &CommitId,
-    site: &SiteConfiguration,
+    (site, components): (&SiteConfiguration, &Components),
     policy: &LoadedPolicy<E::Compiled>,
 ) -> Result<(I::Index, IndexUse), RebuildError>
 where
@@ -631,7 +652,7 @@ where
     I: IndexStore,
     M: Metrics,
 {
-    let rules = SiteRules::of(site);
+    let rules = SiteRules::of(site).with_components(components);
     // One that is missing, damaged, of another version, or of something else is replaced.
     let opened = ports.store.open().ok();
     let current = opened.filter(|index| same_site(index.build(), commit, rules).is_ok());

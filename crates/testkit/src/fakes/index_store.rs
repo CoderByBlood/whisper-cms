@@ -9,8 +9,8 @@ use application::index::{
 };
 use domain::address::{Address, AddressKey, Target};
 use domain::content::{
-    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, Slug, Sticky,
-    TaxonomySlug, TermId,
+    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, PatternName, Slug,
+    Sticky, TaxonomySlug, TermId,
 };
 use domain::policy::IdentityName;
 use domain::redirect::StoredRedirect;
@@ -30,6 +30,7 @@ struct Committed {
     redirects: BTreeMap<AddressKey, StoredRedirect>,
     contents: BTreeMap<ContentId, StoredContent>,
     words: BTreeMap<ContentId, ItemWords>,
+    patterns: BTreeMap<PatternName, String>,
     /// The item that cannot be read, if any.
     unreadable: Option<ContentId>,
     /// The item whose stored content cannot be read, if any.
@@ -59,6 +60,8 @@ enum Failure {
     PutRedirect,
     /// Every `put_content` fails.
     PutContent,
+    /// Every `put_pattern` fails.
+    PutPattern,
     /// Every commit fails.
     Commit,
 }
@@ -110,6 +113,7 @@ impl FakeIndexStore {
             redirects: BTreeMap::new(),
             contents: BTreeMap::new(),
             words: BTreeMap::new(),
+            patterns: BTreeMap::new(),
             unreadable: None,
             unreadable_content: None,
         });
@@ -190,6 +194,13 @@ impl FakeIndexStore {
         self
     }
 
+    /// The same store, whose rebuilds fail at the first `put_pattern`.
+    #[must_use]
+    pub fn failing_put_pattern(self) -> Self {
+        self.lock().failure = Some(Failure::PutPattern);
+        self
+    }
+
     /// A store whose rebuilds fail with `Unwritable` when putting any term.
     #[must_use]
     pub fn failing_put_term(self) -> Self {
@@ -255,6 +266,7 @@ impl IndexStore for FakeIndexStore {
             redirects: BTreeMap::new(),
             contents: BTreeMap::new(),
             words: BTreeMap::new(),
+            patterns: BTreeMap::new(),
             failure: shared.failure,
         })
     }
@@ -270,6 +282,7 @@ pub struct FakeRebuild {
     redirects: BTreeMap<AddressKey, StoredRedirect>,
     contents: BTreeMap<ContentId, StoredContent>,
     words: BTreeMap<ContentId, ItemWords>,
+    patterns: BTreeMap<PatternName, String>,
     /// What was to fail when the rebuild began.
     failure: Option<Failure>,
 }
@@ -298,6 +311,17 @@ impl IndexRebuild for FakeRebuild {
             });
         }
         self.contents.insert(id.clone(), content.clone());
+        Ok(())
+    }
+
+    fn put_pattern(&mut self, name: &PatternName, body: &str) -> Result<(), IndexError> {
+        if matches!(self.failure, Some(Failure::PutPattern)) {
+            return Err(IndexError::Unwritable {
+                path: "fake".into(),
+                reason: "the fake was told its patterns fail".to_owned(),
+            });
+        }
+        self.patterns.insert(name.clone(), body.to_owned());
         Ok(())
     }
 
@@ -342,6 +366,7 @@ impl IndexRebuild for FakeRebuild {
         let redirects = std::mem::take(&mut self.redirects);
         let contents = std::mem::take(&mut self.contents);
         let words = std::mem::take(&mut self.words);
+        let patterns = std::mem::take(&mut self.patterns);
         let mut shared = self.store.lock();
         if matches!(shared.failure, Some(Failure::Commit)) {
             return Err(IndexError::Damaged {
@@ -356,6 +381,7 @@ impl IndexRebuild for FakeRebuild {
             redirects,
             contents,
             words,
+            patterns,
             unreadable: None,
             unreadable_content: None,
         });
@@ -466,6 +492,10 @@ fn window(ids: Vec<ContentId>, offset: u64, limit: u64) -> Vec<ContentId> {
 impl ContentIndex for FakeIndex {
     fn build(&self) -> &IndexBuild {
         &self.0.build
+    }
+
+    fn pattern(&self, name: &PatternName) -> Result<Option<String>, IndexError> {
+        Ok(self.0.patterns.get(name).cloned())
     }
 
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {

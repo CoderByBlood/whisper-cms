@@ -122,3 +122,27 @@ proptest! {
         prop_assert_eq!(read.as_ref().ok(), Some(&manifest), "{}\n{:?}", text, read);
     }
 }
+
+/// Components with every key, and forms with what TOML escapes (specs/036-content-components).
+#[test]
+fn a_written_manifest_with_components_reads_back_as_the_same() {
+    let head = "schema = 1\nid = \"acme/shop\"\nversion = \"1.0.0\"\nkind = \"plugin\"\nhost_interface = \"^0.3.13\"\n";
+    let values = "[components.a.values.b]\ntype = \"date\"\ndescription = \"x\"\nrequired = true\nmin = 2020-01-01T00:00:00Z\n\
+                  [components.a.values.c]\ntype = \"choice\"\nvalues = [\"x\", \"y\"]\ndefault = \"y\"\n";
+    for form in [
+        "'''\n<p>{{ b }}\n\"{{ c }}\"</p>\n'''",
+        "'''<p>{{ b }}{{ c }}</p>'''",
+        "\"\\n<p>\\t{{ b }}{{ c }}</p>'''\\n\"",
+        "\"<p>{{ b }}\\r\\n{{ c }}</p>'\"",
+        "\"<p>{{ b }}</p>\\n{{ c }}'\"",
+    ] {
+        let table =
+            format!("{head}[components.a]\ndescription = \"\\\"x\\\"\"\nform = {form}\n{values}");
+        let read =
+            |text: &str| parse_manifest(&TomlFiles, Path::new("extension.toml"), text.as_bytes());
+        let first = read(&table).unwrap();
+        assert_eq!(first.components.all().len(), 1);
+        let written = first.to_toml();
+        assert_eq!(read(&written).as_ref(), Ok(&first), "{written}");
+    }
+}

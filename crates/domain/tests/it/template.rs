@@ -2,10 +2,12 @@
 //! (specs/023-template-engine/data-model.md).
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
+use domain::component::ComponentTag;
 use domain::configuration::InvalidValue;
 use domain::extension::PackagePath;
-use domain::html::RenderedContent;
+use domain::html::{KeptUse, RenderedContent};
 use domain::template::{
     CleanedHtml, Decimal, FILTERS, RenderFailure, RenderReason, TESTS, TemplateLanguage,
     TemplateLimits, TemplateName, Value,
@@ -97,6 +99,7 @@ fn a_value_gives_what_it_is_made_of() {
     let html = Value::Html(CleanedHtml::from(RenderedContent {
         html: "<b>a</b>".to_owned(),
         outline: Vec::new(),
+        uses: Vec::new(),
     }));
     let list = Value::list([Value::text("a"), html.clone()]);
     let fields = Value::fields([("b", list.clone())]);
@@ -122,6 +125,7 @@ fn cleaned_html_is_made_only_from_rendered_content() {
     let rendered = RenderedContent {
         html: "<p>Hi</p>".to_owned(),
         outline: Vec::new(),
+        uses: Vec::new(),
     };
     let cleaned = CleanedHtml::from(rendered);
     assert_eq!(cleaned.as_str(), "<p>Hi</p>");
@@ -130,6 +134,7 @@ fn cleaned_html_is_made_only_from_rendered_content() {
         Value::Html(CleanedHtml::from(RenderedContent {
             html: "<p>Hi</p>".to_owned(),
             outline: Vec::new(),
+            uses: Vec::new()
         }))
     );
 }
@@ -229,4 +234,50 @@ fn a_failure_says_why_and_where_and_nothing_more() {
         failure.original = true;
         assert_eq!(failure.to_string(), format!("parent:post:3:7: {says}"));
     }
+}
+
+/// A component of `tag` in HTML, which takes `whole`, with its inside at `inside`.
+#[expect(clippy::unwrap_used, reason = "a failure fails the test")]
+fn kept(tag: &str, whole: Range<usize>, inside: Option<Range<usize>>) -> KeptUse {
+    KeptUse {
+        tag: ComponentTag::parse(tag).unwrap(),
+        values: BTreeMap::from([("n".to_owned(), Value::Integer(1))]),
+        whole,
+        inside,
+    }
+}
+
+/// specs/036-content-components research R8.
+#[test]
+fn components_in_html_get_other_forms_from_the_inside_out() {
+    let html = CleanedHtml::from(RenderedContent {
+        html: "a<b>x<i>y</i>z</b>c<u></u>d".to_owned(),
+        uses: vec![
+            kept("acme-shop-b", 1..18, Some(4..14)),
+            kept("acme-shop-i", 5..13, Some(8..9)),
+            kept("acme-shop-u", 19..26, None),
+        ],
+        ..RenderedContent::default()
+    });
+    let tags: Vec<_> = html.components().map(ComponentTag::as_str).collect();
+    assert_eq!(tags, ["acme-shop-b", "acme-shop-i", "acme-shop-u"]);
+    let mut asked = Vec::new();
+    let made = html.with_forms(&mut |one| {
+        let inside = one.inside.map(|inside| inside.as_str().to_owned());
+        assert_eq!(one.values.get("n"), Some(&Value::Integer(1)));
+        asked.push((one.tag.to_string(), inside, one.plain.as_str().to_owned()));
+        (one.tag.as_str() == "acme-shop-i").then(|| "I".to_owned())
+    });
+    assert_eq!(made.as_str(), "a<b>xIz</b>c<u></u>d");
+    assert_eq!(made.components().count(), 0);
+    let asked: Vec<_> = { asked.iter() }
+        .map(|(tag, inside, plain)| (tag.as_str(), inside.as_deref(), plain.as_str()))
+        .collect();
+    let expected = [
+        ("acme-shop-i", Some("y"), "<i>y</i>"),
+        ("acme-shop-b", Some("xIz"), "<b>xIz</b>"),
+        ("acme-shop-u", None, "<u></u>"),
+    ];
+    assert_eq!(asked, expected);
+    assert_eq!(html.with_forms(&mut |_| None).as_str(), html.as_str());
 }

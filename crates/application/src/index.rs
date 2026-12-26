@@ -27,7 +27,7 @@ pub use commit_content::CommitContent;
 pub use history::{FormerAddresses, former_addresses};
 pub use ports::{
     Around, ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
-    IndexedItem, IndexedTerm, StoredContent,
+    IndexedItem, IndexedTerm, StoredContent, UsesNotShown,
 };
 pub use query::{
     Condition, Direction, FieldQuery, MAX_CONDITIONS, QueryError, Test, order, sort_bytes,

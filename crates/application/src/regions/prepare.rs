@@ -345,6 +345,7 @@ impl<'a, I: ContentIndex, X: InsertionMarkup> Preparing<'a, I, X> {
         Some(Shown::Html(CleanedHtml::from(RenderedContent {
             html,
             outline,
+            uses: Vec::new(),
         })))
     }
 }

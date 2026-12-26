@@ -745,12 +745,18 @@ fn too_early(
         },
         HostRequirement::with_widgets,
     );
-    let needs = (regions || offers)
-        .then_some(widgets)
+    let has = { manifest.into_iter() }.any(|manifest| !manifest.components.is_empty());
+    let components: (_, fn(&HostRequirement) -> HostRequirement) = (
+        "has components, which came with host interface 0.3.13",
+        HostRequirement::with_components,
+    );
+    let needs = has
+        .then_some(components)
+        .or((regions || offers).then_some(widgets))
         .or(places.then_some(menus));
     let needs = needs.or(child.then_some(parent));
     let needs = needs.or(chooses.then_some(templates)).or(feeds);
-    let what = if offers { "plugin" } else { "theme" };
+    let what = if offers || has { "plugin" } else { "theme" };
     let early = host.zip(needs);
     let early = early.and_then(|((range, position), (why, since))| {
         let needed = Some(since(range)).filter(|needed| needed != range)?;

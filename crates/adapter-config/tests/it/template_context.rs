@@ -18,6 +18,7 @@ fn cleaned(html: &str) -> CleanedHtml {
     CleanedHtml::from(RenderedContent {
         html: html.to_owned(),
         outline: Vec::new(),
+        uses: Vec::new(),
     })
 }
 

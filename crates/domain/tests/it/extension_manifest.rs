@@ -111,11 +111,11 @@ fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
 
 #[test]
 fn the_host_interface_has_a_version_of_its_own() {
-    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.12");
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.13");
     // What was made for each version before still works.
     for range in [
         "^0.3", "^0.3.1", "^0.3.2", "^0.3.3", "^0.3.4", "^0.3.5", "^0.3.6", "^0.3.7", "^0.3.8",
-        "^0.3.10", "^0.3.11", "^0.3.12",
+        "^0.3.10", "^0.3.11", "^0.3.12", "^0.3.13",
     ] {
         let given = HostRequirement::parse(range).map(|range| range.check(&HostInterface::CURRENT));
         assert_eq!(given, Ok(Ok(())), "{range}");

@@ -99,9 +99,9 @@ fn the_plugin_is_built_and_tested(language: &str) {
     build(&shop, &folder);
     let manifest = fs::read_to_string(folder.join("package/extension.toml")).unwrap();
     let offers = "\n[widgets.offers]\ndescription = \"The offers of the week\"\n";
-    assert!(manifest.ends_with(offers), "{manifest}");
+    assert!(manifest.contains(offers), "{manifest}");
     let tested = shop.tested(&[&arg(&folder)], 0);
-    assert!(tested.ends_with("1 test, 0 failed\n"), "{tested}");
+    assert!(tested.ends_with("3 tests, 0 failed\n"), "{tested}");
 }
 
 #[test]

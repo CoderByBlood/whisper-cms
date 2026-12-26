@@ -2,7 +2,7 @@
 
 use domain::address::{Address, Segment, Target};
 use domain::configuration::Fingerprint;
-use domain::content::ContentId;
+use domain::content::{ContentId, PatternName};
 use domain::redirect::StoredRedirect;
 use domain::search::{ItemWords, Place};
 
@@ -54,6 +54,12 @@ impl<R: IndexRebuild> Digested<R> {
         self.add(b'o', &encode_target(&Target::Item(id.clone())));
         self.add(b'h', &encode_content(content));
         self.rebuild.put_content(id, content)
+    }
+
+    pub(super) fn put_pattern(&mut self, name: &PatternName, body: &str) -> Result<(), IndexError> {
+        self.add(b'q', name.as_str().as_bytes());
+        self.add(b'm', body.as_bytes());
+        self.rebuild.put_pattern(name, body)
     }
 
     pub(super) fn put_term(&mut self, term: &IndexedTerm) -> Result<(), IndexError> {

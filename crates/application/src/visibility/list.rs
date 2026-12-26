@@ -95,7 +95,7 @@ pub enum ListError {
     /// The index was built with other content types, taxonomy declarations, permalinks, or redirects,
     /// or another default category, than the site's.
     #[error(
-        "the content index was built with another configuration of the site's types, taxonomies, permalinks, or redirects; run `whisper rebuild-index`, then try again"
+        "the content index was built with another configuration of the site's types, taxonomies, permalinks, or redirects, or with other components; run `whisper rebuild-index`, then try again"
     )]
     OtherConfiguration,
 }
@@ -163,6 +163,7 @@ pub(crate) fn same_site(
             && build.redirects == rules.redirects.digest(rules.base)
             && build.html == rules.html.digest()
             && build.language.as_ref() == rules.language
+            && build.components == rules.components.digest()
         {
             Ok(())
         } else {

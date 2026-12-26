@@ -99,6 +99,8 @@ const PAGES: usize = 9;
 /// Which rule a [`Broken`] store breaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
+    /// `put_pattern` stores nothing.
+    PatternsLost,
     /// `search` finds and counts items visible at any moment.
     SearchSeesHidden,
     /// `search` gives the best matches first when asked for the newest.
@@ -242,6 +244,13 @@ impl BrokenIndex<'_> {
 impl ContentIndex for BrokenIndex<'_> {
     fn build(&self) -> &IndexBuild {
         self.index.build()
+    }
+
+    fn pattern(
+        &self,
+        name: &domain::content::PatternName,
+    ) -> Result<Option<String>, application::index::IndexError> {
+        self.current().pattern(name)
     }
 
     fn content(&self, id: &ContentId) -> Result<Option<StoredContent>, IndexError> {
@@ -614,6 +623,18 @@ struct BrokenRebuild<'a> {
 }
 
 impl IndexRebuild for BrokenRebuild<'_> {
+    fn put_pattern(
+        &mut self,
+        name: &domain::content::PatternName,
+        body: &str,
+    ) -> Result<(), IndexError> {
+        if self.store.fault == Fault::PatternsLost {
+            return Ok(());
+        }
+        let inner = self.inner.as_mut();
+        inner.map_or(Ok(()), |inner| inner.put_pattern(name, body))
+    }
+
     fn put(&mut self, item: &IndexedItem, words: Option<&ItemWords>) -> Result<(), IndexError> {
         let id = item.item.id();
         if self.store.fault == Fault::NoPut {
@@ -755,6 +776,8 @@ fn sample_build() -> IndexBuild {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
+        components: domain::component::Components::NONE.digest(),
+        not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
@@ -867,6 +890,7 @@ fn the_suite_catches_every_broken_rule_of_stored_content() {
     let items = all_samples();
     let terms = indexed_terms(&items);
     for (fault, rule) in [
+        (Fault::PatternsLost, "pattern must give what"),
         (Fault::ContentWithoutMoment, "content must give what"),
         (Fault::FirstContentWins, "content must give what"),
         (Fault::ContentGuessed, "content must give nothing"),

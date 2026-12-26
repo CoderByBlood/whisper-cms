@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adapter_markup::Markdown;
-use application::markup::{ContentMarkup, LinkAnswer};
+use application::markup::{ContentMarkup, LinkAnswer, MarkupRules};
 use domain::html::{AddressUse, AttributeName, ElementName, PermittedHtml, RenderedContent};
 use proptest::prelude::*;
 
@@ -49,10 +49,11 @@ const NEVER: [&str; 24] = [
 
 pub fn render(body: &str, permitted: &PermittedHtml) -> RenderedContent {
     Markdown
-        .render(body, permitted, |written, _| {
+        .render(body, MarkupRules::html(permitted), |written: &str, _| {
             LinkAnswer::Leads(written.to_owned())
         })
         .unwrap_or_default()
+        .content
 }
 
 /// The schemes a browser could read at the start of `address`, with what it ignores taken out.
@@ -417,12 +418,13 @@ proptest! {
         leads in any::<bool>(),
     ) {
         let content = Markdown
-            .render(&body, &permitted, |written, _| if leads {
+            .render(&body, MarkupRules::html(&permitted), |written: &str, _| if leads {
                 LinkAnswer::Leads(written.to_owned())
             } else {
                 LinkAnswer::Nowhere
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .content;
         prop_assert!(leads || !content.html.contains("href=\"/a"), "{}", content.html);
         prop_assert_eq!(harm(&content.html, &permitted), Vec::<String>::new(), "{}", content.html);
         prop_assert_eq!(unchanged(&content, &permitted), Ok(()));
@@ -453,12 +455,16 @@ fn what_a_site_permits_stays_within_the_rules() {
 #[test]
 fn an_address_is_judged_again_after_it_is_answered() {
     let content = Markdown
-        .render("[a](b) ![c](d)", &PermittedHtml::built_in(), |_, used| {
-            LinkAnswer::Leads(match used {
-                AddressUse::Link => "javascript:ALERT".to_owned(),
-                AddressUse::Load => "http://example.com/x.png".to_owned(),
-            })
-        })
+        .render(
+            "[a](b) ![c](d)",
+            MarkupRules::html(&PermittedHtml::built_in()),
+            |_: &str, used| {
+                LinkAnswer::Leads(match used {
+                    AddressUse::Link => "javascript:ALERT".to_owned(),
+                    AddressUse::Load => "http://example.com/x.png".to_owned(),
+                })
+            },
+        )
         .unwrap();
-    assert_eq!(content.html, "<p><a>a</a> <img alt=\"c\"></p>\n");
+    assert_eq!(content.content.html, "<p><a>a</a> <img alt=\"c\"></p>\n");
 }

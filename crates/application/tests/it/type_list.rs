@@ -34,6 +34,8 @@ fn build() -> IndexBuild {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
+        components: domain::component::Components::NONE.digest(),
+        not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
@@ -53,6 +55,7 @@ fn list(store: &FakeIndexStore, types: &ContentTypes) -> Result<TypeListing, Lis
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
     )
 }
@@ -124,6 +127,7 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
     );
     assert!(matches!(other_commit, Err(ListError::OtherCommit { .. })));
@@ -140,6 +144,7 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
     );
     assert!(matches!(other_zone, Err(ListError::OtherTimeZone { .. })));

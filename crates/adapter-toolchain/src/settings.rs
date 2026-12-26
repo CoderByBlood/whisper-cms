@@ -5,7 +5,8 @@ use std::fmt;
 use std::path::Path;
 
 use application::configuration::{Key, Node, Position, Problem, Value};
-use application::extensions::declarations;
+use application::extensions::{ToolchainError, component_declarations, declarations};
+use domain::component::OfferedComponents;
 use domain::setting::SettingDeclarations;
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Unexpected, Visitor};
 
@@ -98,6 +99,42 @@ pub fn declared(all: Vec<(Key, Node)>) -> Result<SettingDeclarations, String> {
         let problems: Vec<_> = problems.iter().map(told).collect();
         problems.join("\n")
     })
+}
+
+/// The components that were `read`, which the project has as `setting`, or what is wrong with them.
+pub fn components(
+    setting: &str,
+    read: Option<serde_json::Result<Ordered>>,
+) -> Result<OfferedComponents, ToolchainError> {
+    let refused = |reason: String| ToolchainError::Refused { reason };
+    let Some(read) = read else {
+        return Ok(OfferedComponents::default());
+    };
+    let Ordered(value) = read.map_err(|error| refused(format!("`{setting}`: {error}")))?;
+    component_declarations(Path::new(""), setting, &node(value)).map_err(|problems| {
+        let problems: Vec<_> = problems.iter().map(told).collect();
+        refused(problems.join("\n"))
+    })
+}
+
+/// A `package.json`, as far as it is about components, in its order.
+#[derive(serde::Deserialize)]
+struct Package {
+    whispercms: Ours,
+}
+
+/// Its `whispercms`.
+#[derive(serde::Deserialize)]
+struct Ours {
+    components: Option<Ordered>,
+}
+
+/// The components in the `package.json` with `text`, in its order, if it has any.
+pub fn in_package(text: &[u8]) -> Option<serde_json::Result<Ordered>> {
+    let package: serde_json::Result<Package> = serde_json::from_slice(text);
+    package
+        .map(|package| package.whispercms.components)
+        .transpose()
 }
 
 /// `problem` in a line.

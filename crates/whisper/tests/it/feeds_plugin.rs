@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use domain::extension::Health;
 use domain::feed::ELEMENTS;
 use serde_json::Value;
+use testkit::http::Reply;
 use testkit::packages::Package;
 
 use crate::extension_load::commit;
@@ -227,12 +228,18 @@ fn a_built_in_feed_has_nothing_of_a_plugin_in_quarantine() {
     let other = plugin("fixtures/ttl", &[(RequestReceived, &ttl)]);
     let plugins = [(ID, &own), ("fixtures/ttl", &other)];
     let server = Serving::start(&site("theme-small", &theme, &plugins), &["--development"]);
+    let of_it = |reply: &Reply| {
+        let told = reply.header("x-whisper-proposals");
+        told.is_some_and(|told| told.contains("fixtures/feeds element"))
+    };
+    // The other one adds also when a busy machine is too slow for this one.
+    let first = server.get_in_time("/feed/", of_it);
+    assert!(of_it(&first), "{:?}: {}", first.headers, server.log());
     let adds = |path| {
         let (_, text, told) = feed(&server, path);
         assert!(text.contains("<ttl>"), "{text}");
         told.contains("fixtures/feeds element")
     };
-    assert!(adds("/feed/"));
     for _ in 0..Health::FAILURES {
         assert!(!adds("/feed/?do=trap"));
     }

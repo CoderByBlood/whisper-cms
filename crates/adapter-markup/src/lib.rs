@@ -8,7 +8,10 @@
 //!    addresses and gives its headings anchors.
 //! 3. `sanitize` removes what is not permitted, until reading the result again changes nothing.
 //!    Nothing changes the HTML after it.
+//!
+//! `components` puts the forms of components, and patterns, in their places, between the first step and the second.
 
+mod components;
 mod feed;
 mod finish;
 mod insertion;
@@ -18,10 +21,15 @@ mod sanitize;
 mod tags;
 
 use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRules};
-use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport};
+use application::markup::{ContentMarkup, Excess, MarkupReport, MarkupRules, Rendered, Source};
 use application::proposals::{InsertionMarkup, PagePlaces};
+use components::Paired;
+use domain::component::Components;
+use domain::configuration::TimeZoneName;
 use domain::feed::FeedFormat;
-use domain::html::{AddressUse, PermittedHtml, RenderedContent};
+use domain::html::{PermittedHtml, RenderedContent};
+
+use tags::Token;
 
 pub use feed::Feeds;
 pub use insertion::Insertions;
@@ -31,16 +39,16 @@ pub use insertion::Insertions;
 ///
 /// ```
 /// use adapter_markup::Markdown;
-/// use application::markup::{ContentMarkup, LinkAnswer};
+/// use application::markup::{ContentMarkup, LinkAnswer, MarkupRules};
 /// use domain::html::PermittedHtml;
 ///
 /// let content = Markdown.render(
 ///     "## Team\n\nWrite to [us](us.md).<script>alert(1)</script>",
-///     &PermittedHtml::built_in(),
-///     |_, _| LinkAnswer::Leads("/us/".into()),
+///     MarkupRules::html(&PermittedHtml::built_in()),
+///     |_: &str, _| LinkAnswer::Leads("/us/".into()),
 /// )?;
 /// assert_eq!(
-///     content.html,
+///     content.content.html,
 ///     "<h2 id=\"team\">Team</h2>\n<p>Write to <a href=\"/us/\">us</a>.</p>\n"
 /// );
 /// # Ok::<(), application::markup::Excess>(())
@@ -70,23 +78,59 @@ impl InsertionMarkup for Markdown {
     }
 }
 
+/// A body that is within the limits.
+enum Read<'a> {
+    /// One without components.
+    Plain(Vec<Token>),
+    /// One with some, and what the site has.
+    Components(Paired, (&'a Components, &'a TimeZoneName)),
+}
+
+/// Reads `body` by `rules`.
+fn read<'a>(body: &str, rules: MarkupRules<'a>) -> Result<Read<'a>, Excess> {
+    let document = markdown::convert(body, rules.components.is_some())?;
+    if let Some(site) = rules.components.filter(|_| !document.tags.is_empty()) {
+        components::excess(&document, rules.html)?;
+        return Ok(Read::Components(components::paired(document, site.0), site));
+    }
+    limits::check(&document.html, &document.tokens, rules.html)?;
+    Ok(Read::Plain(document.tokens))
+}
+
 impl ContentMarkup for Markdown {
-    fn inspect(&self, body: &str, permitted: &PermittedHtml) -> MarkupReport {
-        markdown::inspect(body, permitted)
+    fn inspect(&self, body: &str, rules: MarkupRules<'_>) -> MarkupReport {
+        markdown::inspect(body, rules)
     }
 
     fn render(
         &self,
         body: &str,
-        permitted: &PermittedHtml,
-        mut answer: impl FnMut(&str, AddressUse) -> LinkAnswer,
-    ) -> Result<RenderedContent, Excess> {
-        let html = markdown::convert(body)?;
-        let tokens = tags::read(&html);
-        limits::check(&html, &tokens, permitted)?;
-        let mut asked = |written: &str, used| answer(written, used);
+        rules: MarkupRules<'_>,
+        mut source: impl Source,
+    ) -> Result<Rendered, Excess> {
+        let permitted = rules.html;
+        let tokens = match read(body, rules)? {
+            Read::Components(document, site) => {
+                return Ok(components::render(
+                    body,
+                    &document,
+                    rules,
+                    site,
+                    &mut source,
+                ));
+            }
+            Read::Plain(tokens) => tokens,
+        };
+        let mut asked = |written: &str, used| source.address(None, written, used);
         let resolved = finish::resolve(tokens, permitted, &mut asked);
         let (html, outline) = sanitize::sanitize(&resolved, permitted);
-        Ok(RenderedContent { html, outline })
+        Ok(Rendered {
+            content: RenderedContent {
+                html,
+                outline,
+                uses: Vec::new(),
+            },
+            problems: Vec::new(),
+        })
     }
 }

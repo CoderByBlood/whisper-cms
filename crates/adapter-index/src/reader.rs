@@ -6,6 +6,7 @@ use application::index::{
     decode_item, decode_redirect, decode_target, decode_term,
 };
 use domain::address::{AddressKey, Target};
+use domain::content::PatternName;
 use domain::content::{
     ContentId, ContentKind, ContentPath, ContentType, FieldName, Slug, Sticky, TaxonomySlug, TermId,
 };
@@ -413,6 +414,14 @@ impl ContentIndex for SiteReader {
                 })
                 .collect();
             items.map(|items| Matches { items, total })
+        })
+    }
+
+    fn pattern(&self, name: &PatternName) -> Result<Option<String>, IndexError> {
+        let key = record_key(Record::Pattern, name.as_str().as_bytes());
+        self.lists.record(&key).and_then(|record| {
+            let body = record.map(|record| String::from_utf8(record.to_vec()).map_err(damaged));
+            body.transpose()
         })
     }
 

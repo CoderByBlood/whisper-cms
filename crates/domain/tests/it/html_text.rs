@@ -7,6 +7,7 @@ fn words(html: &str) -> Vec<String> {
     let content = RenderedContent {
         html: html.to_owned(),
         outline: Vec::new(),
+        uses: Vec::new(),
     };
     content
         .text()
@@ -60,6 +61,7 @@ fn the_first_words_have_no_descriptions() {
     let content = RenderedContent {
         html,
         outline: Vec::new(),
+        uses: Vec::new(),
     };
     assert_eq!(content.first_words(9), "One two");
     assert_eq!(content.first_words(2), "One two");
