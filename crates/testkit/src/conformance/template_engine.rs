@@ -7,7 +7,7 @@ use application::templates::{RenderSettings, TemplateEngine, TemplateSource};
 use domain::configuration::TimeZoneName;
 use domain::html::RenderedContent;
 use domain::template::{
-    CleanedHtml, Decimal, RenderFailure, RenderReason, TemplateLanguage, TemplateLimits,
+    CleanedHtml, Decimal, PARENT, RenderFailure, RenderReason, TemplateLanguage, TemplateLimits,
     TemplateName, Value,
 };
 use domain::theme::AssetAddresses;
@@ -43,6 +43,10 @@ fn rendered<E: TemplateEngine>(
 /// 6. Compiling and rendering twice gives the same.
 /// 7. `asset("…")` gives the address of an asset, and one that the theme does not have is refused with
 ///    `template-asset-missing` at its name (specs/025-theme-runtime research R13).
+/// 8. A theme has the templates that were compiled, and no others.
+/// 9. Templates that name no others have no parts.
+/// 10. A parent's own template that no other names has no problem, and no name
+///     (specs/033-child-themes research R4).
 ///
 /// # Errors
 ///
@@ -71,11 +75,13 @@ fn rules<E: TemplateEngine>(
             name: post,
             file,
             text: b"<p>Plain & simple</p>\n",
+            original: false,
         },
         TemplateSource {
             name: about,
             file: other,
             text: b"About",
+            original: false,
         },
     ];
     let empty = engine.compile(TemplateLanguage::Jinja, &[], &[]);
@@ -95,6 +101,7 @@ fn rules<E: TemplateEngine>(
         name: post,
         file,
         text: b"caf\xe9",
+        original: false,
     }];
     let encoding = engine
         .compile(TemplateLanguage::Jinja, &broken, &[])
@@ -122,6 +129,7 @@ fn rules<E: TemplateEngine>(
                     == Some(Err(RenderFailure {
                         reason: RenderReason::NoTemplate,
                         template: missing.clone(),
+                        original: false,
                         line: 0,
                         column: 0,
                     })),
@@ -154,8 +162,30 @@ fn rules<E: TemplateEngine>(
                 compiled.is_ok_and(|templates| engine.parts(&templates).next().is_none()),
                 "9: templates that name no others have no parts",
             ),
+            (
+                original(engine, post, file),
+                "10: a parent's own template that no other names has no problem, and no name",
+            ),
         ],
     )
+}
+
+/// Whether the template `name` in `file` is compiled beside an original of the same name, with a mistake,
+/// that nothing names, and is found alone.
+fn original<E: TemplateEngine>(engine: &E, name: &TemplateName, file: &Path) -> bool {
+    let source = |text, original| TemplateSource {
+        name,
+        file,
+        text,
+        original,
+    };
+    let sources = [source(b"own", false), source(b"caf\xe9", true)];
+    let compiled = engine.compile(TemplateLanguage::Jinja, &sources, &[]);
+    compiled.is_ok_and(|templates| {
+        rendered(engine, &templates, name, "") == Ok("own".to_owned())
+            && engine.names(&templates).eq([name])
+            && engine.parts(&templates).next().is_none()
+    })
 }
 
 /// Whether the template `name` in `file` can show the address of an asset that its theme has, and is
@@ -165,6 +195,7 @@ fn asset<E: TemplateEngine>(engine: &E, name: &TemplateName, file: &Path) -> boo
         name,
         file,
         text: b"<p>\n<img src=\"{{ asset(\"img/a.png\") }}\">",
+        original: false,
     }];
     let address = "/blog/assets/img/a.png?v=0123456789abcdef";
     let assets = AssetAddresses::new([("img/a.png".to_owned(), address.to_owned())]);
@@ -187,6 +218,18 @@ fn asset<E: TemplateEngine>(engine: &E, name: &TemplateName, file: &Path) -> boo
     shown
         && out == format!("<p>\n<img src=\"{address}\">")
         && spots == [(ProblemCode::TemplateAssetMissing, 2, 20)]
+}
+
+/// The template that `written` names, whether it is an original, which is written with [`PARENT`], and its
+/// file.
+fn named(written: &str) -> Option<(TemplateName, bool, PathBuf)> {
+    let own = written.strip_prefix(PARENT);
+    let name = TemplateName::new(own.unwrap_or(written)).ok();
+    let folder = Path::new(if own.is_some() { "parent" } else { "" });
+    name.map(|name| {
+        let file = folder.join(name.file());
+        (name, own.is_some(), file)
+    })
 }
 
 /// Who renders the page of a case: the template's name and text.
@@ -504,20 +547,17 @@ fn case<E: TemplateEngine>(
     theme: Theme,
     zone: &TimeZoneName,
 ) -> Result<String, String> {
-    let names: Vec<(TemplateName, PathBuf, &str)> = theme
+    let names = theme
         .iter()
-        .filter_map(|(name, text)| {
-            TemplateName::new(name)
-                .ok()
-                .map(|name| (name.clone(), PathBuf::from(name.file()), *text))
-        })
-        .collect();
+        .filter_map(|(name, text)| named(name).zip(Some(*text)));
+    let names: Vec<_> = names.collect();
     let sources: Vec<TemplateSource<'_>> = names
         .iter()
-        .map(|(name, file, text)| TemplateSource {
+        .map(|((name, original, file), text)| TemplateSource {
             name,
             file,
             text: text.as_bytes(),
+            original: *original,
         })
         .collect();
     let compiled = engine
@@ -527,7 +567,7 @@ fn case<E: TemplateEngine>(
     names
         .first()
         .ok_or_else(String::new)
-        .and_then(|(name, _, _)| {
+        .and_then(|((name, _, _), _)| {
             engine
                 .render(
                     &compiled,
@@ -545,19 +585,19 @@ fn case<E: TemplateEngine>(
 fn expected(ending: &Ending) -> Result<String, String> {
     match ending {
         Ok(output) => Ok((*output).to_owned()),
-        Err((reason, template, line, column)) => {
-            Err(TemplateName::new(template)
-                .ok()
-                .map_or(String::new(), |template| {
-                    RenderFailure {
-                        reason: *reason,
-                        template,
-                        line: *line,
-                        column: *column,
-                    }
-                    .to_string()
-                }))
-        }
+        Err((reason, template, line, column)) => Err(named(template).map_or(
+            String::new(),
+            |(template, original, _)| {
+                RenderFailure {
+                    reason: *reason,
+                    template,
+                    original,
+                    line: *line,
+                    column: *column,
+                }
+                .to_string()
+            },
+        )),
     }
 }
 
@@ -877,18 +917,18 @@ fn problems<E: TemplateEngine>(
     engine: &E,
     theme: &[(String, String)],
 ) -> Result<Vec<(ProblemCode, String, u32, u32)>, ()> {
-    let names: Vec<(TemplateName, PathBuf, &[u8])> = theme
-        .iter()
-        .filter_map(|(name, text)| {
-            TemplateName::new(name).ok().map(|name| {
-                let file = PathBuf::from(name.file());
-                (name, file, text.as_bytes())
-            })
-        })
-        .collect();
+    let names = theme.iter().filter_map(|(written, text)| {
+        named(written).map(|(name, original, file)| (written, name, original, file, text))
+    });
+    let names: Vec<_> = names.collect();
     let sources: Vec<TemplateSource<'_>> = names
         .iter()
-        .map(|(name, file, text)| TemplateSource { name, file, text })
+        .map(|(_, name, original, file, text)| TemplateSource {
+            name,
+            file,
+            text: text.as_bytes(),
+            original: *original,
+        })
         .collect();
     engine
         .compile(TemplateLanguage::Jinja, &sources, &[])
@@ -902,9 +942,11 @@ fn problems<E: TemplateEngine>(
                         // Windows.
                         let name = names
                             .iter()
-                            .find(|(_, file, _)| *file == problem.file)
+                            .find(|(_, _, _, file, _)| *file == problem.file)
                             .filter(|_| helped)
-                            .map_or("(no help, or another file)", |(name, _, _)| name.as_str())
+                            .map_or("(no help, or another file)", |(written, ..)| {
+                                written.as_str()
+                            })
                             .to_owned();
                         (problem.code, name, problem.line, problem.column)
                     })
@@ -1045,6 +1087,7 @@ fn every_template_renders<E: TemplateEngine>(engine: &E) -> bool {
             name,
             file,
             text: text.as_bytes(),
+            original: false,
         })
         .collect();
     engine
@@ -1087,6 +1130,7 @@ fn compile_theme<E: TemplateEngine>(
             name,
             file,
             text: text.as_bytes(),
+            original: false,
         })
         .collect();
     engine
@@ -1215,6 +1259,171 @@ fn limits<E: TemplateEngine + Sync>(engine: &E, templates: &E::Templates) -> Res
     ];
     verdict(
         "template limits",
+        checks.iter().map(|(held, rule)| (*held, rule.as_str())),
+    )
+}
+
+/// What the templates of a child theme and its parent give together: the rule, the resolved theme with the
+/// parent's own templates, written with [`PARENT`], and what its first template gives
+/// (specs/033-child-themes contracts/host-interface.md).
+const CHILD: &[(&str, Theme, Ending)] = &[
+    (
+        "a template builds on the parent's of the same name, with `super()`",
+        &[
+            (
+                "single",
+                "{% extends \"parent:single\" %}{% block main %}{{ super() }}!{% endblock %}",
+            ),
+            (
+                "parent:single",
+                "{% extends \"layout\" %}{% block main %}{{ title }}{% endblock %}",
+            ),
+            ("layout", "<main>{% block main %}{% endblock %}</main>"),
+        ],
+        Ok("<main>Tom &amp; &quot;Jerry&quot; &lt;b&gt;!</main>"),
+    ),
+    (
+        "a partial wraps the parent's, which names the resolved theme's",
+        &[
+            ("footer", "<div>{% include \"parent:footer\" %}</div>"),
+            ("parent:footer", "<p>{% include \"note\" %}</p>"),
+            ("note", "child"),
+            ("parent:note", "parent"),
+        ],
+        Ok("<div><p>child</p></div>"),
+    ),
+    (
+        "templates of XML name originals of XML",
+        &[
+            ("feed.xml", "{% include \"parent:feed.xml\" %}"),
+            ("parent:feed.xml", "<a>{{ title }}</a>"),
+        ],
+        Ok("<a>Tom &amp; &quot;Jerry&quot; &lt;b&gt;</a>"),
+    ),
+    (
+        "a failure in an original is told of it",
+        &[
+            ("page", "{% include \"parent:page\" %}"),
+            ("parent:page", "\n{{ title|date(\"%Y\") }}"),
+        ],
+        Err((RenderReason::WrongKind, "parent:page", 2, 10)),
+    ),
+    (
+        "a failure beside an original is told of the theme's own",
+        &[
+            (
+                "page",
+                "{% include \"parent:page\" %}\n{{ title|date(\"%Y\") }}",
+            ),
+            ("parent:page", "x"),
+        ],
+        Err((RenderReason::WrongKind, "page", 2, 10)),
+    ),
+];
+
+/// Child themes with mistakes in the names of originals, or in these, and every problem.
+const CHILD_PROBLEMS: &[(&str, Theme, &[Spot])] = &[
+    (
+        "an original that is not there",
+        &[
+            ("page", "<p>{% include \"parent:gone\" %}"),
+            ("parent:page", ""),
+        ],
+        &[(ProblemCode::TemplateMissing, "page", 1, 4)],
+    ),
+    (
+        "an original in a theme without a parent",
+        &[("page", "{% extends \"parent:page\" %}")],
+        &[(ProblemCode::TemplateMissing, "page", 1, 1)],
+    ),
+    (
+        "an original of the other format",
+        &[
+            ("page", "{% include \"parent:feed.xml\" %}"),
+            ("parent:feed.xml", ""),
+        ],
+        &[(ProblemCode::TemplateMissing, "page", 1, 1)],
+    ),
+    (
+        "a circle through an original",
+        &[
+            ("page", "{% include \"parent:page\" %}"),
+            ("parent:page", "{% include \"page\" %}"),
+        ],
+        &[(ProblemCode::TemplateCircle, "parent:page", 1, 1)],
+    ),
+    (
+        "mistakes only in originals that are named",
+        &[
+            ("page", "{% include \"parent:page\" %}"),
+            ("parent:page", "{% nope %}"),
+            ("parent:other", "{% nope %}"),
+        ],
+        &[(ProblemCode::TemplateUnknownTag, "parent:page", 1, 1)],
+    ),
+    (
+        "a block that the layout of the child does not have",
+        &[
+            ("layout", "<p></p>"),
+            (
+                "single",
+                "{% extends \"layout\" %}{% block main %}{% endblock %}",
+            ),
+            ("parent:layout", "{% block main %}{% endblock %}"),
+        ],
+        &[(ProblemCode::TemplateMissing, "single", 1, 23)],
+    ),
+];
+
+/// Checks through the port what templates of a child theme can name (specs/033-child-themes research R4):
+/// each theme of [`CHILD`] and [`CHILD_PROBLEMS`], and that originals count as templates only if they are
+/// named.
+///
+/// # Errors
+///
+/// The rules that do not hold, with what they gave.
+pub fn check_child<E: TemplateEngine>(engine: &E) -> Result<(), String> {
+    let utc = TimeZoneName::utc();
+    let mut checks: Vec<(bool, String)> = CHILD
+        .iter()
+        .map(|(rule, theme, ending)| {
+            let gave = case(engine, theme, &utc);
+            (gave == expected(ending), format!("{rule}: gave {gave:?}"))
+        })
+        .collect();
+    checks.extend(CHILD_PROBLEMS.iter().map(|(rule, theme, spots)| {
+        let found = problems(engine, &owned(theme));
+        let spots = spots.iter();
+        let spots =
+            spots.map(|(code, name, line, column)| (*code, (*name).to_owned(), *line, *column));
+        (
+            found == Ok(spots.collect()),
+            format!("{rule}: gave {found:?}"),
+        )
+    }));
+    let counts = ["parent:t0000", "t0001"].map(|name| {
+        let first = format!("{{% include \"{name}\" %}}");
+        let own = (1..TemplateLimits::TEMPLATES).map(|at| (format!("t{at:04}"), String::new()));
+        let originals = (0..2).map(|at| (format!("parent:t{at:04}"), String::new()));
+        let all: Vec<_> = [("t0000".to_owned(), first)]
+            .into_iter()
+            .chain(own)
+            .chain(originals)
+            .collect();
+        problems(engine, &all)
+    });
+    let beyond = (
+        ProblemCode::TemplateTooMany,
+        "parent:t0000".to_owned(),
+        0,
+        0,
+    );
+    checks.push((
+        counts == [Ok(vec![beyond]), Err(())],
+        format!("only originals that are named count: gave {counts:?}"),
+    ));
+    verdict(
+        "child templates",
         checks.iter().map(|(held, rule)| (*held, rule.as_str())),
     )
 }

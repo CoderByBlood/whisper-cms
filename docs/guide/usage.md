@@ -627,7 +627,10 @@ not keep it from being installed, and no command grants anything.
 Nothing is committed, and nothing is changed when the package is refused. `--replace` puts another version in
 the place of the installed one. When an install is interrupted, the next one first puts back what was there.
 
-### `whisper extension validate <FOLDER> [--site REPOSITORY] [--format human|json]`
+A [child theme](child-themes.md) is installed also when its parent is not there yet, or does not fit: the notice `parent-needed` says what is missing. A theme with which an installed child would no
+longer work is refused with `child-does-not-fit`, each problem, and what to do; then nothing is written, and the status is 1.
+
+### `whisper extension validate <FOLDER> [--site REPOSITORY] [--parent FOLDER] [--format human|json]`
 
 Checks a package completely and reports every problem. With `--site`, it also checks whether the policy in that
 working copy trusts the key that signed it, and shows what it grants of what the extension requests. Nothing of the
@@ -636,7 +639,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.9
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.10
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -689,24 +692,42 @@ language and how many there are, such as `templates  jinja, 12 templates`, and t
 `routes` has the [routes](themes.md#routes) that a theme answers.
 A problem of a template is reported with its file, line, and column, and what to do, as every other problem is.
 
+A [child theme](child-themes.md) is checked together with its parent, which is looked for [as every command does](#the-parent-of-a-child-theme). The report ends with what the child changes:
+
+```text
+acme/harbour 0.1.0, with its parent whispercms/default 0.1.0
+  overrides templates/parts/footer.html
+  adds      templates/category-news.html
+parent     whispercms/default 0.1.0, the one that comes with whisper
+```
+
 ### `whisper extension seal <FOLDER> [--format human|json]`
 
 For publishers: checks a package that is not signed yet, writes the list of its files, `files.sha256`, and shows
 the line that signs it. It never reads a private key. A signature that no longer fits is removed.
+
+### The parent of a child theme
+
+`extension new --parent`, `extension build`, `extension test`, `extension validate`, `theme parts`, `theme take`, and `theme render` need the parent of a [child theme](child-themes.md). They take the package folder that
+`--parent` names; otherwise the theme that is installed in the site of `--site`, or of this machine's settings; otherwise the default theme, if that is the parent, which `whisper` has itself. The line `parent` says which one it is. When
+there is none, the refusal's reason is `parent-not-found`, and the status is 66.
 
 ### Exit statuses of `install`, `validate`, and `seal`
 
 | Status | Meaning |
 | ------ | ------- |
 | 0 | Done, or there was nothing to do. |
+| 1 | An installed child theme does not fit the theme to install. Nothing is written. |
 | 2 | Bad options, or the folder is inside the site's `extensions/`. |
 | 65 | The package is refused, or another version is installed. |
-| 66 | The folder or the site does not exist or cannot be read. |
+| 66 | The folder, the site, or the parent of a child theme does not exist or cannot be read. |
 | 73 | The list or the working copy cannot be written. |
 | 75 | Another install is running. |
 | 78 | The site's settings or policy are invalid. |
 
 ### `whisper extension new <FOLDER> --id PUBLISHER/NAME --language rust|assemblyscript [--kind plugin|theme] [--sdk SOURCE] [--format human|json]`
+
+### `whisper extension new <FOLDER> --id PUBLISHER/NAME --parent PARENT [--site REPOSITORY] [--format human|json]`
 
 For authors: writes the project of a new plugin, or of a theme with `--kind theme`, in `FOLDER`, which must not exist or must be empty. The plugin logs
 the path of each request, and the project has a test file, a `README.md` with the next commands, and a
@@ -737,8 +758,11 @@ holds a checkout of WhisperCMS, or `git:<tag-or-commit>` of its repository. With
 tag of this version of `whisper`, such as `git:v0.1.0`. Cargo or npm fetches the SDK when the project is first
 built. All of the project is written, or nothing: when a file cannot be written, nothing of it is left.
 
-With `--format json`, the report's `outcome` is `written`, with the `folder`, `id`, `kind`, `language`, and `files`. A
-refusal's `reason` is `invalid-value`, `not-empty`, or `cannot-write`.
+With `--parent` instead of `--language`, it is the project of a [child theme](child-themes.md), which has no code: a manifest, a test with a small site, a `README.md`, and a `.gitignore`. `PARENT` is a theme's package
+folder, or its name if it is installed or is the default theme.
+
+With `--format json`, the report's `outcome` is `written`, with the `folder`, `id`, `kind`, `language`, `parent`, and `files`. A
+refusal's `reason` is `invalid-value`, `not-empty`, `cannot-write`, `parent-not-found`, `parent-not-a-theme`, or `parent-has-parent`.
 
 | Status | Meaning |
 | ------ | ------- |
@@ -746,7 +770,7 @@ refusal's `reason` is `invalid-value`, `not-empty`, or `cannot-write`.
 | 2 | Bad options: an identity that is not `publisher/name`, an unknown language, or `git:` without a tag or commit. |
 | 73 | The folder is not empty, or the project cannot be written. Nothing is written. |
 
-### `whisper extension build [PROJECT] [--out FOLDER] [--format human|json]`
+### `whisper extension build [PROJECT] [--out FOLDER] [--parent FOLDER] [--site REPOSITORY] [--format human|json]`
 
 For authors: compiles the project of a plugin or a theme in `PROJECT`, the current folder without one, with `cargo` or with the
 AssemblyScript compiler, and writes its package folder: `extension.toml` and `module.wasm` in `PROJECT/package`,
@@ -771,6 +795,8 @@ It is not sealed or signed. Seal it, sign its list of files as sealing shows, an
   whisper extension validate /home/ana/hello/package
 ```
 
+A [child theme](child-themes.md) has nothing to compile: no other program runs, and the package is the project's `extension.toml`, `templates/`, and `assets/`, checked with [its parent](#the-parent-of-a-child-theme).
+
 When the compiler stops, its output is shown as it gave it. A package folder that already holds other files than
 a build writes is refused, but not for the temporary files of another build; a list of files and a signature that no longer fit are removed. A missing compiler is
 named, with how to install it, such as Rust, its target `wasm32-unknown-unknown`, Node.js, or the project's
@@ -790,7 +816,7 @@ With `--format json`, the report's `outcome` is `built`, with the `package` fold
 | 69 | A compiler is missing. |
 | 73 | The package folder holds other files, or cannot be written. |
 
-### `whisper extension test [PROJECT] [FILE...] [--package FOLDER] [--format human|json]`
+### `whisper extension test [PROJECT] [FILE...] [--package FOLDER] [--parent FOLDER] [--site REPOSITORY] [--format human|json]`
 
 For authors: runs test files against the built package of the project in `PROJECT`, the current folder without
 one, as a server would run it: the same sandbox, capabilities, budgets, and quarantine. No site, server, network,
@@ -833,7 +859,7 @@ each test in `files`. A refusal's `reason` is `not-built`, `no-tests`, `unreadab
 | 65 | Nothing ran: the package is refused, a test file is refused or cannot be read, or the site of a theme's tests has problems. |
 | 66 | Nothing ran: the project's folder or a test file does not exist, there is no built package, or there are no test files. |
 
-### `whisper theme render <FOLDER> <TEMPLATE> [--context FILE] [--time-zone ZONE] [--format human|json]`
+### `whisper theme render <FOLDER> <TEMPLATE> [--context FILE] [--time-zone ZONE] [--parent FOLDER] [--site REPOSITORY] [--format human|json]`
 
 For theme authors: renders the template `TEMPLATE` of the theme in `FOLDER`, such as `post` or `parts/nav`, and
 prints the page. The folder need not be signed or installed; nothing is written, and the theme's module is not run.
@@ -884,7 +910,7 @@ It writes nothing at all when the theme's files in the site were changed, when t
 ### `whisper theme names <ADDRESS> [--site DIR] [--format human|json]`
 
 For theme authors: prints the names of the templates that `ADDRESS` could be shown with, the most specific one first, and which of them the theme of
-the site has. [Which template shows a page](themes.md#which-template-shows-a-page) has an example. Nothing need be committed, and nothing is
+the site has. For a [child theme](child-themes.md), each that is there also says which of the two themes it is from. [Which template shows a page](themes.md#which-template-shows-a-page) has an example. Nothing need be committed, and nothing is
 written. With `--format json`, it prints one document, as `docs/schemas/theme-names.schema.json` describes.
 
 | Status | Meaning |
@@ -893,6 +919,35 @@ written. With `--format json`, it prints one document, as `docs/schemas/theme-na
 | 2 | Bad options. |
 | 65 | The site, or its theme, has problems. |
 | 66 | `DIR` is no working copy of a site, or the theme is not there. |
+
+### `whisper theme parts [PROJECT] [--parent FOLDER] [--site REPOSITORY] [--format human|json]`
+
+For authors of [child themes](child-themes.md): lists every template, asset, and setting that a site is shown with, each `inherited` from the parent, `overridden` by the project in `PROJECT`, or `added` by it.
+
+```text
+$ whisper theme parts harbour
+parent     whispercms/default 0.1.0, the one that comes with whisper
+inherited  assets/mode.js
+inherited  assets/site.css
+…
+overridden templates/parts/footer.html
+```
+
+### `whisper theme take <FILE>... [--project PROJECT] [--parent FOLDER] [--site REPOSITORY] [--format human|json]`
+
+Copies files of the parent, such as `templates/parts/footer.html`, into the project of a child theme, where you change them. It takes all of them, or none.
+
+With `--format json`, both print one document, as `docs/schemas/theme-parts.schema.json` describes. A refusal's `reason` is `already-there`, `not-in-parent`, `not-a-child`, `parent-not-found`,
+`cannot-write`, or the code of a problem of either theme.
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Listed, or taken. |
+| 1 | The project has such a file already, or the parent has none. Nothing is written. |
+| 2 | Bad options. |
+| 65 | The project is no child theme, or it or its parent has problems. |
+| 66 | The project or the parent does not exist or cannot be read. |
+| 73 | A file cannot be written. Nothing is left of the others. |
 
 ## Addresses
 

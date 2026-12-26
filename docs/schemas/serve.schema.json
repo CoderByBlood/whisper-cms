@@ -60,12 +60,22 @@
         "theme": {
           "description": "How the site is shown: through its active theme, or on the built-in pages when it names none or the named one is not loaded (specs/025-theme-runtime contracts/whisper-cli.md).",
           "type": "object",
-          "required": ["state", "id", "version", "routes"],
+          "required": ["state", "id", "version", "parent", "routes"],
           "additionalProperties": false,
           "properties": {
             "state": { "enum": ["active", "none", "not-loaded"] },
             "id": { "description": "The theme that `site.theme` names, or `null`.", "type": ["string", "null"] },
             "version": { "description": "The version of the active theme, or `null`.", "type": ["string", "null"] },
+            "parent": {
+              "description": "The parent of the active theme, whose code runs, or `null` when it has none (specs/033-child-themes).",
+              "type": ["object", "null"],
+              "required": ["id", "version"],
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "version": { "type": "string" }
+              }
+            },
             "routes": { "description": "The routes of the active theme, in the order of its manifest, such as `GET post`.", "type": "array", "items": { "type": "string" } }
           }
         },
@@ -366,10 +376,11 @@
                           "type": "string"
                         },
                         "source": {
-                          "description": "`shared`: from `settings.toml`. `own`: from the file of the environment. `default`: from the manifest. `none`: there is no value.",
+                          "description": "`shared`: from `settings.toml`. `own`: from the file of the environment. `child`: from the child theme that shows the site through this one. `default`: from the manifest. `none`: there is no value.",
                           "enum": [
                             "shared",
                             "own",
+                            "child",
                             "default",
                             "none"
                           ]

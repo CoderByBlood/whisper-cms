@@ -91,24 +91,23 @@ enum Signature {
 
 /// The package at `folder` before it is sealed: what it holds, its manifest, and every problem but
 /// those of its list and signature.
-struct Unsealed {
-    contents: Contents,
-    manifest: Option<Manifest>,
-    problems: Vec<Problem>,
+pub(super) struct Unsealed {
+    pub(super) contents: Contents,
+    pub(super) manifest: Option<Manifest>,
+    pub(super) problems: Vec<Problem>,
 }
 
 /// Reads and checks the package at `folder` as it is before sealing.
-fn unsealed<F, D, V, W, M, T>(
-    ports: &CheckPorts<'_, F, D, V, W, M, T>,
+pub(super) fn unsealed(
+    (files, documents, modules): (
+        &impl PackageFiles,
+        &impl ConfigurationFiles,
+        &impl ModuleReader,
+    ),
     folder: &Path,
-) -> Result<Unsealed, CheckError>
-where
-    F: PackageFiles,
-    D: ConfigurationFiles,
-    W: ModuleReader,
-{
-    let (mut contents, mut problems) = read_contents(ports.files, folder)?;
-    let described = describe(ports.documents, &contents, folder);
+) -> Result<Unsealed, CheckError> {
+    let (mut contents, mut problems) = read_contents(files, folder)?;
+    let described = describe(documents, &contents, folder);
     let manifest = described.manifest.clone();
     let wanted = Wanted {
         kind: described.kind,
@@ -117,11 +116,12 @@ where
         answers: described.answers,
         calls: described.calls,
     };
+    problems.extend(contents.module_problem(folder, described.child));
     problems.extend(describe_problems(described, &contents, folder));
     let path = at(folder, PackagePath::MODULE);
     let module = contents
         .take_module()
-        .and_then(|module| ports.modules.check(&[&module]).pop())
+        .and_then(|module| modules.check(&[&module]).pop())
         .map(|module| module_problems(&path, module, &wanted));
     problems.extend(module.into_iter().flatten());
     Ok(Unsealed {
@@ -152,7 +152,7 @@ where
         contents,
         manifest,
         mut problems,
-    } = unsealed(ports, folder)?;
+    } = unsealed((ports.files, ports.documents, ports.modules), folder)?;
     let compiled = compile_templates(ports.templates, manifest.as_ref(), &contents, folder);
     problems.extend(compiled.problems);
     match manifest.filter(|_| problems.is_empty()) {
@@ -177,7 +177,7 @@ where
 {
     let Unsealed {
         contents, problems, ..
-    } = unsealed(ports, folder)?;
+    } = unsealed((ports.files, ports.documents, ports.modules), folder)?;
     let list = contents
         .list()
         .ok()

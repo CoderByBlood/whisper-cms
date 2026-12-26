@@ -1,0 +1,32 @@
+# Pages as a server would show them at this moment: `whisper extension test` runs it. To be sure that a page is shown with a
+# template of this theme, and not of its parent, add for example:
+#
+# template = "index"
+# theme = "{{id}}"
+format = 1
+site = "site"
+
+[[test]]
+name = "pages"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+get = "/"
+[test.step.expect]
+outcome = "completed"
+status = 200
+
+[[test.step]]
+get = "/2026/12/17/first/"
+[test.step.expect]
+status = 200
+
+[[test.step]]
+get = "/about/"
+[test.step.expect]
+status = 200
+
+[[test.step]]
+get = "/nothing/"
+[test.step.expect]
+status = 404

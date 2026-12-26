@@ -55,8 +55,8 @@ pub fn run(command: &ExtensionCommand, metrics: &impl Metrics) -> ExitStatus {
         ExtensionCommand::Validate(args) => finish(args.format, validate::run(args, metrics)),
         ExtensionCommand::Seal(args) => finish(args.format, seal::run(args, metrics)),
         ExtensionCommand::Install(args) => finish(args.format, install::run(args, metrics)),
-        ExtensionCommand::Build(args) => finish(args.format, build::run(args)),
-        ExtensionCommand::New(args) => finish(args.format, new::run(args)),
+        ExtensionCommand::Build(args) => finish(args.format, build::run(args, metrics)),
+        ExtensionCommand::New(args) => finish(args.format, new::run(args, metrics)),
         ExtensionCommand::Test(args) => {
             let result = test::run(args, metrics);
             let failed = result.as_ref().is_ok_and(|done| done.outcome == "failed");
@@ -79,11 +79,12 @@ fn site_configuration(site: &Path, metrics: &impl Metrics) -> Option<SiteConfigu
 }
 
 /// The settings of the extensions of `site`, whose files are in `folder`, for all of its environments.
-pub const fn settings_of<'a>(site: &'a SiteConfiguration, folder: &'a Path) -> SiteSettings<'a> {
+pub fn settings_of<'a>(site: &'a SiteConfiguration, folder: &'a Path) -> SiteSettings<'a> {
     SiteSettings {
         folder,
         environments: site.environments(),
         serving: None,
+        theme: site.theme(),
         base: site.base_address(),
     }
 }

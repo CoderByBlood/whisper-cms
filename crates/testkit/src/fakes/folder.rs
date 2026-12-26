@@ -87,6 +87,7 @@ impl PackageFolder for MemoryFolder {
             });
         }
         held.retain(|path, _| !presentation(path));
+        held.remove(PackagePath::MODULE);
         held.remove(PackagePath::LIST);
         held.remove(PackagePath::SIGNATURE);
         for (path, bytes) in files {

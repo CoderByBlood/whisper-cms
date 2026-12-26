@@ -9,10 +9,12 @@ use domain::extension::{Access, Manifest, Templates as TemplatesSaid};
 use domain::media::{MediaType, ServedPath};
 use domain::policy::ExtensionId;
 use domain::proposal::AcceptanceRules;
-use domain::template::Value;
+use domain::setting::Settings;
+use domain::template::{TemplateName, Value};
+use domain::theme::inheritance::{Merged, Origin};
 use domain::theme::{AssetAddresses, Assets, Routes};
 
-use super::BuiltInPages;
+use super::{BuiltInPages, ResolvedTheme};
 use crate::extensions::{ExtensionStates, Invocable, LoadedExtensions, Sandbox};
 use crate::templates::TemplateEngine;
 
@@ -20,28 +22,51 @@ use crate::templates::TemplateEngine;
 /// its compiled templates.
 #[derive(Debug)]
 pub struct ActiveTheme<L, T> {
+    /// That of the theme whose code runs.
     manifest: Manifest,
     access: Access,
     module: L,
     templates: Option<Arc<T>>,
+    said: TemplatesSaid,
+    accepts: AcceptanceRules,
+    settings: Option<Value>,
     routes: Routes,
     assets: Assets,
     addresses: AssetAddresses,
+    child: Option<Child>,
+}
+
+/// The theme that the site names, if the code is that of its parent.
+#[derive(Debug)]
+struct Child {
+    id: ExtensionId,
+    /// Whose each template is.
+    origins: Merged<TemplateName, ()>,
 }
 
 impl<L: Clone, T> ActiveTheme<L, T> {
-    /// The theme `id` of `loaded`, for the site at `base`. `loaded` keeps the extension without its templates, for the events
-    /// that it subscribes to. `None` when it is not loaded, or is no theme.
+    /// The theme `id` of `loaded`, for the site at `base`. `loaded` keeps the extension without its templates,
+    /// for the events that it subscribes to. `None` when it is not loaded, or is no theme.
     #[must_use]
     pub fn of(
         loaded: &mut LoadedExtensions<L, T>,
         id: &ExtensionId,
         base: &BaseAddress,
     ) -> Option<Self> {
-        let found = loaded.loaded.iter_mut().find(|one| one.id() == id)?;
+        let child = loaded.child.as_mut().filter(|one| one.theme.child.0 == *id);
+        let child = child.map(|one| {
+            let theme = one.theme.take_templates();
+            (theme, one.settings.clone())
+        });
+        let code = child.as_ref().map_or(id, |(theme, _)| &theme.code.0);
+        let found = loaded.loaded.iter_mut().find(|one| one.id() == code)?;
         let parts = (found.module.clone(), found.access.clone());
-        let templates = found.templates.take().map(Arc::new);
+        let manifest = found.package.manifest();
+        if let Some((theme, own)) = child {
+            return Self::of_pair(manifest, parts, theme, own.as_deref(), base);
+        }
         let assets = Assets::of(found.package.files());
+        let templates = found.templates.take().map(Arc::new);
         Self::of_parts(found.package.manifest(), parts, templates, assets, base)
     }
 
@@ -59,15 +84,46 @@ impl<L: Clone, T> ActiveTheme<L, T> {
             addresses: assets.addresses(base.path()),
             assets,
             manifest: manifest.clone(),
+            settings: access.settings().map(|settings| settings.values().clone()),
             access,
             module,
             templates,
+            said: manifest.templates.clone(),
+            accepts: manifest.accepts.clone(),
+            child: None,
+        })
+    }
+
+    /// The `theme` made of a child and its parent, which has this `manifest` and the module and may use what
+    /// `parts` say. Its templates see the child's `own` settings beside those of the parent.
+    pub(crate) fn of_pair(
+        manifest: &Manifest,
+        parts: (L, Access),
+        theme: ResolvedTheme<T>,
+        own: Option<&Settings>,
+        base: &BaseAddress,
+    ) -> Option<Self> {
+        let whole = Self::of_parts(manifest, parts, theme.templates, theme.assets, base);
+        let own = own.map(|own| own.values().clone());
+        whole.map(|whole| Self {
+            settings: match (whole.settings, own) {
+                (Some(theirs), Some(own)) => Some(theirs.and(&own)),
+                (theirs, own) => theirs.or(own),
+            },
+            said: theme.said,
+            accepts: theme.accepts,
+            child: Some(Child {
+                id: theme.child.0,
+                origins: theme.origins,
+            }),
+            ..whole
         })
     }
 }
 
 impl<L, T> ActiveTheme<L, T> {
-    /// Its name.
+    /// The name of the theme whose code runs, under which its state is kept: the parent's, if the theme that the
+    /// site names has one.
     #[must_use]
     pub const fn id(&self) -> &ExtensionId {
         self.manifest.id()
@@ -83,10 +139,36 @@ impl<L, T> ActiveTheme<L, T> {
         }
     }
 
-    /// Its settings for its templates, if it may read them.
+    /// The settings for its templates, if it may read them: those of the theme that the site names, and of its
+    /// parent.
     #[must_use]
-    pub fn settings(&self) -> Option<&Value> {
-        self.access.settings().map(|settings| settings.values())
+    pub const fn settings(&self) -> Option<&Value> {
+        self.settings.as_ref()
+    }
+
+    /// Whether the site names a child theme, and this is the code of its parent.
+    pub(crate) const fn has_parent(&self) -> bool {
+        self.child.is_some()
+    }
+
+    /// The name of the theme that has the part with this `origin`.
+    fn theme_of(&self, origin: Origin) -> &ExtensionId {
+        let child = self.child.as_ref().filter(|_| origin == Origin::Child);
+        child.map_or_else(|| self.id(), |child| &child.id)
+    }
+
+    /// The name of the theme whose template `name` is.
+    #[must_use]
+    pub fn theme_of_template(&self, name: &TemplateName) -> &ExtensionId {
+        self.whose(name, false)
+    }
+
+    /// The same, but for the `original` of a parent, which is its own.
+    #[must_use]
+    pub fn whose(&self, name: &TemplateName, original: bool) -> &ExtensionId {
+        let child = self.child.as_ref().filter(|_| !original);
+        let origin = child.and_then(|child| child.origins.get(name));
+        self.theme_of(origin.map_or(Origin::Parent, |((), origin)| origin))
     }
 
     /// Its compiled templates, if it has any.
@@ -104,13 +186,13 @@ impl<L, T> ActiveTheme<L, T> {
     /// What its manifest says about its templates.
     #[must_use]
     pub const fn templates_said(&self) -> &TemplatesSaid {
-        &self.manifest.templates
+        &self.said
     }
 
     /// What it accepts of what plugins propose.
     #[must_use]
     pub const fn accepts(&self) -> &AcceptanceRules {
-        &self.manifest.accepts
+        &self.accepts
     }
 
     /// The addresses of its assets.
@@ -123,8 +205,9 @@ impl<L, T> ActiveTheme<L, T> {
     /// address may name.
     #[must_use]
     pub fn asset(&self, request: &RequestPath) -> Option<(ServedPath, MediaType, &str)> {
-        let (path, version) = self.assets.at(request)?;
-        ServedPath::asset(self.id(), path).map(|file| (file, path.media_type(), version))
+        let (path, version, origin) = self.assets.at(request)?;
+        ServedPath::asset(self.theme_of(origin), &path)
+            .map(|file| (file, path.media_type(), version))
     }
 }
 

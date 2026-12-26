@@ -3,6 +3,7 @@
 use domain::extension::ExtensionKind;
 use domain::theme::{Route, RouteProblem, Routes};
 
+use super::parent::is_child;
 use crate::configuration::walk::{Leaf, Walk, shown};
 use crate::configuration::{Position, Problem, ProblemCode, Value};
 
@@ -10,7 +11,7 @@ use crate::configuration::{Position, Problem, ProblemCode, Value};
 const ROUTES: &str = "routes";
 
 /// The routes of the manifest that `walk` reads, of an extension of `kind`, if that could be read:
-/// a theme has some, and a plugin none.
+/// a theme has some, unless it is a child, and a plugin none.
 pub(super) fn routes(
     walk: &Walk<'_>,
     kind: Option<ExtensionKind>,
@@ -27,7 +28,7 @@ pub(super) fn routes(
             .help(Some("delete `routes`, or make it a theme".to_owned())),
         ]),
         (Some(leaf), _) => listed(leaf).map(Some),
-        (None, Some(ExtensionKind::Theme)) => {
+        (None, Some(ExtensionKind::Theme)) if !is_child(walk, kind) => {
             // A kind that could be read has its place.
             let kind = walk.leaf("kind").map(|leaf| (leaf, leaf.node.position));
             let missing = |(leaf, at)| problem(leaf, at, None, &RouteProblem::NoFallback);

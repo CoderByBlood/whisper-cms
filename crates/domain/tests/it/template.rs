@@ -65,6 +65,17 @@ fn only_html_files_in_templates_are_templates() {
 }
 
 #[test]
+fn only_fields_can_be_put_together() {
+    let one = Value::fields([("a", Value::Integer(1)), ("b", Value::Integer(1))]);
+    let two = Value::fields([("b", Value::Integer(2))]);
+    let both = Value::fields([("a", Value::Integer(1)), ("b", Value::Integer(2))]);
+    assert_eq!(one.and(&two), both);
+    let number = Value::Integer(3);
+    assert_eq!(one.and(&number), one);
+    assert_eq!(number.and(&one), number);
+}
+
+#[test]
 fn fields_are_kept_in_the_order_of_their_names() {
     let fields = Value::fields([
         ("b", Value::Integer(2)),
@@ -207,12 +218,15 @@ fn a_failure_says_why_and_where_and_nothing_more() {
         assert_eq!(reason.as_str(), name);
         assert_eq!(reason.to_string(), name);
         assert_eq!(reason.says(), says);
-        let failure = RenderFailure {
+        let mut failure = RenderFailure {
             reason,
             template: TemplateName::new("post").unwrap(),
+            original: false,
             line: 3,
             column: 7,
         };
         assert_eq!(failure.to_string(), format!("post:3:7: {says}"));
+        failure.original = true;
+        assert_eq!(failure.to_string(), format!("parent:post:3:7: {says}"));
     }
 }

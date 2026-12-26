@@ -4,9 +4,17 @@
 use std::collections::BTreeMap;
 
 use application::configuration::ProblemCode;
-use domain::template::{TemplateLimits, TemplateName};
+use domain::template::{PARENT, TemplateLimits};
 
 use crate::parse::Found;
+
+/// A template as others name it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Named<'a> {
+    /// Its name, with [`PARENT`] before it if it is an original.
+    pub(crate) key: &'a str,
+    pub(crate) is_xml: bool,
+}
 
 /// A template's `include` or `extends`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,7 +54,7 @@ struct Vertex<'a> {
 }
 
 struct Search<'a> {
-    names: &'a [&'a TemplateName],
+    names: &'a [Named<'a>],
     vertices: Vec<Vertex<'a>>,
     path: Vec<usize>,
     found: Vec<(usize, Found)>,
@@ -54,16 +62,13 @@ struct Search<'a> {
 
 /// Checks the edges of the templates `names`: every problem, by the index of its template, and the
 /// links of each.
-pub(crate) fn graph(
-    names: &[&TemplateName],
-    edges: &[Vec<Edge>],
-) -> (Vec<(usize, Found)>, Vec<Links>) {
+pub(crate) fn graph(names: &[Named<'_>], edges: &[Vec<Edge>]) -> (Vec<(usize, Found)>, Vec<Links>) {
     let index: BTreeMap<&str, usize> = names
         .iter()
         .enumerate()
-        .map(|(at, name)| (name.as_str(), at))
+        .map(|(at, name)| (name.key, at))
         .collect();
-    let is_xml = |at: usize| names.get(at).is_some_and(|name| name.is_xml());
+    let is_xml = |at: usize| names.get(at).is_some_and(|name| name.is_xml);
     let mut found = Vec::new();
     let mut vertices: Vec<Vertex<'_>> = edges
         .iter()
@@ -113,11 +118,17 @@ pub(crate) fn graph(
 }
 
 fn missing(edge: &Edge) -> Found {
+    let help = if edge.target.starts_with(PARENT) {
+        "`parent:` names the own template of the parent of a child theme: check that the theme has a parent, \
+         and that the parent has the template"
+    } else {
+        "check the name: it is the path below `templates/` without `.html`, or with `.xml`"
+    };
     Found::new(
         ProblemCode::TemplateMissing,
         edge.at,
         format!("the theme has no template `{}`", edge.target),
-        "check the name: it is the path below `templates/` without `.html`, or with `.xml`",
+        help,
     )
 }
 
@@ -200,7 +211,7 @@ impl Search<'_> {
             .map(|step| {
                 self.names
                     .get(*step)
-                    .map_or_else(String::new, |name| format!("`{name}`"))
+                    .map_or_else(String::new, |name| format!("`{}`", name.key))
             })
             .collect();
         self.found.push((

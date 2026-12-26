@@ -15,6 +15,7 @@ use super::accepts::accepts;
 use super::declared_endpoints::endpoints;
 use super::declared_services::services;
 use super::offered::templates;
+use super::parent::{is_child, parent};
 use super::plugin_events::{emits, listens};
 use super::requests::{events, requests};
 use super::routes::routes;
@@ -86,6 +87,27 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         required: false,
         default: None,
         summary: "Where to read more: an `https` or `http` address without credentials.",
+    },
+    Field {
+        name: "parent.id",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The theme that this one builds on, as `publisher/name`; themes only, with `parent.version`.",
+    },
+    Field {
+        name: "parent.version",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The versions of the parent that it works with, such as `^0.1`.",
+    },
+    Field {
+        name: "defaults",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "Values for settings that the parent declares, where the site gives none; themes with a parent only.",
     },
     Field {
         name: "capabilities",
@@ -308,6 +330,8 @@ pub(super) struct ManifestRead {
     pub(super) answers: Option<bool>,
     /// Whether it calls services, unless a problem hides that.
     pub(super) calls: Option<bool>,
+    /// Whether it names a parent, so that it is a theme without code.
+    pub(super) child: bool,
     /// Every problem.
     pub(super) problems: Vec<Problem>,
 }
@@ -364,6 +388,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
     let endpoints = endpoints(&walk, kind, own, asked, &mut problems);
     let services = services(&walk, kind, own, asked, &mut problems);
     let settings = settings(&walk, asked, &mut problems);
+    let parent = parent(&walk, kind, own, &mut problems);
     let routes = take(Some(routes(&walk, kind)), &mut problems);
     let template_language = take(
         walk.leaf("template_language")
@@ -381,6 +406,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
     let manifest = required
         .and_then(|((id, version), (kind, host))| Manifest::new(id, version, kind, host).ok())
         .map(|mut manifest| {
+            manifest.parent = parent;
             manifest.name = name;
             manifest.description = description;
             manifest.license = license;
@@ -410,6 +436,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             .map(|(events, listens)| !events.is_empty() || !listens.is_empty()),
         answers: endpoints.map(|endpoints| !endpoints.is_empty()),
         calls: services.map(|services| !services.is_empty()),
+        child: is_child(&walk, kind),
         problems,
     }
 }

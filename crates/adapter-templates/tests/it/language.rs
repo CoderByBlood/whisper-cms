@@ -77,6 +77,7 @@ fn theme_with(templates: &[(&str, &str)], context: &Value) -> Outcome {
             name,
             file,
             text: text.as_bytes(),
+            original: false,
         })
         .collect();
     let compiled = match Templates.compile(TemplateLanguage::Jinja, &sources, &ASSETS) {
@@ -333,6 +334,7 @@ fn a_partial_that_ends_inside_a_tag_says_what_it_is() {
             name,
             file: &file,
             text: text.as_bytes(),
+            original: false,
         });
         let problems = Templates.compile(TemplateLanguage::Jinja, &sources, &[]);
         let told = format!("{:?}", problems.err().unwrap());
@@ -434,6 +436,7 @@ fn compiled_templates_name_themselves_when_debugged() {
         name: &name,
         file: &file,
         text: b"x",
+        original: false,
     }];
     let compiled = Templates.compile(TemplateLanguage::Jinja, &sources, &[]);
     assert!(format!("{compiled:?}").contains("page"));
@@ -508,6 +511,7 @@ fn an_asset_without_an_address_shows_nothing() {
         name: &name,
         file: "templates/page.html".as_ref(),
         text: b"[{{ asset(\"b.png\") }}]",
+        original: false,
     }];
     let compiled = Templates.compile(TemplateLanguage::Jinja, &sources, &ASSETS);
     let mut out = String::new();
@@ -548,6 +552,7 @@ fn the_templates_that_others_include_or_build_on_are_known() {
             name,
             file,
             text: text.as_bytes(),
+            original: false,
         })
         .collect();
     let compiled = Templates

@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::Arc;
 
 use adapter_cache::MemoryItems;
 use adapter_config::TomlFiles;
@@ -14,6 +15,7 @@ use application::configuration::load_site;
 use application::extensions::{Addressed, TrialSite, page_names, try_templates};
 use application::telemetry::Metrics;
 use application::templates::TemplateEngine as _;
+use application::themes::ResolvedTheme;
 use domain::extension::{EXTENSIONS_DIRECTORY, Manifest};
 use domain::policy::ExtensionId;
 use domain::template::TemplateName;
@@ -25,6 +27,7 @@ use crate::extension::install::site_of;
 use crate::extension::report::{Done, Refusal, finish};
 use crate::extension::test::{RENDERED_BYTES, indexed, media};
 use crate::extension::{ports, resolved};
+use crate::parent;
 use crate::report::ExitStatus;
 
 /// What the files that have problems belong to.
@@ -35,18 +38,50 @@ pub fn run(args: &ThemeNamesArgs, metrics: &impl Metrics) -> ExitStatus {
     finish(args.format, tell(args, metrics))
 }
 
-/// The manifest and the templates of the theme `id` in the site at `place`.
-fn theme_of(
-    place: &Path,
-    id: &ExtensionId,
-    metrics: &impl Metrics,
-) -> Result<(Manifest, Option<Compiled>), Refusal> {
+/// The theme of a site.
+struct Theme {
+    /// What it says, together with its parent if it has one.
+    manifest: Manifest,
+    templates: Option<Arc<Compiled>>,
+    /// Its parent, and whose each template is.
+    parent: Option<ResolvedTheme<()>>,
+}
+
+impl Theme {
+    /// The theme that has the template `name`, if it is there.
+    fn of(&self, name: &TemplateName) -> Option<&ExtensionId> {
+        let templates = self.templates.as_ref();
+        templates.filter(|all| Templates.has(all, name)).map(|_| {
+            let whose = self.parent.as_ref().and_then(|theme| {
+                let part = theme.origins.get(name);
+                part.map(|((), origin)| theme.theme_of(origin))
+            });
+            whose.unwrap_or(self.manifest.id())
+        })
+    }
+}
+
+/// The theme `id` in the site at `place`.
+fn theme_of(place: &Path, id: &ExtensionId, metrics: &impl Metrics) -> Result<Theme, Refusal> {
     let folder = place
         .join(EXTENSIONS_DIRECTORY)
         .join(id.publisher().as_str())
         .join(id.name().as_str());
+    if parent::of(&folder).is_some() {
+        let (child, parent) = parent::installed(&folder, place)?;
+        let mut theme = parent::joined(&child, &parent)?;
+        return Ok(Theme {
+            manifest: theme.manifest(child.manifest().clone(), parent.manifest()),
+            templates: theme.templates.take(),
+            parent: Some(theme.without_templates()),
+        });
+    }
     try_templates(&ports(&WasmModules::default(), metrics), &folder)
-        .map(|(manifest, templates, _)| (manifest, templates))
+        .map(|(manifest, templates, _)| Theme {
+            manifest,
+            templates: templates.map(Arc::new),
+            parent: None,
+        })
         .map_err(|error| Refusal::of_check(&folder, error))
 }
 
@@ -68,14 +103,12 @@ fn tell(args: &ThemeNamesArgs, metrics: &impl Metrics) -> Result<Done, Refusal> 
         built_in: &crate::serve::PAGES,
         media: &media(&place),
     };
-    let manifest = theme.as_ref().map(|(manifest, _)| manifest);
+    let manifest = theme.as_ref().map(|theme| &theme.manifest);
     let asked = (args.address.as_str(), Timestamp::now());
-    let templates = theme.as_ref().and_then(|(_, templates)| templates.as_ref());
-    let has = |name: &TemplateName| templates.is_some_and(|all| Templates.has(all, name));
     // The index was made just now, from what is there.
     let unread = format!("{}: the site cannot be read", place.display());
     page_names(&trial, manifest, metrics, asked)
-        .map(|addressed| report(&args.address, manifest, addressed, has))
+        .map(|addressed| report(&args.address, theme.as_ref(), addressed))
         .or(Err(Refusal::new(
             ExitStatus::InvalidInput,
             "invalid-site",
@@ -83,18 +116,19 @@ fn tell(args: &ThemeNamesArgs, metrics: &impl Metrics) -> Result<Done, Refusal> 
         )))
 }
 
-/// The report on what is `addressed` by `address`, where the theme of `manifest` `has` some templates.
-fn report(
-    address: &str,
-    manifest: Option<&Manifest>,
-    addressed: Addressed,
-    has: impl Fn(&TemplateName) -> bool,
-) -> Done {
+/// The report on what is `addressed` by `address`, on a site that `theme` shows.
+fn report(address: &str, theme: Option<&Theme>, addressed: Addressed) -> Done {
+    let manifest = theme.map(|theme| &theme.manifest);
     let id = manifest.map(|manifest| manifest.id().to_string());
+    let of = |name: &TemplateName| theme.and_then(|theme| theme.of(name));
+    let has = |name: &TemplateName| of(name).is_some();
+    let parent = theme.and_then(|theme| theme.parent.as_ref());
+    let parent = parent.map(|theme| theme.code.0.to_string());
     let done = |outcome, said: String, to: Option<String>| {
         let about = [
             ("address", json!(address)),
             ("theme", json!(id)),
+            ("parent", json!(parent)),
             ("names", json!([])),
             ("used", Value::Null),
         ];
@@ -132,7 +166,10 @@ fn report(
             (true, _) => "there",
             _ => "-",
         };
-        let _ = writeln!(text, "{state:<5}  {name}");
+        // Without a parent, all are of the one theme.
+        let of = of(name).filter(|_| parent.is_some());
+        let of = of.map_or_else(String::new, |theme| format!("  from {theme}"));
+        let _ = writeln!(text, "{state:<5}  {name}{of}");
     }
     text.push_str(match (&id, chosen) {
         (None, _) => "The site names no theme, so it has none of them.\n",
@@ -142,14 +179,17 @@ fn report(
         // One that leaves the choice to WhisperCMS has `index`, the last name of each list.
         _ => "",
     });
-    let listed =
-        { names.iter() }.map(|name| json!({ "name": name.to_string(), "there": has(name) }));
+    let listed = names.iter().map(|name| {
+        let theme = of(name).map(ToString::to_string);
+        json!({ "name": name.to_string(), "there": has(name), "theme": theme })
+    });
     Done {
         text,
         outcome: if found { "page" } else { "not-found" },
         fields: json!({
             "address": address,
             "theme": id,
+            "parent": parent,
             "names": listed.collect::<Vec<_>>(),
             "used": used.map(ToString::to_string),
         }),

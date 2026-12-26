@@ -546,7 +546,8 @@ fn a_theme_says_what_it_accepts() {
             AcceptanceRules::refusing([*rule])
         );
         let accepted = of(&format!("[accepts]\n{key} = true\n"));
-        assert_eq!(accepted, AcceptanceRules::default());
+        assert_eq!(accepted, AcceptanceRules::saying([(*rule, true)]));
+        assert_eq!(accepted.refused().count(), 0);
     }
     // For feeds, what is not said is as for pages (specs/031-feeds).
     let strict = "[accepts]\nstatus = false\nheaders = false\n";
@@ -1250,5 +1251,153 @@ fn the_hierarchy_needs_an_index_and_the_host_interface_that_has_it() {
             let help = "write `host_interface = \"^0.3.9\"`".to_owned();
             assert_eq!(early, [(ProblemCode::IncompatibleHost, help)]);
         }
+    }
+}
+
+/// A child theme whose manifest has `more` at its end.
+fn child(more: &str) -> Package {
+    Package::child("acme/harbour", "0.1.0", ("whispercms/default", "^0.1")).stating(more)
+}
+
+/// The code, the setting, and the line of every problem of `package`.
+fn told(package: Package) -> Vec<(ProblemCode, String, u32)> {
+    let found = problems(Shop::with(&signed(package)).check(None, None)).into_iter();
+    let found = found.map(|one| {
+        let known = matches!(one.code, ProblemCode::WrongType | ProblemCode::InvalidValue);
+        assert!(known || one.help.is_some(), "{:?}", one.setting);
+        let line = one.position.map_or(0, |at| at.line);
+        (one.code, one.setting.unwrap_or_default(), line)
+    });
+    found.collect()
+}
+
+/// specs/033-child-themes/contracts/configuration.md, *A child's `extension.toml`*.
+#[test]
+fn a_theme_can_name_its_parent() {
+    let more = "[defaults]\naccent = \"#7a1f3d\"\n[accepts]\nscripts = false\nstatus = true\n\
+                [templates.offers.wide]\nname = \"Wide\"\nkinds = [\"page\"]\n";
+    let checked = Shop::with(&signed(child(more))).check(None, None).unwrap();
+    let manifest = checked.manifest();
+    let parent = manifest.parent.as_ref().unwrap();
+    assert_eq!(parent.id.to_string(), "whispercms/default");
+    assert_eq!(parent.versions.to_string(), "^0.1");
+    assert_eq!(
+        (&manifest.routes, checked.files().iter().count()),
+        (&None, 1)
+    );
+    let said: Vec<_> = manifest.accepts.of_pages().collect();
+    assert_eq!(
+        said,
+        [
+            (AcceptanceRule::Status, true),
+            (AcceptanceRule::Scripts, false)
+        ]
+    );
+    assert_eq!(manifest.templates.offers.all().len(), 1);
+}
+
+#[test]
+fn a_parent_is_a_name_and_versions() {
+    use ProblemCode::{InvalidValue, MissingSetting, OwnParent, WrongType};
+    let with = |from: &str, to: &str| told(child("").manifest_with(from, to));
+    let expected = |code, setting: &str, line| [(code, setting.to_owned(), line)];
+    let id = "id = \"whispercms/default\"\n";
+    let version = "version = \"^0.1\"\n";
+    assert_eq!(with(id, ""), expected(MissingSetting, "parent.id", 7));
+    assert_eq!(
+        with(version, ""),
+        expected(MissingSetting, "parent.version", 7)
+    );
+    assert_eq!(
+        with(id, "id = \"default\"\n"),
+        expected(InvalidValue, "parent.id", 8)
+    );
+    assert_eq!(with(id, "id = 1\n"), expected(WrongType, "parent.id", 8));
+    assert_eq!(
+        with(version, "version = \"new\"\n"),
+        expected(InvalidValue, "parent.version", 9)
+    );
+    assert_eq!(
+        with(version, "version = 1\n"),
+        expected(WrongType, "parent.version", 9)
+    );
+    assert_eq!(
+        with("whispercms/default", "acme/harbour"),
+        expected(OwnParent, "parent.id", 8)
+    );
+    let defaults = with(
+        "host_interface = \"^0.3.10\"\n",
+        "host_interface = \"^0.3.10\"\ndefaults = 1\n",
+    );
+    assert_eq!(defaults, expected(WrongType, "defaults", 6));
+}
+
+#[test]
+fn only_a_child_has_a_parent_and_defaults() {
+    let parent = "[parent]\nid = \"whispercms/default\"\nversion = \"^0.1\"\n";
+    let defaults = "[defaults]\naccent = \"#7a1f3d\"\n";
+    let plugin = Package::plugin("acme/gallery", "1.2.0").stating(&format!("{parent}{defaults}"));
+    assert_eq!(
+        told(plugin),
+        [
+            (ProblemCode::NotAChild, "parent".to_owned(), 7),
+            (ProblemCode::NotAChild, "defaults".to_owned(), 10),
+        ]
+    );
+    let theme = Package::theme("acme/plain", "1.0.0").stating(defaults);
+    assert_eq!(
+        told(theme),
+        [(ProblemCode::NotAChild, "defaults".to_owned(), 9)]
+    );
+}
+
+#[test]
+fn a_child_has_nothing_that_needs_code() {
+    let code = |name: &str, line| (ProblemCode::ChildWithCode, name.to_owned(), line);
+    let host = "host_interface = \"^0.3.10\"\n";
+    let routes = child("[templates]\nhierarchy = true\n")
+        .manifest_with(host, &format!("{host}routes = [\"GET fallback\"]\n"));
+    assert_eq!(
+        told(routes),
+        [code("routes", 6), code("templates.hierarchy", 13)]
+    );
+    let read =
+        "[settings.motto]\ntype = \"text\"\n[capabilities.read-settings]\nneed = \"optional\"\n";
+    let log = format!("{read}[capabilities.log]\nneed = \"optional\"\n");
+    assert_eq!(told(child(&log)), [code("capabilities.log", 15)]);
+    assert!(Shop::with(&signed(child(read))).check(None, None).is_ok());
+    // What only plugins have is told as such too.
+    for table in ["emits", "listens", "endpoints", "services"] {
+        let found = told(child(&format!("[{table}]\n")));
+        assert!(found.contains(&code(table, 11)), "{table}: {found:?}");
+    }
+    let events = child("").manifest_with(host, &format!("{host}events = [\"response.sent\"]\n"));
+    assert!(told(events).contains(&code("events", 6)));
+    // A capability that there is not, or a list of them, is told once.
+    let unknown = told(child("[capabilities.fly]\nneed = \"optional\"\n"));
+    assert_eq!(unknown.len(), 1);
+    let list = child("").manifest_with(host, &format!("{host}capabilities = 1\n"));
+    assert_eq!(
+        told(list),
+        [(ProblemCode::WrongType, "capabilities".to_owned(), 6)]
+    );
+}
+
+#[test]
+fn a_child_needs_the_host_interface_that_has_parents() {
+    for host in ["^0.3", "^0.3.9"] {
+        let package = child("").manifest_with("^0.3.10", host);
+        let found = problems(Shop::with(&signed(package)).check(None, None));
+        let [problem] = found.as_slice() else {
+            panic!("{found:?}");
+        };
+        assert_eq!(problem.code, ProblemCode::IncompatibleHost);
+        let help = "write `host_interface = \"^0.3.10\"`";
+        assert_eq!(problem.help.as_deref(), Some(help));
+        assert!(
+            problem.message.contains("has a parent"),
+            "{}",
+            problem.message
+        );
     }
 }

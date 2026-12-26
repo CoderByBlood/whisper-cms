@@ -15,3 +15,8 @@ pub use language::TemplateLanguage;
 pub use limits::TemplateLimits;
 pub use name::TemplateName;
 pub use value::{CleanedHtml, Decimal, Value};
+
+/// What comes before the name of a template that a child theme's template builds on or includes, to say that it
+/// means the parent theme's own, whatever the child has (specs/033-child-themes research R4). No template has a
+/// name with it.
+pub const PARENT: &str = "parent:";

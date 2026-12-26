@@ -147,6 +147,9 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-132 | The default theme is built from the starter, signed by the project, and held in the program | One source; a site keeps its own copy |
 | AD-133 | `whisper init` and `whisper theme add` write trust in the project | A new site has a look at once; its owner still signs that decision |
 | AD-134 | One pinned Chromium checks accessibility, locally and in CI | Every change is checked alike; people still check the rest |
+| AD-135 | A child theme and its parent become one theme when a server starts | Inheritance costs nothing while pages are served; a pair that does not fit is known before |
+| AD-136 | A child theme has no code | Owners change the look without a compiler; the parent's code keeps its own name and grants |
+| AD-137 | `parent:` names a parent's own template | A child adds to a template without copying it |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -2418,3 +2421,49 @@ The guardrail `accessibility` opens every page of the default theme's test sites
 **Consequences:**  
 - Other browsers are not checked by machine.  
 - A machine finds only a part. The guide lists what people check, when, and with what.
+
+## 9.136 AD-135 — A Child Theme and Its Parent Become One Theme When a Server Starts
+**Context:**  
+A site's owner wants to change some parts of a theme and still get its new versions. Something must decide for each part whose it is.
+
+**Decision (2026-12-25):**  
+A theme can name one other theme as its parent, with the versions that fit. After both packages were checked alone, `themes::inherit` makes one resolved theme of them: one set of compiled templates, one table of assets, one list of offers, one set of acceptance rules, and the settings of both. There is one level: a parent has no parent. A pair that does not fit makes the child a refused extension, so the site is shown with the built-in pages, and `whisper validate` and `whisper extension install` tell it before a commit. Specification: `specs/033-child-themes/`, research R3, R5, R6, R9.
+
+**Rationale:**  
+- A request sees one theme, as before, so it costs nothing more.  
+- Each package stays as its publisher signed it.  
+- Rejected: asking the child and then the parent at each lookup (slower, and partials that a parent includes would need it inside the engine); a merged package on the disk (nobody signed it); several levels (WordPress has one, and each more makes it harder to say where a part is from).
+
+**Consequences:**  
+- A new version of a parent can make a child unusable. An install that would do so is refused.  
+- A copy of a file does not get the repairs of its original (R-41, TD-62).
+
+## 9.137 AD-136 — A Child Theme Has No Code
+**Context:**  
+In WordPress, the code of a child runs beside that of its parent, and each can break the other.
+
+**Decision (2026-12-25):**  
+A child has no module, no routes, no events, and no capability but `read-settings`, for settings of its own. The parent's code answers, with the parent's name, grants, state, and quarantine. A child has other values for the parent's settings in `[defaults]`, which count where the site says nothing. Specification: `specs/033-child-themes/`, research R1, R7, R8.
+
+**Rationale:**  
+- Changing the look needs no compiler and no trust in more code.  
+- It is always clear whose code did something, and who granted what.  
+- Rejected: code of the child before that of the parent (two modules for a page, and the questions of whose answer counts and whose grants hold).
+
+**Consequences:**  
+- Who needs other values in templates, or other addresses, writes a theme or a plugin.
+
+## 9.138 AD-137 — `parent:` Names a Parent's Own Template
+**Context:**  
+A child that has a template `layout` often wants to fill a block of the parent's `layout`, not to copy it.
+
+**Decision (2026-12-25):**  
+In `extends` and `include` of a child's templates, `parent:` before a name means the parent's own template. Every other name, also in the parent's templates, is that of the resolved theme. Originals are compiled only when a template of the child names them, and are never chosen, offered, or listed. Specification: `specs/033-child-themes/`, research R4.
+
+**Rationale:**  
+- No file can have a name with `:`, so nothing that was valid changes its meaning.  
+- The check of missing templates and circles covers it as it is.  
+- Rejected: `{% extends "layout" %}` meaning the parent's when it is in `layout` itself (one line with two meanings, and nothing for partials); the publisher in the name (long, and wrong when a parent is renamed).
+
+**Consequences:**  
+- A parent that renames or deletes a template is noticed by its children at the check.

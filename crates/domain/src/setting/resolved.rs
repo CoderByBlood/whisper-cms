@@ -44,6 +44,8 @@ pub enum Source {
     Own,
     /// The file for every environment.
     Shared,
+    /// The child theme that shows the site, whose parent declares it.
+    Child,
     /// The declaration.
     Default,
     /// Nowhere: it has no value.
@@ -57,19 +59,28 @@ impl Source {
         match self {
             Self::Own => "own",
             Self::Shared => "shared",
+            Self::Child => "child",
             Self::Default => "default",
             Self::None => "none",
         }
     }
 
-    /// That of the setting `declared`, where the environment's file has `own` and the shared one `shared`.
+    /// That of the setting `declared`, where the environment's file has `own`, the shared one `shared`, and a
+    /// child theme the defaults `child`.
     #[must_use]
-    pub fn of(declared: &SettingDeclaration, own: &FileValues, shared: &FileValues) -> Self {
+    pub fn of(
+        declared: &SettingDeclaration,
+        own: &FileValues,
+        shared: &FileValues,
+        child: &FileValues,
+    ) -> Self {
         let name = declared.name();
         if own.has(name) {
             Self::Own
         } else if shared.has(name) {
             Self::Shared
+        } else if child.has(name) {
+            Self::Child
         } else if declared.default().is_some() {
             Self::Default
         } else {

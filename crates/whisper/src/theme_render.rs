@@ -1,26 +1,31 @@
 //! `whisper theme render`: a template of the theme in a folder, rendered with a context, for its
 //! author (specs/023-template-engine/contracts/whisper-cli.md, research R12).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use adapter_config::template_context;
 use adapter_markup::Markdown;
 use adapter_templates::Templates;
 use adapter_wasm::WasmModules;
 use application::configuration::{Invalid, Position, Problem, ProblemCode};
-use application::extensions::{CheckError, try_templates};
+use application::extensions::{CheckError, theme_parts, try_templates};
 use application::markup::{ContentMarkup, LinkAnswer};
 use application::telemetry::Metrics;
 use application::templates::{RenderSettings, TemplateEngine};
+use application::themes::inherit;
 use domain::html::PermittedHtml;
 use domain::template::{CleanedHtml, Decimal, RenderFailure, RenderReason, Value};
+use domain::theme::inheritance::Origin;
 use serde_json::{Value as Json, json};
 
 use crate::cli::{ReportFormat, ThemeRenderArgs};
+use crate::extension::report::finish;
 use crate::extension::{ports, resolved};
+use crate::parent::{self, Found};
 use crate::report::ExitStatus;
 use crate::validate::{files_json, report_invalid};
 
@@ -36,7 +41,14 @@ enum Stopped {
 
 /// `whisper theme render`.
 pub fn run(args: &ThemeRenderArgs, metrics: &impl Metrics) -> ExitStatus {
-    let rendered = render(args, metrics);
+    let folder = resolved(&args.folder).ok();
+    let named = folder.and_then(|folder| parent::of(&folder));
+    let found = named.map(|named| parent::find(&named, &args.parent, metrics));
+    let found = match found.transpose() {
+        Ok(found) => found,
+        Err(refusal) => return finish(args.format, Err(refusal)),
+    };
+    let rendered = render(args, found.as_ref(), metrics);
     match (args.format, rendered) {
         (ReportFormat::Human, Ok(html)) => {
             let _ = io::stdout().write_all(html.as_bytes());
@@ -50,17 +62,37 @@ pub fn run(args: &ThemeRenderArgs, metrics: &impl Metrics) -> ExitStatus {
     }
 }
 
-/// The page, or why there is none.
-fn render(args: &ThemeRenderArgs, metrics: &impl Metrics) -> Result<String, Stopped> {
+/// The page, of a theme whose parent was `found` if it has one, or why there is none.
+fn render(
+    args: &ThemeRenderArgs,
+    found: Option<&Found>,
+    metrics: &impl Metrics,
+) -> Result<String, Stopped> {
     let folder = resolved(&args.folder).map_err(|error| unread(&args.folder, &error))?;
-    let checked = try_templates(&ports(&WasmModules::default(), metrics), &folder);
-    let (_, templates, assets) = checked.map_err(|error| match error {
+    let modules = WasmModules::default();
+    let refused = |error: CheckError| match error {
         CheckError::Refused(invalid) => Stopped::Problems(invalid, "the theme"),
         error => Stopped::Unread(
             error.code().as_str(),
             format!("{}: {error}", folder.display()),
         ),
-    })?;
+    };
+    let (templates, assets, theirs) = if let Some(found) = found {
+        let child = theme_parts(&parent::ports(&modules), &folder).map_err(refused)?;
+        let theme = inherit(&Templates, &child, &found.parts)
+            .map_err(|unfit| Stopped::Problems(unfit.problems, "the theme with its parent"))?;
+        let of_parent = theme
+            .origins
+            .iter()
+            .filter(|(_, (), of)| *of == Origin::Parent);
+        let of_parent: BTreeSet<_> = of_parent.map(|(name, ..)| name.clone()).collect();
+        let place = found.parts.folder().to_path_buf();
+        (theme.templates, theme.assets, Some((of_parent, place)))
+    } else {
+        let checked = try_templates(&ports(&modules, metrics), &folder);
+        let (_, templates, assets) = checked.map_err(refused)?;
+        (templates.map(Arc::new), assets, None)
+    };
     let context = args
         .context
         .as_deref()
@@ -68,6 +100,9 @@ fn render(args: &ThemeRenderArgs, metrics: &impl Metrics) -> Result<String, Stop
     let mut out = String::new();
     let failure = |failure: RenderFailure| {
         let file = failure.template.file();
+        let theirs = theirs.as_ref();
+        let theirs = theirs.filter(|(names, _)| names.contains(&failure.template));
+        let folder = theirs.map_or(&folder, |(_, place)| place);
         Stopped::Failed(
             failure,
             file.split('/')
@@ -79,6 +114,7 @@ fn render(args: &ThemeRenderArgs, metrics: &impl Metrics) -> Result<String, Stop
             Err(RenderFailure {
                 reason: RenderReason::NoTemplate,
                 template: args.template.clone(),
+                original: false,
                 line: 0,
                 column: 0,
             })

@@ -111,11 +111,16 @@ impl PackageFolder for Folders {
                 })
             })
             .and_then(|()| {
-                [PackagePath::LIST, PackagePath::SIGNATURE]
-                    .iter()
-                    .map(|name| folder.join(name))
-                    .filter(|path| path.exists())
-                    .try_for_each(|path| fs::remove_file(&path).map_err(io(&path)))
+                [
+                    PackagePath::MODULE,
+                    PackagePath::LIST,
+                    PackagePath::SIGNATURE,
+                ]
+                .iter()
+                .filter(|name| !files.iter().any(|(path, _)| path.as_str() == **name))
+                .map(|name| folder.join(name))
+                .filter(|path| path.exists())
+                .try_for_each(|path| fs::remove_file(&path).map_err(io(&path)))
             })
     }
 }

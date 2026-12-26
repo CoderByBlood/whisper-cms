@@ -11,7 +11,8 @@ use std::fs;
 use serde_json::{Value, json};
 use testkit::packages::Package;
 
-use crate::default_theme::{copy, packaged, test_site};
+use crate::child::{CHILD, child};
+use crate::default_theme::{DEFAULT, copy, packaged, test_site};
 use crate::extensions::Shop;
 use crate::process::text;
 use crate::site_repository::assert_status;
@@ -75,7 +76,10 @@ fn an_author_sees_the_names_in_order_and_which_one_is_used() {
         names(&shop, "/nothing/", 0),
         "nothing is at this address\nused   404\nthere  index\n"
     );
-    let name = |name: &str, there: bool| json!({ "name": name, "there": there });
+    let name = |name: &str, there: bool| {
+        let theme = there.then_some("whispercms/default");
+        json!({ "name": name, "there": there, "theme": theme })
+    };
     assert_eq!(
         report(&shop, "/sail-with-us/", 0),
         json!({
@@ -83,6 +87,7 @@ fn an_author_sees_the_names_in_order_and_which_one_is_used() {
             "outcome": "page",
             "address": "/sail-with-us/",
             "theme": "whispercms/default",
+            "parent": null,
             "names": [
                 name("landing", true),
                 name("page-sail-with-us", false),
@@ -125,6 +130,44 @@ fn an_address_without_names_says_what_it_is() {
         report(&shop, "/about", 0)["to"],
         "https://example.com/about/"
     );
+}
+
+/// specs/033-child-themes FR-028: whose each template is.
+#[test]
+fn the_templates_of_a_child_and_of_its_parent_are_told_apart() {
+    let shop = showing(Some(&packaged()));
+    let toml = shop.site().join("site.toml");
+    let text = fs::read_to_string(&toml).unwrap();
+    fs::write(toml, text.replace(DEFAULT, CHILD)).unwrap();
+    let place = shop.site().join("extensions").join(CHILD);
+    let own = child("").with("templates/category-boats.html", b"boats");
+    let own = own.with("templates/index.html", b"all");
+    own.write(&place).unwrap();
+    assert_eq!(
+        names(&shop, "/category/boats/", 0),
+        "used   category-boats  from acme/harbour\n-      category\n\
+         there  archive  from whispercms/default\nthere  index  from acme/harbour\n"
+    );
+    let found = report(&shop, "/nothing/", 0);
+    assert_eq!(found["theme"], CHILD);
+    assert_eq!(found["parent"], DEFAULT);
+    let whose = |at: usize| found["names"][at]["theme"].clone();
+    assert_eq!([whose(0), whose(1)], [json!(DEFAULT), json!(CHILD)]);
+    // What keeps the two from being one theme is told instead.
+    let refused = |reason: &str| {
+        assert_eq!(report(&shop, "/", 65)["reason"], reason);
+    };
+    child("[defaults]\nnone = 1\n").write(&place).unwrap();
+    refused("unknown-setting");
+    child("").with("assets/a.none", b"").write(&place).unwrap();
+    refused("asset-type");
+    fs::remove_dir_all(&place).unwrap();
+    child("").write(&place).unwrap();
+    let theirs = shop.site().join(THEME);
+    fs::write(theirs.join("templates/home.html"), "{% if %}").unwrap();
+    refused("template-syntax");
+    fs::remove_dir_all(theirs).unwrap();
+    refused("parent-not-installed");
 }
 
 /// No template is said to be used that is not.

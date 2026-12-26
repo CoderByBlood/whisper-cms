@@ -25,6 +25,7 @@ enum Rule {
     Asset,
     Has,
     Parts,
+    Original,
 }
 
 /// The fake, but for one rule.
@@ -53,6 +54,16 @@ impl TemplateEngine for Broken {
                 .collect();
             return self.compile_names(language, &plain, assets);
         }
+        if self.rule == Rule::Original {
+            let own: Vec<_> = sources
+                .iter()
+                .map(|source| TemplateSource {
+                    original: false,
+                    ..*source
+                })
+                .collect();
+            return self.compile_names(language, &own, assets);
+        }
         if self.rule == Rule::Empty && sources.is_empty() {
             return Err(Vec::new());
         }
@@ -76,6 +87,7 @@ impl TemplateEngine for Broken {
             Rule::Missing if !templates.1.contains(name) => Err(RenderFailure {
                 reason: RenderReason::WrongKind,
                 template: name.clone(),
+                original: false,
                 line: 0,
                 column: 0,
             }),
@@ -110,7 +122,8 @@ impl Broken {
         sources: &[TemplateSource<'_>],
         assets: &[&str],
     ) -> Result<<Self as TemplateEngine>::Templates, Vec<TemplateProblem>> {
-        let mut names: Vec<_> = sources.iter().map(|source| source.name.clone()).collect();
+        let own = sources.iter().filter(|source| !source.original);
+        let mut names: Vec<_> = own.map(|source| source.name.clone()).collect();
         if self.rule != Rule::Order {
             names.sort();
         }
@@ -142,6 +155,7 @@ fn each_broken_rule_is_named() {
         (Rule::Asset, "7: `asset` gives the address"),
         (Rule::Has, "8: a theme has the templates"),
         (Rule::Parts, "9: templates that name no others"),
+        (Rule::Original, "10: a parent's own template"),
     ] {
         let broken = Broken {
             rule,
@@ -169,11 +183,13 @@ fn the_fake_renders_what_it_is_told_and_records_what_it_compiled() {
             name: &post,
             file,
             text: b"{{ title }}",
+            original: false,
         },
         TemplateSource {
             name: &page,
             file,
             text: b"",
+            original: false,
         },
     ];
     let compiled = fake
@@ -217,6 +233,7 @@ fn the_fake_finds_the_problems_it_is_told_of() {
         name: &post,
         file,
         text: b"{{",
+        original: false,
     }];
     let problems = fake
         .compile(TemplateLanguage::Jinja, &sources, &[])
@@ -281,4 +298,16 @@ fn the_limits_find_an_engine_without_limits() {
         FakeTemplates::default().finding(&name("page"), ProblemCode::TemplateSyntax, 1, 1);
     let refused = template_engine::check_limits(&refusing).unwrap_err();
     assert!(refused.starts_with("[TemplateProblem"), "{refused}");
+}
+
+#[test]
+fn the_rules_of_child_themes_find_an_engine_that_cannot_name_a_parent() {
+    let message = template_engine::check_child(&FakeTemplates::default()).unwrap_err();
+    for rule in [
+        "a partial wraps the parent's",
+        "an original that is not there",
+        "only originals that are named count",
+    ] {
+        assert!(message.contains(rule), "{rule}: {message}");
+    }
 }

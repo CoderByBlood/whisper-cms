@@ -55,12 +55,14 @@ impl CheckedSettings {
 }
 
 /// Checks what `found` has for the extension with `manifest`, for every environment of `site`, and gives
-/// every problem at once. Never fails because of a file.
+/// every problem at once. `child` has the values of the child theme that shows the site, for its parent. Never
+/// fails because of a file.
 pub fn check_settings(
     ports: (&impl PackageFiles, &impl ConfigurationFiles),
     manifest: &Manifest,
     found: &SettingsFiles,
     site: &SiteSettings<'_>,
+    child: &FileValues,
 ) -> CheckedSettings {
     let (id, declared) = (manifest.id(), &manifest.settings);
     let names: Vec<_> = site.environments.iter().map(|(name, _)| name).collect();
@@ -80,11 +82,11 @@ pub fn check_settings(
         problems.extend(of_own.map(|problem| (problem, [name.clone()].into())));
         let all = declared.all().iter();
         let sources = all.map(|one| {
-            let source = Source::of(one, &own.values, &shared.values);
+            let source = Source::of(one, &own.values, &shared.values, child);
             (one.name().clone(), source)
         });
         let sources = sources.collect();
-        let values: FileValues = own.values.over(&shared.values);
+        let values: FileValues = own.values.over(&shared.values).over(child);
         let settings = match Settings::new(declared, &values, site.base) {
             Ok(settings) => Some(Arc::new(settings)),
             Err(Unresolved::Missing(names)) => {

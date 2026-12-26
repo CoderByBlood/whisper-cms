@@ -294,6 +294,8 @@ Exactly one theme, which `site.theme` names, shows a site; others are checked, a
 - Applying the accepted proposals to the headers and the finished page
 - Templating and layout, using precompiled templates and a context supplied by the theme
 
+A theme can build on another one, its parent. Such a child has no module: it has templates, assets, and values of settings that take the place of the parent's, and `application::themes::inherit` makes one theme of the two when a server starts, for which the parent's code answers (AD-135, AD-136).
+
 A theme names a template itself, or answers that the host shall choose one by the names of the template hierarchy (AD-131). An item of content can ask for a template that the theme offers.
 
 Themes may also set the response status, and headers of a fixed list. A theme's answer is data, and HTML comes only from its templates and from content that the host cleaned (AD-092). This division of responsibility preserves safety: Plugins can never directly mutate page output, and Themes retain complete control over what actually reaches the client.
@@ -455,6 +457,7 @@ Changes produced by extension code, including agents and themes handling visitor
 | **Plugin/Theme Manager** | `whisper extension validate`, `seal`, and `install` check, prepare, and install extension packages, including their publisher signatures. An install changes only the working copy; the signed commit brings it to servers. |
 | **Extension Development** | `whisper extension new`, `build`, and `test` start, build, and test a plugin project on an author's computer, without a site, a server, or a key (5.9). |
 | **Default Theme** | `whisper init` and `whisper theme add` write the theme that the program holds into a site, with the trust and the grants it needs (AD-132, AD-133). `whisper theme names` lists the templates that would show an address. |
+| **Child Themes** | `whisper extension new --parent`, `whisper theme parts`, and `whisper theme take` start a child theme, list what it can change, and copy files of its parent. They need no compiler and no network, as the default theme is in the program (AD-136). |
 | **Server Control** | Starts and stops web and ingress services. |
 | **Secret Commands** | `whisper secret set`, `list`, `remove`, `rekey`, and `new-key` manage the instance's secrets store through the secrets use cases; no command prints a value. |
 

@@ -12,16 +12,19 @@ use domain::setting::{SettingChange, SettingName};
 
 use super::check::prepare;
 use super::contents::at;
+use super::installed::unfit_children;
 use super::matching::events_of_installed;
 use super::{
-    CheckError, CheckPorts, CheckedPackage, CheckedSettings, ModuleReader, Notice, NoticeCode,
-    Operation, PackageFiles, PackagePlace, PlaceError, check_installed, check_package,
+    CheckError, CheckPorts, CheckedPackage, CheckedSettings, InstalledExtensions, ModuleReader,
+    Notice, NoticeCode, Operation, PackageFiles, PackagePlace, PlaceError, RefusedPackage,
+    check_installed, check_package,
 };
-use crate::configuration::{ConfigurationFiles, Invalid};
+use crate::configuration::{ConfigurationFiles, Invalid, Problem};
 use crate::policy::{PolicyEngine, load_policy};
 use crate::repository::SignatureVerifier;
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
+use crate::themes::Unfit;
 
 /// What is to be installed, and where.
 #[derive(Clone, Copy, Debug)]
@@ -101,6 +104,20 @@ pub enum InstallError {
     /// The package is in the site's own folder of extensions.
     #[error("the folder is one of the site's own extensions; name a folder outside the site")]
     InsideSite,
+    /// Child themes in the site do not fit the package, which would be their parent
+    /// (specs/033-child-themes research R10).
+    #[error(
+        "{} would not work with {offered} any more: first install a version of the child that does, or delete it",
+        .children.iter().map(|child| format!("`{child}`")).collect::<Vec<_>>().join(", ")
+    )]
+    ChildDoesNotFit {
+        /// The names of the children.
+        children: Vec<ExtensionId>,
+        /// The name and the version of the package.
+        offered: String,
+        /// Every problem, each with the way out.
+        problems: Invalid,
+    },
     /// The package could not be placed.
     #[error(transparent)]
     Place(PlaceError),
@@ -168,7 +185,13 @@ where
             InstallOutcome::Replaced { from: installed }
         }
     };
+    let top = site.join(EXTENSIONS_DIRECTORY);
     if outcome != InstallOutcome::Unchanged {
+        let unfit = unfit_children(ports, &top, &policy, (folder, &package));
+        let unfit = unfit.map_err(InstallError::Check)?;
+        if !unfit.is_empty() {
+            return Err(does_not_fit(unfit, package.manifest()));
+        }
         let files = package.digests().into_iter().map(|(path, _)| {
             package
                 .read(ports.files, folder, &path)
@@ -179,7 +202,6 @@ where
             .place(&place, files, replace)
             .map_err(not_placed)?;
     }
-    let top = site.join(EXTENSIONS_DIRECTORY);
     let installed = check_installed(ports, &top, Some(&policy));
     let id = package.manifest().id();
     let known = ports.settings.is_some();
@@ -202,6 +224,7 @@ where
         help: "ask its publisher why, before you commit this version".to_owned(),
     }));
     notices.extend(package.notices().iter().cloned());
+    notices.extend(parent_needed(&installed, &package, &manifest));
     Ok(Installed {
         outcome,
         package,
@@ -213,6 +236,51 @@ where
         services,
         setting_changes,
         settings,
+    })
+}
+
+/// Why `offered` is not installed: the children in `unfit` would not work with it.
+fn does_not_fit(unfit: Vec<Unfit>, offered: &Manifest) -> InstallError {
+    let mut children = Vec::new();
+    let mut told: Vec<Problem> = Vec::new();
+    for Unfit { child, problems } in unfit {
+        let way =
+            format!("or first install a version of `{child}` that fits, or delete its folder");
+        let files = problems.files.iter();
+        told.extend(files.flat_map(|(_, all)| all.iter()).map(|problem| {
+            let help = problem.help.iter().chain([&way]);
+            let help: Vec<_> = help.map(String::as_str).collect();
+            problem.clone().help(Some(help.join("; ")))
+        }));
+        children.push(child);
+    }
+    InstallError::ChildDoesNotFit {
+        children,
+        offered: format!("{} {}", offered.id(), offered.version),
+        problems: Invalid::new(told),
+    }
+}
+
+/// What there is to say of the child theme `package`, whose `manifest` is in the site, if its parent there, among
+/// those that are `installed`, does not fit it or is missing.
+fn parent_needed(
+    installed: &InstalledExtensions,
+    package: &CheckedPackage,
+    manifest: &Path,
+) -> Option<Notice> {
+    let parent = package.manifest().parent.as_ref()?;
+    let place = package.manifest().place();
+    let refused = installed.refused.iter();
+    let refused = refused.filter(|one| one.place == place.as_str());
+    let why = refused.map(RefusedPackage::message).next()?;
+    Some(Notice {
+        code: NoticeCode::ParentNeeded,
+        file: manifest.to_owned(),
+        message: format!("the theme cannot be shown yet: {why}"),
+        help: format!(
+            "install a version of `{}` that fits, before you commit; `whisper validate` tells whether it does",
+            parent.id
+        ),
     })
 }
 

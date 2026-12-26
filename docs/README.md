@@ -14,6 +14,7 @@ Start with [Using WhisperCMS](guide/usage.md).
 | [Policy](guide/policy.md) | Identities, roles, and what each may do. |
 | [Extensions](guide/extensions.md) | Installing, writing, and testing plugins. |
 | [The default theme](guide/default-theme.md) | A new site, a page at its front, and the theme that comes with WhisperCMS. |
+| [Child themes](guide/child-themes.md) | Changing some parts of another theme, without code. |
 | [Themes](guide/themes.md) | Writing and testing a theme. |
 | [Templates](guide/templates.md) | The language of a theme's templates. |
 

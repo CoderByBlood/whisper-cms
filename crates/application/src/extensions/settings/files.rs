@@ -57,6 +57,8 @@ pub struct SiteSettings<'a> {
     pub environments: &'a Environments,
     /// The one that a server is for; `None` when nothing is served.
     pub serving: Option<&'a EnvironmentName>,
+    /// The theme that shows the site. If it has a parent, what it gives the settings of that one counts.
+    pub theme: Option<&'a ExtensionId>,
     /// The address of the site, with which paths on it begin.
     pub base: &'a BaseAddress,
 }

@@ -8,8 +8,8 @@ use domain::extension::PackagePath;
 use super::verdict;
 
 /// Checks that writing a package to `folder`, where nothing is yet, makes it hold the files; that
-/// writing it again removes a list of files and a signature that `put` left there, and every template
-/// and asset that is not written again; and that a folder with any other file is refused, naming the
+/// writing it again removes a list of files and a signature that `put` left there, and every template,
+/// asset, and module that is not written again; and that a folder with any other file is refused, naming the
 /// folder and the file, and is left unchanged. `put` writes a file in `folder` as something other than
 /// the port would, and `read` reads one.
 ///
@@ -56,6 +56,13 @@ pub fn check(
             .into_iter()
             .all(|path| read(path).is_none());
     let bare = writer.replace(folder, &theme(&[])) == Ok(()) && read(page).is_none();
+    let child: Vec<_> = { theme(&[page]).into_iter() }
+        .filter(|(path, _)| path.as_str() != PackagePath::MODULE)
+        .collect();
+    let without = writer.replace(folder, &child) == Ok(())
+        && has(page)
+        && read(PackagePath::MODULE).is_none();
+    let again = writer.replace(folder, &package(b"\0asm2")) == Ok(()) && holds(b"\0asm2");
     put("notes.txt", b"mine");
     let occupied = writer.replace(folder, &package(b"\0asm3"))
         == Err(FolderError::Occupied {
@@ -79,6 +86,10 @@ pub fn check(
             (
                 exact && bare,
                 "writing must remove the templates and assets that it is not given",
+            ),
+            (
+                without && again,
+                "writing must remove a module that it is not given",
             ),
             (
                 occupied,

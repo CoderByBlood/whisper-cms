@@ -7,7 +7,7 @@ use domain::content::{FieldRules, FieldType, FieldValue, Written};
 use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint, WrittenProof};
 use domain::extension::{
     Capability, EventName, ExtensionKind, ExtensionVersion, HomePage, HostInterface,
-    HostRequirement, Incompatible, Manifest, Need, ShownText, installed_at,
+    HostRequirement, Incompatible, Manifest, Need, Parent, ShownText, VersionRange, installed_at,
 };
 use domain::feed::FeedPlace;
 use domain::plugin_event::{
@@ -111,11 +111,11 @@ fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
 
 #[test]
 fn the_host_interface_has_a_version_of_its_own() {
-    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.9");
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.10");
     // What was made for each version before still works.
     for range in [
         "^0.3", "^0.3.1", "^0.3.2", "^0.3.3", "^0.3.4", "^0.3.5", "^0.3.6", "^0.3.7", "^0.3.8",
-        "^0.3.9",
+        "^0.3.10",
     ] {
         let given = HostRequirement::parse(range).map(|range| range.check(&HostInterface::CURRENT));
         assert_eq!(given, Ok(Ok(())), "{range}");
@@ -657,5 +657,47 @@ fn a_manifest_has_the_settings_of_an_extension() -> TestResult {
         text.strip_prefix(&without),
         Some(&*format!("{SINGLES}{RATES}"))
     );
+    Ok(())
+}
+
+#[test]
+fn a_child_theme_names_its_parent_and_what_it_accepts() -> TestResult {
+    let mut manifest = Manifest::new(
+        ExtensionId::parse("acme/harbour")?,
+        ExtensionVersion::parse("0.1.0")?,
+        ExtensionKind::Theme,
+        HostRequirement::parse("^0.3")?.with_parent(),
+    )?;
+    let version = ExtensionVersion::parse("0.1.0")?;
+    manifest.parent = Some(Parent {
+        id: ExtensionId::parse("whispercms/default")?,
+        versions: VersionRange::since(&version),
+    });
+    manifest.accepts = AcceptanceRules::saying([
+        (AcceptanceRule::Status, true),
+        (AcceptanceRule::Scripts, false),
+    ]);
+    assert_eq!(
+        manifest.to_toml(),
+        "schema = 1\nid = \"acme/harbour\"\nversion = \"0.1.0\"\nkind = \"theme\"\n\
+         host_interface = \"^0.3.10\"\n\n[parent]\nid = \"whispercms/default\"\n\
+         version = \"^0.1.0\"\n\n[accepts]\nstatus = true\nscripts = false\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_range_of_versions_has_what_is_compatible() -> TestResult {
+    let has = |range: &str, version: &str| -> Result<bool, InvalidValue> {
+        Ok(VersionRange::parse(range)?.has(&ExtensionVersion::parse(version)?))
+    };
+    assert!(has("^0.1", "0.1.9")? && !has("^0.1", "0.2.0")?);
+    assert!(has(">=1.2, <1.5", "1.4.9")? && !has(">=1.2, <1.5", "1.5.0")?);
+    assert!(!has("^1", "1.0.0-beta.1")?);
+    let early = ExtensionVersion::parse("1.0.0-beta.1+build")?;
+    let since = VersionRange::since(&early);
+    assert_eq!(since.to_string(), "^1.0.0-beta.1");
+    assert!(since.has(&early));
+    assert!(VersionRange::parse("0.1.").is_err());
     Ok(())
 }

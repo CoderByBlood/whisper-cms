@@ -41,6 +41,7 @@ impl<T> BuiltInPages<T> {
                 name,
                 file: Path::new(name.as_str()),
                 text: text.as_bytes(),
+                original: false,
             })
             .collect();
         let templates = engine
@@ -114,6 +115,14 @@ impl<T> BuiltInPages<T> {
         let settings = RenderSettings::new(time_zone);
         let (templates, name) = (&self.templates, self.template(kind));
         let theme = &"built-in";
-        render(engine, metrics, theme, templates, name, &context, &settings)
+        render(
+            engine,
+            metrics,
+            &|_, _| theme,
+            templates,
+            name,
+            &context,
+            &settings,
+        )
     }
 }

@@ -71,5 +71,5 @@ fn the_suite_names_every_rule_that_does_not_hold() {
     let rules = error
         .as_deref()
         .map_or(0, |text| text.matches("must").count());
-    assert_eq!(rules, 6, "{error:?}");
+    assert_eq!(rules, 7, "{error:?}");
 }

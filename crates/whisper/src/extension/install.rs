@@ -145,6 +145,7 @@ pub fn refusal(folder: &Path, error: InstallError) -> Refusal {
         InstallError::AlreadyInstalled { .. } => {
             Refusal::new(ExitStatus::InvalidInput, "already-installed", message)
         }
+        InstallError::ChildDoesNotFit { problems, .. } => Refusal::of_children(message, problems),
         InstallError::InsideSite => Refusal::new(ExitStatus::Usage, "inside-site", message),
         InstallError::Place(error) => Refusal::of_place(&error),
     }

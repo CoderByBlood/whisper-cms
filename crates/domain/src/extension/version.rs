@@ -56,10 +56,10 @@ impl fmt::Display for ExtensionVersion {
 pub struct HostInterface(Version);
 
 impl HostInterface {
-    /// What this version of WhisperCMS offers: 0.3.9, which is the log, the start, events,
+    /// What this version of WhisperCMS offers: 0.3.10, which is the log, the start, events,
     /// what themes answer routes with, what plugins propose, events of plugins, endpoints,
-    /// calls to services, settings, searches, feeds, and the template hierarchy.
-    pub const CURRENT: Self = Self::new(0, 3, 9);
+    /// calls to services, settings, searches, feeds, the template hierarchy, and child themes.
+    pub const CURRENT: Self = Self::new(0, 3, 10);
 
     /// The host interface with the version `major.minor.patch`.
     #[must_use]
@@ -83,15 +83,11 @@ pub enum Incompatible {
     ExtensionTooOld,
 }
 
-/// The versions of the host interface that an extension works with, as a range that is written as
-/// in Cargo: `^0.1`, or `>=1.2, <1.5`.
+/// A range of semantic versions, written as in Cargo: `^0.1`, or `>=1.2, <1.5`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct HostRequirement(VersionReq);
+pub struct VersionRange(VersionReq);
 
-impl HostRequirement {
-    /// Every version, which stands in until the range is known.
-    pub(super) const ANY: Self = Self(VersionReq::STAR);
-
+impl VersionRange {
     /// Reads a range.
     ///
     /// # Errors
@@ -106,6 +102,69 @@ impl HostRequirement {
                              `>=1.2, <1.5`",
                 }))
         })
+    }
+
+    /// The range of `version` and what is compatible with it, as in Cargo.
+    ///
+    /// ```
+    /// use domain::extension::{ExtensionVersion, VersionRange};
+    ///
+    /// let version = ExtensionVersion::parse("0.1.4")?;
+    /// let range = VersionRange::since(&version);
+    /// assert_eq!(range.to_string(), "^0.1.4");
+    /// assert!(range.has(&version));
+    /// assert!(!range.has(&ExtensionVersion::parse("0.2.0")?));
+    /// # Ok::<(), domain::configuration::InvalidValue>(())
+    /// ```
+    #[must_use]
+    pub fn since(version: &ExtensionVersion) -> Self {
+        let Version {
+            major,
+            minor,
+            patch,
+            pre,
+            ..
+        } = version.0.clone();
+        let since = Comparator {
+            op: Op::Caret,
+            major,
+            minor: Some(minor),
+            patch: Some(patch),
+            pre,
+        };
+        Self(VersionReq {
+            comparators: vec![since],
+        })
+    }
+
+    /// Whether `version` is in this range.
+    #[must_use]
+    pub fn has(&self, version: &ExtensionVersion) -> bool {
+        self.0.matches(&version.0)
+    }
+}
+
+impl fmt::Display for VersionRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// The versions of the host interface that an extension works with.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HostRequirement(VersionRange);
+
+impl HostRequirement {
+    /// Every version, which stands in until the range is known.
+    pub(super) const ANY: Self = Self(VersionRange(VersionReq::STAR));
+
+    /// Reads a range.
+    ///
+    /// # Errors
+    ///
+    /// As [`VersionRange::parse`].
+    pub fn parse(text: &str) -> Result<Self, InvalidValue> {
+        VersionRange::parse(text).map(Self)
     }
 
     /// This range for an extension that needs proposals, which came with 0.3.2
@@ -164,6 +223,13 @@ impl HostRequirement {
         self.since(9)
     }
 
+    /// This range for a theme with a parent, which came with 0.3.10 (specs/033-child-themes): `^0.3.10` if
+    /// versions without them are in it.
+    #[must_use]
+    pub fn with_parent(&self) -> Self {
+        self.since(10)
+    }
+
     /// This range, or `^0.3.<patch>` if 0.3 versions before that are in it.
     fn since(&self, patch: u64) -> Self {
         let before = (0..patch).any(|one| self.check(&HostInterface::new(0, 3, one)).is_ok());
@@ -177,9 +243,9 @@ impl HostRequirement {
             patch: Some(patch),
             pre: Prerelease::EMPTY,
         };
-        Self(VersionReq {
+        Self(VersionRange(VersionReq {
             comparators: vec![since],
-        })
+        }))
     }
 
     /// Whether `host` is in this range.
@@ -198,10 +264,10 @@ impl HostRequirement {
     /// [`Incompatible`]: when any part of the range asks for a later version, it is WhisperCMS that
     /// is too old, otherwise the extension.
     pub fn check(&self, host: &HostInterface) -> Result<(), Incompatible> {
-        if self.0.matches(&host.0) {
+        let range = &self.0.0;
+        if range.matches(&host.0) {
             Ok(())
-        } else if self
-            .0
+        } else if range
             .comparators
             .iter()
             .any(|part| !part.matches(&host.0) && asks_for_later(part, &host.0))

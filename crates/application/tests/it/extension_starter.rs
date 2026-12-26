@@ -1,10 +1,10 @@
 //! The files of a new project (specs/024-extension-sdk research R15, data-model.md `StarterSpec`
 //! and `StarterFile`).
 
-use application::extensions::starter::{StarterError, files, paths};
-use domain::extension::ExtensionKind;
+use application::extensions::starter::{CHILD, StarterError, child_files, files, paths};
 use domain::extension::project::Language;
 use domain::extension::starter::{SdkSource, StarterFile, StarterSpec};
+use domain::extension::{ExtensionKind, ExtensionVersion};
 use domain::policy::ExtensionId;
 
 #[expect(
@@ -180,4 +180,22 @@ fn a_theme_has_the_same_pages_in_each_language() {
         assert_eq!(made.len(), paths.len());
         assert_eq!(made[0].text, "{{ item.title }} acme/seo");
     }
+}
+
+/// specs/033-child-themes FR-029.
+#[test]
+fn the_files_of_a_child_theme_name_its_parent_and_the_version_of_it() {
+    let id = |text: &str| ExtensionId::parse(text).unwrap();
+    let version = ExtensionVersion::parse("1.2.3").unwrap();
+    let (own, parent) = (id("acme/harbour"), id("acme/plain"));
+    let files = |template| child_files(&own, (&parent, &version), template);
+    let made = files(|_| Some("{{id}} {{name}} {{parent}} ^{{version}} {{ title }}")).unwrap();
+    let paths: Vec<_> = made.iter().map(|file| file.path).collect();
+    assert_eq!(paths, CHILD);
+    assert_eq!(
+        made[0].text,
+        "acme/harbour Harbour acme/plain ^1.2.3 {{ title }}"
+    );
+    let missing = files(|path| (path != "README.md").then_some(""));
+    assert_eq!(missing, Err(StarterError::Missing { path: "README.md" }));
 }

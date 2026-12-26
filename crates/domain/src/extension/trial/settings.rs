@@ -41,18 +41,19 @@ pub struct Unsettled {
 }
 
 impl Trial {
-    /// The settings that this gives an extension that declares `declared`, on a site at `base`.
+    /// The settings that this gives an extension that declares `declared`, on a site at `base`. What this does
+    /// not say is as in `child`, the values that a child theme gives its parent.
     ///
     /// # Errors
     ///
     /// [`Unsettled`] when a setting is refused, or has no value and needs one, or this expects that.
     pub fn settle(
         &self,
-        declared: &SettingDeclarations,
+        (declared, child): (&SettingDeclarations, &FileValues),
         base: &BaseAddress,
     ) -> Result<Settings, Unsettled> {
         let mut refused = self.settings.refused.clone();
-        let settled = Settings::new(declared, &self.settings.values, base);
+        let settled = Settings::new(declared, &self.settings.values.over(child), base);
         // What is refused has no value either, which is no news.
         let known: BTreeSet<_> = refused.iter().map(|one| root(&one.setting)).collect();
         let more: Vec<_> = match &settled {

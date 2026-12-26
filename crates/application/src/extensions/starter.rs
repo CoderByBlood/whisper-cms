@@ -1,9 +1,10 @@
 //! The files of a new project, of a plugin or a theme, filled from their templates as pure text
 //! (specs/024-extension-sdk research R15, specs/025-theme-runtime FR-027). `whisper extension new` writes them.
 
-use domain::extension::ExtensionKind;
 use domain::extension::project::Language;
-use domain::extension::starter::{StarterFile, StarterSpec};
+use domain::extension::starter::{StarterFile, StarterSpec, display_name};
+use domain::extension::{ExtensionKind, ExtensionVersion};
+use domain::policy::ExtensionId;
 
 /// The files of a plugin in Rust, in the order they are written.
 const RUST: [&str; 6] = [
@@ -129,6 +130,17 @@ const ASSEMBLYSCRIPT_THEME: [&str; 48] = [
     ".gitignore",
 ];
 
+/// The files of a child theme, in the order they are written.
+pub const CHILD: [&str; 7] = [
+    "extension.toml",
+    "tests/pages.toml",
+    "tests/site/site.toml",
+    "tests/site/content/posts/first.md",
+    "tests/site/content/pages/about.md",
+    "README.md",
+    ".gitignore",
+];
+
 /// How a placeholder starts and ends in a template.
 const OPEN: &str = "{{";
 const CLOSE: &str = "}}";
@@ -190,11 +202,42 @@ pub fn files(
         ("sdk", sdk),
         ("sdk_test", spec.sdk.cargo("crates/sdk-test")),
     ];
-    paths(spec.kind, spec.language)
+    let template = |path: &str| template(spec.kind, spec.language, path);
+    filled(paths(spec.kind, spec.language), template, &values)
+}
+
+/// The files of the project of the child theme `id`, for the version `version` of `parent` and those after it that
+/// fit: each of [`CHILD`] with the text that `template` gives for its path, and its placeholders filled.
+///
+/// The placeholders are `{{id}}`, `{{name}}` (the name people see), `{{parent}}`, and `{{version}}` (the parent's).
+///
+/// # Errors
+///
+/// As [`files`].
+pub fn child_files(
+    id: &ExtensionId,
+    (parent, version): (&ExtensionId, &ExtensionVersion),
+    template: fn(&str) -> Option<&'static str>,
+) -> Result<Vec<StarterFile>, StarterError> {
+    let values = [
+        ("id", id.to_string()),
+        ("name", display_name(id)),
+        ("parent", parent.to_string()),
+        ("version", version.to_string()),
+    ];
+    filled(&CHILD, template, &values)
+}
+
+/// Each of `paths` with the text of its `template`, whose placeholders are filled with `values`.
+fn filled(
+    paths: &[&'static str],
+    template: impl Fn(&str) -> Option<&'static str>,
+    values: &[(&str, String)],
+) -> Result<Vec<StarterFile>, StarterError> {
+    paths
         .iter()
         .map(|&path| {
-            let text =
-                template(spec.kind, spec.language, path).ok_or(StarterError::Missing { path })?;
+            let text = template(path).ok_or(StarterError::Missing { path })?;
             let filled = values.iter().fold(text.to_owned(), |text, (name, value)| {
                 text.replace(&format!("{OPEN}{name}{CLOSE}"), value)
             });

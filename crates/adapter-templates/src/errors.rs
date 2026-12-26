@@ -99,20 +99,22 @@ pub(crate) fn failure(
     // breaks.
     let inner = chain.iter().rev().find_map(|error| {
         let source = error.name().and_then(|named| sources.get(named));
-        source.map(|(template, text, additions)| {
+        source.map(|source| {
             let line = u32::try_from(error.line().unwrap_or_default()).unwrap_or(u32::MAX);
             let place = error.range().map_or((line, 0), |range| {
-                position(text, additions.original(range.start))
+                position(&source.text, source.additions.original(range.start))
             });
-            (template, place)
+            (source, place)
         })
     });
-    let (template, (line, column)) = inner.map_or((name.clone(), (0, 0)), |(template, place)| {
-        (template.clone(), place)
-    });
+    let (template, original, (line, column)) = inner
+        .map_or((name.clone(), false, (0, 0)), |(source, place)| {
+            (source.name.clone(), source.original, place)
+        });
     RenderFailure {
         reason,
         template,
+        original,
         line,
         column,
     }

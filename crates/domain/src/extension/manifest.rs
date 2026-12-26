@@ -7,7 +7,7 @@ use url::Url;
 
 use super::{
     Capability, EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, HostRequirement,
-    MANIFEST_SCHEMA, Requests, Templates, path,
+    MANIFEST_SCHEMA, Requests, Templates, VersionRange, path,
 };
 use crate::configuration::{InvalidValue, text};
 use crate::endpoint::{Endpoint, EndpointMethod, EndpointName, Endpoints, MessageLimit};
@@ -157,6 +157,15 @@ pub fn installed_at(id: &ExtensionId) -> Result<RepositoryPath, InvalidValue> {
         .and_then(|()| RepositoryPath::new(format!("{EXTENSIONS_DIRECTORY}/{publisher}/{name}")))
 }
 
+/// The theme that another builds on, as `[parent]` of its manifest names it (specs/033-child-themes).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parent {
+    /// The parent's name.
+    pub id: ExtensionId,
+    /// The versions of it that the child works with.
+    pub versions: VersionRange,
+}
+
 /// Who and what an extension is, and which host interface it works with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
@@ -168,6 +177,8 @@ pub struct Manifest {
     pub kind: ExtensionKind,
     /// The versions of the host interface it works with.
     pub host: HostRequirement,
+    /// The theme that it is a child of; themes only. A child has no code and no routes.
+    pub parent: Option<Parent>,
     /// Its name for people.
     pub name: Option<ShownText>,
     /// What it does.
@@ -192,7 +203,7 @@ pub struct Manifest {
     pub services: Services,
     /// What a site can set for it (specs/029-extension-configuration).
     pub settings: SettingDeclarations,
-    /// The routes it answers: every theme has some, and no plugin (feature 25).
+    /// The routes it answers: every theme without a parent has some, and no plugin (feature 25).
     pub routes: Option<Routes>,
     /// The language its templates are written in; themes only (feature 23).
     pub template_language: Option<TemplateLanguage>,
@@ -220,6 +231,7 @@ impl Manifest {
             version,
             kind,
             host,
+            parent: None,
             name: None,
             description: None,
             license: None,
@@ -263,7 +275,8 @@ impl Manifest {
     /// The manifest as `extension.toml` has it, in a fixed order: the settings of
     /// [`MANIFEST_SCHEMA`] in the order of the schema, those that are not set left out, and then
     /// each capability's table in the order of the names (specs/024-extension-sdk/data-model.md), and
-    /// what a theme says about its templates and does not accept.
+    /// what a theme says about its templates and about what it accepts. The parent of a child theme comes before
+    /// the capabilities.
     ///
     /// ```
     /// use domain::extension::{ExtensionKind, ExtensionVersion, HostRequirement, Manifest};
@@ -350,14 +363,23 @@ impl Manifest {
         let endpoints = self.endpoints.all().iter().map(endpoint_table);
         let services = self.services.all().iter().map(service_table);
         let declared = self.settings.all().iter().map(SettingDeclaration::to_toml);
-        let mut refused = self.accepts.refused().peekable();
-        let accepts = refused.peek().map(|_| "\n[accepts]\n".to_owned());
-        let refused = refused.map(|rule| format!("{} = false\n", rule.key()));
+        let parent = self.parent.as_ref().map(|parent| {
+            let (id, versions) = (parent.id.to_string(), parent.versions.to_string());
+            format!(
+                "\n[parent]\nid = {}\nversion = {}\n",
+                quoted(&id),
+                quoted(&versions)
+            )
+        });
+        let mut pages = self.accepts.of_pages().peekable();
+        let accepts = pages.peek().map(|_| "\n[accepts]\n".to_owned());
+        let pages = pages.map(|(rule, accepts)| format!("{} = {accepts}\n", rule.key()));
         let mut said = self.accepts.of_feeds().peekable();
         let feeds = said.peek().map(|_| "\n[accepts.feeds]\n".to_owned());
         let said = said.map(|(rule, accepts)| format!("{} = {accepts}\n", rule.key()));
         std::iter::once(format!("schema = {MANIFEST_SCHEMA}\n"))
             .chain(settings)
+            .chain(parent)
             .chain(tables)
             .chain(emits)
             .chain(listens)
@@ -365,7 +387,7 @@ impl Manifest {
             .chain(services)
             .chain(declared)
             .chain(std::iter::once(self.templates.to_toml()))
-            .chain(accepts.into_iter().chain(refused))
+            .chain(accepts.into_iter().chain(pages))
             .chain(feeds.into_iter().chain(said))
             .collect()
     }

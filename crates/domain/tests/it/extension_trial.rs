@@ -24,7 +24,8 @@ use domain::service::{
     CallFailure, CallRefusal, ServiceAnswer, ServiceCall, ServiceHost, ServiceMethod,
 };
 use domain::setting::{
-    About, Reading, SettingDeclaration, SettingDeclarations, SettingName, SettingType, Settings,
+    About, FileValues, Reading, SettingDeclaration, SettingDeclarations, SettingName, SettingType,
+    Settings,
 };
 use domain::template::{Decimal, Value};
 
@@ -122,7 +123,10 @@ fn settled(
         refused_settings: expected.iter().map(|one| text(one)).collect(),
         ..Trial::default()
     };
-    trial.settle(&declared(), &BaseAddress::parse(TestFile::BASE).unwrap())
+    trial.settle(
+        (&declared(), &FileValues::default()),
+        &BaseAddress::parse(TestFile::BASE).unwrap(),
+    )
 }
 
 /// specs/029-extension-configuration/contracts/test-file.md.
@@ -558,6 +562,7 @@ fn answered() -> StepResult {
             status: 200,
             headers: headers(&[("cache-control", "no-cache")]),
             template: Some((text("home"), context)),
+            theme: Some(text("acme/plain")),
             tried: vec![text("front-page"), text("home")],
             page: Some(format!("{}<h1>Soup</h1>", "é".repeat(300))),
             redirect: None,
@@ -589,6 +594,7 @@ fn an_answer_holds_when_each_part_that_is_expected_does() {
         route: Some(text("GET home")),
         status: Some(200),
         template: Some(text("home")),
+        theme: Some(text("acme/plain")),
         tried: Some(vec![text("front-page"), text("home")]),
         headers: headers(&[("cache-control", "no-cache")]),
         context: context.map(|(path, value)| (text(path), value)).into(),
@@ -605,6 +611,7 @@ fn an_answer_holds_when_each_part_that_is_expected_does() {
             status: 301,
             headers: BTreeMap::new(),
             template: None,
+            theme: None,
             tried: Vec::new(),
             page: None,
             redirect: Some(text("/new/")),
@@ -642,6 +649,7 @@ fn each_part_of_an_answer_that_differs_is_told_in_order() {
         route: Some(text("GET post")),
         status: Some(404),
         template: Some(text("post")),
+        theme: Some(text("acme/harbour")),
         tried: Some(vec![text("post")]),
         headers: headers(&[("cache-control", "no-store"), ("vary", "cookie")]),
         context: context.map(|(path, value)| (text(path), value)).into(),
@@ -660,6 +668,7 @@ fn each_part_of_an_answer_that_differs_is_told_in_order() {
             difference("route", "GET post", "GET home"),
             difference("status", "404", "200"),
             difference("template", "post", "home"),
+            difference("theme", "acme/harbour", "acme/plain"),
             difference("tried", "[\"post\"]", "[\"front-page\", \"home\"]"),
             difference("headers.cache-control", "no-store", "no-cache"),
             difference("headers.vary", "cookie", "nothing"),
@@ -686,12 +695,14 @@ fn a_page_is_expected_where_there_is_none() {
         page: vec![text("a")],
         page_without: vec![text("b")],
         entries: Some(Vec::new()),
+        theme: Some(text("acme/plain")),
         ..ExpectedAnswer::default()
     });
     assert_eq!(
         expected.compare(&StepResult::not_run(Outcome::NotCalled)),
         [
             difference("route", "GET home", "nothing"),
+            difference("theme", "acme/plain", "nothing"),
             difference("context.title", "\"Soup\"", "nothing"),
             difference("page", "a page with \"a\"", "no page"),
             difference("page-without", "a page without \"b\"", "no page"),

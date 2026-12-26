@@ -29,7 +29,7 @@ fn base(text: &str) -> BaseAddress {
 fn at(assets: &Assets, request: &str, base: &BaseAddress) -> Option<(String, String)> {
     let request = RequestPath::parse(request, base).unwrap();
     let found = assets.at(&request);
-    found.map(|(path, version)| (path.name().to_owned(), version.to_owned()))
+    found.map(|(path, version, _)| (path.name().to_owned(), version.to_owned()))
 }
 
 #[test]

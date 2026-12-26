@@ -103,3 +103,18 @@ fn a_list_that_cannot_be_written_is_an_error() {
     assert!(matches!(&sealed, Err(SealError::Write(_))));
     assert!(sealed.unwrap_err().to_string().contains("disk is full"));
 }
+
+#[test]
+fn a_child_theme_is_sealed_without_a_module() {
+    let child = Package::child("acme/harbour", "0.1.0", ("acme/plain", "^1"));
+    let child = child.with("templates/footer.html", b"footer");
+    let (sealed, written) = seal(&child);
+    assert_eq!(sealed.unwrap().outcome, SealOutcome::Sealed);
+    let list = child.clone().sealed().text("files.sha256");
+    assert_eq!(written, Some(list.into_bytes()));
+    let (refused, written) = seal(&child.with("module.wasm", b"code"));
+    let Err(SealError::Check(error)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!((error.code(), written), (ProblemCode::ChildWithCode, None));
+}

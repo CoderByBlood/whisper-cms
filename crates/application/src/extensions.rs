@@ -12,6 +12,7 @@
 mod accepts;
 mod build;
 mod check;
+mod child;
 mod commit;
 mod contents;
 mod declared_endpoints;
@@ -28,6 +29,7 @@ mod manifest;
 mod matching;
 mod offered;
 pub mod outbound;
+mod parent;
 mod plugin_events;
 mod ports;
 pub(crate) mod requests;
@@ -48,7 +50,9 @@ pub use check::{
     CheckError, CheckPorts, CheckedPackage, Operation, Trust, check_package, first_problem,
     parse_manifest,
 };
+pub use child::{AuthorPorts, build_child, project_parts, theme_parts};
 pub use commit::CommitPackages;
+pub(crate) use contents::at;
 pub use declared_endpoints::ENDPOINTS_SCHEMA;
 pub use declared_services::SERVICES_SCHEMA;
 pub use endpoints::{
@@ -63,10 +67,11 @@ pub use events::{
 pub use install::{InstallError, InstallOutcome, Installation, Installed, install_package};
 pub use installed::{InstalledExtensions, RefusedPackage, check_installed};
 pub use invoke::{Invocable, InvokePorts, Invoked, Judged, invoke, invoke_judged, invoke_observed};
-pub use load::{LoadPorts, LoadedExtension, LoadedExtensions, load_installed};
+pub use load::{LoadPorts, LoadedChild, LoadedExtension, LoadedExtensions, load_installed};
 pub use manifest::{MANIFEST_SCHEMA, RESERVED_MANIFEST_SETTINGS};
 pub use matching::{Settled, Unfit, requests_not_observed, review_events, settle};
 pub use offered::OFFER_SCHEMA;
+pub(crate) use parent::{DEFAULTS, PARENT_ID, PARENT_VERSION};
 pub use plugin_events::{EMITS_SCHEMA, LISTENS_SCHEMA};
 pub use ports::{
     Entries, FolderError, ModuleError, ModuleReader, PackageFiles, PackageFolder, PackagePlace,
@@ -80,12 +85,15 @@ pub use sandbox::{
     SandboxError, Surroundings,
 };
 pub use seal::{SealError, SealOutcome, Sealed, seal_package, try_templates};
+pub(crate) use settings::child_defaults;
 pub use settings::{
     CheckedSettings, InEnvironment, SETTING_SCHEMA, SETTINGS_FILE_SCHEMA, SettingsFiles,
     SettingsReview, SiteSettings, check_settings, declarations, trial_settings,
 };
+pub(crate) use templates::{never_used, not_offered, unmatched};
 pub use toolchain::{RawSettings, Toolchain, ToolchainError};
 pub use trial::{
     Addressed, StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,
-    load as load_trial, page_names, run as run_trial, run_theme as run_theme_trial,
+    load as load_trial, load_child as load_child_trial, page_names, run as run_trial,
+    run_theme as run_theme_trial,
 };

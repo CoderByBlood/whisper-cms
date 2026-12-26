@@ -410,7 +410,7 @@ It links the feeds, meets WCAG 2.2 AA, and doubles as the theme starter template
 
 ### 33. Child themes
 
-**Status:** Planned
+**Status:** Implemented — specs/033-child-themes/
 
 Allow a theme to declare a parent and override only selected templates, partials, assets, and
 configuration defaults. Everything else is inherited. Inheritance is resolved at startup.

@@ -32,12 +32,12 @@ pub use health::{Admission, Health, QuarantineChange};
 pub use interface::{EntryPoint, HostFunction, Import, Item, Misuse, ModuleShape};
 pub use limits::{Ending, InvocationLimits};
 pub use list::{Digest, FileList, FileListError, PackageFingerprint};
-pub use manifest::{ExtensionKind, HomePage, Manifest, ShownText, installed_at};
+pub use manifest::{ExtensionKind, HomePage, Manifest, Parent, ShownText, installed_at};
 pub use order::PluginOrder;
 pub use path::{FileRole, PackagePath};
 pub use phase::{HostCall, Phase, RequestBudget};
 pub use templates::Templates;
-pub use version::{ExtensionVersion, HostInterface, HostRequirement, Incompatible};
+pub use version::{ExtensionVersion, HostInterface, HostRequirement, Incompatible, VersionRange};
 pub use voice::{Allowance, Voice, Warning};
 
 /// The folder of the site repository that holds the installed packages.

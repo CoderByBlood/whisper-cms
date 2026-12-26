@@ -1,5 +1,6 @@
 //! The one check of an extension package (specs/020-extension-packages research R9).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
@@ -122,9 +123,17 @@ const BEFORE_MANIFEST: [ProblemCode; 15] = [
 ];
 
 /// The problems after those of the manifest, in the order of the checks.
-const AFTER_MANIFEST: [ProblemCode; 33] = [
+const AFTER_MANIFEST: [ProblemCode; 41] = [
     ProblemCode::WrongPlace,
     ProblemCode::IncompatibleHost,
+    ProblemCode::ParentNotInstalled,
+    ProblemCode::ParentRefused,
+    ProblemCode::ParentNotATheme,
+    ProblemCode::ParentHasParent,
+    ProblemCode::ParentVersion,
+    ProblemCode::CaseDiffers,
+    ProblemCode::SettingTaken,
+    ProblemCode::ChildWithCode,
     ProblemCode::AssetType,
     ProblemCode::TemplateNotHtml,
     ProblemCode::FeedTemplate,
@@ -194,6 +203,7 @@ pub struct CheckedPackage {
     signature: Digest,
     trust: Trust,
     size: u64,
+    sizes: BTreeMap<PackagePath, u64>,
     notices: Vec<Notice>,
 }
 
@@ -234,6 +244,11 @@ impl CheckedPackage {
         self.size
     }
 
+    /// The bytes of each of these files.
+    pub(crate) const fn sizes(&self) -> &BTreeMap<PackagePath, u64> {
+        &self.sizes
+    }
+
     /// What its author may want to know, though nothing is wrong.
     #[must_use]
     pub fn notices(&self) -> &[Notice] {
@@ -271,20 +286,21 @@ impl CheckedPackage {
         path: &PackagePath,
     ) -> Result<Vec<u8>, CheckError> {
         let refused = |problem| CheckError::Refused(Invalid::one(problem));
-        let digests = self.digests();
-        let (_, digest) = digests
-            .iter()
-            .find(|(listed, _)| listed == path)
-            .ok_or_else(|| {
-                refused(Problem::new(
-                    ProblemCode::UnlistedFile,
-                    &at(folder, path.as_str()),
-                    "the package has no such file",
-                ))
-            })?;
+        let others = || {
+            let mut all = self.digests().into_iter();
+            all.find_map(|(other, digest)| (other == *path).then_some(digest))
+        };
+        let digest = self.files.digest(path).copied().or_else(others);
+        let digest = digest.ok_or_else(|| {
+            refused(Problem::new(
+                ProblemCode::UnlistedFile,
+                &at(folder, path.as_str()),
+                "the package has no such file",
+            ))
+        })?;
         path.role()
             .and_then(|role| files.read(&at(folder, path.as_str()), limit(role)).ok())
-            .filter(|bytes| Digest::of(bytes) == *digest)
+            .filter(|bytes| Digest::of(bytes) == digest)
             .ok_or_else(|| refused(changed(folder, path)))
     }
 }
@@ -393,6 +409,7 @@ pub(super) struct Prepared<T> {
     signer: Option<(KeyFingerprint, Digest)>,
     trust: Trust,
     size: u64,
+    sizes: BTreeMap<PackagePath, u64>,
 }
 
 impl<T> Prepared<T> {
@@ -410,7 +427,8 @@ impl<T> Prepared<T> {
         mut self,
         module: Option<Result<ModuleShape, ModuleError>>,
     ) -> Result<CheckedPackage, CheckError> {
-        let checked = module.is_some();
+        let is_child = |manifest: &Manifest| manifest.parent.is_some();
+        let checked = module.is_some() || self.manifest.as_ref().is_some_and(is_child);
         if let Some(module) = module {
             self.problems
                 .extend(module_problems(&self.module_path, module, &self.wanted));
@@ -430,6 +448,7 @@ impl<T> Prepared<T> {
             signature,
             trust: self.trust,
             size: self.size,
+            sizes: self.sizes,
             notices: self.notices,
         })
     }
@@ -510,9 +529,10 @@ where
     E: TemplateEngine,
 {
     let (mut contents, mut problems) = read_contents(ports.files, folder)?;
+    let described = describe(ports.documents, &contents, folder);
+    problems.extend(contents.module_problem(folder, described.child));
     let files = listed(&contents, folder, &mut problems);
     let key = signed(ports.verifier, &contents, folder, &mut problems);
-    let described = describe(ports.documents, &contents, folder);
     if let (Some(key), Some(policy), Some((id, position))) = (&key, publishers, &described.id) {
         problems.extend(distrust(policy, id, *position, key, folder));
     }
@@ -557,6 +577,7 @@ where
         signer: key.map(|key| key.fingerprint().clone()).zip(signature),
         trust: publishers.map_or(Trust::NotChecked, |_| Trust::Trusted),
         size: contents.size,
+        sizes: contents.sizes,
     })
 }
 
@@ -694,15 +715,21 @@ pub(super) fn describe_problems(
     let says = { manifest.iter() }.any(|manifest| manifest.accepts.of_feeds().next().is_some());
     let feeds = says || { routes.flat_map(Routes::all) }.any(|route| route.target.is_feed());
     let chooses = { manifest.iter() }.any(|manifest| manifest.templates.is_used());
-    let templates: (_, fn(&HostRequirement) -> HostRequirement) = (
+    let parent: (_, fn(&HostRequirement) -> HostRequirement) = (
+        "has a parent, which came with host interface 0.3.10",
+        HostRequirement::with_parent,
+    );
+    let child = { manifest.iter() }.any(|manifest| manifest.parent.is_some());
+    let templates = (
         "says something about its templates, which came with host interface 0.3.9",
-        HostRequirement::with_templates,
+        HostRequirement::with_templates as _,
     );
     let feeds = feeds.then_some((
             "has a route for feeds or says what it accepts for them, which came with host interface 0.3.8",
             HostRequirement::with_feeds as _,
         ));
-    let needs = chooses.then_some(templates).or(feeds);
+    let needs = child.then_some(parent);
+    let needs = needs.or(chooses.then_some(templates)).or(feeds);
     let early = host.as_ref().zip(needs);
     let early = early.and_then(|((range, position), (why, since))| {
         let needed = Some(since(range)).filter(|needed| needed != range)?;

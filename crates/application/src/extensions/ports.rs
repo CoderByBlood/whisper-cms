@@ -132,7 +132,8 @@ pub enum FolderError {
 pub trait PackageFolder {
     /// Makes `folder` hold `files`, each at its path in the package, creating it if it is not
     /// there. A list of files and a signature that it has are removed, as they no longer match, and
-    /// so is everything else in the `templates/` and `assets/` of a package. Each file is wholly the
+    /// so are a module that `files` does not have, and everything else in the `templates/` and `assets/` of a
+    /// package. Each file is wholly the
     /// old or the new one, wherever it stops.
     ///
     /// # Errors

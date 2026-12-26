@@ -4,6 +4,7 @@
 
 mod address_resolve;
 mod certificate;
+mod children;
 mod cli;
 mod content_list;
 mod content_render;
@@ -11,6 +12,7 @@ mod extension;
 mod init;
 mod instance;
 mod outbound;
+mod parent;
 mod proxy;
 mod rebuild_index;
 mod redirect_list;
@@ -23,7 +25,9 @@ mod serve;
 mod taxonomy_list;
 mod theme_add;
 mod theme_names;
+mod theme_parts;
 mod theme_render;
+mod theme_take;
 mod type_list;
 mod validate;
 
@@ -142,6 +146,8 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Theme(ThemeCommand::Add(args)) => theme_add::run(args, metrics),
         Command::Theme(ThemeCommand::Names(args)) => theme_names::run(args, metrics),
         Command::Theme(ThemeCommand::Render(args)) => theme_render::run(args, metrics),
+        Command::Theme(ThemeCommand::Parts(args)) => theme_parts::run(args, metrics),
+        Command::Theme(ThemeCommand::Take(args)) => theme_take::run(args, metrics),
         Command::Serve(args) => serve::run(args, metrics),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {

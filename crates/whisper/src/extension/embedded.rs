@@ -58,23 +58,30 @@ const FILES: &[(&str, &[u8])] = package![
 /// How many folders [`FILES`] are in.
 const FOLDERS: usize = 3;
 
-/// The package of the default theme at [`PACKAGE`], and everywhere else what `F` has.
+/// The package of the default theme at [`PACKAGE`], whose folders can be listed too, and everywhere else what `F` has.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Embedded<F>(pub F);
 
 impl<F: PackageFiles> PackageFiles for Embedded<F> {
     fn entries(&self, root: &Path, most: usize) -> Result<Entries, ReadError> {
-        if root != Path::new(PACKAGE) {
+        let Ok(folder) = root.strip_prefix(PACKAGE) else {
             return self.0.entries(root, most);
-        }
-        let found = FILES.iter().take(most).map(|(path, _)| ContentEntry {
-            path: path.into(),
-            kind: EntryKind::File,
-        });
-        Ok(Entries {
-            found: found.collect(),
-            complete: most >= FILES.len().max(FOLDERS),
-        })
+        };
+        let below = FILES
+            .iter()
+            .filter_map(|(path, _)| Path::new(path).strip_prefix(folder).ok());
+        let mut found: Vec<_> = below
+            .map(|path| ContentEntry {
+                path: path.to_path_buf(),
+                kind: EntryKind::File,
+            })
+            .collect();
+        let complete = most >= found.len().max(FOLDERS);
+        let there = !found.is_empty();
+        found.truncate(most);
+        there
+            .then_some(Entries { found, complete })
+            .ok_or(ReadError::NotFound)
     }
 
     fn read(&self, path: &Path, limit: u64) -> Result<Vec<u8>, ReadError> {

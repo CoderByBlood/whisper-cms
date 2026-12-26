@@ -136,10 +136,11 @@ const EVENT_KEYS: [&str; 5] = [
     "refused_calls",
 ];
 /// What only a step that asks for an address expects as well.
-const ANSWER_KEYS: [&str; 12] = [
+const ANSWER_KEYS: [&str; 13] = [
     "route",
     "status",
     "template",
+    "theme",
     "tried",
     "headers",
     "context",
@@ -1234,6 +1235,7 @@ where
             get(entries, name).and_then(|node| self.string(node, &format!("`{name}`")))
         };
         let (route, template, redirect) = (text("route"), text("template"), text("redirect"));
+        let theme = text("theme");
         let mut texts = |name: &str| {
             let node = get(entries, name);
             node.map_or_else(Vec::new, |node| {
@@ -1252,6 +1254,7 @@ where
             route,
             status: get(entries, "status").map(|node| self.status(node)),
             template,
+            theme,
             tried,
             headers: get(entries, "headers").map_or_default(|node| self.headers(node)),
             context: get(entries, "context").map_or_default(|node| self.context(node)),

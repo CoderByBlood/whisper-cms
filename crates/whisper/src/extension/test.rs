@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use adapter_cache::{MemoryItems, MemorySnippets};
 use adapter_config::{
-    ContentDirectory, DocumentFrontMatter, PackageFolder, TomlFiles, WrittenProposal, test_file,
+    ContentDirectory, DocumentFrontMatter, TomlFiles, WrittenProposal, test_file,
 };
 use adapter_index::SiteIndex;
 use adapter_markup::{Insertions, Markdown};
@@ -25,7 +25,7 @@ use application::configuration::load_site;
 use application::content::{ContentFiles as _, EntryKind, Formats, SiteRules};
 use application::extensions::{
     CheckError, StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,
-    load_trial, run_theme_trial, run_trial,
+    load_child_trial, load_trial, run_theme_trial, run_trial,
 };
 use application::index::{IndexError, IndexStore, RebuildError, index_files};
 use application::proposals::{InsertionMarkup as _, Mode, Proposing};
@@ -44,6 +44,7 @@ use super::report::{Done, Refusal};
 use super::resolved;
 use crate::cli::ExtensionTestArgs;
 use crate::instance::current_directory;
+use crate::parent::{self, Found};
 use crate::report::ExitStatus;
 
 /// What `FILE` is when it reads standard input.
@@ -66,13 +67,20 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
     );
     let (modules, sandbox) = (WasmModules::default(), WasmSandbox::default());
     let load = TrialLoadPorts {
-        files: &PackageFolder,
+        files: parent::FILES,
         documents: &TomlFiles,
         modules: &modules,
         sandbox: &sandbox,
         templates: &Templates,
     };
-    let package = load_trial(&load, &folder).map_err(|error| match error {
+    let named = parent::of(&folder);
+    let parent = named.map(|named| parent::find(&named, &args.parent, metrics));
+    let parent = parent.transpose()?;
+    let loaded = match &parent {
+        Some(parent) => load_child_trial(&load, &folder, &parent.parts),
+        None => load_trial(&load, &folder),
+    };
+    let package = loaded.map_err(|error| match error {
         CheckError::NotFound => Refusal::new(
             ExitStatus::NoInput,
             "not-built",
@@ -125,10 +133,11 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
         .iter()
         .all(|(_, reports)| reports.iter().all(TrialReport::passed));
     Ok(Done {
-        text: text(&results),
+        text: parent.as_ref().map_or_default(Found::line) + &text(&results),
         outcome: if passed { "passed" } else { "failed" },
         fields: json!({
             "passed": passed,
+            "parent": parent.as_ref().map(Found::json),
             "files": results.iter().map(|(shown, reports)| json!({
                 "file": shown,
                 "tests": reports.iter().map(trial_json).collect::<Vec<_>>(),
@@ -537,6 +546,7 @@ fn answer_json(answer: &Answered) -> Value {
         "status": answer.status,
         "headers": answer.headers,
         "template": answer.template.as_ref().map(|(name, _)| name),
+        "theme": answer.theme,
         "tried": answer.tried,
         "redirect": answer.redirect,
         "built_in": answer.built_in,

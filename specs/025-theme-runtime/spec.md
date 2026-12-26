@@ -203,7 +203,8 @@ are listed when the theme is checked and installed, so an administrator sees the
 **The active theme**
 
 - **FR-001**: The site configuration MUST name the active theme by its full name, `publisher/name`, in one optional setting. No other
-  theme's code MUST ever run, and no other theme's assets be served.
+  theme's code MUST ever run, and no other theme's assets be served, than the active theme's and, if it has one, its parent's
+  (feature 33, FR-022).
 - **FR-002**: `whisper validate` MUST report a named theme that is not installed, is not a theme, or is refused, at the setting's place, with
   the themes that are installed; and MUST say when themes are installed and none is named.
 - **FR-003**: A server MUST take the active theme at its start and MUST NOT change it while it runs (XI.2).

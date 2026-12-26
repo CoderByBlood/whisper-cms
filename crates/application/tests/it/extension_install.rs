@@ -7,13 +7,15 @@ use std::path::Path;
 
 use application::configuration::{Node, Position, ProblemCode, Value};
 use application::extensions::{
-    InstallError, InstallOutcome, Installation, Installed, PlaceError, install_package,
+    InstallError, InstallOutcome, Installation, Installed, NoticeCode, PlaceError, install_package,
 };
 use domain::repository::RepositoryPath;
+use domain::template::TemplateName;
 use testkit::fakes::{FakePackageFiles, FakePackagePlace, FakePolicyEngine};
 use testkit::packages::Package;
 
-use crate::support::packages::{FOLDER, Shop, key, places, signed};
+use crate::child_theme::{CHILD, PLAIN};
+use crate::support::packages::{FOLDER, Shop, all, extension, key, places, signed};
 use crate::support::{abs, entry, policy_directory, policy_files, policy_set, table, text};
 
 /// The top of the site repository.
@@ -245,4 +247,188 @@ fn a_package_of_the_site_itself_is_not_installed_again() {
         },
     );
     assert_eq!(refused, Err(InstallError::InsideSite));
+}
+
+/// A site with `present` installed, in which `offered` is to be installed.
+fn with_themes(offered: &Package, present: &[(&str, Package)]) -> Shop {
+    let files = offered.add_to(FakePackageFiles::default(), Path::new(FOLDER));
+    let files = present.iter().fold(files, |files, (id, package)| {
+        let folder = top().join("extensions").join(id);
+        signed(package.clone()).add_to(files, &folder)
+    });
+    trusting(Shop::new(files), 1)
+}
+
+/// The parent in the version `version`, with `more` at the end of its manifest.
+fn plain(version: &str, more: &str) -> Package {
+    let plain = Package::theme(PLAIN, version).manifest_with("\"^0.3\"", "\"^0.3.9\"");
+    plain.stating(more)
+}
+
+/// The child, which works with the versions `versions` of the parent, with `more` at the end of its manifest.
+fn harbour(versions: &str, more: &str) -> Package {
+    Package::child(CHILD, "0.1.0", (PLAIN, versions)).stating(more)
+}
+
+const TEXT: &str = "type = \"text\"\n[capabilities.read-settings]\nneed = \"optional\"\n";
+
+/// specs/033-child-themes FR-026, research R10: the new parent is refused while the child does not fit it.
+#[test]
+fn a_parent_that_an_installed_child_does_not_fit_is_not_installed() {
+    let accent = format!("[settings.accent]\n{TEXT}");
+    let including = harbour("*", "").with("templates/a.html", b"{% include \"part\" %}");
+    let cases = [
+        // Another version than the child works with.
+        (
+            harbour("^1", ""),
+            plain("2.0.0", ""),
+            ProblemCode::ParentVersion,
+        ),
+        // A setting is gone.
+        (
+            harbour("*", "[defaults]\naccent = \"red\"\n"),
+            plain("1.1.0", ""),
+            ProblemCode::UnknownSetting,
+        ),
+        // One is there that the child has too.
+        (
+            harbour("*", &accent),
+            plain("1.1.0", &accent),
+            ProblemCode::SettingTaken,
+        ),
+        // A name differs only in capitals.
+        (
+            harbour("*", "").with("assets/a.css", b""),
+            plain("1.1.0", "").with("assets/A.css", b""),
+            ProblemCode::CaseDiffers,
+        ),
+        // A partial is gone, which the engine finds.
+        (including, plain("1.1.0", ""), ProblemCode::TemplateMissing),
+        // It has a parent itself.
+        (
+            harbour("*", ""),
+            Package::child(PLAIN, "1.1.0", ("acme/grand", "^1")),
+            ProblemCode::ParentHasParent,
+        ),
+        // It is no theme any more.
+        (
+            harbour("*", ""),
+            Package::plugin(PLAIN, "1.1.0"),
+            ProblemCode::ParentNotATheme,
+        ),
+    ];
+    for (child, parent, code) in cases {
+        for (before, replace) in [(None, false), (Some(plain("1.0.0", "")), true)] {
+            let mut present = vec![(CHILD, child.clone())];
+            present.extend(before.map(|before| (PLAIN, before)));
+            let mut shop = with_themes(&signed(parent.clone()), &present);
+            if code == ProblemCode::TemplateMissing {
+                let a = TemplateName::new("a").unwrap();
+                shop.templates = shop.templates.finding(&a, code, 1, 1);
+            }
+            let working_copy = FakePackagePlace::default();
+            let error = install(&shop, &working_copy, replace).unwrap_err();
+            let message = error.to_string();
+            assert!(
+                message.contains("`acme/harbour` would not work"),
+                "{message}"
+            );
+            let InstallError::ChildDoesNotFit {
+                children, problems, ..
+            } = error
+            else {
+                panic!("{code}: {error:?}");
+            };
+            assert_eq!(children, [extension(CHILD)]);
+            let [problem] = all(&problems).try_into().unwrap();
+            assert_eq!(problem.code, code);
+            let help = problem.help.as_deref().unwrap();
+            assert!(help.ends_with("of `acme/harbour` that fits, or delete its folder"));
+            assert_eq!(working_copy.package(&at("extensions/acme/plain")), None);
+        }
+    }
+}
+
+fn at(path: &str) -> RepositoryPath {
+    RepositoryPath::new(path).unwrap()
+}
+
+#[test]
+fn every_child_that_would_not_work_is_named() {
+    let other = Package::child("acme/other", "1.0.0", (PLAIN, "^1"));
+    let fitting = Package::child("acme/wide", "1.0.0", (PLAIN, "*"));
+    let elsewhere = Package::child("acme/far", "1.0.0", ("acme/none", "^1"));
+    let present = [
+        (CHILD, harbour("^1", "")),
+        ("acme/other", other),
+        ("acme/wide", fitting),
+        ("acme/far", elsewhere),
+    ];
+    let shop = with_themes(&signed(plain("2.0.0", "")), &present);
+    let error = fresh(&shop).1.unwrap_err();
+    let InstallError::ChildDoesNotFit {
+        children, offered, ..
+    } = error
+    else {
+        panic!("{error:?}");
+    };
+    assert_eq!(children, [CHILD, "acme/other"].map(extension));
+    assert_eq!(offered, "acme/plain 2.0.0");
+}
+
+/// A child that changes after its check stops the install, as nobody knows whether it fits.
+#[test]
+fn a_child_that_changes_while_a_parent_is_installed_stops_it() {
+    let own = harbour("*", "").with("templates/a.html", b"a");
+    let mut shop = with_themes(&signed(plain("1.0.0", "")), &[(CHILD, own)]);
+    let folder = top().join("extensions").join(CHILD);
+    let path = folder.join("templates/a.html");
+    let files = std::mem::take(&mut shop.files);
+    shop.files = files.changing(&path, "changed");
+    let (_, installed) = fresh(&shop);
+    let error = installed.unwrap_err();
+    assert!(matches!(error, InstallError::Check(_)), "{error:?}");
+}
+
+/// Both orders work when both are new.
+#[test]
+fn a_child_is_installed_before_its_parent_with_a_notice() {
+    let child = signed(harbour("^2", ""));
+    for (present, word) in [
+        (Vec::new(), "not installed"),
+        (vec![(PLAIN, plain("1.0.0", ""))], "1.0.0"),
+    ] {
+        let mut shop = with_themes(&child, &present);
+        // The fake keeps what is placed apart, so the child is there already.
+        let folder = top().join("extensions").join(CHILD);
+        shop.files = child.add_to(std::mem::take(&mut shop.files), &folder);
+        let installed = fresh(&shop).1.unwrap();
+        let [notice] = installed.notices.try_into().unwrap();
+        assert_eq!(notice.code, NoticeCode::ParentNeeded);
+        assert!(notice.message.contains(word), "{}", notice.message);
+        assert!(notice.help.contains("`acme/plain`"), "{}", notice.help);
+    }
+    // Then the parent fits.
+    let present = [(CHILD, harbour("^2", "")), (PLAIN, plain("1.0.0", ""))];
+    let shop = with_themes(&signed(plain("2.0.0", "")), &present);
+    let installed = install(&shop, &FakePackagePlace::default(), true).unwrap();
+    assert!(matches!(installed.outcome, InstallOutcome::Replaced { .. }));
+    assert_eq!(installed.notices, []);
+    // And a child that fits has nothing to say.
+    let present = [(PLAIN, plain("2.0.0", "")), (CHILD, harbour("^2", ""))];
+    let installed = fresh(&with_themes(&child, &present)).1.unwrap();
+    assert_eq!(installed.outcome, InstallOutcome::Unchanged);
+    assert_eq!(installed.notices, []);
+}
+
+#[test]
+fn a_package_that_changes_while_its_children_are_checked_is_not_installed() {
+    let offered = signed(plain("1.0.0", "").with("templates/b.html", b"b"));
+    let mut shop = with_themes(&offered, &[(CHILD, harbour("^1", ""))]);
+    let changing = Path::new(FOLDER).join("templates/b.html");
+    shop.files = std::mem::take(&mut shop.files).changing(&changing, "changed");
+    let (working_copy, installed) = fresh(&shop);
+    let error = installed.unwrap_err();
+    assert!(matches!(error, InstallError::Check(_)), "{error:?}");
+    assert_eq!(working_copy.package(&at("extensions/acme/plain")), None);
 }

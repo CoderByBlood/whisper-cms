@@ -29,7 +29,7 @@ use domain::extension::{
 };
 use domain::media::{MediaPath, same_name};
 use domain::proposal::{Decision, Detour};
-use domain::setting::Settings;
+use domain::setting::{FileValues, Settings};
 use domain::template::Value;
 use domain::theme::{Assets, PageKind, RouteMethod};
 use jiff::Timestamp;
@@ -45,8 +45,9 @@ use super::outbound::Origin;
 use super::requests::Wanted;
 use super::templates::compile_templates;
 use super::{
-    Call, CheckError, ExtensionStates, Invocable, Invocation, InvokePorts, Judged, LineLevel,
-    ModuleError, ModuleReader, NoSurroundings, PackageFiles, RequestFacts, Sandbox,
+    AuthorPorts, Call, CheckError, ExtensionStates, Invocable, Invocation, InvokePorts, Judged,
+    LineLevel, ModuleError, ModuleReader, NoSurroundings, PackageFiles, RequestFacts, Sandbox,
+    theme_parts,
 };
 use crate::configuration::load::read_problems;
 use crate::configuration::{ConfigurationFiles, Invalid, ReadError};
@@ -61,7 +62,8 @@ use crate::serving::{
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
 use crate::themes::{
-    self, ActiveTheme, BuiltInPages, Chosen, Shown, SitePage, Themes, answer_watched,
+    self, ActiveTheme, BuiltInPages, Chosen, Parts, ResolvedTheme, Shown, SitePage, Themes,
+    answer_watched, inherit,
 };
 use crate::visibility::Visitors;
 
@@ -150,13 +152,30 @@ pub struct TrialPackage<L, T = ()> {
     starts: bool,
     templates: Option<Arc<T>>,
     assets: Assets,
+    /// The child theme, if the code is that of its parent.
+    child: Option<TrialChild>,
+}
+
+/// A child theme, whose tests run with its parent.
+#[derive(Debug)]
+struct TrialChild {
+    /// What the two are as one theme.
+    whole: Manifest,
+    /// The two as one theme, but for its templates.
+    theme: ResolvedTheme<()>,
 }
 
 impl<L, T> TrialPackage<L, T> {
-    /// What the extension is.
+    /// What the extension is; a child theme has everything that its parent brings.
     #[must_use]
-    pub const fn manifest(&self) -> &Manifest {
-        &self.manifest
+    pub fn manifest(&self) -> &Manifest {
+        { self.child.as_ref() }.map_or(&self.manifest, |child| &child.whole)
+    }
+
+    /// The child theme and its parent, if it is one.
+    #[must_use]
+    pub fn child(&self) -> Option<&ResolvedTheme<()>> {
+        self.child.as_ref().map(|child| &child.theme)
     }
 
     /// Whether its module exports `whispercms_start`.
@@ -269,6 +288,47 @@ where
         starts,
         templates: templates.map(Arc::new),
         assets: contents.list().map_or_default(|files| Assets::of(&files)),
+        child: None,
+    })
+}
+
+/// Reads and checks the built package of a child theme at `folder` as [`load`] does, and makes one theme of it and
+/// `parent`, whose module is prepared.
+///
+/// # Errors
+///
+/// As [`load`], also for what does not fit.
+pub fn load_child<F, D, W, S, E>(
+    ports: &TrialLoadPorts<'_, F, D, W, S, E>,
+    folder: &Path,
+    parent: &Parts,
+) -> Result<TrialPackage<S::Module, E::Templates>, CheckError>
+where
+    F: PackageFiles,
+    D: ConfigurationFiles,
+    W: ModuleReader,
+    S: Sandbox,
+    E: TemplateEngine,
+{
+    let reading = AuthorPorts {
+        files: ports.files,
+        documents: ports.documents,
+        modules: ports.modules,
+        templates: ports.templates,
+    };
+    let child = theme_parts(&reading, folder)?;
+    let theme = inherit(ports.templates, &child, parent);
+    let mut theme = theme.map_err(|unfit| CheckError::Refused(unfit.problems))?;
+    let code = load(ports, &parent.folder)?;
+    let whole = theme.manifest(child.manifest, &code.manifest);
+    Ok(TrialPackage {
+        templates: theme.templates.take(),
+        assets: theme.assets.clone(),
+        child: Some(TrialChild {
+            whole,
+            theme: theme.without_templates(),
+        }),
+        ..code
     })
 }
 
@@ -329,6 +389,8 @@ fn failed(reason: &str) -> StepResult {
 /// What one test runs with.
 struct Running<'a, T> {
     access: &'a Access,
+    /// All settings for the templates of a child theme, if it may read them.
+    settings: Option<&'a Settings>,
     states: &'a T,
     began: Instant,
 }
@@ -439,13 +501,18 @@ where
     let base = site.site.base_address();
     let (path, query) = get.parts();
     let runs = (package.module.clone(), run.access.clone());
-    let theme = ActiveTheme::of_parts(
-        &package.manifest,
-        runs,
-        package.templates.clone(),
-        package.assets.clone(),
-        base,
-    );
+    let manifest = &package.manifest;
+    let templates = package.templates.clone();
+    let theme = match package.child() {
+        Some(child) => {
+            let theme = ResolvedTheme {
+                templates,
+                ..child.clone().without_templates()
+            };
+            ActiveTheme::of_pair(manifest, runs, theme, run.settings, base)
+        }
+        None => ActiveTheme::of_parts(manifest, runs, templates, package.assets.clone(), base),
+    };
     let (Some(theme), Ok(request)) = (theme, RequestPath::parse(path, base)) else {
         return Ok(None);
     };
@@ -529,7 +596,7 @@ where
 fn sent(
     route: String,
     page: SitePage,
-    template: Option<(Chosen, Value)>,
+    template: Option<(Box<Chosen>, Value)>,
     base: &BaseAddress,
 ) -> Answered {
     let tried = template.as_ref().map_or_default(|(chosen, _)| {
@@ -541,6 +608,7 @@ fn sent(
         status: page.status,
         headers: joined(page.sent_headers()),
         built_in: template.is_none(),
+        theme: { template.as_ref() }.map(|(chosen, _)| chosen.theme.to_string()),
         template: template.map(|(chosen, context)| (chosen.template.to_string(), context)),
         tried,
         entries: page.feed.as_ref().map(|feed| feed.addresses(base)),
@@ -574,6 +642,7 @@ const fn moved(route: String, to: String, permanent: bool) -> Answered {
         status: if permanent { 301 } else { 302 },
         headers: BTreeMap::new(),
         template: None,
+        theme: None,
         tried: Vec::new(),
         page: None,
         redirect: Some(to),
@@ -611,7 +680,7 @@ where
 {
     let span = tracing::info_span!(
         "whisper.extension.test",
-        extension = %package.manifest.id(),
+        extension = %package.manifest().id(),
         tests = file.tests.len(),
         failed = tracing::field::Empty,
     );
@@ -627,19 +696,38 @@ where
     })
 }
 
-/// What an extension with `manifest` and `settings` may use in `trial`, unless something that it needs is not
-/// granted.
-fn access(manifest: &Manifest, trial: &Trial, settings: Settings) -> Option<Access> {
+/// What the code in `package` may use in `trial`, whose `settings` are those of all of it, on a site at `base`,
+/// unless something that it needs is not granted.
+fn access<L, T>(
+    package: &TrialPackage<L, T>,
+    trial: &Trial,
+    settings: &Settings,
+    base: &BaseAddress,
+) -> Option<Access> {
+    let manifest = &package.manifest;
     let granted = trial.granted(&manifest.capabilities);
     let access = Access::decide(&manifest.capabilities, &granted).ok()?;
     let sources = trial.scripts.as_ref().unwrap_or(&manifest.scripts);
     let services = services::grants(manifest);
     let access = access.with_scripts(sources).with_services(services);
-    Some(if manifest.settings.is_empty() {
-        access
-    } else {
-        access.with_settings(Arc::new(settings))
+    let settings = match package.child() {
+        None => Some(settings.clone()),
+        // The code of a parent knows nothing of the settings of a child.
+        Some(theme) => {
+            let values = trial.settings.values.over(&theme.defaults);
+            Settings::new(&manifest.settings, &values, base).ok()
+        }
+    };
+    Some(match settings.filter(|_| !manifest.settings.is_empty()) {
+        None => access,
+        Some(settings) => access.with_settings(Arc::new(settings)),
     })
+}
+
+/// Whether the templates in `package` may read settings in `trial`.
+fn may_read_settings<L, T>(package: &TrialPackage<L, T>, trial: &Trial) -> bool {
+    let granted = trial.granted(&package.manifest().capabilities);
+    granted.contains(&Capability::ReadSettings)
 }
 
 /// Runs `trial`, whose addresses `get` answers.
@@ -656,8 +744,11 @@ where
     X: InsertionMarkup,
     N: KeptSnippets,
 {
-    match trial.settle(&package.manifest.settings, &ports.proposing.base) {
-        Ok(settings) => run_steps(ports, package, trial, settings, get),
+    let nothing = FileValues::default();
+    let child = package.child().map_or(&nothing, |theme| &theme.defaults);
+    let declared = &package.manifest().settings;
+    match trial.settle((declared, child), &ports.proposing.base) {
+        Ok(settings) => run_steps(ports, package, trial, &settings, get),
         Err(Unsettled {
             refused,
             differences,
@@ -675,7 +766,7 @@ fn run_steps<S, T, M, X, N, C>(
     ports: &TrialPorts<'_, S, T, M, X, N>,
     package: &TrialPackage<S::Module, C>,
     trial: &Trial,
-    settings: Settings,
+    settings: &Settings,
     get: impl Fn(&Running<'_, T>, &Get, Timestamp) -> StepResult,
 ) -> TrialReport
 where
@@ -693,7 +784,8 @@ where
         metrics: ports.metrics,
     };
     // A required capability that is not granted, and a failing start, leave the plugin out.
-    let access = access(manifest, trial, settings);
+    let access = access(package, trial, settings, &ports.proposing.base);
+    let settings = may_read_settings(package, trial).then_some(settings);
     let start = access.as_ref().map_or_else(
         || StepResult::not_run(Outcome::NotLoaded),
         |access| {
@@ -728,6 +820,7 @@ where
             (Some(access), Sent::Get(address)) => {
                 let running = Running {
                     access,
+                    settings,
                     states: &states,
                     began,
                 };

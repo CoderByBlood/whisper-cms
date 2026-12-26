@@ -7,6 +7,7 @@ use std::path::Path;
 use adapter_config::TomlFiles;
 use application::extensions::{SettingsFiles, SiteSettings, check_settings, parse_manifest};
 use domain::configuration::{BaseAddress, BranchName, EnvironmentName, Environments};
+use domain::setting::FileValues;
 use testkit::fakes::FakePackageFiles;
 use testkit::packages::Package;
 use testkit::random_settings::{DECLARED, file, problem};
@@ -27,6 +28,7 @@ pub fn read(first: u64, count: u64) -> u64 {
         folder: Path::new("/site/settings"),
         environments: &environments,
         serving: Some(&name),
+        theme: None,
         base: &BaseAddress::parse("https://example.org/blog/").unwrap(),
     };
     let path = site.folder.join("acme/shop/settings.toml");
@@ -34,7 +36,13 @@ pub fn read(first: u64, count: u64) -> u64 {
     for seed in first..first + count {
         let files = FakePackageFiles::default().with_file(&path, file(seed));
         let found = SettingsFiles::find(&files, &site);
-        let checked = check_settings((&files, &TomlFiles), &manifest, &found, &site);
+        let checked = check_settings(
+            (&files, &TomlFiles),
+            &manifest,
+            &found,
+            &site,
+            &FileValues::default(),
+        );
         let settings = checked.settings(&name);
         assert_eq!(settings.is_none(), !checked.problems.is_empty(), "{seed}");
         if let Some(settings) = settings {

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::inheritance::{Merged, Origin, merge};
 use crate::address::{Address, RequestPath};
 use crate::extension::{Digest, FileList, FileRole, PackagePath};
 use crate::media::MediaType;
@@ -61,9 +62,9 @@ impl AssetPath {
     }
 }
 
-/// The assets of a theme, each with the version of its bytes.
+/// The assets of a theme, each with the version of its bytes, and whose it is if the theme has a parent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Assets(BTreeMap<AssetPath, String>);
+pub struct Assets(Merged<AssetPath, String>);
 
 impl Assets {
     /// Those of the package with `files`.
@@ -73,7 +74,25 @@ impl Assets {
         let assets = files
             .iter()
             .filter_map(|(path, digest)| AssetPath::of(path).map(|path| (path, version(digest))));
-        Self(assets.collect())
+        Self(Merged::alone(assets))
+    }
+
+    /// These assets of a child theme, and those of its `parent` that it does not have. An address changes
+    /// exactly when the file does, whoever has it.
+    #[must_use]
+    pub fn over(&self, parent: &Self) -> Self {
+        let all = |assets: &Self| -> Vec<_> {
+            let assets = assets.0.iter();
+            assets
+                .map(|(path, version, _)| (path.clone(), version.clone()))
+                .collect()
+        };
+        Self(merge(all(self), all(parent)))
+    }
+
+    /// Every asset, in the order of the paths, and whose it is.
+    pub fn iter(&self) -> impl Iterator<Item = (&AssetPath, Origin)> {
+        self.0.iter().map(|(path, _, origin)| (path, origin))
     }
 
     /// How many there are.
@@ -88,22 +107,22 @@ impl Assets {
         self.0.is_empty()
     }
 
-    /// The asset that `request` asks for, and the version that its address may name.
+    /// The asset that `request` asks for, the version that its address may name, and whose it is.
     #[must_use]
-    pub fn at(&self, request: &RequestPath) -> Option<(&AssetPath, &str)> {
+    pub fn at(&self, request: &RequestPath) -> Option<(AssetPath, &str, Origin)> {
         let segments = request.segments();
         let below = segments.first().is_some_and(|first| first == FOLDER);
         let path = (below && !request.ends_in_slash()).then(|| segments.join("/"));
-        let path = path.and_then(|path| PackagePath::new(&path).ok())?;
-        let found = self.0.get_key_value(&AssetPath(path));
-        found.map(|(path, version)| (path, version.as_str()))
+        let path = AssetPath(path.and_then(|path| PackagePath::new(&path).ok())?);
+        let (version, origin) = self.0.get(&path)?;
+        Some((path, version.as_str(), origin))
     }
 
     /// The address of each on a site whose addresses begin with `base`, such as `/`, with its version:
     /// it changes when the file does.
     #[must_use]
     pub fn addresses(&self, base: &str) -> AssetAddresses {
-        AssetAddresses::new(self.0.iter().map(|(path, version)| {
+        AssetAddresses::new(self.0.iter().map(|(path, version, _)| {
             let below = Address::of(path.0.as_str().split('/').map(str::to_owned).collect());
             let written = below.to_string();
             let written = written.trim_matches('/');

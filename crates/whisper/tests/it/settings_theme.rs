@@ -76,7 +76,7 @@ fn module() -> Vec<u8> {
 }
 
 /// The theme with [`TABLES`] and [`PAGE`], signed.
-fn theme() -> Package {
+pub fn theme() -> Package {
     let theme = Package::theme(THEME, "1.0.0")
         .routing(&["GET fallback"], &module())
         .with("templates/page.html", PAGE.as_bytes())
@@ -86,7 +86,7 @@ fn theme() -> Package {
 }
 
 /// A site at `base` in `zone`, shown through the theme, whose settings are `lines`.
-fn site(base: &str, zone: &str, lines: &str) -> Site {
+pub fn site(base: &str, zone: &str, lines: &str) -> Site {
     let site = shown(Some(THEME), &[(THEME, &theme())]);
     let toml = configuration(Some(THEME));
     let there = "base_address = \"http://localhost:8080/\"\n";

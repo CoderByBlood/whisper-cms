@@ -17,7 +17,7 @@ use application::extensions::{
     CheckedSettings, NoticeCode, SettingsFiles, check_installed, check_settings,
 };
 use domain::extension::Manifest;
-use domain::setting::{Reading, Settings, Source};
+use domain::setting::{FileValues, Reading, Settings, Source};
 use testkit::fakes::FakePackageFiles;
 use testkit::packages::Package;
 
@@ -86,7 +86,13 @@ fn check_in(settings: &str, files: FakePackageFiles) -> CheckedSettings {
     let site = site.settings();
     let found = SettingsFiles::find(&shop.files, &site);
     let ports = (&shop.files, &shop.documents);
-    check_settings(ports, &manifest(settings), &found, &site)
+    check_settings(
+        ports,
+        &manifest(settings),
+        &found,
+        &site,
+        &FileValues::default(),
+    )
 }
 
 fn check(settings: &str, files: &[(&str, &str)]) -> CheckedSettings {

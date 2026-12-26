@@ -136,6 +136,29 @@ impl CleanedHtml {
 }
 
 impl Value {
+    /// The fields of this and of `other`, which has none of the same names.
+    ///
+    /// ```
+    /// use domain::template::Value;
+    ///
+    /// let one = Value::fields([("a", Value::Integer(1))]);
+    /// let both = one.and(&Value::fields([("b", Value::Integer(2))]));
+    /// assert_eq!(both, Value::fields([("a", Value::Integer(1)), ("b", Value::Integer(2))]));
+    /// // What has no fields adds none, and gets none.
+    /// assert_eq!(one.and(&Value::Integer(2)), one);
+    /// ```
+    #[must_use]
+    pub fn and(&self, other: &Self) -> Self {
+        match (self, other) {
+            (Self::Fields(own), Self::Fields(others)) => {
+                let all = own.iter().chain(others.iter());
+                let all = all.map(|(name, value)| (name.clone(), value.clone()));
+                Self::Fields(Arc::new(all.collect()))
+            }
+            _ => self.clone(),
+        }
+    }
+
     /// The part of this called `name`: a field, or the item of a list at that position, from 0.
     ///
     /// ```

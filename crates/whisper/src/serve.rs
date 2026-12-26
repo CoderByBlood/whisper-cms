@@ -30,7 +30,7 @@ use application::configuration::{OutboundProxy, Overrides, load_settings};
 use application::content::Formats;
 use application::extensions::outbound::{ServiceKeys, service_table};
 use application::extensions::{
-    CheckedPackage, EventBus, LoadedExtensions, Registered, SecretProblem, SecretWarning,
+    CheckedSettings, EventBus, LoadedExtensions, Registered, SecretProblem, SecretWarning,
     endpoint_table, subscriptions, take_secrets,
 };
 use application::index::{IndexStore, RebuildError};
@@ -45,7 +45,9 @@ use application::serving::{
 use application::themes::{ActiveTheme, BuiltInPages, NotShown, Themes};
 use domain::certificate::CertificateFacts;
 use domain::configuration::{EnvironmentName, Environments, InstanceSettings, SiteConfiguration};
-use domain::extension::{Capability, EXTENSIONS_DIRECTORY, EventName, FileRole, Subscriber};
+use domain::extension::{
+    Capability, EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, FileRole, Manifest, Subscriber,
+};
 use domain::ingress::TrustedProxies;
 use domain::plugin_event::PluginEventName;
 use domain::policy::ExtensionId;
@@ -516,15 +518,23 @@ fn services_json(found: &Extensions, keys: &ServiceKeys) -> Value {
 
 /// The settings that the loaded extensions declare, each with where its value comes from.
 fn settings_lines(found: &Extensions) -> String {
-    let all = found.loaded.iter();
-    settings::lines_of_all(all.map(|one| (one.package.manifest(), &one.sources)))
+    settings::lines_of_all(with_settings(found))
+}
+
+/// The manifest of each extension that is used, with where its settings come from: those that are loaded, and
+/// the child theme that shows the site.
+fn with_settings(found: &Extensions) -> impl Iterator<Item = (&Manifest, &CheckedSettings)> {
+    let loaded = found.loaded.iter().map(|one| (&one.package, &one.sources));
+    let child = found.child.iter().map(|one| (&one.package, &one.sources));
+    let all = loaded.chain(child);
+    all.map(|(package, sources)| (package.manifest(), sources))
 }
 
 /// The same as docs/schemas/serve.schema.json describes it.
 fn settings_json(found: &Extensions) -> Value {
-    let all = found.loaded.iter().flat_map(|one| {
-        let id = one.id().to_string();
-        let all = settings::json_of(one.package.manifest(), Some(&one.sources));
+    let all = with_settings(found).flat_map(|(manifest, sources)| {
+        let id = manifest.id().to_string();
+        let all = settings::json_of(manifest, Some(sources));
         all.into_iter().map(move |mut json| {
             json.as_object_mut().into_iter().for_each(|json| {
                 json.insert("extension".to_owned(), json!(id));
@@ -908,44 +918,59 @@ fn plugin_events(found: &Extensions) -> Vec<(String, Vec<Subscriber>)> {
         .collect()
 }
 
-/// The theme `named` of `found`, if it is loaded and is one, with its routes.
-fn shown<'a>(
-    named: Option<&ExtensionId>,
-    found: &'a Extensions,
-) -> Option<(&'a CheckedPackage, &'a Routes)> {
+/// The theme that shows a site.
+struct ShownTheme<'a> {
+    version: &'a ExtensionVersion,
+    /// Its parent, if it has one, whose code runs.
+    parent: Option<&'a (ExtensionId, ExtensionVersion)>,
+    routes: &'a Routes,
+    /// How many assets there are, those of the parent included.
+    assets: usize,
+}
+
+/// The theme `named` of `found`, if it is loaded and is one.
+fn shown<'a>(named: Option<&ExtensionId>, found: &'a Extensions) -> Option<ShownTheme<'a>> {
     let named = named?;
-    let mut loaded = found.loaded.iter();
-    let theme = loaded.find(|extension| extension.id() == named)?;
-    let routes = theme.package.manifest().routes.as_ref()?;
-    Some((&theme.package, routes))
+    let code = &found.showing(named)?.package;
+    let routes = code.manifest().routes.as_ref()?;
+    let child = found.child.as_ref().map(|child| &child.theme);
+    let child = child.filter(|child| child.child.0 == *named);
+    let assets = code.files().iter();
+    let assets = assets.filter(|(path, _)| path.role() == Some(FileRole::Asset));
+    Some(ShownTheme {
+        version: child.map_or(&code.manifest().version, |child| &child.child.1),
+        parent: child.map(|child| &child.code),
+        routes,
+        assets: child.map_or_else(|| assets.count(), |child| child.assets.iter().count()),
+    })
 }
 
 /// How the site is shown: through the theme `named`, or on the built-in pages.
 fn theme_line(named: Option<&ExtensionId>, found: &Extensions) -> String {
     match (named, shown(named, found)) {
-        (_, Some((package, routes))) => {
-            let manifest = package.manifest();
-            let assets = package.files().iter();
-            let assets = assets.filter(|(path, _)| path.role() == Some(FileRole::Asset));
+        (Some(named), Some(theme)) => {
+            let parent = theme.parent.map_or_default(|(parent, version)| {
+                format!(", with its parent {parent} {version}")
+            });
             format!(
-                "theme       {} {}; routes {}; assets {}\n",
-                manifest.id(),
-                manifest.version,
-                routes.all().len(),
-                assets.count()
+                "theme       {named} {}{parent}; routes {}; assets {}\n",
+                theme.version,
+                theme.routes.all().len(),
+                theme.assets
             )
         }
         (Some(named), None) => {
             format!("theme       {named}, not loaded; the built-in pages are shown\n")
         }
-        (None, None) => "theme       none; the built-in pages are shown\n".to_owned(),
+        (None, _) => "theme       none; the built-in pages are shown\n".to_owned(),
     }
 }
 
 /// The same as docs/schemas/serve.schema.json describes it.
 fn theme_json(named: Option<&ExtensionId>, found: &Extensions) -> Value {
     let shown = shown(named, found);
-    let routes = shown.map_or_default(|(_, routes)| routes.all());
+    let shown = shown.as_ref();
+    let routes = shown.map_or_default(|theme| theme.routes.all());
     let state = match (named, shown) {
         (_, Some(_)) => "active",
         (Some(_), None) => "not-loaded",
@@ -954,7 +979,10 @@ fn theme_json(named: Option<&ExtensionId>, found: &Extensions) -> Value {
     json!({
         "state": state,
         "id": named.map(ToString::to_string),
-        "version": shown.map(|(package, _)| package.manifest().version.to_string()),
+        "version": shown.map(|theme| theme.version.to_string()),
+        "parent": shown.and_then(|theme| theme.parent).map(|(id, version)| {
+            json!({ "id": id.to_string(), "version": version.to_string() })
+        }),
         "routes": routes.iter().map(ToString::to_string).collect::<Vec<_>>(),
     })
 }
@@ -982,6 +1010,10 @@ fn extensions_line(found: &Extensions) -> Option<String> {
                 granted.concat()
             )
         })
+        .chain(found.child.iter().map(|child| {
+            let (id, version) = &child.theme.child;
+            format!("{id} {version} (theme, without code)")
+        }))
         .chain(found.installed.iter().map(|package| {
             let manifest = package.manifest();
             format!("{} {} (theme, not used)", manifest.id(), manifest.version)
@@ -1084,9 +1116,9 @@ fn extensions_json(
             })
         })
         .collect();
-    let installed: Vec<Value> = found
-        .installed
-        .iter()
+    let child = found.child.iter().map(|child| &child.package);
+    let installed: Vec<Value> = child
+        .chain(&found.installed)
         .map(|package| {
             json!({
                 "id": package.manifest().id().to_string(),

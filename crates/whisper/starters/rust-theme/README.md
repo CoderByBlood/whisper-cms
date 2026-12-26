@@ -7,6 +7,8 @@ The WhisperCMS theme `{{id}}`. It shows every kind of page of a site, in a light
   write it, without a change of code. `templates/layout.html` is what is around each, and `templates/parts/words.html` has
   every word of the theme's own.
 - `templates/landing.html` is offered to authors: a page with `template = "landing"` is shown with it.
+- `templates/layout.html` has the blocks `head`, for a style or a script, and `brand`, for a logo. Others can change parts of
+  this theme with a child theme, which needs no code: `whisper extension new my-theme --id you/my-theme --parent FOLDER`.
 - `assets/` has the style and the script of the modes. The device decides between light and dark, until
   the visitor presses the button; the browser keeps that choice, without a cookie.
 - `tests/pages.toml` asks for every kind of page of the small site in `tests/site`, and `tests/front-page.toml`

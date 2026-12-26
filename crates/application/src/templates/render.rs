@@ -9,22 +9,22 @@ use super::{RenderSettings, TemplateEngine};
 use crate::telemetry::catalogue::{TEMPLATE_RENDER_DURATION, TEMPLATE_RENDERINGS};
 use crate::telemetry::{Label, Metrics};
 
-/// Renders `name` of the compiled `templates` of `theme` with `context`, as
-/// `settings` say.
+/// Renders `name` of the compiled `templates` with `context`, as `settings` say. `whose` gives the theme that a
+/// template is from, and is told whether the original of a parent is meant.
 ///
 /// Runs in the span `whisper.template.render` with the theme, the template, the outcome, and the
 /// reason; counts the rendering in `whisper.template.renderings` and times it in
 /// `whisper.template.render.duration`. A failure is the warning `a template failed to render`
-/// with the theme, the template where it failed, its line and column, and the reason. No value of
-/// the context is ever recorded.
+/// with the template where it failed, the theme that it is from, its line and column, and the reason. No value
+/// of the context is ever recorded.
 ///
 /// # Errors
 ///
 /// The engine's [`RenderFailure`]; what was rendered before it is dropped.
-pub fn render<E: TemplateEngine, M: Metrics>(
+pub fn render<E: TemplateEngine, M: Metrics, T: Display>(
     engine: &E,
     metrics: &M,
-    theme: &impl Display,
+    whose: &impl Fn(&TemplateName, bool) -> T,
     templates: &E::Templates,
     name: &TemplateName,
     context: &Value,
@@ -32,7 +32,7 @@ pub fn render<E: TemplateEngine, M: Metrics>(
 ) -> Result<String, RenderFailure> {
     let span = tracing::info_span!(
         "whisper.template.render",
-        theme = %theme,
+        theme = %whose(name, false),
         template = %name,
         outcome = tracing::field::Empty,
         reason = tracing::field::Empty,
@@ -43,22 +43,22 @@ pub fn render<E: TemplateEngine, M: Metrics>(
         let result = engine
             .render(templates, name, context, settings, &mut out)
             .map(|()| out);
-        record(metrics, &span, theme, result.as_ref().err(), started);
+        record(metrics, &span, whose, result.as_ref().err(), started);
         result
     })
 }
 
 /// Records a rendering that began at `started` and ended in `failure`, if it failed.
-fn record(
+fn record<T: Display>(
     metrics: &impl Metrics,
     span: &tracing::Span,
-    theme: &impl Display,
+    whose: &impl Fn(&TemplateName, bool) -> T,
     failure: Option<&RenderFailure>,
     started: Instant,
 ) {
     let (outcome, reason) = failure.map_or(("rendered", "none"), |failure| {
         tracing::warn!(
-            theme = %theme,
+            theme = %whose(&failure.template, failure.original),
             template = %failure.template,
             line = failure.line,
             column = failure.column,

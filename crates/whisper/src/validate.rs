@@ -24,7 +24,9 @@ use application::policy::load_policy;
 use application::repository::SiteRepositories;
 use application::search::review_language;
 use application::telemetry::Metrics;
-use application::themes::{check_addresses, check_order, check_site, never_accepted};
+use application::themes::{
+    ResolvedTheme, check_addresses, check_order, check_site, never_accepted,
+};
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfiguration};
 use domain::content::ContentKind;
 use domain::extension::EXTENSIONS_DIRECTORY;
@@ -32,6 +34,7 @@ use domain::policy::{PolicyFingerprint, PolicySet};
 use domain::setting::SETTINGS_DIRECTORY;
 use jiff::Timestamp;
 
+use crate::children;
 use crate::cli::{ReportFormat, ValidateArgs};
 use crate::extension::{ports, settings_of};
 use crate::instance::{current_directory, overrides, settings_location};
@@ -57,9 +60,13 @@ struct Checked {
     policy: PolicyFingerprint,
     /// How many items of each kind, when the content was checked.
     content: Option<Counts>,
-    /// How many extensions are installed, when they were checked.
-    extensions: Option<usize>,
+    /// The installed extensions, when they were checked.
+    extensions: Option<Packages>,
 }
+
+/// The installed extensions that passed their checks: how many there are, and the child themes among them, each
+/// with its parent.
+type Packages = (usize, Vec<ResolvedTheme<()>>);
 
 /// How many posts, pages, and items of each declared type with any, by slug, were checked.
 type Counts = (usize, usize, Vec<(String, usize)>);
@@ -189,7 +196,7 @@ fn installed(
     site: &SiteConfiguration,
     content: &CheckedContent,
     metrics: &impl Metrics,
-) -> (usize, Option<Invalid>, Vec<Notice>) {
+) -> (Packages, Option<Invalid>, Vec<Notice>) {
     let top = repository.join(EXTENSIONS_DIRECTORY);
     let modules = WasmModules::default();
     let folder = repository.join(SETTINGS_DIRECTORY);
@@ -222,7 +229,8 @@ fn installed(
     }
     notices.extend(found.review.notices.iter().cloned());
     let packages = found.loaded.iter().flat_map(CheckedPackage::notices);
-    notices.extend(packages.cloned());
+    let children = found.children.iter().flat_map(|child| &child.notices);
+    notices.extend(packages.chain(children).cloned());
     let missing = Some([missing, unfit].concat()).filter(|missing| !missing.is_empty());
     let opened = GixRepositories::default().open(repository).ok().flatten();
     let interrupted = opened.and_then(|repository| repository.unfinished().transpose());
@@ -250,7 +258,7 @@ fn installed(
         .collect();
     let invalid = Some(files).filter(|files| !files.is_empty());
     let invalid = invalid.map(|files| Invalid { files });
-    (found.loaded.len(), invalid, notices)
+    ((found.loaded.len(), found.children), invalid, notices)
 }
 
 /// The outcome of the policy, the content, and the extensions, checked after a valid configuration:
@@ -260,7 +268,7 @@ fn combine(
     configuration: Option<Fingerprint>,
     policy: Result<(PolicyFingerprint, Vec<PathBuf>), Invalid>,
     content: Option<CheckedContent>,
-    extensions: Option<(usize, Option<Invalid>)>,
+    extensions: Option<(Packages, Option<Invalid>)>,
 ) -> Outcome {
     let counts = content.as_ref().map(counts);
     let content = content.and_then(|checked| checked.invalid);
@@ -313,13 +321,16 @@ fn human(outcome: &Outcome) {
                 let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
                 let _ = writeln!(text, "checked {}", listed(&kinds));
             }
-            match checked.extensions {
+            let packages = checked.extensions.as_ref();
+            match packages.map(|(count, _)| count) {
                 None | Some(0) => {}
                 Some(1) => text.push_str("checked 1 extension\n"),
                 Some(count) => {
                     let _ = writeln!(text, "checked {count} extensions");
                 }
             }
+            let children = packages.map_or_default(|(_, children)| children.as_slice());
+            text.extend(children.iter().map(children::lines));
             match checked.configuration {
                 Some(fingerprint) => {
                     let _ = write!(text, "configuration is valid\nfingerprint {fingerprint}\n");
@@ -419,8 +430,12 @@ fn json(outcome: &Outcome, check: Check, notices: &[Notice]) -> serde_json::Valu
             serde_json::json!({ "posts": posts, "pages": pages, "custom": custom })
         });
         fields.insert("content".to_owned(), content);
-        let extensions = outcome.as_ref().ok().and_then(|checked| checked.extensions);
-        fields.insert("extensions".to_owned(), extensions.into());
+        let valid = outcome.as_ref().ok();
+        let extensions = valid.and_then(|checked| checked.extensions.as_ref());
+        let count = extensions.map(|(count, _)| *count);
+        fields.insert("extensions".to_owned(), count.into());
+        let children = extensions.map(|(_, all)| all.iter().map(children::json).collect());
+        fields.insert("children".to_owned(), children.unwrap_or_default());
         fields.insert("notices".to_owned(), notices_json(notices));
     }
     report

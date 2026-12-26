@@ -1,0 +1,16 @@
+# This theme is {{parent}}, but for the files in `templates/` and `assets/` and for what is said here.
+schema = 1
+id = "{{id}}"
+version = "0.1.0"
+kind = "theme"
+host_interface = "^0.3.10"
+name = "{{name}}"
+
+[parent]
+id = "{{parent}}"
+version = "^{{version}}"
+
+# Other values for settings that the parent has; `whisper theme parts` lists them:
+#
+# [defaults]
+# name-of-a-setting = "a value"
