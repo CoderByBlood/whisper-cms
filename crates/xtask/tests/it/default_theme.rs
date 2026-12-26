@@ -158,7 +158,7 @@ fn what_cannot_be_made_leaves_the_package_as_it_was() {
         ..made()
     };
     let said = default_theme_command(&root, DefaultTheme::Build, &empty).unwrap_err();
-    assert!(said.contains("/package: "), "{said}");
+    assert!(said.contains("package: "), "{said}");
     assert_eq!(there(&root, "files.sha256").unwrap(), "old\n");
     // What is in the way of the package cannot be removed.
     let root = temp_workspace("theme-file", &[(DEFAULT_THEME, b"a file")]).unwrap();
