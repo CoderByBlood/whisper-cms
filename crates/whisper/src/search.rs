@@ -20,7 +20,7 @@ pub fn run(args: &SearchArgs, metrics: &impl Metrics) -> ExitStatus {
         args.list.at.as_deref(),
         args.list.format,
         metrics,
-        |store, commit, site, moment| {
+        |store, commit, (site, components), moment| {
             let named = args.kinds.iter();
             let kinds: Result<Vec<ContentKind>, Refusal> = named
                 .map(|text| kind_named(text, site.content_types()))
@@ -33,9 +33,16 @@ pub fn run(args: &SearchArgs, metrics: &impl Metrics) -> ExitStatus {
                     kinds: &kinds,
                     limit: args.limit,
                 };
-                search_site(store, commit, site, moment, &question, metrics)
-                    .map(|report| (report, site.base_address().clone()))
-                    .map_err(Refusal::from)
+                search_site(
+                    store,
+                    commit,
+                    (site, components),
+                    moment,
+                    &question,
+                    metrics,
+                )
+                .map(|report| (report, site.base_address().clone()))
+                .map_err(Refusal::from)
             })
         },
         |(report, base), zone| human(report, base, zone),

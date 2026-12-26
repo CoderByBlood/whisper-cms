@@ -544,6 +544,7 @@ fn answered() -> StepResult {
     let hot = RenderedContent {
         html: text("<p>Hot</p>"),
         outline: Vec::new(),
+        uses: Vec::new(),
     };
     let context = Value::fields([
         ("title", Value::text("Soup")),

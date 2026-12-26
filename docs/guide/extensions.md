@@ -27,8 +27,9 @@ quarantine, with events that test files describe.
 whisper extension new hello --id acme/hello --language rust
 ```
 
-This writes the folder `hello` with a plugin that logs the path of each request, a test file, a
-`README.md` with the next commands, and a `.gitignore`; for Rust, also a test in Rust. Use
+This writes the folder `hello` with a plugin that logs the path of each request and gives authors the
+[component](components.md) `notice`, a test file for each, a `README.md` with the next commands, and a `.gitignore`; for Rust,
+also a test in Rust. Use
 `--language assemblyscript` for AssemblyScript. The publisher's name, `acme`, is yours: it is the one
 that sites trust ([Use an extension](#use-an-extension)).
 
@@ -131,6 +132,7 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 | `capabilities` | `package.metadata.whispercms.scripts` | `whispercms.scripts` |
 | `templates` | `package.metadata.whispercms.templates` | `whispercms.templates` |
 | `widgets` | `package.metadata.whispercms.widgets` | `whispercms.widgets` |
+| `components` | `package.metadata.whispercms.components` | `whispercms.components` |
 | `accepts` | `package.metadata.whispercms.accepts` | `whispercms.accepts` |
 
 What a site can choose, the extension's own [`settings`](#settings) in the manifest, come from `setting!` and from `plugin!` or `theme!` in Rust, and
@@ -196,7 +198,10 @@ event as a server would build it, and compares what happened with what the step 
 ```text
 tests/hello.toml
   ok    logs the path of each request
-1 test, 0 failed
+tests/notice.toml
+  ok    shows a warning
+  ok    tells an author what a notice can be
+3 tests, 0 failed
 ```
 
 A failed test names its file, its step, and each difference, and the exit status is 1. The package is
@@ -209,6 +214,7 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `grants` | array of capabilities | what the manifest requests | What the site grants. |
 | `scripts` | array of texts | what the manifest wants | The addresses that the site lets [scripts](#proposals) come from. |
 | `settings` | table | none | Values for the [settings](#settings) that the extension declares, as a settings file has them below `[settings]`. Before the first `[[test]]`, a table `[settings]` has values for all tests of the file, and a value of the test takes the place of that. |
+| `component` | text | none | Markdown with the plugin's [components](components.md#offer-components-in-a-plugin), as an author writes it. Such a test has no `start` and no steps, only `expect.html` and `expect.problems`. |
 | `refused_settings` | array of texts | none | The places that the check of the settings must refuse, such as `"rates[2].country"`, and no others. Such a test has no `start` and no steps. |
 | `moment` | date and time in UTC | none | The moment of every call, without quotes, such as `2026-12-23T10:00:00Z`; required in a test with a `call`. |
 | `secrets` | table of texts | none | [Secrets](#prove-who-sent-a-message) made up for the test, each by what the plugin calls it. No report shows them. |
@@ -392,6 +398,10 @@ one that requests it as optional receives only the events of the system.
 | `undeclared-location` | A template reads `menus.<name>`, and the theme declares no location of that name. The message says where. | Declare it, or correct the name. If your code gives the page a value `menus` of its own, nothing is wrong. |
 | `hidden-widget` | Visitors do not see a [widget](configuration.md#widgets) now: there is nothing that it could list, the site has no search, its menu is empty, or the plugin that gives it may not propose, or is refused by the theme. | Nothing, if it is to come with the content. Otherwise do what the notice says. |
 | `region-not-in-theme` | Widgets are placed in a region that the active theme does not have. The built-in pages have none. | Place them in one that the notice lists. |
+| `missing-component` | Content uses a component, and no sound plugin of the site has it. The message says where, and why if the plugin was refused. | Install the plugin, or solve its problems. Until then visitors get what stands inside the tags. |
+| `inside-not-formatted` | The text inside a component is shown as it is written. | Leave an empty line after the tag, and one before its end. |
+| `unused-pattern` | Nothing shows a pattern. | Use it, or delete its file. |
+| `component-form-not-used` | A template of the theme shows a [component](components.md#show-a-component-in-a-theme) that the site does not have. The message says where. | Correct the name, install the plugin that has it, or leave the template for sites that do. |
 | `undeclared-region` | A template reads `regions.<name>`, and the theme declares no region of that name. The message says where. | Declare it, or correct the name. If your code gives the page a value `regions` of its own, nothing is wrong. |
 | `location-not-in-theme` | A menu is assigned to a location that the active theme does not have. The built-in pages have only `primary`. | Assign it to one that the notice lists. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
@@ -1138,6 +1148,38 @@ server list the widgets of a plugin.
 - A plugin is not told where its widgets are, or whether they are placed. Every theme with regions shows them, unless it
   [refuses them](themes.md#what-plugins-propose). On the [built-in pages](themes.md#the-built-in-pages) and in feeds there are none.
 - It needs `host_interface = "^0.3.12"`, which `whisper extension build` writes by itself.
+
+### Components
+
+A plugin can give authors [components](components.md): small pieces with values, which they use in the text of posts and pages. Components are data. No code of
+the plugin runs for them, and they need no capability.
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `description` | string | yes | — | What it is, for authors, on one line of at most 500 characters. |
+| `form` | string | yes | — | Its [plain form](components.md#the-plain-form), of at most 4 KiB. |
+| `inside` | boolean | no | false | Whether something stands between its tags. |
+| `inline` | boolean | no | false | Whether it stands in a sentence. Any other stands on its own. |
+| `values` | table | no | — | The values that authors give it, each a `[components.<component>.values.<value>]` table. |
+
+Each value has:
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `type` | string | yes | — | `text`, `integer`, `decimal`, `boolean`, `choice`, `date`, `address`, or `media`. |
+| `description` | string | no | — | What it is, on one line of at most 500 characters. |
+| `required` | boolean | no | false | Whether every use must give it; not with a `default`. |
+| `default` | the field's type | no | — | The value when a use gives none. That of an `address` is a full `https` one or begins with `/`, that of a `media` is an `https` one. |
+| `min` | the field's type | no | — | The least `integer`, `decimal`, or `date`. |
+| `max` | the field's type | no | — | The greatest `integer`, `decimal`, or `date`. |
+| `min_length` | integer | no | — | The fewest characters of a `text`. |
+| `max_length` | integer | no | — | The most characters of a `text`; at most 10000. |
+| `values` | array of strings | no | — | The values of a `choice`, which needs 1 to 100. |
+
+- The name of a component is lowercase letters, digits, and `-`, starting with a letter, at most 32 characters. That of a value is as those of
+  [settings](#settings), and not `inside`.
+- A plugin has at most 32 components with 32 values each, and asks for host interface `^0.3.13`.
+- In a project, `form` may also be a list of lines, as JSON has no text of several lines.
 
 ### Additions to feeds
 
@@ -2549,6 +2591,7 @@ homepage = "https://acme.example/gallery"
 | `templates.locations` | table | no | — | The places where the theme can show a menu, each a `[templates.locations.<location>]` table; themes only. |
 | `templates.regions` | table | no | — | The places where the theme can show widgets, each a `[templates.regions.<region>]` table; themes only. |
 | `widgets` | table | no | — | The widgets that it offers to owners, each a `[widgets.<widget>]` table; plugins only. |
+| `components` | table | no | — | The [components](components.md) that it gives authors, each a `[components.<component>]` table; plugins only. |
 | `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
 | `accepts.redirect` | boolean | no | true | Whether the theme accepts the redirects that plugins suggest. |
 | `accepts.headers` | boolean | no | true | Whether the theme accepts the headers that plugins add, but for content policies. |
@@ -2661,7 +2704,7 @@ support it.
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.12` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.13` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -2674,7 +2717,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.12. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.13. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls

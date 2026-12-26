@@ -12,8 +12,9 @@ use application::extensions::{
 };
 use domain::content::Written;
 use domain::extension::trial::{
-    Difference, EndpointSent, Expectation, GivenSettings, Inputs, Level, Line, MadeUpSecret,
-    Outcome, RefusedSetting, Replied, Sent, SignedBy, Step, StepResult, TestFile, Trial,
+    ComponentUse, Difference, EndpointSent, Expectation, GivenSettings, Inputs, Level, Line,
+    MadeUpSecret, Outcome, RefusedSetting, Replied, Sent, SignedBy, Step, StepResult, TestFile,
+    Trial,
 };
 use domain::extension::{
     Capability, Ending, EventName, Health, HostCall, InvocationLimits, Item, ModuleShape, Need,
@@ -23,8 +24,8 @@ use domain::plugin_event::{Emission, EmitRefusal, PluginEventName};
 use domain::proof::SecretLabel;
 use domain::proposal::{Proposal, ProposalRefusal, ScriptSources};
 use testkit::fakes::{
-    FakeCompiled, FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader,
-    FakePackageFiles, FakeSandbox, FakeTemplates, proposing, written_proposal,
+    FakeCompiled, FakeConfigurationFiles, FakeExtensionStates, FakeMarkup, FakeMetrics,
+    FakeModuleReader, FakePackageFiles, FakeSandbox, FakeTemplates, proposing, written_proposal,
 };
 use testkit::packages::{Package, modules};
 
@@ -114,7 +115,12 @@ impl Bench {
             metrics: &self.metrics,
             proposing: &proposing(TestFile::BASE, None).unwrap(),
         };
-        run_trial(&ports, &package, &TestFile { site: None, tests })
+        run_trial(
+            &ports,
+            &FakeMarkup,
+            &package,
+            &TestFile { site: None, tests },
+        )
     }
 }
 
@@ -1059,4 +1065,82 @@ fn a_test_gives_an_extension_its_settings_as_a_server_does() {
         assert_eq!(report.refused_settings, std::slice::from_ref(&refused));
         assert_eq!(report.differences.len(), differences);
     }
+}
+
+/// specs/036-content-components contracts/sdk.md: a component is shown as on a site, and no code runs.
+#[test]
+fn a_component_is_shown_without_running_anything() {
+    let package = Package::plugin("acme/shop", "1.0.0");
+    let package = package
+        .manifest_with("\"^0.3\"", "\"^0.3.13\"")
+        .stating(&testkit::components::declared());
+    let bench = Bench::new(&package, FakeSandbox::default());
+    let using = |body: &str, html: Option<&str>, problems: &[&str]| Trial {
+        name: body.to_owned(),
+        component: Some(ComponentUse {
+            body: body.to_owned(),
+            html: html.map(str::to_owned),
+            problems: problems.iter().map(|one| (*one).to_owned()).collect(),
+        }),
+        ..Trial::default()
+    };
+    let notice = "<div>\n  <p><strong>Warning</strong></p>\n  <p>Tin</p>\n</div>";
+    let button = "<acme-shop-button to=\"../pages/a/about.md#team\" label=\"x\" />";
+    let link = "<a href=\"/about/#team\" title=\"x\">x</a>";
+    let picture = "<acme-shop-picture file=\"../../media/a/b.png?x\" />";
+    let shown = "<figure><img src=\"/media/a/b.png?x\"></figure>";
+    let there = "<acme-shop-button to=\"https://example.org/a\" label=\"x\" />";
+    let elsewhere = "<a href=\"https://example.org/a\" title=\"x\">x</a>";
+    let wrong = "<acme-shop-notice kind=\"odd\">Tin</acme-shop-notice>\n<acme-shop-button to=\"javascript:x\" label=\"x\" />\n\
+                 <use-pattern name=\"a\" />";
+    let codes = [
+        "invalid-component-value",
+        "invalid-component-value",
+        "unknown-pattern",
+    ];
+    let reports = bench.run(vec![
+        using(
+            "<acme-shop-notice kind=\"warning\">Tin</acme-shop-notice>",
+            Some(notice),
+            &[],
+        ),
+        using(button, Some(link), &[]),
+        using(picture, Some(shown), &[]),
+        using(there, Some(elsewhere), &[]),
+        using(wrong, Some("<p>Tin</p>"), &codes),
+        using(wrong, None, &codes),
+        using("a", Some("<p>b</p>"), &["unknown-value"]),
+        using("<acme-shop-facts />", None, &[]),
+        using(&format!("{} x", ">".repeat(101)), Some("x"), &[]),
+    ]);
+    assert!(reports.iter().all(|report| report.steps.is_empty()));
+    assert_eq!(bench.sandbox.runs(), []);
+    let differences: Vec<_> = reports
+        .iter()
+        .map(|report| {
+            report
+                .differences
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(differences.get(..6).unwrap(), vec![Vec::<String>::new(); 6]);
+    assert_eq!(
+        differences.get(6..).unwrap(),
+        [
+            vec![
+                "problems: expected unknown-value, found none".to_owned(),
+                "html: expected <p>b</p>, found <p>a</p>".to_owned(),
+            ],
+            vec![
+                "problems: expected none, found missing-value (`time` of `<acme-shop-facts>` is required)".to_owned(),
+            ],
+            vec![
+                "component: expected Markdown that a site takes, found a body that has more than 100 elements inside \
+                 each other"
+                    .to_owned(),
+            ],
+        ]
+    );
 }

@@ -34,6 +34,8 @@ fn build() -> IndexBuild {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
+        components: domain::component::Components::NONE.digest(),
+        not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(b"index"),
@@ -61,6 +63,7 @@ fn list(store: &FakeIndexStore, moment: Timestamp) -> Result<TermListing, ListEr
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         moment,
     )
@@ -166,6 +169,7 @@ fn an_index_of_other_taxonomies_is_refused() {
                 base: testkit::content::sample_base(),
                 html: testkit::content::default_html(),
                 language: None,
+                components: domain::component::Components::NONE,
             },
             today(),
         )
@@ -195,6 +199,7 @@ fn an_index_of_other_taxonomies_is_refused() {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         today(),
     );
@@ -215,6 +220,7 @@ fn an_index_of_another_commit_or_time_zone_or_none_is_refused() {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         today(),
     );
@@ -231,6 +237,7 @@ fn an_index_of_another_commit_or_time_zone_or_none_is_refused() {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         today(),
     );
@@ -268,6 +275,7 @@ fn each_term_counts_the_items_of_each_custom_kind_holding_it() {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         today(),
     )

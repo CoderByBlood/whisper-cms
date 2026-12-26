@@ -6,6 +6,8 @@ mod address_resolve;
 mod certificate;
 mod children;
 mod cli;
+mod component;
+mod component_list;
 mod content_list;
 mod content_render;
 mod extension;
@@ -46,8 +48,8 @@ use application::telemetry::{Label, Metrics};
 use clap::Parser;
 
 use crate::cli::{
-    AddressCommand, Cli, Command, ContentCommand, MenuCommand, PolicyCommand, RedirectCommand,
-    RegionCommand, TaxonomyCommand, ThemeCommand, TypeCommand,
+    AddressCommand, Cli, Command, ComponentCommand, ContentCommand, MenuCommand, PolicyCommand,
+    RedirectCommand, RegionCommand, TaxonomyCommand, ThemeCommand, TypeCommand,
 };
 use crate::report::ExitStatus;
 
@@ -139,6 +141,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::RebuildIndex(args) => rebuild_index::run(args, metrics),
         Command::Content(ContentCommand::List(args)) => content_list::run(args, metrics),
         Command::Content(ContentCommand::Render(args)) => content_render::run(args, metrics),
+        Command::Component(ComponentCommand::List(args)) => component_list::run(args, metrics),
         Command::Menu(MenuCommand::Show(args)) => menu_show::run(args, metrics),
         Command::Region(RegionCommand::Show(args)) => region_show::run(args, metrics),
         Command::Taxonomy(TaxonomyCommand::List(args)) => taxonomy_list::run(args, metrics),

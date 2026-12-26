@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use domain::address::{Address, AddressKey, Addresses, Permalinks, Segment, Target};
 use domain::configuration::{Fingerprint, TimeZoneName};
+use domain::content::PatternName;
 use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, Slug, Sticky, Taxonomies,
     TaxonomySlug, Term, TermId, TypeSlug, VisibleFrom,
@@ -29,7 +30,7 @@ use super::{FieldQuery, Matches, Search};
 /// version 10 is an index of `tantivy` (specs/030-site-search research R15); version 11 keeps the
 /// segment of feeds in its build record (specs/031-feeds research R3); version 12 sorts by a field by
 /// the tags of its values, without lists of their own (docs/arc42 AD-055).
-pub const INDEX_SCHEMA_VERSION: u32 = 13;
+pub const INDEX_SCHEMA_VERSION: u32 = 14;
 
 /// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
 /// moment (specs/030-site-search research R17).
@@ -126,6 +127,16 @@ pub struct IndexedTerm {
     pub address: Address,
 }
 
+/// How many components and patterns in the content of a site visitors do not get
+/// (specs/036-content-components research R6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct UsesNotShown {
+    /// The mistakes in uses, in items and in patterns.
+    pub mistakes: u64,
+    /// The uses of components that no plugin of the site has, in items and in patterns.
+    pub missing: u64,
+}
+
 /// What an index was built from: its schema version, the commit, the site's time zone (which the
 /// items' addresses and archives show dates in), the taxonomies and content types, and how many items of each
 /// kind it holds.
@@ -161,6 +172,11 @@ pub struct IndexBuild {
     /// The digest of the HTML that the site permits (`PermittedHtml::digest`), with which the stored
     /// content was made (specs/030-site-search research R17).
     pub html: Fingerprint,
+    /// The digest of the components in force (`Components::digest`), with which the stored content was made
+    /// (specs/036-content-components research R9).
+    pub components: Fingerprint,
+    /// What visitors do not get of the components and patterns.
+    pub not_shown: UsesNotShown,
     /// The words before the number of a page that earlier commits used, the last one first,
     /// without the present one (specs/015-redirects research R3).
     pub former_page_bases: Vec<Segment>,
@@ -260,6 +276,14 @@ pub trait IndexRebuild {
     /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
     fn put_content(&mut self, id: &ContentId, content: &StoredContent) -> Result<(), IndexError>;
 
+    /// Adds the body of the pattern `name`, replacing what was added for it. Order does not matter
+    /// (specs/036-content-components research R7).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
+    fn put_pattern(&mut self, name: &PatternName, body: &str) -> Result<(), IndexError>;
+
     /// Adds `term`, replacing a term with the same identity. Order does not matter, before or
     /// after the items that hold it.
     ///
@@ -322,6 +346,13 @@ pub trait ContentIndex {
     ///
     /// [`IndexError::Damaged`].
     fn content(&self, id: &ContentId) -> Result<Option<StoredContent>, IndexError>;
+
+    /// The body of the pattern `name`, as written; `None` if the site has none of this name.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn pattern(&self, name: &PatternName) -> Result<Option<String>, IndexError>;
 
     /// The item of `kind` whose slug is `slug`: for a hierarchical kind, among the items under
     /// `parent` (`None`: the top ones); a dated kind's items have no parent, and `parent` must be

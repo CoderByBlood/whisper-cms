@@ -1,7 +1,8 @@
 //! An item's safe HTML as visitors see it at a moment, with every link leading to the present
 //! address of what it names (specs/016-content-rendering research R6, R9, R12).
 
-use domain::content::ContentId;
+use domain::address::Address;
+use domain::content::{ContentId, PatternName};
 use domain::html::RenderedContent;
 use domain::repository::CommitId;
 use jiff::Timestamp;
@@ -10,7 +11,7 @@ use tracing::Span;
 use super::Visitors;
 use super::list::{ListError, same_site};
 use crate::content::{SiteRules, kind_label};
-use crate::index::rendered::lead;
+use crate::index::rendered::{Asked, Known};
 use crate::index::{ContentIndex, IndexError, IndexStore, IndexedItem};
 use crate::markup::{ContentMarkup, Excess};
 use crate::serving::Validity;
@@ -95,24 +96,19 @@ impl<I: ContentIndex> Visitors<'_, I> {
     ) -> Result<Rendering, IndexError> {
         let id = item.item.id();
         let mut links = 0;
-        let mut validity = Validity::of(item.visible_from, self.moment());
-        let mut failed = None;
-        let content = markup.render(&item.body, rules.html, |written, used| {
-            links += 1;
-            lead(&id, written, used, rules, |linked| {
-                let linked = self.index.get(linked).unwrap_or_else(|error| {
-                    failed = Some(error);
-                    None
-                });
-                if let Some(linked) = &linked {
-                    validity = validity.and(Validity::of(linked.visible_from, self.moment()));
-                }
-                self.visible(linked).and_then(|linked| linked.address)
-            })
-        });
+        let mut now = Now {
+            visitors: self,
+            validity: Validity::of(item.visible_from, self.moment()),
+            failed: None,
+        };
+        let asked = Asked::new(&id, rules, &mut now, &mut links);
+        let content = markup.render(&item.body, rules.markup(), asked);
+        let Now {
+            validity, failed, ..
+        } = now;
         failed.map_or(
             Ok(Rendering {
-                content,
+                content: content.map(|rendered| rendered.content),
                 links,
                 validity,
             }),
@@ -121,11 +117,43 @@ impl<I: ContentIndex> Visitors<'_, I> {
     }
 }
 
+/// What visitors see at the moment, and until when.
+struct Now<'a, 'i, I> {
+    visitors: &'a Visitors<'i, I>,
+    validity: Validity,
+    /// Why the index cannot be read, if it cannot.
+    failed: Option<IndexError>,
+}
+
+impl<I: ContentIndex> Known for Now<'_, '_, I> {
+    fn address_of(&mut self, id: &ContentId) -> Option<Address> {
+        let linked = found(self.visitors.index.get(id), &mut self.failed);
+        if let Some(linked) = &linked {
+            let own = Validity::of(linked.visible_from, self.visitors.moment());
+            self.validity = self.validity.and(own);
+        }
+        let visible = self.visitors.visible(linked);
+        visible.and_then(|linked| linked.address)
+    }
+
+    fn body_of(&mut self, name: &PatternName) -> Option<String> {
+        found(self.visitors.index.pattern(name), &mut self.failed)
+    }
+}
+
+/// What `answer` has, or nothing, with its error in `failed`.
+fn found<T>(answer: Result<Option<T>, IndexError>, failed: &mut Option<IndexError>) -> Option<T> {
+    answer.unwrap_or_else(|error| {
+        *failed = Some(error);
+        None
+    })
+}
+
 /// The item `id` of the index of `store` as safe HTML, its links as visitors see them at `moment`,
 /// after checking that the index was built from `checked_out` with the settings of `rules`, as
 /// [`super::list_content`] does. An item that visitors do not see is rendered too. Only the index
 /// is read. Runs in the span `whisper.content.render`, with the outcome, the item's kind, and the
-/// number of links, never a path, an address, or text.
+/// numbers of links and of components that are shown, never a path, an address, or text.
 ///
 /// # Errors
 ///
@@ -154,7 +182,7 @@ pub fn render_content<S: IndexStore>(
         span.record("links", rendering.links);
         rendering.content.map_err(RenderError::TooComplex)
     });
-    record(&span, result.as_ref().err());
+    record(&span, result.as_ref());
     result.map(|rendered| ContentReport {
         commit: checked_out.clone(),
         moment,
@@ -170,10 +198,15 @@ fn render_span(id: &ContentId) -> Span {
         outcome = tracing::field::Empty,
         kind = kind_label(id.kind()),
         links = tracing::field::Empty,
+        components = tracing::field::Empty,
     )
 }
 
-/// Records in `span` that the item was rendered, or the kind of `error`.
-fn record(span: &Span, error: Option<&RenderError>) {
-    span.record("outcome", error.map_or("rendered", RenderError::kind));
+/// Records in `span` that the item was rendered and with how many components, or the kind of the error.
+fn record(span: &Span, result: Result<&RenderedContent, &RenderError>) {
+    let outcome = result.map_or_else(RenderError::kind, |content| {
+        span.record("components", content.uses.len());
+        "rendered"
+    });
+    span.record("outcome", outcome);
 }

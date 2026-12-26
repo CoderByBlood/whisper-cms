@@ -153,6 +153,14 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-138 | Menus belong to the site, locations to the theme | Menus outlive a change of the theme; hidden content never shows in one |
 | AD-139 | Menus are prepared once and marked for each page | A menu costs a page almost nothing |
 | AD-140 | Templates may loop recursively, at one place of the HTML | One loop shows every level, and escaping stays right |
+| AD-141 | Regions belong to the theme, widgets to the site | Widgets outlive a change of the theme; the owner decides what is shown |
+| AD-142 | Every widget has a plain form | A theme shows widgets that it does not know |
+| AD-143 | Widgets and menus are prepared together | A widget costs a page almost nothing |
+| AD-144 | As many pages are made at once as the processors are good for | A page that has begun is finished soon |
+| AD-145 | A component is a tag in Markdown that a plugin declares as data | Content outlives its plugins, and no foreign code runs for it |
+| AD-146 | A mistake in a component costs only the component | No word of an author is lost to visitors |
+| AD-147 | The index has the plain form, and a page the theme's | Components cost a page almost nothing, and a theme can change alone |
+| AD-148 | Patterns are files without an address | One change reaches every post that shows a pattern |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -2577,3 +2585,64 @@ At most four pages for each processor are made at the same moment, and at most 6
 
 **Consequences:**  
 - With up to four processors, the 16 answers of one visitor can take every place. Whoever comes next is the next to get one.
+
+## 9.146 AD-145 — A Component Is a Tag in Markdown That a Plugin Declares as Data
+**Context:**  
+Authors want more than Markdown has: notices, facts of a recipe, buttons. Shortcodes of WordPress run code of a plugin on each page, and leave their brackets in the text when the plugin is gone. Its blocks keep HTML and JSON in comments, which other tools cannot edit well.
+
+**Decision (2026-12-26):**  
+A component is written as a tag, `<acme-shop-notice kind="warning">`, with Markdown inside. Its name begins with the id of its plugin, so two plugins rarely claim one, and none can take that of another unnoticed. The plugin's manifest declares each component with its values, their types, and a plain form in a small language with values, one inside, and conditions. The host checks each use and makes the HTML. Specification: `specs/036-content-components/`, research R1 to R5.
+
+**Rationale:**  
+- An unknown tag is something that Markdown already allows, and other tools show what stands inside it.  
+- A declaration can be checked before anything is published. It needs no grant, no budget, and no quarantine.  
+- Rejected: brackets as in WordPress (they stay in the text of every other tool); directives with colons (few tools know them); code of plugins for each component (slower, and different on each request); components of the core (they belong to plugins).
+
+**Consequences:**  
+- A component shows only what is written in the post. What depends on the moment or the visitor is a widget, or the theme's.  
+- The name, the values, and the plain form of a component are an interface for the content of every site that uses it (R-44).
+
+## 9.147 AD-146 — A Mistake in a Component Costs Only the Component
+**Context:**  
+A plugin can be removed, or its new version can drop a value, while hundreds of posts use its components.
+
+**Decision (2026-12-26):**  
+`whisper validate` refuses a wrong use. A server never does: it leaves out the component, shows what stands inside it, and logs once at its start how many it could not show. A plain form of a component with an inside must have it exactly once on every way through its conditions, and is refused otherwise. A form of a theme that fails gives way to the plain form. Specification: `specs/036-content-components/`, research R4, R6.
+
+**Rationale:**  
+- What visitors came for are the words of the author, and they are always there.  
+- Taking away a plugin never takes away a page, and putting it back brings the components back without a change of content.  
+- Rejected: refusing the commit (one plugin could stop a site from publishing); showing the tag (visitors can do nothing with it).
+
+**Consequences:**  
+- A theme's form can still leave out the inside, as a theme decides what a page shows. The guide warns of it.
+
+## 9.148 AD-147 — The Index Has the Plain Form, and a Page the Theme's
+**Context:**  
+The index has the finished HTML of each item (AD-123). A theme should give components its own look, and can change without the content.
+
+**Decision (2026-12-26):**  
+The index stores the HTML with every component in its plain form, and beside it the places of the uses, with their values. When a page is made, those with a template `templates/components/<tag>.html` in the theme are rendered and put at their places, from the inside out. The index is made again when what the plugins declare or a pattern changes, as it is for a change of the configuration. Specification: `specs/036-content-components/`, research R8, R9.
+
+**Rationale:**  
+- A site without components does what it did before, and a theme without such templates needs no work for them.  
+- Feeds, excerpts, the search, and built-in pages have a form that needs no theme.  
+- Rejected: forms of the theme in the index (a change of the theme would make it anew); looking for tags in finished HTML (an author could write what looks like one).
+
+**Consequences:**  
+- The index has schema version 14, and is a little larger where components are used.
+
+## 9.149 AD-148 — Patterns Are Files Without an Address
+**Context:**  
+Some texts stand in many posts, such as an invitation to a newsletter. WordPress has synced patterns for them, which are items in its database.
+
+**Decision (2026-12-26):**  
+A pattern is a Markdown file in `content/patterns/`, without front matter, shown with the core's own tag `<use-pattern name="…" />`. It has no address, no status, and no place in lists, and its text is found by the search in the posts that show it. Its links are read from its own folder. Specification: `specs/036-content-components/`, research R7.
+
+**Rationale:**  
+- One change reaches every post, and Git shows who made it.  
+- The tag looks like a component, so authors learn one form.  
+- Rejected: an item with a type of its own (it would have an address to hide); an include with a path (an editor's mistake could reach any file).
+
+**Consequences:**  
+- `patterns` cannot be the name of a content type. The change of a pattern makes the index anew.

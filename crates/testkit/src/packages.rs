@@ -221,14 +221,16 @@ impl Package {
 }
 
 /// Parses `text` as [`manifest`] writes it, a value a line: `key = "text"`, or a line `[table]`,
-/// `[table."inner"]`, or `[[entries]]`, whose keys follow. A value is a text without quotes in it, a
-/// number, `true` or `false`, a date and time, or a list or a table, as in `{ key = 1 }`, of such. For
+/// `[table."inner"]`, or `[[entries]]`, whose keys follow. A value is a text, a
+/// number, `true` or `false`, a date and time, or a list or a table, as in `{ key = 1 }`, of such. A text can
+/// also have several lines, after a line that ends with `'''` and up to the next `'''`. For
 /// fakes of the configuration files, which know no format.
 #[must_use]
 pub fn document(text: &str) -> Node {
     let mut top: Vec<(Key, Node)> = Vec::new();
     let mut table: Vec<&str> = Vec::new();
-    for (line, text) in (1..).zip(text.lines()) {
+    let mut lines = (1..).zip(text.lines());
+    while let Some((line, text)) = lines.next() {
         let at = |column| Position::new(line, column);
         let named = |begin, end| text.strip_prefix(begin).and_then(|t| t.strip_suffix(end));
         if let Some(name) = named("[[", "]]") {
@@ -239,7 +241,15 @@ pub fn document(text: &str) -> Node {
             put(&mut top, &table, at(1), New::Table);
         } else if let Some((key, value)) = text.split_once(" = ") {
             let column = columns(key) + 4;
-            let new = entry(key.trim_matches('"'), at(1), value_at(value, line, column));
+            let value = if value == "'''" {
+                Node {
+                    position: at(column),
+                    value: Value::String(several(lines.by_ref().map(|(_, text)| text))),
+                }
+            } else {
+                value_at(value, line, column)
+            };
+            let new = entry(key.trim_matches('"'), at(1), value);
             put(&mut top, &table, at(1), New::Value(new));
         }
     }
@@ -247,6 +257,20 @@ pub fn document(text: &str) -> Node {
         position: Position::new(1, 1),
         value: Value::Table(top),
     }
+}
+
+/// The text of `lines` up to the one that ends with `'''`, which it takes.
+fn several<'a>(lines: impl Iterator<Item = &'a str>) -> String {
+    let mut text = String::new();
+    for line in lines {
+        if let Some(last) = line.strip_suffix("'''") {
+            text.push_str(last);
+            break;
+        }
+        text.push_str(line);
+        text.push('\n');
+    }
+    text
 }
 
 /// How many columns `text` takes.
@@ -317,7 +341,7 @@ fn scalar(text: &str) -> Value {
     let quoted = text.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
     let date = |text: &str| text.as_bytes().get(4) == Some(&b'-') && !text.starts_with('-');
     match quoted {
-        Some(text) => Value::String(text.to_owned()),
+        Some(text) => Value::String(text.replace("\\\"", "\"").replace("\\\\", "\\")),
         None if date(text) => Value::DateTime(text.to_owned()),
         None => text
             .parse()

@@ -32,7 +32,7 @@ fn built(kind: &str, language: &str) -> Manifest {
     write(DOCS, kind, language, &folder);
     build(&shop, &folder);
     let tested = shop.tested(&[&arg(&folder)], 0);
-    assert!(tested.ends_with("1 test, 0 failed\n"), "{tested}");
+    assert!(tested.ends_with("3 tests, 0 failed\n"), "{tested}");
     if kind == "listens" {
         // A step that fails is named by the full name of its event.
         let wrong = "format = 1\n[[test]]\nname = \"wrong\"\n[[test.step]]\n\

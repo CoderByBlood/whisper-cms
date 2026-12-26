@@ -8,6 +8,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use domain::component::Components;
 use domain::configuration::{EnvironmentName, Fingerprint};
 use domain::extension::{
     Access, Capability, EXTENSIONS_DIRECTORY, Ending, EntryPoint, ExtensionKind, ExtensionVersion,
@@ -95,6 +96,9 @@ pub struct LoadedExtensions<L, T = ()> {
     pub installed: Vec<CheckedPackage>,
     /// The theme that shows the site, if it has a parent.
     pub child: Option<LoadedChild<T>>,
+    /// The components of all plugins that passed their check, also of those that cannot run: no code shows one
+    /// (specs/036-content-components research R6).
+    pub components: Components,
     /// Those that are not loaded, in the order of their folders, after anything that is no package.
     pub refused: Vec<RefusedPackage>,
     /// The order in which their handlers run.
@@ -109,6 +113,7 @@ impl<L, T> Default for LoadedExtensions<L, T> {
             loaded: Vec::new(),
             installed: Vec::new(),
             child: None,
+            components: Components::default(),
             refused: Vec::new(),
             order: PluginOrder::default(),
             review: SettingsReview::default(),
@@ -140,6 +145,7 @@ impl<L, T> LoadedExtensions<L, T> {
                 settings: child.settings,
                 sources: child.sources,
             }),
+            components: self.components,
             refused: self.refused,
             order: self.order,
             review: self.review,
@@ -234,6 +240,7 @@ where
     let mut places = BTreeSet::new();
     let mut elsewhere = Vec::new();
     let mut pair = Vec::new();
+    let mut offered = Vec::new();
     let mut found = LoadedExtensions {
         order: order.clone(),
         ..LoadedExtensions::default()
@@ -248,6 +255,10 @@ where
                 checked,
             } = candidate;
             places.insert(place.clone());
+            offered.extend(checked.iter().map(|checked| {
+                let manifest = checked.0.manifest();
+                (manifest.id().clone(), manifest.components.clone())
+            }));
             let in_pair = |manifest: &Manifest| {
                 let id = Some(manifest.id());
                 id == parent.as_ref() || (id == theme && manifest.parent.is_some())
@@ -288,6 +299,7 @@ where
         load_pair(ports, (&site, theme), pair, (&mut found, &mut elsewhere));
     }
     leave_out_unfit(&mut found, top);
+    found.components = Components::new(offered);
     found.review = site.given.review(&places);
     found.review.problems.extend(elsewhere);
     found

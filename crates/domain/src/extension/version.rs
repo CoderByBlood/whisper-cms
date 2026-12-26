@@ -56,11 +56,11 @@ impl fmt::Display for ExtensionVersion {
 pub struct HostInterface(Version);
 
 impl HostInterface {
-    /// What this version of WhisperCMS offers: 0.3.12, which is the log, the start, events,
+    /// What this version of WhisperCMS offers: 0.3.13, which is the log, the start, events,
     /// what themes answer routes with, what plugins propose, events of plugins, endpoints,
-    /// calls to services, settings, searches, feeds, the template hierarchy, child themes, menus, and
-    /// widgets.
-    pub const CURRENT: Self = Self::new(0, 3, 12);
+    /// calls to services, settings, searches, feeds, the template hierarchy, child themes, menus,
+    /// widgets, and components.
+    pub const CURRENT: Self = Self::new(0, 3, 13);
 
     /// The host interface with the version `major.minor.patch`.
     #[must_use]
@@ -245,6 +245,13 @@ impl HostRequirement {
     #[must_use]
     pub fn with_widgets(&self) -> Self {
         self.since(12)
+    }
+
+    /// This range for a plugin with components, which came with 0.3.13 (specs/036-content-components):
+    /// `^0.3.13` if versions without them are in it.
+    #[must_use]
+    pub fn with_components(&self) -> Self {
+        self.since(13)
     }
 
     /// This range, or `^0.3.<patch>` if 0.3 versions before that are in it.

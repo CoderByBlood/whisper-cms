@@ -224,6 +224,7 @@ fn a_name_that_is_not_unicode_is_refused_by_the_content_check() {
             base: testkit::content::sample_base(),
             html: testkit::content::default_html(),
             language: None,
+            components: domain::component::Components::NONE,
         },
         None,
     );

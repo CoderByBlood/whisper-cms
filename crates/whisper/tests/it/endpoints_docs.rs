@@ -38,7 +38,7 @@ fn built(language: &str) -> String {
     write(DOCS, "endpoints", language, &folder);
     build(&shop, &folder);
     let tested = shop.tested(&[&arg(&folder)], 0);
-    assert!(tested.ends_with("2 tests, 0 failed\n"), "{tested}");
+    assert!(tested.ends_with("4 tests, 0 failed\n"), "{tested}");
     let text = fs::read(folder.join("package/extension.toml")).unwrap();
     let manifest = parse_manifest(&TomlFiles, Path::new("extension.toml"), &text).unwrap();
     format!("{:?}", manifest.endpoints)

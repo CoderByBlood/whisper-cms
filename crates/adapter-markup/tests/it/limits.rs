@@ -1,7 +1,7 @@
 //! The limits that keep rendering in step with the size of a body (FR-015, research R3).
 
 use adapter_markup::Markdown;
-use application::markup::{ContentMarkup, Excess, LinkAnswer};
+use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupRules};
 use domain::html::PermittedHtml;
 use proptest::prelude::*;
 
@@ -10,8 +10,10 @@ use crate::reader::{Piece, pieces, repeats};
 /// The limit `body` is over, which rendering and checking agree on.
 fn excess(body: &str) -> Option<Excess> {
     let permitted = PermittedHtml::built_in();
-    let found = Markdown.inspect(body, &permitted).excess;
-    let rendered = Markdown.render(body, &permitted, |_, _| LinkAnswer::Nowhere);
+    let found = Markdown.inspect(body, MarkupRules::html(&permitted)).excess;
+    let rendered = Markdown.render(body, MarkupRules::html(&permitted), |_: &str, _| {
+        LinkAnswer::Nowhere
+    });
     assert_eq!(rendered.err(), found);
     found
 }
@@ -82,7 +84,9 @@ fn formatting_left_open_is_repeated_up_to_a_limit() {
 /// The limit `body` is over, as checking finds it: in a debug build, rendering a body just below
 /// the limit on text takes many seconds. The timing tests render them.
 fn reported(body: &str) -> Option<Excess> {
-    Markdown.inspect(body, &PermittedHtml::built_in()).excess
+    Markdown
+        .inspect(body, MarkupRules::html(&PermittedHtml::built_in()))
+        .excess
 }
 
 #[test]
@@ -97,9 +101,11 @@ fn dense_text_is_refused_by_its_length_times_its_ampersands() {
     let run = format!("{}<br>", "&".repeat(20_000));
     assert_eq!(reported(&run.repeat(9)), None);
     assert_eq!(reported(&run.repeat(11)), Some(Excess::Text));
-    let over = Markdown.render(&run.repeat(11), &PermittedHtml::built_in(), |_, _| {
-        LinkAnswer::Nowhere
-    });
+    let over = Markdown.render(
+        &run.repeat(11),
+        MarkupRules::html(&PermittedHtml::built_in()),
+        |_: &str, _| LinkAnswer::Nowhere,
+    );
     assert_eq!(over.err(), Some(Excess::Text));
     // Values of attributes count as text does.
     let title = |count: usize| format!("<b title=\"{}\">x</b>", "&".repeat(count));
@@ -116,10 +122,13 @@ fn taking_something_out_passes_no_limit() {
     assert_eq!(excess(&repeated("<li><div>", 200)), None);
     let permitted = PermittedHtml::built_in();
     let html = Markdown
-        .render(&repeated("<li><div>", 200), &permitted, |_, _| {
-            LinkAnswer::Nowhere
-        })
+        .render(
+            &repeated("<li><div>", 200),
+            MarkupRules::html(&permitted),
+            |_: &str, _| LinkAnswer::Nowhere,
+        )
         .unwrap_or_default()
+        .content
         .html;
     assert!(!html.contains(&"<div>".repeat(3)), "{html}");
     // Without what separates them, these are one run of text.

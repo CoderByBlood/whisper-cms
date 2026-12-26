@@ -137,6 +137,7 @@ Quality
 | **P-28** | A site is shown with a child of the default theme instead of the default theme. | A server starts in at most 10 % more time, and answers as fast (AD-135; `child_theme_timing`). |
 | **P-29** | A site has menus of 100 entries in both locations, and 50 visitors ask at the same time. | 95 % of the pages are answered within 50 ms, as without menus (AD-139; `menus_timing`). |
 | **P-30** | A site with 10,000 posts has one widget of each kind on every page, and 50 visitors ask at the same time. | 95 % of the pages are answered within 50 ms (AD-143; `regions_timing`). A site without widgets costs what it did before (benchmarks). |
+| **P-31** | Every one of 10,000 posts has five components, and 50 visitors ask at the same time, through built-in pages and through a theme with a form for each. | 95 % of the pages are answered within 50 ms (AD-147; `components_timing`, benchmark `rendering/components`). A site without components costs what it did before (benchmarks). |
 
 ### 10.4.3 User Experience Scenarios
 | ID | Scenario | Response / Mechanism |
@@ -154,6 +155,7 @@ Quality
 | **U-11** | The owner names a page as the front page, and that page is hidden again later. | The home address shows the page only while visitors see it, and otherwise the latest posts. Nothing tells of a hidden page (AD-130; `front_page`, `random_hierarchy_timing`). |
 | **U-12** | A page in the menu gets another address, is taken back to a draft, and is published again. | The entry follows the address, is gone with everything below it while visitors cannot see the page, and comes back by itself. `whisper menu show` says why it is left out (AD-138; `menu_hidden`, `menu_changes`). |
 | **U-13** | The only post of a category that a widget lists is taken back to a draft, and is published again. | The category, its number, and the month of the post are gone from every page while visitors cannot see the post, and come back by themselves. `whisper region show` says why a widget is left out (AD-141; `region_hidden`). |
+| **U-14** | A plugin is removed whose components stand in many posts, and is installed again. | Visitors read every word that stands inside them, and no tag. `whisper validate` names the posts. Afterwards the components are back without a change of content (AD-146; `component_gone`). |
 
 ### 10.4.4 Developer Experience Scenarios
 | ID | Scenario | Response / Mechanism |

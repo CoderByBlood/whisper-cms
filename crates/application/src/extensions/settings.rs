@@ -2,13 +2,13 @@
 //! (specs/029-extension-configuration).
 
 mod check;
-mod declared;
+pub(super) mod declared;
 mod files;
 mod trial;
 
 pub use check::{CheckedSettings, InEnvironment, check_settings};
 pub(super) use declared::settings;
-pub use declared::{SETTING_SCHEMA, declarations};
+pub use declared::{SETTING_SCHEMA, VALUE_SCHEMA, declarations};
 pub use files::{SETTINGS_FILE_SCHEMA, SettingsFiles, SettingsReview, SiteSettings};
 pub(crate) use trial::child_defaults;
 pub use trial::trial_settings;

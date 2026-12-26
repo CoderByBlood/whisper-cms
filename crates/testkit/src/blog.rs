@@ -72,6 +72,7 @@ pub fn post() -> Value {
     let body = CleanedHtml::from(RenderedContent {
         html: body(),
         outline: Vec::new(),
+        uses: Vec::new(),
     });
     let links = |count| {
         let link = |at| {

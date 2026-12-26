@@ -13,16 +13,19 @@ use application::index::{
     Test, snapshot,
 };
 use domain::address::{Address, Target};
+use domain::component::ComponentTag;
 use domain::configuration::TimeZoneName;
+use domain::content::PatternName;
 use domain::content::{
     ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentType, ContentTypes,
     Decimal, FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldText, FieldType,
     FieldValue, Fields, Post, Slug, Sticky, TaxonomySlug, TermId, TermPath, TypeSlug, WrittenDate,
 };
-use domain::html::{Anchor, OutlineEntry, RenderedContent};
+use domain::html::{Anchor, KeptUse, OutlineEntry, RenderedContent};
 use domain::policy::IdentityName;
 use domain::redirect::StoredRedirect;
 use domain::repository::CommitId;
+use domain::template::Value;
 use jiff::{SignedDuration, Timestamp};
 
 use super::verdict;
@@ -60,6 +63,8 @@ pub(super) fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]
         permalinks: domain::address::Permalinks::default(),
         redirects: crate::content::default_redirects().digest(crate::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
+        components: domain::component::Components::NONE.digest(),
+        not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
         digest: domain::configuration::Fingerprint::of(&commit),
@@ -1289,6 +1294,18 @@ fn redirects_hold<S: IndexStore>(fresh: &impl Fn() -> S, build: &IndexBuild) -> 
     )
 }
 
+/// What the content of the `n`-th item shows of a component: something in its first line for some.
+fn component(n: usize) -> Option<KeptUse> {
+    let tag = ComponentTag::parse("acme-shop-notice").filter(|_| n % 4 == 1)?;
+    let values = [("kind", Value::text("é")), ("time", Value::Integer(5))];
+    Some(KeptUse {
+        tag,
+        values: values.map(|(name, value)| (name.to_owned(), value)).into(),
+        whole: 0..3,
+        inside: Some(3..3),
+    })
+}
+
 /// The content that the suite stores for the `n`-th item: some of it with a heading, a moment, and
 /// characters of several bytes.
 fn content(n: usize) -> StoredContent {
@@ -1302,6 +1319,7 @@ fn content(n: usize) -> StoredContent {
         content: RenderedContent {
             html: format!("<p>{text}</p>\n").repeat(n),
             outline: outline.collect(),
+            uses: component(n).into_iter().collect(),
         },
         from: Timestamp::from_second(i64::try_from(n).unwrap_or_default())
             .ok()
@@ -1309,7 +1327,10 @@ fn content(n: usize) -> StoredContent {
     }
 }
 
-/// Whether the content of items is stored as [`IndexRebuild::put_content`] and
+/// The body of a pattern, with what records use to keep things apart.
+const PATTERN: &str = "\0é\n\n<use-pattern name=\"b\" />\r\n";
+
+/// Whether patterns, and the content of items, are stored as [`IndexRebuild::put_content`] and
 /// [`ContentIndex::content`] say (specs/030-site-search contracts/library-api.md).
 fn contents_hold<S: IndexStore>(
     fresh: &impl Fn() -> S,
@@ -1320,6 +1341,7 @@ fn contents_hold<S: IndexStore>(
     let (without, with) = ids
         .split_last()
         .map_or((None, &[][..]), |(last, others)| (Some(last), others));
+    let [pattern, other] = ["hours", "hours-2"].map(|name| PatternName::new(name).ok());
     let store = fresh();
     let stored = store.rebuild(&build.types).is_ok_and(|mut rebuild| {
         // Before the items, and all but the last one twice, of which the later counts.
@@ -1327,7 +1349,14 @@ fn contents_hold<S: IndexStore>(
             rebuild.put_content(id, &content(n + 1)).is_ok()
                 && rebuild.put_content(id, &content(n)).is_ok()
         });
+        // One pattern twice, too.
+        let named = pattern.as_ref().is_some_and(|name| {
+            { ["before", PATTERN] }
+                .iter()
+                .all(|body| rebuild.put_pattern(name, body).is_ok())
+        });
         twice
+            && named
             && items.iter().all(|item| rebuild.put(item, None).is_ok())
             && rebuild.commit(build).is_ok()
     });
@@ -1336,6 +1365,11 @@ fn contents_hold<S: IndexStore>(
         (1..)
             .zip(with)
             .all(|(n, id)| index.content(id) == Ok(Some(content(n))))
+    });
+    let patterns = index.as_ref().is_some_and(|index| {
+        let body = |name: Option<&PatternName>| name.map(|name| index.pattern(name));
+        body(pattern.as_ref()) == Some(Ok(Some(PATTERN.to_owned())))
+            && body(other.as_ref()) == Some(Ok(None))
     });
     let none = index.is_some_and(|index| {
         without.is_some_and(|id| index.content(id) == Ok(None))
@@ -1349,6 +1383,10 @@ fn contents_hold<S: IndexStore>(
             (
                 given,
                 "content must give what the last put_content for the item stored, byte for byte, with its outline and moment",
+            ),
+            (
+                patterns,
+                "pattern must give what the last put_pattern stored, byte for byte, and nothing for another name",
             ),
             (
                 none,

@@ -14,6 +14,7 @@ mod build;
 mod check;
 mod child;
 mod commit;
+mod components;
 mod contents;
 mod declared_endpoints;
 mod declared_services;
@@ -52,6 +53,7 @@ pub use check::{
 };
 pub use child::{AuthorPorts, build_child, project_parts, theme_parts};
 pub use commit::CommitPackages;
+pub use components::{COMPONENT_SCHEMA, component_declarations};
 pub(crate) use contents::at;
 pub use declared_endpoints::ENDPOINTS_SCHEMA;
 pub use declared_services::SERVICES_SCHEMA;
@@ -88,7 +90,7 @@ pub use seal::{SealError, SealOutcome, Sealed, seal_package, try_templates};
 pub(crate) use settings::child_defaults;
 pub use settings::{
     CheckedSettings, InEnvironment, SETTING_SCHEMA, SETTINGS_FILE_SCHEMA, SettingsFiles,
-    SettingsReview, SiteSettings, check_settings, declarations, trial_settings,
+    SettingsReview, SiteSettings, VALUE_SCHEMA, check_settings, declarations, trial_settings,
 };
 pub(crate) use templates::{Places, never_used, not_offered, unmatched};
 pub use toolchain::{RawSettings, Toolchain, ToolchainError};

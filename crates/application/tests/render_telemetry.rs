@@ -1,27 +1,32 @@
-//! What rendering an item records: its outcome, its kind, and the number of its links, and never
+//! What rendering an item records: its outcome, its kind, and the numbers of its links and
+//! components, and never
 //! a path, an address, or text (specs/016-content-rendering research R12, FR-018).
 
 use application::content::SiteRules;
 use application::visibility::render_content;
 use domain::address::Permalinks;
 use domain::content::{ContentId, ContentKind, ContentPath};
+use testkit::components::of_plugins;
 use testkit::fakes::{FakeIndexStore, FakeMarkup};
 use testkit::resolution::generated_site;
 
 #[test]
 fn a_rendering_records_its_outcome_kind_and_links_only() {
-    let (build, mut items, terms) = generated_site(Permalinks::default(), &[]);
+    let (mut build, mut items, terms) = generated_site(Permalinks::default(), &[]);
     let id = |kind, path| ContentId::new(kind, ContentPath::new(path).unwrap());
     let about = id(ContentKind::Page, "about");
     let deep = id(ContentKind::Page, "about/team");
     for item in &mut items {
         if item.item.id() == about {
-            "# Secret plans\n[words](../posts/2026/hello.md)\n[words](/private/)\n"
+            "# Secret plans\n[words](../posts/2026/hello.md)\n[words](/private/)\n\
+             <acme-shop-key>words</acme-shop-key>\n"
                 .clone_into(&mut item.body);
         } else if item.item.id() == deep {
             item.body = ">".repeat(101);
         }
     }
+    let shop = of_plugins(&["acme/shop"]);
+    build.components = shop.digest();
     let store = FakeIndexStore::default().with_terms_index(build.clone(), &items, &terms);
     let rules = SiteRules {
         zone: &build.zone,
@@ -32,6 +37,7 @@ fn a_rendering_records_its_outcome_kind_and_links_only() {
         base: testkit::content::sample_base(),
         html: testkit::content::default_html(),
         language: None,
+        components: &shop,
     };
     let recipe = ContentKind::Custom(domain::content::TypeSlug::new("recipes").unwrap());
     for (store, of, outcome, kind, links) in [
@@ -53,9 +59,11 @@ fn a_rendering_records_its_outcome_kind_and_links_only() {
         assert_eq!(field("outcome"), Some(outcome));
         assert_eq!(field("kind"), Some(kind));
         assert_eq!(field("links"), links);
+        let shown = (outcome == "rendered").then_some("1");
+        assert_eq!(field("components"), shown);
         let recorded = format!("{:?}{:?}", captured.spans, captured.events);
         for part in [
-            "about", "team", "gone", "hello", "ecret", "words", "private",
+            "about", "team", "gone", "hello", "ecret", "words", "private", "acme",
         ] {
             assert!(!recorded.contains(part), "`{part}` in {recorded}");
         }

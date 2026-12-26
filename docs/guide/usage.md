@@ -340,8 +340,10 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 12) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 14) in 0.2 s
 ```
+
+When [components](components.md) or patterns in the content cannot be shown, it adds how many, and `whisper validate` finds them.
 
 Each content type `site.toml` declares that has items is counted after posts and pages, by slug.
 The addresses are those of every item that has one, every term's archive, and each kind's
@@ -360,7 +362,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":10,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":14,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -477,7 +479,7 @@ It reads the index only, and refuses as `whisper content list` does. `--format j
 ### `whisper content render <ITEM> [--at MOMENT] [--format human|json]`
 
 Prints an item of the index as the safe HTML visitors get, its links leading to the present
-addresses of the items they name (docs/guide/content.md, The body). `ITEM` is the item's path under
+addresses of the items they name (docs/guide/content.md, The body), and its [components](components.md) in their plain form. `ITEM` is the item's path under
 `content/`, without `.md`. An item visitors do not see is printed too, so it can be checked before
 it is published; but a link to an item they do not see at the moment is shown without a link, as
 they would get it. `--at` and the instance are as for `whisper content list`.
@@ -639,7 +641,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.12
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.13
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -740,6 +742,7 @@ wrote the plugin acme/hello, in Rust, in /home/ana/hello:
   Cargo.toml
   src/lib.rs
   tests/hello.toml
+  tests/notice.toml
   tests/hello.rs
   README.md
   .gitignore
@@ -828,7 +831,10 @@ standard input. [Test](extensions.md#test) describes test files.
 $ whisper extension test
 tests/hello.toml
   ok    logs the path of each request
-1 test, 0 failed
+tests/notice.toml
+  ok    shows a warning
+  ok    tells an author what a notice can be
+3 tests, 0 failed
 ```
 
 For a theme, each step asks for an address of a small site, and the harness answers it as a server does:
@@ -840,7 +846,10 @@ A failed test is marked `FAIL`, with each difference under it, named by its step
 tests/hello.toml
   FAIL  logs the path of each request
         step 1 (request.received) lines: expected [info "/bye"], found [info "/hello"]
-1 test, 1 failed
+tests/notice.toml
+  ok    shows a warning
+  ok    tells an author what a notice can be
+3 tests, 1 failed
 ```
 
 Each test starts afresh, with its own grants, quarantine, and start. The lines that the plugin writes at
@@ -1095,6 +1104,39 @@ are those of `whisper content list`, and also:
 | Status | When |
 | ------ | ---- |
 | 1 | Neither the site nor its theme has a region `NAME` (`unknown-region`). |
+
+### `whisper component list [NAME] [--site REPOSITORY] [--format human|json]`
+
+Lists the [components](components.md) that the site's plugins offer to authors, each with its values, an example to copy, and how often content uses it.
+It reads the files of the working copy, needs no index and no network, and changes nothing. It finds the instance as `whisper validate` does.
+
+```text
+$ whisper component list acme-hello-notice
+acme-hello-notice  A notice that stands out from the text around it (acme/hello)
+  kind             note or warning; "note" if left out: How much it matters
+
+  <acme-hello-notice>
+
+  Text
+
+  </acme-hello-notice>
+
+used 2 times in 2 files
+  content/posts/soup.md:12:1
+  content/patterns/letters.md:1:1
+```
+
+With `NAME`, it shows only that component, and each place where it is used. That also finds the uses of one whose plugin was removed.
+
+`--format json` prints `{"outcome":"listed","components"}`, as the JSON Schema
+[`docs/schemas/component-list.schema.json`](../schemas/component-list.schema.json) describes.
+
+| Status | `whisper component list` |
+| ------ | ------------------------ |
+| 0 | Listed, also when there is none. |
+| 1 | No plugin has the component `NAME`, and no content uses it (`unknown-component`); the nearest name is suggested. |
+| 2 | Bad options. |
+| 78 | Invalid settings, `site.toml`, policy, or content. |
 
 ### `whisper redirect list [--at MOMENT] [--format human|json]`
 

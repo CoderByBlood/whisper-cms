@@ -70,12 +70,12 @@ fn offer_nothing(folder: &Path, language: &str) {
 
 #[test]
 fn the_plugin_in_rust_is_built_and_tested() {
-    is_built_and_tested(PLUGINS, "plugin", "rust", "2 tests, 0 failed\n");
+    is_built_and_tested(PLUGINS, "plugin", "rust", "4 tests, 0 failed\n");
 }
 
 #[test]
 fn the_plugin_in_assemblyscript_is_built_and_tested() {
-    is_built_and_tested(PLUGINS, "plugin", "assemblyscript", "2 tests, 0 failed\n");
+    is_built_and_tested(PLUGINS, "plugin", "assemblyscript", "4 tests, 0 failed\n");
 }
 
 #[test]

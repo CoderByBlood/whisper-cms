@@ -1,10 +1,12 @@
 //! The values that templates are rendered with (research R4).
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
+use crate::component::{ComponentTag, Values};
 use crate::configuration::InvalidValue;
-use crate::html::RenderedContent;
+use crate::html::{KeptUse, RenderedContent};
 
 /// A value of a template's context. A value that is missing is the absence of a field, never a
 /// variant. Named fields are kept in the order of their names, so loops over them have one order.
@@ -71,19 +73,44 @@ impl From<crate::content::Decimal> for Decimal {
 /// HTML that the host's markup port produced, under the site's `[html]` rules (feature 16), or that is a
 /// plain text. It is made only from [`RenderedContent`], from text that it escapes, and by
 /// [`Shown::plain`](crate::widget::Shown::plain), so no context that arrives from outside can mark
-/// markup as cleaned.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct CleanedHtml(Arc<str>);
+/// markup as cleaned. A theme can put its own forms in the place of the components in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CleanedHtml {
+    html: Arc<str>,
+    /// The components in it that have their plain form, if there are any.
+    uses: Option<Arc<[KeptUse]>>,
+}
+
+/// A component in [`CleanedHtml`] for which a theme may have a form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComponentForm<'a> {
+    /// Its tag.
+    pub tag: &'a ComponentTag,
+    /// Its values.
+    pub values: &'a Values,
+    /// What stands between its tags, if it can have that, where components already have the forms of the theme.
+    pub inside: Option<CleanedHtml>,
+    /// Its plain form, with the same inside.
+    pub plain: CleanedHtml,
+}
 
 impl From<&RenderedContent> for CleanedHtml {
     fn from(rendered: &RenderedContent) -> Self {
-        Self(rendered.html.as_str().into())
+        let uses = Some(rendered.uses.as_slice()).filter(|uses| !uses.is_empty());
+        Self {
+            html: rendered.html.as_str().into(),
+            uses: uses.map(Into::into),
+        }
     }
 }
 
 impl From<RenderedContent> for CleanedHtml {
     fn from(rendered: RenderedContent) -> Self {
-        Self(rendered.html.into())
+        let uses = Some(rendered.uses).filter(|uses| !uses.is_empty());
+        Self {
+            html: rendered.html.into(),
+            uses: uses.map(Into::into),
+        }
     }
 }
 
@@ -92,12 +119,15 @@ impl CleanedHtml {
     /// [`whole`](crate::html::whole) says.
     #[must_use]
     pub fn whole(rendered: &RenderedContent, origin: &str, own: &str) -> Self {
-        Self(crate::html::whole(&rendered.html, origin, own).into())
+        Self::written(crate::html::whole(&rendered.html, origin, own))
     }
 
     /// The plain form of a widget, which has escaped every text in it.
     pub(crate) fn written(html: String) -> Self {
-        Self(html.into())
+        Self {
+            html: html.into(),
+            uses: None,
+        }
     }
 
     /// A paragraph of plain `text`.
@@ -109,7 +139,7 @@ impl CleanedHtml {
     /// ```
     #[must_use]
     pub fn paragraph(text: &str) -> Self {
-        Self(format!("<p>{}</p>", Self::plain(text).as_str()).into())
+        Self::written(format!("<p>{}</p>", Self::plain(text).as_str()))
     }
 
     /// Plain `text`, for a place that is read as HTML.
@@ -125,20 +155,75 @@ impl CleanedHtml {
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;");
-        Self(text.into())
+        Self::written(text)
+    }
+
+    /// The tags of the components in it that have their plain form.
+    pub fn components(&self) -> impl Iterator<Item = &ComponentTag> {
+        self.uses
+            .iter()
+            .flat_map(|uses| uses.iter().map(|one| &one.tag))
+    }
+
+    /// This, with what `form` gives in the place of each component, and the plain form of those for which it gives
+    /// nothing. It is asked for those in the inside of another first. No component of the result can get a form again.
+    #[must_use]
+    pub fn with_forms(&self, form: &mut impl FnMut(ComponentForm<'_>) -> Option<String>) -> Self {
+        let uses = self.uses.as_deref().unwrap_or_default();
+        Self::written(composed(&self.html, 0..self.html.len(), uses, form))
     }
 
     /// The HTML.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.html
     }
 
     /// The HTML, shared.
     #[must_use]
     pub fn shared(&self) -> Arc<str> {
-        Arc::clone(&self.0)
+        Arc::clone(&self.html)
     }
+}
+
+/// The part `range` of `html`, with what `form` gives in the place of each of `uses`, which are in it, in the order
+/// of their beginnings.
+fn composed(
+    html: &str,
+    range: Range<usize>,
+    mut uses: &[KeptUse],
+    form: &mut impl FnMut(ComponentForm<'_>) -> Option<String>,
+) -> String {
+    let part = |from: usize, to: usize| html.get(from..to).unwrap_or_default();
+    let mut text = String::with_capacity(range.len());
+    let mut at = range.start;
+    while let Some((one, rest)) = uses.split_first() {
+        let within = rest.partition_point(|other| other.whole.start < one.whole.end);
+        let (within, after) = rest.split_at_checked(within).unwrap_or_default();
+        let (start, end) = (one.whole.start, one.whole.end);
+        let (inside, plain) = one.inside.clone().map_or_else(
+            || (None, part(start, end).to_owned()),
+            |place| {
+                let (from, to) = (place.start, place.end);
+                let inside = composed(html, place, within, form);
+                let plain = [part(start, from), &inside, part(to, end)].concat();
+                (Some(CleanedHtml::written(inside)), plain)
+            },
+        );
+        let plain = CleanedHtml::written(plain);
+        let shown = form(ComponentForm {
+            tag: &one.tag,
+            values: &one.values,
+            inside,
+            plain: plain.clone(),
+        });
+        text.push_str(part(at, start));
+        text.push_str(shown.as_deref().unwrap_or_else(|| plain.as_str()));
+        at = end;
+        uses = after;
+    }
+    text.push_str(part(at, range.end));
+    text
 }
 
 impl Value {

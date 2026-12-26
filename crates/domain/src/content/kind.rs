@@ -23,8 +23,8 @@ impl TypeSlug {
     /// The most characters a type slug may have.
     pub const MAX: usize = 32;
 
-    /// The slugs no declared type may have: the built-in kinds' folders and `taxonomies`.
-    pub const RESERVED: [&'static str; 3] = ["posts", "pages", "taxonomies"];
+    /// The slugs no declared type may have: the built-in kinds' folders, `taxonomies`, and `patterns`.
+    pub const RESERVED: [&'static str; 4] = ["posts", "pages", "taxonomies", "patterns"];
 
     /// Checks a type slug.
     ///

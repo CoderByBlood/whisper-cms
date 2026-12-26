@@ -16,7 +16,7 @@ use crate::configuration::walk::suggestion;
 use crate::configuration::{Problem, ProblemCode};
 use crate::content::{CheckedContent, refused_words};
 use crate::extensions::{CheckedPackage, InstalledExtensions, Notice, NoticeCode};
-use crate::markup::{ContentMarkup, Refused};
+use crate::markup::{ContentMarkup, MarkupRules, Refused};
 use crate::menus::{Looking, Says};
 use crate::proposals::InsertionMarkup;
 use crate::themes::Showing;
@@ -67,7 +67,7 @@ pub fn review_regions<X: InsertionMarkup + ContentMarkup>(
                 Kind::Html(html) => {
                     let wrong = cleaned(markup, html, site.html()).err();
                     let wrong = wrong.map(|why| {
-                        let found = markup.inspect(html.as_str(), site.html());
+                        let found = markup.inspect(html.as_str(), MarkupRules::html(site.html()));
                         refused(why, found.refused.first().map(|refused| refused.what))
                     });
                     problems.extend(wrong.map(|(message, help)| {

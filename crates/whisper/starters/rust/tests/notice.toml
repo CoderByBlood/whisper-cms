@@ -1,0 +1,25 @@
+# Each test shows Markdown with the plugin's component as an author writes it, and says what visitors
+# must get where no theme shows the component in its own way.
+format = 1
+
+[[test]]
+name = "shows a warning"
+component = '''
+<{{package}}-notice kind="warning">
+
+Do not **shake** the tin.
+
+</{{package}}-notice>
+'''
+expect = { html = "<div><p><strong>Warning</strong></p><p>Do not <strong>shake</strong> the tin.</p></div>" }
+
+[[test]]
+name = "tells an author what a notice can be"
+component = '''
+<{{package}}-notice kind="odd">
+
+Do not shake the tin.
+
+</{{package}}-notice>
+'''
+expect = { html = "<p>Do not shake the tin.</p>", problems = ["invalid-component-value"] }

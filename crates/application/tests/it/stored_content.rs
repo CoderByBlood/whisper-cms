@@ -4,6 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use std::path::Path;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -11,21 +12,26 @@ use application::content::{Formats, SiteRules};
 use application::index::{
     ContentIndex as _, IndexError, IndexStore as _, RebuildError, StoredContent, index_files,
 };
-use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport};
+use application::markup::{ContentMarkup, Excess, MarkupReport, MarkupRules, Rendered, Source};
 use application::places::CostlyPlaces;
 use application::serving::{AboutSite, AnswerError, Reader, SiteView};
 use application::visibility::Visitors;
+use domain::component::Components;
 use domain::content::{ContentId, ContentKind, VisibleFrom};
-use domain::html::{AddressUse, PermittedHtml, RenderedContent};
+use domain::html::RenderedContent;
 use domain::repository::CommitId;
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
+use testkit::components::of_plugins;
 use testkit::fakes::{
     FakeContentFiles, FakeIndex, FakeIndexStore, FakeMarkup, FakeMetrics, FakeRenderedItems,
 };
 
 use crate::history::{History, SITE, settings};
 use crate::served::id;
+
+/// The components of the site.
+static SHOP: LazyLock<Components> = LazyLock::new(|| of_plugins(&["acme/shop"]));
 
 /// Where the site is.
 const TOP: &str = "/work/example";
@@ -35,18 +41,18 @@ const TOP: &str = "/work/example";
 struct Counting(AtomicUsize);
 
 impl ContentMarkup for Counting {
-    fn inspect(&self, body: &str, permitted: &PermittedHtml) -> MarkupReport {
-        FakeMarkup.inspect(body, permitted)
+    fn inspect(&self, body: &str, rules: MarkupRules<'_>) -> MarkupReport {
+        FakeMarkup.inspect(body, rules)
     }
 
     fn render(
         &self,
         body: &str,
-        permitted: &PermittedHtml,
-        answer: impl FnMut(&str, AddressUse) -> LinkAnswer,
-    ) -> Result<RenderedContent, Excess> {
+        rules: MarkupRules<'_>,
+        source: impl Source,
+    ) -> Result<Rendered, Excess> {
         self.0.fetch_add(1, Ordering::Relaxed);
-        FakeMarkup.render(body, permitted, answer)
+        FakeMarkup.render(body, rules, source)
     }
 }
 
@@ -76,7 +82,7 @@ fn build(
         formats,
         store,
         &FakeMetrics::default(),
-        SiteRules::of(&settings(site)),
+        SiteRules::of(&settings(site)).with_components(&SHOP),
     )
     .map(drop)
 }
@@ -104,6 +110,7 @@ fn shown(
     let view = SiteView {
         index,
         site: &site,
+        components: &SHOP,
         about: &AboutSite::default(),
         rendered: &FakeRenderedItems::new(0),
         markup: &markup,
@@ -233,7 +240,7 @@ proptest! {
             let stored = index.content(&of).unwrap().unwrap();
             for moment in moments() {
                 let fresh = Visitors::new(&index, moment)
-                    .render(&FakeMarkup, SiteRules::of(&site), &item)
+                    .render(&FakeMarkup, SiteRules::of(&site).with_components(&SHOP), &item)
                     .unwrap()
                     .unwrap();
                 let come = stored.from.is_none_or(|from| from <= moment);
@@ -265,6 +272,10 @@ fn linking(body: &str) -> Vec<(String, String)> {
         item("b", Seen::From(3), ""),
         item("c", Seen::From(5), ""),
         item("d", Seen::Draft, ""),
+        (
+            "content/patterns/c.md".to_owned(),
+            "[c](../posts/c.md)\n".to_owned(),
+        ),
     ]
 }
 
@@ -284,9 +295,20 @@ fn stored_content_is_right_from_the_last_moment_that_a_linked_item_appears() {
         ("[away](https://example.org/)\n", None),
         ("[b](b.md)\n", Some(3)),
         ("[c](c.md)\n[d](d.md)\n[b](b.md)\n", Some(5)),
+        // A value that is an address, and a pattern, whose links lead from its own place.
+        ("<acme-shop-button to=\"b.md\" label=\"b\" />\n", Some(3)),
+        ("<acme-shop-button to=\"d.md\" label=\"d\" />\n", None),
+        ("<use-pattern name=\"c\" />\n", Some(5)),
+        ("<use-pattern name=\"none\" />\n", None),
     ] {
         assert_eq!(stored(body).from, from.map(noon), "{body}");
     }
+    let button = stored("<acme-shop-button to=\"c.md\" label=\"c\" />\n").content;
+    assert!(
+        button.html.contains("href=\"/2025/01/05/c/\""),
+        "{button:?}"
+    );
+    assert_eq!(button.uses.len(), 1);
     let html = stored("[c](c.md)\n[d](d.md)\n").content.html;
     assert_eq!(html, "<a href=\"/2025/01/05/c/\">c</a>\n<p>d</p>\n");
 }
@@ -315,6 +337,44 @@ fn content_that_cannot_be_read_is_an_error_and_not_a_missing_page() {
         "{error:?}"
     );
     assert_eq!(rendered, 0);
+}
+
+/// A pattern that a later item changes is rendered at the moment, as the item is.
+#[test]
+fn a_pattern_is_shown_as_visitors_see_it_at_the_moment() {
+    let mut files = linking("<use-pattern name=\"next\" />\n");
+    let (link, _) = files.iter().find(|(path, _)| path.contains("/b")).unwrap();
+    let link = link.trim_start_matches("content/").to_owned();
+    files.push((
+        "content/patterns/next.md".to_owned(),
+        format!("[then](../{link})\n"),
+    ));
+    let store = FakeIndexStore::default();
+    build(SITE, &files, &store).unwrap();
+    let index = store.open().unwrap();
+    let post = id(ContentKind::Post, "a");
+    let at = |moment| shown(&index, &post, moment).0.unwrap().unwrap().html;
+    let first: Timestamp = "2025-01-01T12:00:00Z".parse().unwrap();
+    assert!(!at(first).contains("href"), "{}", at(first));
+    assert!(at(first).contains("then"), "{}", at(first));
+    assert!(
+        at(Timestamp::MAX).contains("href"),
+        "{}",
+        at(Timestamp::MAX)
+    );
+}
+
+#[test]
+fn a_pattern_that_cannot_be_stored_fails_the_rebuild() {
+    let store = FakeIndexStore::default().failing_put_pattern();
+    let mut files = linking("Text\n");
+    files.push(("content/patterns/one.md".to_owned(), "One\n".to_owned()));
+    let error = build(SITE, &files, &store).unwrap_err();
+    assert!(
+        matches!(error, RebuildError::Index(IndexError::Unwritable { .. })),
+        "{error:?}"
+    );
+    assert_eq!(store.commits(), 0);
 }
 
 #[test]

@@ -13,7 +13,7 @@ use adapter_templates::Templates;
 use adapter_wasm::WasmModules;
 use application::configuration::{Invalid, Position, Problem, ProblemCode};
 use application::extensions::{CheckError, theme_parts, try_templates};
-use application::markup::{ContentMarkup, LinkAnswer};
+use application::markup::{ContentMarkup, LinkAnswer, MarkupRules};
 use application::menus::{self, PreparedMenus};
 use application::regions::{self, PreparedRegions};
 use application::telemetry::Metrics;
@@ -355,7 +355,7 @@ fn refuse(
 /// `html` as content is cleaned: only what content may have, with its links as written.
 fn clean(html: &str) -> Result<CleanedHtml, (ProblemCode, String)> {
     let permitted = PermittedHtml::default();
-    let report = Markdown.inspect(html, &permitted);
+    let report = Markdown.inspect(html, MarkupRules::html(&permitted));
     let first = report.refused.first().map(|refused| refused.position);
     let message = first.map_or("the HTML is too complex".to_owned(), |at| {
         format!(
@@ -364,12 +364,12 @@ fn clean(html: &str) -> Result<CleanedHtml, (ProblemCode, String)> {
         )
     });
     Markdown
-        .render(html, &permitted, |written, _| {
+        .render(html, MarkupRules::html(&permitted), |written: &str, _| {
             LinkAnswer::Leads(written.to_owned())
         })
         .ok()
         .filter(|_| first.is_none())
-        .map(CleanedHtml::from)
+        .map(|rendered| CleanedHtml::from(rendered.content))
         .ok_or((ProblemCode::HtmlNotPermitted, message))
 }
 

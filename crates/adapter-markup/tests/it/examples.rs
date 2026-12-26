@@ -3,9 +3,11 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use adapter_markup::Markdown;
-use application::markup::{ContentMarkup, LinkAnswer};
+use application::markup::{ContentMarkup, LinkAnswer, MarkupRules};
+use domain::configuration::TimeZoneName;
 use domain::html::{AddressUse, PermittedHtml};
 use serde::Deserialize;
+use testkit::components::of_plugins;
 
 use crate::reader::{Piece, pieces};
 
@@ -71,10 +73,10 @@ fn differing(file: &str) -> Vec<u32> {
         .filter(|example| {
             let content = Markdown.render(
                 &example.markdown,
-                &PermittedHtml::built_in(),
+                MarkupRules::html(&PermittedHtml::built_in()),
                 below_the_site,
             );
-            comparable(&content.unwrap().html) != comparable(&example.html)
+            comparable(&content.unwrap().content.html) != comparable(&example.html)
         })
         .map(|example| example.number)
         .collect()
@@ -148,4 +150,33 @@ fn every_github_example_gives_the_published_html_or_is_listed() {
         ),
     ];
     assert_eq!(differing(EXAMPLES[1]), listed(differences));
+}
+
+#[test]
+fn every_example_gives_the_same_bytes_on_a_site_with_components() {
+    let (html, zone) = (PermittedHtml::built_in(), TimeZoneName::utc());
+    let components = of_plugins(&["acme/shop"]);
+    let with = MarkupRules {
+        html: &html,
+        components: Some((&components, &zone)),
+    };
+    for example in EXAMPLES.iter().flat_map(|file| {
+        let examples: Vec<Example> = serde_json::from_str(file).unwrap();
+        examples
+    }) {
+        let shown = |rules| Markdown.render(&example.markdown, rules, below_the_site);
+        assert_eq!(
+            shown(with),
+            shown(MarkupRules::html(&html)),
+            "{}",
+            example.number
+        );
+        let found = |rules| Markdown.inspect(&example.markdown, rules);
+        assert_eq!(
+            found(with),
+            found(MarkupRules::html(&html)),
+            "{}",
+            example.number
+        );
+    }
 }

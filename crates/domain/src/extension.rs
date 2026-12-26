@@ -63,6 +63,8 @@ impl PackageLimits {
     pub const PACKAGE: u64 = 64 << 20;
     /// How many files there may be, without the list and the signature, and how many folders.
     pub const FILES: usize = 2_000;
+    /// The most files, and folders, that all installed packages may have together.
+    pub const INSTALLED: usize = 50 * Self::FILES;
 }
 
 /// The most that a module may hold and the work that checking one may take. Every limit is counted,

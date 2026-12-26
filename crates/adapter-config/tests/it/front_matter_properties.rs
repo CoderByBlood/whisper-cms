@@ -158,6 +158,7 @@ proptest! {
                     base: testkit::content::sample_base(),
                     html: testkit::content::default_html(),
                     language: None,
+                    components: domain::component::Components::NONE,
                 },
             );
             prop_assert_eq!(read.as_ref().ok(), Some(&file), "{}", text);

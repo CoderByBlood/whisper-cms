@@ -44,7 +44,7 @@ fn searched(
     search_site(
         &store,
         commit,
-        &settings(toml),
+        (&settings(toml), domain::component::Components::NONE),
         moment(),
         &question,
         &metrics,

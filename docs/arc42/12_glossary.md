@@ -179,7 +179,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Location** | A place where a theme can show a menu, declared in its manifest and assigned to a menu by the site, such as `primary` (AD-138). |
 | **Region** | A place where a theme can show widgets, declared in its manifest and filled by the site, such as `sidebar` (AD-141). |
 | **Widget** | A small block in a region: a kind of WhisperCMS, such as the newest posts, or one that a plugin offers. The owner places it (AD-141). |
-| **Plain Form** | The HTML that WhisperCMS makes of a widget without its title, so that a theme can show a kind that it does not know (AD-142). |
+| **Plain Form** | The HTML that WhisperCMS makes of a widget without its title (AD-142), or of a component from its declaration (AD-145), so that a theme can show what it does not know. |
+| **Component** | A piece of a text that an author writes as a tag with values, such as a notice. A plugin declares it, the host checks and shows it, and a theme can give it a form of its own (AD-145). |
+| **Inside** | What stands between the two tags of a component: Markdown that visitors always get (AD-146). |
+| **Pattern** | A text in a file of its own, without an address, that several items show with `<use-pattern>` (AD-148). |
 | **Template Hierarchy** | The names of templates that fit a page, from the most to the least specific, as WordPress has them. The host shows the page with the first that the theme has (AD-131). |
 | **Offered Template** | A template that a theme lets authors choose for an item, such as `landing`. |
 | **Manifest** | A metadata file describing an extension's type, version, required host interface, capabilities, event subscriptions, page or endpoint routes, and agents. |

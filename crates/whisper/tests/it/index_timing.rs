@@ -937,6 +937,7 @@ fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
         base,
         html: testkit::content::default_html(),
         language: None,
+        components: domain::component::Components::NONE,
     };
     let mut times: Vec<Duration> = (0..200)
         .map(|at| {
@@ -977,6 +978,7 @@ fn stored_html_is_quick(index: &impl ContentIndex, site: &SiteConfiguration, ren
     let view = SiteView {
         index,
         site,
+        components: domain::component::Components::NONE,
         about: &AboutSite::default(),
         rendered: &MemoryItems::new(0),
         markup: &adapter_markup::Markdown,

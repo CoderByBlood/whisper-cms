@@ -195,7 +195,7 @@ impl SettingValue {
     }
 
     /// As [`Self::given`], with what is on the site as written if there is no `base`.
-    pub(super) fn given_at(&self, base: Option<&BaseAddress>) -> Value {
+    pub(crate) fn given_at(&self, base: Option<&BaseAddress>) -> Value {
         match &self.0 {
             Kept::One(one) => one.given(base),
             Kept::List(list) => Value::List(list.iter().map(|one| one.given(base)).collect()),

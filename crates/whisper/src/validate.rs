@@ -11,6 +11,7 @@ use adapter_git::GixRepositories;
 use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
 use adapter_wasm::WasmModules;
+use application::components::{self, components_of};
 use application::configuration::{
     Invalid, Problem, ProblemCode, check_serving_way, load, load_site,
 };
@@ -27,7 +28,7 @@ use application::repository::SiteRepositories;
 use application::search::review_language;
 use application::telemetry::Metrics;
 use application::themes::{
-    ResolvedTheme, check_addresses, check_order, check_site, never_accepted,
+    ResolvedTheme, check_addresses, check_order, check_site, never_accepted, unused_forms,
 };
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfiguration};
 use domain::content::ContentKind;
@@ -70,8 +71,8 @@ struct Checked {
 /// with its parent.
 type Packages = (usize, Vec<ResolvedTheme<()>>);
 
-/// How many posts, pages, and items of each declared type with any, by slug, were checked.
-type Counts = (usize, usize, Vec<(String, usize)>);
+/// How many posts, pages, items of each declared type with any, by slug, and patterns were checked.
+type Counts = (usize, usize, Vec<(String, usize)>, usize);
 
 /// The counts of `checked`'s items.
 fn counts(checked: &CheckedContent) -> Counts {
@@ -89,6 +90,7 @@ fn counts(checked: &CheckedContent) -> Counts {
         set.count(ContentKind::Post),
         set.count(ContentKind::Page),
         custom,
+        checked.patterns.len(),
     )
 }
 
@@ -206,7 +208,7 @@ fn joined(invalid: Option<Invalid>, problems: Vec<Problem>) -> Option<Invalid> {
 /// Checks the installed extensions in the working copy `repository`, with the policy `set` if it is
 /// valid, compares them with what it grants and with the theme that `site` names, that one's addresses
 /// with those of its `content`, and looks for one that an interrupted install took away: how many there are, every problem of any, what else there
-/// is to know, and the problems of menus and widgets that name what is not there.
+/// is to know, and the problems of menus, widgets, and components that name what is not there or are used wrongly.
 fn installed(
     repository: &Path,
     set: Option<&PolicySet>,
@@ -232,6 +234,13 @@ fn installed(
     notices.extend(front);
     let (mut nowhere, menus) = review_menus(&file, site, &found, content, Timestamp::now());
     notices.extend(menus);
+    let components = components_of(&found.loaded);
+    let rules = SiteRules::of(site).with_components(&components);
+    let at = (&ContentDirectory, repository);
+    let (wrong_uses, uses) = components::review(at, &Markdown, rules, content, &found);
+    nowhere.extend(wrong_uses);
+    notices.extend(uses);
+    notices.extend(unused_forms(repository, site.theme(), &found, &components));
     let plugins = (&found, set);
     let now = Timestamp::now();
     let (wrong_widgets, widgets) = review_regions(&file, site, plugins, content, &Markdown, now);
@@ -340,7 +349,7 @@ fn human(outcome: &Outcome) {
             for file in &checked.files {
                 let _ = writeln!(text, "checked {}", file.display());
             }
-            if let Some((posts, pages, custom)) = &checked.content {
+            if let Some((posts, pages, custom, patterns)) = &checked.content {
                 let noun = |count: usize, one, many| if count == 1 { one } else { many };
                 let mut kinds = vec![
                     format!("{posts} {}", noun(*posts, "post", "posts")),
@@ -349,6 +358,10 @@ fn human(outcome: &Outcome) {
                 kinds.extend(custom.iter().map(|(slug, count)| format!("{count} {slug}")));
                 let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
                 let _ = writeln!(text, "checked {}", listed(&kinds));
+                if *patterns > 0 {
+                    let noun = noun(*patterns, "pattern", "patterns");
+                    let _ = writeln!(text, "checked {patterns} {noun}");
+                }
             }
             let packages = checked.extensions.as_ref();
             match packages.map(|(count, _)| count) {
@@ -451,12 +464,12 @@ fn json(outcome: &Outcome, check: Check, notices: &[Notice]) -> serde_json::Valu
             .as_ref()
             .ok()
             .and_then(|checked| checked.content.as_ref());
-        let content = content.map_or(serde_json::Value::Null, |(posts, pages, custom)| {
+        let content = content.map_or(serde_json::Value::Null, |(posts, pages, custom, patterns)| {
             let custom: serde_json::Map<String, serde_json::Value> = custom
                 .iter()
                 .map(|(slug, count)| (slug.clone(), serde_json::Value::from(*count)))
                 .collect();
-            serde_json::json!({ "posts": posts, "pages": pages, "custom": custom })
+            serde_json::json!({ "posts": posts, "pages": pages, "custom": custom, "patterns": patterns })
         });
         fields.insert("content".to_owned(), content);
         let valid = outcome.as_ref().ok();

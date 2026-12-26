@@ -448,7 +448,7 @@ shows nothing for it, Rust has `None`, and AssemblyScript `null`.
 | `parents` | the `title` and `address` of every page above it, the highest first; only on its own page |
 | `terms` | its terms by taxonomy, such as `terms.categories`: each with `name`, `slug`, `path`, and `address` |
 | `fields` | the values of its declared fields, such as `fields.servings`; a reference to an item has `title` and `address` |
-| `body` | its body, as cleaned HTML; not in listings |
+| `body` | its body, as cleaned HTML; not in listings. A template can give the [components](components.md#show-a-component-in-a-theme) in it a form of the theme's own |
 | `identity` | what readers of feeds know it by; only for a feed |
 | `summary` | its excerpt as a paragraph of HTML; only for a feed |
 

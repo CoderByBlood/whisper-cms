@@ -19,12 +19,15 @@ repository/
     taxonomies/     the terms of each taxonomy
       categories.toml
       tags.toml
+    patterns/       pieces of text that several items show
+      letters.md
 ```
 
-- Only `content/posts/`, `content/pages/`, and `content/taxonomies/` may be in `content/`. Only
-  files ending in `.md` may be in the first two, in folders as deep as you like, and only the
-  `<taxonomy>.toml` file of each taxonomy in the last ([Taxonomies](#taxonomies)). Anything else is
-  a problem: images belong in `media/`.
+- Only `content/posts/`, `content/pages/`, `content/taxonomies/`, `content/patterns/`, and the folders of
+  your [custom types](#custom-content-types) may be in `content/`. Only files ending in `.md` may be in those of items, in folders
+  as deep as you like, only the `<taxonomy>.toml` file of each taxonomy in `taxonomies/`
+  ([Taxonomies](#taxonomies)), and only `<name>.md` files in `patterns/`, without folders
+  ([Patterns](components.md#use-a-pattern)). Anything else is a problem: images belong in `media/`.
 - Files and folders whose name starts with `.` are ignored, at any depth.
 - Links are never followed: a link under `content/` is a problem.
 
@@ -425,6 +428,12 @@ page as a whole. Text that looks like HTML, such as `Vec<String>`, is read as an
 between backticks, or write `&lt;` for `<`. Comments are dropped, and an element left open is
 closed where its part of the body ends.
 
+### Components
+
+A body may hold components that the site's plugins offer, such as `<acme-shop-notice kind="warning">`, and show a
+pattern with `<use-pattern name="letters" />`. [Components and patterns](components.md) says how, and which
+problems they have.
+
 ## Limits
 
 | Limit | Value |
@@ -458,7 +467,7 @@ characters escaped, and the body is never quoted.
 | `too-large` | The file or its front matter is over its limit. |
 | `is-link` | A link under `content/`. |
 | `unreadable` | A file or folder that cannot be read. |
-| `unexpected-file` | Anything under `content/` that is not an `.md` file in `posts/`, `pages/`, or a declared type's folder, or the `.toml` file of a declared taxonomy in `taxonomies/`; a folder of an undeclared type suggests the nearest declared one. |
+| `unexpected-file` | Anything under `content/` that is not an `.md` file in `posts/`, `pages/`, or a declared type's folder, the `.toml` file of a declared taxonomy in `taxonomies/`, or an `.md` file directly in `patterns/`; a folder of an undeclared type suggests the nearest declared one. |
 | `unknown-setting` | A field that items do not have, or a custom field its kind does not declare, which suggests the nearest declared one. |
 | `field-of-other-kind` | `sticky` on a page, or `parent` on a post. |
 | `missing-setting` | A required field or required custom field is missing, or a published post, or item of a dated type, has no `date`. |
