@@ -1,5 +1,5 @@
 //! Rendering a post from an open index, as a server answers requests: an ordinary one, one with a
-//! link in every section, and one with much HTML; and reading the HTML that the index has of one.
+//! link in every section, one with much HTML, and one with components; and reading the HTML that the index has of one.
 
 use std::path::Path;
 use std::time::Duration;
@@ -8,12 +8,12 @@ use adapter_cache::MemoryItems;
 use adapter_markup::Markdown;
 use application::content::SiteRules;
 use application::index::{ContentIndex, IndexStore};
-use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport};
+use application::markup::{ContentMarkup, Excess, MarkupReport, MarkupRules, Rendered, Source};
 use application::places::CostlyPlaces;
 use application::serving::{AboutSite, Reader, SiteView};
 use application::visibility::Visitors;
 use domain::content::{ContentId, ContentKind, ContentPath};
-use domain::html::{AddressUse, PermittedHtml, RenderedContent};
+use testkit::components::of_plugins;
 
 use crate::sites::{MOMENT, Site, Which};
 use crate::{Benchmark, Discarded, expect, text, timed};
@@ -42,6 +42,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
         at_most: None,
         site: Some(Which::Plain),
         work: |folder, rounds| render(folder, rounds, "html", 0, "<kbd>", 40),
+    },
+    Benchmark {
+        name: "rendering/components",
+        rounds: 5,
+        tolerance: None,
+        at_most: None,
+        site: Some(Which::Plain),
+        work: components,
     },
     Benchmark {
         name: "rendering/stored-post",
@@ -81,6 +89,35 @@ fn render(
     })
 }
 
+/// Renders a post in which each component of a plugin is used ten times: a body that a rebuild reads once, and a
+/// server only until all that it leads to has appeared (specs/036-content-components SC-006).
+fn components(folder: &Path, rounds: u32) -> Result<Duration, String> {
+    let site = Site::plain(folder);
+    let configuration = site.configuration()?;
+    let index = site.index().open().map_err(text)?;
+    let visitors = Visitors::new(&index, MOMENT.parse().map_err(text)?);
+    let path = ContentPath::new("special/ordinary").map_err(text)?;
+    let id = ContentId::new(ContentKind::Post, path);
+    let mut item = index.get(&id).map_err(text)?.ok_or("the post is missing")?;
+    item.body = USES.repeat(10);
+    let shop = of_plugins(&["acme/shop"]);
+    let rules = SiteRules::of(&configuration).with_components(&shop);
+    timed(rounds, |_| {
+        let rendered = visitors
+            .render(&Markdown, rules, &item)
+            .map_err(text)?
+            .map_err(text)?;
+        let found = (rendered.uses.len(), rendered.html.matches("<kbd>").count());
+        expect(found == (60, 10), found)
+    })
+}
+
+/// Each component of [`of_plugins`] once, one of them within another.
+const USES: &str = "Text **before** them.\n\n<acme-shop-facts time=\"25\" difficulty=\"easy\" />\n\n\
+    <acme-shop-notice kind=\"warning\">\n\nPress <acme-shop-key>K</acme-shop-key> before \
+    <acme-shop-day on=\"2026-12-26T18:00:00Z\" />, or <acme-shop-button to=\"/x/\" label=\"go\" />.\n\n\
+    </acme-shop-notice>\n\n<acme-shop-picture file=\"https://example.com/a.png\" alt=\"A boat\" />\n\n";
+
 /// Reads the HTML of the ordinary post of the plain site, as for a visitor who is the first to ask.
 fn stored(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let site = Site::plain(folder);
@@ -89,6 +126,7 @@ fn stored(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let view = SiteView {
         index: &site.index().open().map_err(text)?,
         site: &configuration,
+        components: domain::component::Components::NONE,
         about: &AboutSite::default(),
         rendered: &MemoryItems::new(0),
         markup: &Unused,
@@ -110,16 +148,11 @@ fn stored(folder: &Path, rounds: u32) -> Result<Duration, String> {
 struct Unused;
 
 impl ContentMarkup for Unused {
-    fn inspect(&self, _: &str, _: &PermittedHtml) -> MarkupReport {
+    fn inspect(&self, _: &str, _: MarkupRules<'_>) -> MarkupReport {
         MarkupReport::default()
     }
 
-    fn render(
-        &self,
-        _: &str,
-        _: &PermittedHtml,
-        _: impl FnMut(&str, AddressUse) -> LinkAnswer,
-    ) -> Result<RenderedContent, Excess> {
-        Ok(RenderedContent::default())
+    fn render(&self, _: &str, _: MarkupRules<'_>, _: impl Source) -> Result<Rendered, Excess> {
+        Ok(Rendered::default())
     }
 }

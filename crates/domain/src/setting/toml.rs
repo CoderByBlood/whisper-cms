@@ -122,8 +122,20 @@ impl Single {
         }
     }
 
-    /// The example number `at`. Each is another, as a list has nothing twice.
+    /// The example number `at`, as TOML has it. Each is another, as a list has nothing twice.
     fn one_example(&self, at: usize) -> String {
+        let plain = self.plain_example(at);
+        match self.setting_type() {
+            SettingType::Integer
+            | SettingType::Decimal
+            | SettingType::Boolean
+            | SettingType::Date => plain,
+            _ => quoted(&plain),
+        }
+    }
+
+    /// The example number `at`, as a text without quotes.
+    pub(crate) fn plain_example(&self, at: usize) -> String {
         let rules = self.rules();
         let numbered = |text: &str| match at {
             0 => text.to_owned(),
@@ -137,23 +149,24 @@ impl Single {
                 // From the end, so that the numbers stay different.
                 let text: String = "x".repeat(least.saturating_sub(text.len())) + &text;
                 let short = text.len().saturating_sub(most);
-                quoted(text.get(short..).unwrap_or_default())
+                text.get(short..).unwrap_or_default().to_owned()
             }
-            SettingType::Integer | SettingType::Decimal => {
-                let whole = |value: &FieldValue| match value {
-                    FieldValue::Decimal(number) => number.get(),
-                    // Close enough for an example.
-                    other => other.to_string().parse().unwrap_or_default(),
-                };
+            SettingType::Integer => {
+                let whole = |value: &FieldValue| value.to_string().parse::<i64>().ok();
                 let (min, max) = (rules.min.as_ref(), rules.max.as_ref());
-                let from = min.map_or(1.0, whole);
-                let from = max.map_or(from, |max| from.min(whole(max)));
+                let from = min.and_then(whole).unwrap_or(1);
+                let from = max.and_then(whole).map_or(from, |max| from.min(max));
+                (0..at)
+                    .fold(from, |number, _| number.saturating_add(1))
+                    .to_string()
+            }
+            SettingType::Decimal => {
+                let number = |value: &FieldValue| value.to_string().parse::<f64>().ok();
+                let (min, max) = (rules.min.as_ref(), rules.max.as_ref());
+                let from = min.and_then(number).unwrap_or(1.0);
+                let from = max.and_then(number).map_or(from, |max| from.min(max));
                 let up = (0..at).fold(from, |number, _| number + 1.0);
-                if self.setting_type() == SettingType::Integer {
-                    format!("{up:.0}")
-                } else {
-                    format!("{up:?}")
-                }
+                format!("{up:?}")
             }
             SettingType::Boolean => (at == 0).to_string(),
             SettingType::Date => {
@@ -164,17 +177,17 @@ impl Single {
             }
             SettingType::Choice => {
                 let value = rules.values.get(at).or(rules.values.first());
-                quoted(value.map_or("", String::as_str))
+                value.cloned().unwrap_or_default()
             }
-            SettingType::Color => quoted(&format!("#33669{at}")),
-            SettingType::Address => quoted(&format!("https://example.com/{}", numbered("page"))),
-            SettingType::Media => quoted(&format!("{}.png", numbered("picture"))),
+            SettingType::Color => format!("#33669{at}"),
+            SettingType::Address => format!("https://example.com/{}", numbered("page")),
+            SettingType::Media => format!("{}.png", numbered("picture")),
         }
     }
 }
 
 /// The table at `path` of what is no group.
-fn table(path: &str, about: &About, single: &Single) -> String {
+pub(crate) fn table(path: &str, about: &About, single: &Single) -> String {
     let of = single.setting_type();
     let rules = single.rules();
     let choices: Vec<_> = rules.values.iter().map(|value| quoted(value)).collect();

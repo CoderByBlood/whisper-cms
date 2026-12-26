@@ -444,6 +444,7 @@ fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
         base: testkit::content::sample_base(),
         html: testkit::content::default_html(),
         language: None,
+        components: domain::component::Components::NONE,
     };
     for item in items {
         for format in FrontMatterFormat::ALL {

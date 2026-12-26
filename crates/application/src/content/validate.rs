@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use domain::address::Permalinks;
+use domain::component::Components;
 use domain::configuration::{BaseAddress, InvalidValue, SiteConfiguration, TimeZoneName};
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
@@ -23,6 +24,7 @@ use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
 use crate::configuration::{
     Field, FieldKind, Invalid, Key, Node, Position, Problem, ProblemCode, SourceFile, Value,
 };
+use crate::markup::MarkupRules;
 
 /// A valid content file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,10 +70,12 @@ pub struct SiteRules<'a> {
     pub html: &'a PermittedHtml,
     /// The language whose rules a search goes by (specs/030-site-search).
     pub language: Option<&'a Language>,
+    /// The components of the plugins in force (specs/036-content-components).
+    pub components: &'a Components,
 }
 
 impl<'a> SiteRules<'a> {
-    /// The rules of `site`.
+    /// The rules of `site`, as if no plugin had components.
     #[must_use]
     pub const fn of(site: &'a SiteConfiguration) -> Self {
         Self {
@@ -83,7 +87,23 @@ impl<'a> SiteRules<'a> {
             base: site.base_address(),
             html: site.html(),
             language: site.language(),
+            components: Components::NONE,
         }
+    }
+
+    /// What these rules say of the HTML of a body.
+    #[must_use]
+    pub const fn markup(self) -> MarkupRules<'a> {
+        MarkupRules {
+            html: self.html,
+            components: Some((self.components, self.zone)),
+        }
+    }
+
+    /// These rules with the components of the plugins in force.
+    #[must_use]
+    pub const fn with_components(self, components: &'a Components) -> Self {
+        Self { components, ..self }
     }
 }
 
@@ -193,12 +213,12 @@ fn lines_before(bytes: &[u8], body: &str) -> u32 {
 }
 
 /// `position`, `lines` lines further down.
-pub(super) const fn moved(position: Position, lines: u32) -> Position {
+pub(crate) const fn moved(position: Position, lines: u32) -> Position {
     Position::new(position.line.saturating_add(lines), position.column)
 }
 
 /// The problem for a file whose front matter cannot be found.
-fn split_problem(path: &Path, error: SplitError) -> Problem {
+pub(super) fn split_problem(path: &Path, error: SplitError) -> Problem {
     let problem = |code| Problem::new(code, path, error.to_string());
     match error {
         SplitError::TooLarge { .. } | SplitError::FrontMatterTooLarge { .. } => {

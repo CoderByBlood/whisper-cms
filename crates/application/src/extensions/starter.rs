@@ -7,21 +7,23 @@ use domain::extension::{ExtensionKind, ExtensionVersion};
 use domain::policy::ExtensionId;
 
 /// The files of a plugin in Rust, in the order they are written.
-const RUST: [&str; 6] = [
+const RUST: [&str; 7] = [
     "Cargo.toml",
     "src/lib.rs",
     "tests/hello.toml",
+    "tests/notice.toml",
     "tests/hello.rs",
     "README.md",
     ".gitignore",
 ];
 
 /// The files of a plugin in `AssemblyScript`, in the order they are written.
-const ASSEMBLYSCRIPT: [&str; 6] = [
+const ASSEMBLYSCRIPT: [&str; 7] = [
     "package.json",
     "assembly/index.ts",
     "assembly/tsconfig.json",
     "tests/hello.toml",
+    "tests/notice.toml",
     "README.md",
     ".gitignore",
 ];

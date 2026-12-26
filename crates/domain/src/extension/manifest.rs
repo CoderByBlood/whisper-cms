@@ -9,6 +9,7 @@ use super::{
     Capability, EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, HostRequirement,
     MANIFEST_SCHEMA, Requests, Templates, VersionRange, path,
 };
+use crate::component::{Component, OfferedComponents};
 use crate::configuration::{InvalidValue, text};
 use crate::endpoint::{Endpoint, EndpointMethod, EndpointName, Endpoints, MessageLimit};
 use crate::plugin_event::{
@@ -212,6 +213,8 @@ pub struct Manifest {
     pub templates: Templates,
     /// The widgets that it offers; plugins only (specs/035-theme-regions-widgets).
     pub widgets: OfferedWidgets,
+    /// The components that it gives authors; plugins only (specs/036-content-components).
+    pub components: OfferedComponents,
     /// What it accepts of what plugins propose; only that of a theme matters.
     pub accepts: AcceptanceRules,
 }
@@ -251,6 +254,7 @@ impl Manifest {
             template_language: None,
             templates: Templates::default(),
             widgets: OfferedWidgets::default(),
+            components: OfferedComponents::default(),
             accepts: AcceptanceRules::default(),
         })
     }
@@ -379,6 +383,7 @@ impl Manifest {
             let text = quoted(text.as_str());
             format!("\n[widgets.{name}]\ndescription = {text}\n")
         });
+        let components = self.components.all().iter().map(Component::to_toml);
         let mut pages = self.accepts.of_pages().peekable();
         let accepts = pages.peek().map(|_| "\n[accepts]\n".to_owned());
         let pages = pages.map(|(rule, accepts)| format!("{} = {accepts}\n", rule.key()));
@@ -396,6 +401,7 @@ impl Manifest {
             .chain(declared)
             .chain(std::iter::once(self.templates.to_toml()))
             .chain(widgets)
+            .chain(components)
             .chain(accepts.into_iter().chain(pages))
             .chain(feeds.into_iter().chain(said))
             .collect()

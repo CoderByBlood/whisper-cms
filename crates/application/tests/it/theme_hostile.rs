@@ -86,6 +86,7 @@ pub fn nothing_gets_past_the_rules(seeds: Range<u64>) -> (usize, usize) {
     let body = domain::html::RenderedContent {
         html: "<p>Body</p>\n".to_owned(),
         outline: Vec::new(),
+        uses: Vec::new(),
     };
     let body = Value::Html(domain::template::CleanedHtml::from(&body));
     for (_, context) in served.themes.engine.rendered() {

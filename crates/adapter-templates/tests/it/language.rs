@@ -38,6 +38,7 @@ fn context() -> Value {
     let html = CleanedHtml::from(RenderedContent {
         html: "<b>cleaned</b>".to_owned(),
         outline: Vec::new(),
+        uses: Vec::new(),
     });
     let fields = Value::fields([("b", Value::Integer(2)), ("a", Value::text("one"))]);
     Value::fields([

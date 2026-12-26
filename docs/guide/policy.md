@@ -263,7 +263,8 @@ Releases of WhisperCMS before this kind of file was added refuse a policy that h
 ## Grants file
 
 An extension can use a part of WhisperCMS only if it asks for that capability in its manifest and the
-site grants it here ([extensions](extensions.md#capabilities)). A new site grants
+site grants it here ([extensions](extensions.md#capabilities)). [Components](components.md) for the text of posts need no
+grant, as no code of a plugin runs for them. A new site grants
 the default theme what it needs, in `policy/whispercms-grants.toml`, and nothing to anybody else. `whisper extension install` and `whisper extension validate`
 show what an extension asks for, and the lines to add; no command adds them.
 

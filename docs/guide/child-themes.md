@@ -122,7 +122,7 @@ To change something later, change the project, give it a higher `version` in `ex
 
 | Part | What counts |
 | ---- | ----------- |
-| `templates/` | A file of the same path takes the place of the parent's, wherever that is used: a partial applies in every page that includes it. Another path is a new template. |
+| `templates/` | A file of the same path takes the place of the parent's, wherever that is used: a partial applies in every page that includes it. Another path is a new template, also for the form of a [component](components.md#show-a-component-in-a-theme), `templates/components/<tag>.html`. |
 | `assets/` | The same. The address of an asset changes when its content does, so no visitor sees an old one. |
 | `[defaults]` in `extension.toml` | Other values for settings that the parent declares. What the site sets comes first. |
 | `[settings]` | Settings of its own, for its templates: they are beside those of the parent in `settings`. It asks for `read-settings`. |

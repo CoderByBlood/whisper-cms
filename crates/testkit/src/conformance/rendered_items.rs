@@ -32,6 +32,7 @@ fn kept(html: &str) -> Kept {
         content: Arc::new(RenderedContent {
             html: html.to_owned(),
             outline: Vec::new(),
+            uses: Vec::new(),
         }),
         validity: Validity {
             from: Some(at(10)),

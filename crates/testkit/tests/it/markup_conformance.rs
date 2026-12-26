@@ -4,8 +4,11 @@
 use std::cell::Cell;
 
 use application::configuration::Position;
-use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport};
-use domain::html::{AddressUse, PermittedHtml, RenderedContent};
+use application::markup::{
+    ContentMarkup, Excess, LinkAnswer, MarkupReport, MarkupRules, Rendered, Source,
+};
+use domain::content::PatternName;
+use domain::html::{AddressUse, PermittedHtml};
 use testkit::conformance::markup;
 use testkit::fakes::FakeMarkup;
 
@@ -21,6 +24,13 @@ enum Rule {
     Excess,
     Kept,
     Empty,
+    Document,
+    Found,
+    Told,
+    Place,
+    Text,
+    Mistake,
+    Sign,
 }
 
 /// The fake, but for one rule.
@@ -29,17 +39,45 @@ struct Broken {
     calls: Cell<u32>,
 }
 
-impl ContentMarkup for Broken {
-    fn inspect(&self, body: &str, permitted: &PermittedHtml) -> MarkupReport {
-        let mut report = FakeMarkup.inspect(body, permitted);
-        if self.rule == Rule::Position {
-            report
-                .links
-                .iter_mut()
-                .for_each(|link| link.position = Position::new(1, 1));
+/// A source whose answers are changed for a rule, by the fake that breaks it.
+struct Changed<S> {
+    rule: Rule,
+    source: S,
+}
+
+impl<S: Source> Source for Changed<S> {
+    fn address(
+        &mut self,
+        document: Option<&PatternName>,
+        written: &str,
+        used: AddressUse,
+    ) -> LinkAnswer {
+        if self.rule == Rule::Asked {
+            let _ = self.source.address(document, written, used);
         }
-        if self.rule == Rule::Excess {
-            report.excess = None;
+        let document = document.filter(|_| self.rule != Rule::Document);
+        match (self.rule, self.source.address(document, written, used)) {
+            (Rule::Answered, LinkAnswer::Nowhere) => LinkAnswer::Leads("/hidden/".into()),
+            (_, answered) => answered,
+        }
+    }
+
+    fn pattern(&mut self, name: &PatternName) -> Option<String> {
+        self.source.pattern(name)
+    }
+}
+
+impl ContentMarkup for Broken {
+    fn inspect(&self, body: &str, rules: MarkupRules<'_>) -> MarkupReport {
+        let mut report = FakeMarkup.inspect(body, rules);
+        match self.rule {
+            Rule::Position => {
+                let links = report.links.iter_mut();
+                links.for_each(|link| link.position = Position::new(1, 1));
+            }
+            Rule::Excess => report.excess = None,
+            Rule::Found => report.uses.truncate(1),
+            _ => {}
         }
         report
     }
@@ -47,31 +85,33 @@ impl ContentMarkup for Broken {
     fn render(
         &self,
         body: &str,
-        permitted: &PermittedHtml,
-        mut answer: impl FnMut(&str, AddressUse) -> LinkAnswer,
-    ) -> Result<RenderedContent, Excess> {
+        rules: MarkupRules<'_>,
+        source: impl Source,
+    ) -> Result<Rendered, Excess> {
         self.calls.set(self.calls.get() + 1);
-        let mut content = FakeMarkup.render(body, permitted, |written, used| {
-            if self.rule == Rule::Asked {
-                let _ = answer(written, used);
-            }
-            match (self.rule, answer(written, used)) {
-                (Rule::Answered, LinkAnswer::Nowhere) => LinkAnswer::Leads("/hidden/".into()),
-                (_, answered) => answered,
-            }
-        })?;
+        let rule = self.rule;
+        let mut rendered = FakeMarkup.render(body, rules, Changed { rule, source })?;
+        let content = &mut rendered.content;
         match self.rule {
             Rule::Pure => {
                 let calls = self.calls.get().to_string();
-                content.html = content.html + "<p>" + &calls + "</p>\n";
+                content.html = content.html.clone() + "<p>" + &calls + "</p>\n";
             }
             Rule::Permitted => content.html.push_str("<button>press</button>"),
             Rule::Headings => content.outline.truncate(1),
             Rule::Kept => content.html = content.html.replace("<kbd", "<i"),
             Rule::Empty if body.is_empty() => content.html.push('\n'),
+            Rule::Told => content.uses.truncate(1),
+            Rule::Place => {
+                let uses = content.uses.iter_mut();
+                uses.for_each(|kept| kept.whole.end = kept.whole.start);
+            }
+            Rule::Text => content.html = content.html.replace("&lt;b", "<b "),
+            Rule::Mistake => rendered.problems.clear(),
+            Rule::Sign => content.html.push_str("<!-- other-shop -->"),
             _ => {}
         }
-        Ok(content)
+        Ok(rendered)
     }
 }
 
@@ -92,6 +132,13 @@ fn each_broken_rule_is_named() {
         (Rule::Excess, "over a limit"),
         (Rule::Kept, "must be kept"),
         (Rule::Empty, "an empty body"),
+        (Rule::Document, "asked for as its own"),
+        (Rule::Found, "every use must be found"),
+        (Rule::Told, "each component that is shown must be told"),
+        (Rule::Place, "which the result tells"),
+        (Rule::Text, "a value must stay text"),
+        (Rule::Mistake, "a mistake must be told"),
+        (Rule::Sign, "a missing component no sign"),
     ] {
         let broken = Broken {
             rule,
@@ -107,11 +154,16 @@ fn the_fake_reads_its_lines() {
     let permitted = PermittedHtml::built_in();
     let body = ">> a < b\n####### x\n#x\n<h2 id=\"own\">A</h2>\n<h3 id=\"own\">B</h3>\n<odd>t</odd>\n\
                 <p odd=\"1\">t</p>\n";
-    let content = FakeMarkup.render(body, &permitted, |_, _| LinkAnswer::Nowhere);
+    let content = FakeMarkup.render(body, MarkupRules::html(&permitted), |_: &str, _| {
+        LinkAnswer::Nowhere
+    });
     let html = "<p>a &lt; b</p>\n<p>####### x</p>\n<p>#x</p>\n<h2 id=\"own\">A</h2>\n\
                 <h3 id=\"own-1\">B</h3>\n<p>t</p>\n<p>t</p>\n";
-    assert_eq!(content.map(|content| content.html), Ok(html.to_owned()));
-    let report = FakeMarkup.inspect(body, &permitted);
+    assert_eq!(
+        content.map(|rendered| rendered.content.html),
+        Ok(html.to_owned())
+    );
+    let report = FakeMarkup.inspect(body, MarkupRules::html(&permitted));
     assert_eq!(report.refused.len(), 2);
 }
 
@@ -130,7 +182,10 @@ fn the_fake_renders_each_kind_of_line() {
     let body = "# Title\n# Title\n<h2 id=\"own\">Own</h2>\n[here](/a)\n[gone](/gone)\n\
                 ![seen](/b.jpg)\n![lost](/gone)\n<script>x</script>\n<p title=\"t\">Text</p>\n\
                 !a\n[b\n<c\n";
-    let rendered = FakeMarkup.render(body, &html, known).unwrap();
+    let rendered = FakeMarkup
+        .render(body, MarkupRules::html(&html), known)
+        .unwrap()
+        .content;
     assert_eq!(
         rendered.html,
         "<h1 id=\"title\">Title</h1>\n<h1 id=\"title-1\">Title</h1>\n<h2 id=\"own\">Own</h2>\n\
@@ -140,5 +195,8 @@ fn the_fake_renders_each_kind_of_line() {
     );
     assert_eq!(rendered.outline.len(), 3);
     let deep = format!("{} deep", ">".repeat(101));
-    assert_eq!(FakeMarkup.render(&deep, &html, known), Err(Excess::Nesting));
+    assert_eq!(
+        FakeMarkup.render(&deep, MarkupRules::html(&html), known),
+        Err(Excess::Nesting)
+    );
 }

@@ -5,6 +5,7 @@
 //! specs/081-plugin-events/contracts/test-file.md; specs/027-plugin-endpoints/contracts/test-file.md;
 //! specs/028-outbound-network/contracts/test-file.md; specs/029-extension-configuration/contracts/test-file.md).
 
+mod component;
 mod request;
 mod service;
 mod settings;
@@ -25,6 +26,7 @@ use crate::repository::CommitId;
 use crate::service::CallRefusal;
 use crate::template::Value;
 
+pub use component::ComponentUse;
 pub use request::{EndpointSent, ExpectedReply, MadeUpSecret, Replied, SignedBy};
 pub use service::{MadeCall, MadeUpAnswer};
 pub use settings::{GivenSettings, RefusedSetting, Unsettled};
@@ -75,6 +77,8 @@ pub struct Trial {
     pub start: Option<Expectation>,
     /// The steps, in order.
     pub steps: Vec<Step>,
+    /// A use of the plugin's components, instead of steps (specs/036-content-components contracts/sdk.md).
+    pub component: Option<ComponentUse>,
 }
 
 impl Trial {

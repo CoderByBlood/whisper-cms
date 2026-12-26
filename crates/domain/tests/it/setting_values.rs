@@ -700,3 +700,27 @@ fn all_values_together_take_at_most_64_kib() -> TestResult {
     assert_eq!(sized(65_537)?, Err(Unresolved::TooLarge(65_537)));
     Ok(())
 }
+
+/// A list that needs several values has as many in its example, each another one.
+#[test]
+fn an_example_of_a_list_has_as_many_values_as_it_needs() -> Result<(), InvalidValue> {
+    let rules = || FieldRules {
+        min_count: Some(3),
+        ..FieldRules::default()
+    };
+    for (of, expected) in [
+        (SettingType::Integer, "[1, 2, 3]"),
+        (SettingType::Decimal, "[1.0, 2.0, 3.0]"),
+        (SettingType::Text, r#"["text", "text-2", "text-3"]"#),
+    ] {
+        let one = SettingName::new("one")?;
+        let list =
+            SettingDeclaration::single(one.clone(), About::default(), (of, true), rules(), None)?;
+        let declared = SettingDeclarations::new(vec![list])?;
+        assert_eq!(
+            declared.to_set(&[one]),
+            format!("[settings]\none = {expected}\n")
+        );
+    }
+    Ok(())
+}

@@ -26,7 +26,7 @@ use crate::report::ExitStatus;
 const GIT: &str = "git:";
 
 /// The templates, embedded in `whisper`: each kind, language, path, and text.
-const TEMPLATES: [(ExtensionKind, Language, &str, &str); 22] = [
+const TEMPLATES: [(ExtensionKind, Language, &str, &str); 24] = [
     (
         ExtensionKind::Plugin,
         Language::Rust,
@@ -44,6 +44,12 @@ const TEMPLATES: [(ExtensionKind, Language, &str, &str); 22] = [
         Language::Rust,
         "tests/hello.toml",
         include_str!("../../starters/rust/tests/hello.toml"),
+    ),
+    (
+        ExtensionKind::Plugin,
+        Language::Rust,
+        "tests/notice.toml",
+        include_str!("../../starters/rust/tests/notice.toml"),
     ),
     (
         ExtensionKind::Plugin,
@@ -86,6 +92,12 @@ const TEMPLATES: [(ExtensionKind, Language, &str, &str); 22] = [
         Language::AssemblyScript,
         "tests/hello.toml",
         include_str!("../../starters/assemblyscript/tests/hello.toml"),
+    ),
+    (
+        ExtensionKind::Plugin,
+        Language::AssemblyScript,
+        "tests/notice.toml",
+        include_str!("../../starters/assemblyscript/tests/notice.toml"),
     ),
     (
         ExtensionKind::Plugin,

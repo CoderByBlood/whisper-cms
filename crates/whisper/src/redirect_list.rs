@@ -18,10 +18,15 @@ pub fn run(args: &ContentListArgs, metrics: &impl Metrics) -> ExitStatus {
         args.at.as_deref(),
         args.format,
         metrics,
-        |store, commit, site, moment| {
-            list_redirects(store, commit, SiteRules::of(site), moment)
-                .map(|report| (report, site.base_address().clone()))
-                .map_err(Refusal::from)
+        |store, commit, (site, components), moment| {
+            list_redirects(
+                store,
+                commit,
+                SiteRules::of(site).with_components(components),
+                moment,
+            )
+            .map(|report| (report, site.base_address().clone()))
+            .map_err(Refusal::from)
         },
         |(report, base), _| human(report, base),
         |(report, base)| report_json(report, base),

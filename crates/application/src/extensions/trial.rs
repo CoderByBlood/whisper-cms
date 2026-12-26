@@ -6,8 +6,10 @@
 //! (specs/026-plugin-response-proposals FR-028). An event of another plugin comes without that plugin, and
 //! nobody is told of what a plugin emits (specs/081-plugin-events contracts/test-file.md). Services answer
 //! what the test says (specs/028-outbound-network contracts/test-file.md). A test gives settings, and with
-//! any that a server refuses it has no steps (specs/029-extension-configuration contracts/test-file.md).
+//! any that a server refuses it has no steps (specs/029-extension-configuration contracts/test-file.md). Components
+//! are shown as on a site (specs/036-content-components contracts/sdk.md).
 
+mod component;
 mod names;
 mod request;
 mod services;
@@ -18,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use domain::address::{RequestPath, Resolution, Target};
+use domain::component::Components;
 use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::extension::trial::{
     Answered, Difference, Get, Inputs, Level, Line, Outcome, RefusedSetting, Sent, Step,
@@ -103,6 +106,8 @@ pub struct TrialSite<'a, E, I, K, P> {
     pub index: &'a I,
     /// Its configuration.
     pub site: &'a SiteConfiguration,
+    /// The components of its content.
+    pub components: &'a Components,
     /// Keeps what was rendered.
     pub rendered: &'a K,
     /// Reads the bodies of its items.
@@ -131,6 +136,7 @@ impl<E, I, K, P> TrialSite<'_, E, I, K, P> {
         SiteView {
             index: self.index,
             site: self.site,
+            components: self.components,
             about,
             rendered: self.rendered,
             markup: self.markup,
@@ -206,7 +212,7 @@ pub struct TrialReport {
     pub steps: Vec<StepReport>,
     /// The settings that are refused, for which it has no steps, as a server would not load the extension.
     pub refused_settings: Vec<RefusedSetting>,
-    /// What differs from the settings that it expects to be refused.
+    /// What differs from the settings that it expects to be refused, or from what its use of components must give.
     pub differences: Vec<Difference>,
 }
 
@@ -334,9 +340,12 @@ where
 /// Runs every test of `file` on `package`, each from fresh states, as a server with this one
 /// extension and the test's grants would run it. It has no site, so no address is asked for.
 ///
+/// A test of components is shown by `markup`, and runs nothing.
+///
 /// Runs in the span `whisper.extension.test`.
 pub fn run<S, T, M, X, N, C>(
     ports: &TrialPorts<'_, S, T, M, X, N>,
+    markup: &impl ContentMarkup,
     package: &TrialPackage<S::Module, C>,
     file: &TestFile,
 ) -> Vec<TrialReport>
@@ -347,7 +356,7 @@ where
     X: InsertionMarkup,
     N: KeptSnippets,
 {
-    run_with(ports, package, file, |_, _, _| {
+    run_with(ports, markup, package, file, |_, _, _| {
         StepResult::not_run(Outcome::NotCalled)
     })
 }
@@ -371,7 +380,7 @@ where
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
 {
-    run_with(ports, package, file, |run, get, moment| {
+    run_with(ports, site.markup, package, file, |run, get, moment| {
         ask_with_proposals(ports, package, site, run, get, moment)
             .unwrap_or_else(|error| failed(&format!("the site cannot be read: {error}")))
     })
@@ -672,6 +681,7 @@ fn joined<'a>(headers: impl Iterator<Item = (&'static str, &'a str)>) -> BTreeMa
 /// As [`run`], where `get` answers an address at the moment of the test.
 fn run_with<S, T, M, X, N, C>(
     ports: &TrialPorts<'_, S, T, M, X, N>,
+    markup: &impl ContentMarkup,
     package: &TrialPackage<S::Module, C>,
     file: &TestFile,
     get: impl Fn(&Running<'_, T>, &Get, Timestamp) -> StepResult,
@@ -693,7 +703,15 @@ where
         let reports: Vec<TrialReport> = file
             .tests
             .iter()
-            .map(|trial| run_one(ports, package, trial, &get))
+            .map(|trial| match &trial.component {
+                Some(test) => TrialReport {
+                    name: trial.name.clone(),
+                    steps: Vec::new(),
+                    refused_settings: Vec::new(),
+                    differences: component::compared(markup, package.manifest(), test),
+                },
+                None => run_one(ports, package, trial, &get),
+            })
             .collect();
         let failed = reports.iter().filter(|report| !report.passed()).count();
         span.record("failed", failed);

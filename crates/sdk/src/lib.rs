@@ -1,4 +1,4 @@
-//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.12,
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.13,
 //! [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk), and [`theme`], with which
 //! a theme answers visitors' requests (specs/025-theme-runtime).
 //!
@@ -72,7 +72,8 @@ pub use widget::Widget;
 /// services `^0.3.5`, that of one with settings `^0.3.6`, that of a theme with the route `search` `^0.3.7`,
 /// that of a theme with a route for feeds `^0.3.8`, and that of a theme that says something about its templates
 /// `^0.3.9`, and about menus `^0.3.11`, that of a plugin that offers widgets and of a theme with
-/// regions for them `^0.3.12`, which `whisper extension build` writes by itself.
+/// regions for them `^0.3.12`, and that of a plugin with components `^0.3.13`, which
+/// `whisper extension build` writes by itself.
 /// On a host of before feeds, menus, or widgets, nothing that a plugin adds to them is taken.
 ///
 /// ```

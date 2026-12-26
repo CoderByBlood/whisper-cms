@@ -10,7 +10,7 @@ use application::extensions::{Toolchain, ToolchainError};
 use domain::extension::EventName;
 use domain::extension::project::{Built, Language};
 
-use crate::support::{fixture, host_functions, shape, write};
+use crate::support::{fixture, host_functions, scratch, shape, write};
 
 fn compile(project: &Path) -> Result<Built, ToolchainError> {
     Compilers::new().compile(project, Language::AssemblyScript)
@@ -104,6 +104,49 @@ fn mistakes_are_refused_naming_them() {
         twice.contains("TS2300") && twice.contains("requestReceived"),
         "{twice}"
     );
+}
+
+/// specs/036-content-components contracts/sdk.md: a form may be a list of lines, and values keep their order.
+#[test]
+fn components_come_from_package_json() -> Result<(), String> {
+    let root = scratch()?;
+    let read = |components: &str| -> Result<_, String> {
+        let package =
+            format!("{{\"version\": \"1.0.0\", \"whispercms\": {{\"components\": {components}}}}}");
+        write(root.path(), &[("package.json", &package)])?;
+        Ok(Compilers::default().settings(root.path(), Language::AssemblyScript))
+    };
+    let facts = "{\"facts\": {\"description\": \"Facts\", \"form\": [\"<p>{{ time }}\", \"{{ at }}</p>\"], \
+                 \"values\": {\"time\": {\"type\": \"integer\"}, \"at\": {\"type\": \"date\"}}}}";
+    let settings = read(facts)?.map_err(|error| format!("{error:?}"))?;
+    let [facts] = settings.components.all() else {
+        return Err(format!("{settings:?}"));
+    };
+    assert_eq!(facts.form().as_str(), "<p>{{ time }}\n{{ at }}</p>");
+    let names: Vec<_> = facts
+        .values()
+        .iter()
+        .map(|one| one.name().as_str())
+        .collect();
+    assert_eq!(names, ["time", "at"]);
+    let refused = |components: &str| -> Result<String, String> {
+        match read(components)? {
+            Err(ToolchainError::Refused { reason }) => Ok(reason),
+            other => Err(format!("{other:?}")),
+        }
+    };
+    let wrong = "{\"facts\": {\"description\": \"Facts\", \"form\": \"<p>{{ time }}</p>\"}}";
+    assert_eq!(
+        refused(wrong)?,
+        "`whispercms.components.\"facts\".form`, line 1, column 4: `time` is not a value of this component; \
+         correct the form; its rules are in docs/guide/components.md#the-plain-form"
+    );
+    let twice = refused("{\"facts\": {}, \"facts\": {}}")?;
+    assert!(
+        twice.starts_with("`whispercms.components`: `facts` is there twice"),
+        "{twice}"
+    );
+    Ok(())
 }
 
 /// specs/025-theme-runtime contracts/sdk-assemblyscript.md: what `package.json` says of routes.

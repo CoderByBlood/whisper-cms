@@ -3,14 +3,18 @@
 use std::path::Path;
 
 use domain::address::{Address, Addresses};
+use domain::component::{ComponentTag, Components, Found};
 use domain::configuration::SiteConfiguration;
 use domain::extension::{
     Capability, EXTENSIONS_DIRECTORY, ExtensionKind, Manifest, PluginOrder, Templates,
 };
 use domain::policy::{ExtensionId, PolicySet};
 use domain::proposal::AcceptanceRules;
+use domain::template::TemplateName;
 use domain::theme::{Route, RoutePattern, Routes};
 
+use super::compose::shown_by;
+use crate::configuration::walk::suggestion;
 use crate::configuration::{Problem, ProblemCode};
 use crate::content::{CheckedContent, SiteRules, named_addresses, reserved_words};
 use crate::extensions::{
@@ -289,6 +293,55 @@ pub fn check_order(
         .enumerate()
         .filter_map(problem)
         .collect()
+}
+
+/// A notice for each template of the `theme` that shows a component which is none of the site's `components`. The
+/// packages `installed` are in the repository at `top`.
+#[must_use]
+pub fn unused_forms(
+    top: &Path,
+    theme: Option<&ExtensionId>,
+    installed: &InstalledExtensions,
+    components: &Components,
+) -> Vec<Notice> {
+    let Some(theme) = theme else {
+        return Vec::new();
+    };
+    let child = { installed.children.iter() }.find(|child| child.child.0 == *theme);
+    let forms: Vec<(TemplateName, &ExtensionId)> = child.map_or_else(
+        || {
+            let mut packages = installed.loaded.iter();
+            let package = packages.find(|one| one.manifest().id() == theme);
+            let paths = package.into_iter().flat_map(|one| one.files().iter());
+            paths
+                .filter_map(|(path, _)| Some((TemplateName::of(path)?, theme)))
+                .collect()
+        },
+        |child| {
+            let all = child.origins.iter();
+            all.map(|(name, (), of)| (name.clone(), child.theme_of(of)))
+                .collect()
+        },
+    );
+    let notice = |(name, of): (TemplateName, &ExtensionId)| {
+        let tag = shown_by(&name)?;
+        let is_there = matches!(components.find(&tag), Found::Component(..));
+        let near = suggestion(tag.as_str(), components.tags().map(ComponentTag::as_str));
+        let near = near.map_or_default(|near| format!("did you mean `{near}`? "));
+        let place = format!("{EXTENSIONS_DIRECTORY}/{of}/{}", name.file());
+        let file = { place.split('/') }.fold(top.to_owned(), |path, part| path.join(part));
+        (!is_there).then(|| Notice {
+            code: NoticeCode::ComponentFormNotUsed,
+            file,
+            message: format!(
+                "the site has no component `<{tag}>`, so nothing is shown by this template"
+            ),
+            help: format!(
+                "{near}install the plugin that has it, or leave the template for sites that do"
+            ),
+        })
+    };
+    forms.into_iter().filter_map(notice).collect()
 }
 
 /// A notice for each plugin among `installed` that `policy` lets propose, and of which the `theme` of

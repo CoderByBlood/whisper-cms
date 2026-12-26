@@ -6,11 +6,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use application::extensions::{RawSettings, ToolchainError};
-use domain::extension::project::Built;
+use domain::extension::project::{Built, Language, Setting};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::module::{facts, sdk_section};
 use crate::run::{failed, run};
+use crate::settings::{Ordered, components};
 
 /// The target that plugins are built for.
 const TARGET: &str = "wasm32-unknown-unknown";
@@ -50,13 +52,15 @@ fn no_cargo(cargo: &Path) -> ToolchainError {
 
 /// The settings of the Rust project at `project`, from its `Cargo.toml`, as `cargo` reads it.
 pub fn settings(cargo: &Path, project: &Path) -> Result<RawSettings, ToolchainError> {
-    package(cargo, project).map(|(package, _, _)| {
+    package(cargo, project).and_then(|(package, _, _)| {
         let whispercms = package
             .get("metadata")
             .and_then(|metadata| metadata.get("whispercms"));
         let at = |name: &str| package.get(name);
         let ours = |name: &str| whispercms.and_then(|values| values.get(name));
-        RawSettings {
+        let source = Setting::Components.source(Language::Rust);
+        let read = ours("components").map(Ordered::deserialize);
+        components(source, read).map(|components| RawSettings {
             id: text(ours("id")),
             version: text(at("version")),
             name: text(ours("name")),
@@ -67,8 +71,9 @@ pub fn settings(cargo: &Path, project: &Path) -> Result<RawSettings, ToolchainEr
             scripts: names(ours("scripts")),
             templates: ours("templates").cloned(),
             widgets: ours("widgets").cloned(),
+            components,
             accepts: accepted(ours("accepts")),
-        }
+        })
     })
 }
 

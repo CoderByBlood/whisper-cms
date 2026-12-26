@@ -1148,3 +1148,20 @@ mod reference {
         assert_eq!(former_reference(&[]), Vec::new());
     }
 }
+
+/// specs/036-content-components research R7: a pattern has no address, and never had one.
+#[test]
+fn patterns_of_earlier_commits_had_no_addresses() {
+    let history = History::of(&[
+        &[
+            ("site.toml", SITE),
+            ("content/patterns/hours.md", "Open\n"),
+            (HELLO, &post("one", "Hi\n")),
+        ],
+        &[
+            (HELLO, &post("two", "Hi\n")),
+            ("content/patterns/hours.md", "Shut\n"),
+        ],
+    ]);
+    assert_eq!(history.found(), ["/2025/01/02/one/: post hello until 1"]);
+}

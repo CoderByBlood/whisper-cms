@@ -70,11 +70,19 @@ pub enum NoticeCode {
     RegionNotInTheme,
     /// A template of a theme reads a region that the theme does not declare.
     UndeclaredRegion,
+    /// Content uses a component that no plugin of the site has.
+    MissingComponent,
+    /// What stands inside a component is not read as Markdown.
+    InsideNotFormatted,
+    /// Nothing shows a pattern.
+    UnusedPattern,
+    /// A template of the site's theme shows a component that the site does not have.
+    ComponentFormNotUsed,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 29] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -100,6 +108,10 @@ impl NoticeCode {
         Self::HiddenWidget,
         Self::RegionNotInTheme,
         Self::UndeclaredRegion,
+        Self::MissingComponent,
+        Self::InsideNotFormatted,
+        Self::UnusedPattern,
+        Self::ComponentFormNotUsed,
     ];
 
     /// The stable name in reports.
@@ -131,6 +143,10 @@ impl NoticeCode {
             Self::HiddenWidget => "hidden-widget",
             Self::RegionNotInTheme => "region-not-in-theme",
             Self::UndeclaredRegion => "undeclared-region",
+            Self::MissingComponent => "missing-component",
+            Self::InsideNotFormatted => "inside-not-formatted",
+            Self::UnusedPattern => "unused-pattern",
+            Self::ComponentFormNotUsed => "component-form-not-used",
         }
     }
 }

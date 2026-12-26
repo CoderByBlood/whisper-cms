@@ -60,7 +60,7 @@ impl RenderedContent {
     /// use domain::html::RenderedContent;
     ///
     /// let html = "<h1>Rust &amp; <em>W</em>asm</h1><p title=\"a > b\">Two  worlds</p>".to_owned();
-    /// let content = RenderedContent { html, outline: Vec::new() };
+    /// let content = RenderedContent { html, outline: Vec::new(), uses: Vec::new() };
     /// assert_eq!(content.first_words(9), "Rust & Wasm Two worlds");
     /// assert_eq!(content.first_words(2), "Rust &…");
     /// ```
@@ -103,7 +103,7 @@ impl RenderedContent {
     /// use domain::html::RenderedContent;
     ///
     /// let html = "<p>Two <b>b</b>oats<img src=\"a.jpg\" alt=\"at &lt;sea&gt;\"></p>".to_owned();
-    /// let text = RenderedContent { html, outline: Vec::new() }.text();
+    /// let text = RenderedContent { html, outline: Vec::new(), uses: Vec::new() }.text();
     /// assert_eq!(text.split_whitespace().collect::<Vec<_>>(), ["Two", "boats", "at", "<sea>"]);
     /// ```
     #[must_use]

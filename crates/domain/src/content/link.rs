@@ -60,10 +60,10 @@ pub enum LinkError {
     Malformed,
 }
 
-/// The place `written`, decoded, names from the folder of `item`'s file, as components from the top of
+/// The place `written`, decoded, names from the folder of `file`, as components from the top of
 /// the repository, and whether it is written as a folder.
-fn resolve(item: &ContentId, written: &str) -> Result<(Vec<String>, bool), LinkError> {
-    let mut parts: Vec<String> = item.to_string().split('/').map(str::to_owned).collect();
+fn resolve(file: &str, written: &str) -> Result<(Vec<String>, bool), LinkError> {
+    let mut parts: Vec<String> = file.split('/').map(str::to_owned).collect();
     parts.pop();
     let folder = written.ends_with(['/', '.']);
     for segment in written.strip_suffix('/').unwrap_or(written).split('/') {
@@ -110,6 +110,16 @@ impl LinkTarget {
     ///
     /// The [`LinkError`] that says why it leads nowhere.
     pub fn of(item: &ContentId, written: &str, used: AddressUse) -> Result<Self, LinkError> {
+        Self::in_file(&item.to_string(), written, used)
+    }
+
+    /// Where `written` leads as [`Self::of`] says, in `file`, whose path starts at the top of the repository: a
+    /// pattern is no item (specs/036-content-components FR-020).
+    ///
+    /// # Errors
+    ///
+    /// The [`LinkError`] that says why it leads nowhere.
+    pub fn in_file(file: &str, written: &str, used: AddressUse) -> Result<Self, LinkError> {
         let written = written.trim();
         if written.is_empty() || !plain(written) {
             return Err(LinkError::Malformed);
@@ -134,7 +144,7 @@ impl LinkTarget {
         if path.is_empty() {
             return Err(LinkError::Malformed);
         }
-        let (parts, folder) = resolve(item, path)?;
+        let (parts, folder) = resolve(file, path)?;
         let root = parts.first().map(String::as_str);
         let named = parts.len() > 1 && !folder;
         let path = RepositoryPath::new(parts.join("/"));

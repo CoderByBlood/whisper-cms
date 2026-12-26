@@ -10,6 +10,7 @@ use domain::html::{AttributeName, ElementName};
 use domain::repository::RepositoryPath;
 
 use super::SiteRules;
+use super::check::Document;
 use super::validate::{Body, moved};
 use crate::configuration::{Position, Problem, ProblemCode};
 use crate::markup::{ContentMarkup, Excess, Refused};
@@ -20,15 +21,25 @@ const FOLDER_HELP: &str = "check the path; it starts from this file's folder";
 /// The links of an item's body to content files, each with its place in the item's file.
 pub(super) type FileLinks = Vec<(RepositoryPath, Position)>;
 
-/// The problems of `body`, the body of the item `id` at `file`, as
-/// `markup` finds them under `rules`; and its links to content files, for [`unknown_links`].
+/// What a body has.
+pub(super) struct FoundInBody {
+    /// What is wrong with it.
+    pub(super) problems: Vec<Problem>,
+    /// Its links to content files, for [`unknown_links`].
+    pub(super) links: FileLinks,
+    /// The body with what it uses, if that is something.
+    pub(super) uses: Option<Document>,
+}
+
+/// What `markup` finds under `rules` in `body`, that of the item or pattern in `file`, which is `path` from the top of
+/// the repository.
 pub(super) fn body_problems(
     markup: &impl ContentMarkup,
-    (id, file): (&ContentId, &Path),
+    (path, file): (&str, &Path),
     body: Body<'_>,
     rules: SiteRules<'_>,
-) -> (Vec<Problem>, FileLinks) {
-    let report = markup.inspect(body.text, rules.html);
+) -> FoundInBody {
+    let report = markup.inspect(body.text, rules.markup());
     let at = |problem: Problem, position| problem.at(moved(position, body.before));
     let mut problems: Vec<Problem> = report
         .excess
@@ -43,7 +54,7 @@ pub(super) fn body_problems(
         .collect();
     let mut links = FileLinks::new();
     for link in report.links {
-        match LinkTarget::of(id, &link.written, link.used) {
+        match LinkTarget::in_file(path, &link.written, link.used) {
             Ok(LinkTarget::ContentFile { path, .. }) => {
                 links.push((path, moved(link.position, body.before)));
             }
@@ -51,7 +62,17 @@ pub(super) fn body_problems(
             Err(error) => problems.push(at(bad_link(file, error), link.position)),
         }
     }
-    (problems, links)
+    FoundInBody {
+        problems,
+        links,
+        uses: (!report.uses.is_empty()).then(|| Document {
+            file: file.to_owned(),
+            path: path.to_owned(),
+            pattern: None,
+            before: body.before,
+            uses: report.uses,
+        }),
+    }
 }
 
 /// The problem of each link of `links`, those of one file with its entry, that names none of

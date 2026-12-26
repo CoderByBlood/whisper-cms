@@ -18,6 +18,7 @@ use domain::theme::{
     RouteTarget, ThemeAnswer, feed_headers, to_json,
 };
 
+use super::compose::Forms;
 use super::lookup::Asking;
 use super::{ActiveTheme, Themes};
 use crate::extensions::{
@@ -760,6 +761,9 @@ where
                     assets: theme.assets(),
                 };
                 let (engine, metrics) = (&self.themes.engine, self.site.metrics);
+                // The bodies of a feed have no components that can get a form.
+                let forms = Forms::new((engine, metrics), theme, templates, settings);
+                let context = forms.within(context);
                 render(
                     engine,
                     metrics,

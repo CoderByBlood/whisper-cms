@@ -41,7 +41,7 @@ fn a_type_slug_is_ascii_lowercase_letters_digits_and_single_hyphens() {
 
 #[test]
 fn posts_pages_and_taxonomies_are_reserved() {
-    for reserved in ["posts", "pages", "taxonomies"] {
+    for reserved in ["posts", "pages", "taxonomies", "patterns"] {
         assert_eq!(slug(reserved).map(|s| s.is_reserved()), Some(true));
     }
     assert_eq!(slug("recipes").map(|s| s.is_reserved()), Some(false));

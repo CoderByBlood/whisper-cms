@@ -40,7 +40,11 @@ fn link(name: &str, address: &str) -> Link {
 fn cleaned(html: &str) -> CleanedHtml {
     let html = html.to_owned();
     let outline = Vec::new();
-    CleanedHtml::from(RenderedContent { html, outline })
+    CleanedHtml::from(RenderedContent {
+        html,
+        outline,
+        uses: Vec::new(),
+    })
 }
 
 /// A site with `widgets` in its sidebar.

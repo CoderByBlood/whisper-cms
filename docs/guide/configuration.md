@@ -87,7 +87,7 @@ kinds = ["posts"]
 | `site.theme` | string | no | — | The name of a theme, `publisher/name`: the one [extension](extensions.md) that shows the site. For a [child theme](child-themes.md), name the child; its parent is found by its manifest. Without it, or when it cannot be loaded, the site is shown on WhisperCMS's built-in pages. |
 | `site.plugin_order` | array of strings | no | — | The names of [plugins](extensions.md), `publisher/name`, that run before all others, in this order: at most 1,000, each once. Plugins that it does not name follow by their full names. When two plugins want the same, the first wins. |
 | `taxonomies` | table | no | — | At most 32 entries, each a [custom taxonomy](#custom-taxonomies) keyed by its slug: 1–32 lowercase letters, digits, and `-`. A slug may not be `categories` or `tags`, which are built in, nor a front-matter field (`title`, `slug`, `status`, `author`, `date`, `updated`, `excerpt`, `featured_image`, `template`, `sticky`, `parent`). |
-| `types` | table | no | — | At most 32 entries, each a [custom content type](#custom-content-types) keyed by its slug: 1–32 lowercase ASCII letters, digits, and `-`. A slug may not be `posts`, `pages`, or `taxonomies`, which are folders of `content/` already, nor a taxonomy's slug. |
+| `types` | table | no | — | At most 32 entries, each a [custom content type](#custom-content-types) keyed by its slug: 1–32 lowercase ASCII letters, digits, and `-`. A slug may not be `posts`, `pages`, `taxonomies`, or `patterns`, which are folders of `content/` already, nor a taxonomy's slug. |
 | `fields` | table | no | — | The [custom fields](#custom-fields) of each kind: a table keyed by `posts`, `pages`, or a declared type's slug, each holding at most 64 fields keyed by name, 8 of them queryable. |
 | `permalinks.posts` | string | no | `"/{year}/{month}/{day}/{slug}/"` | A [structure](#permalinks) of tokens and words; `{category}` may be used. |
 | `permalinks.category_base` | string | no | `"category"` | A [base](#permalinks): category archives are at `/<base>/<path>/`. |
@@ -809,7 +809,7 @@ redirect leads from, so reports are safe to share. At most 50 problems are liste
 | `wrong-type` | A setting has the wrong kind of value. |
 | `invalid-value` | A setting's value breaks its rule. |
 | `duplicate-branch` | Two environments name the same branch. |
-| `reserved-name` | A declared taxonomy's slug is `categories`, `tags`, or a front-matter field; or a declared type's slug is `posts`, `pages`, `taxonomies`, or a taxonomy's. |
+| `reserved-name` | A declared taxonomy's slug is `categories`, `tags`, or a front-matter field; or a declared type's slug is `posts`, `pages`, `taxonomies`, `patterns`, or a taxonomy's. |
 | `credential-in-address` | An address contains a user name or password. |
 | `insecure-address` | A repository address uses `http://` or `git://`, or a redirect leads to an `http://` address. |
 | `redirect-loop` | Redirects lead back to one another, or more than 10 follow one another. |

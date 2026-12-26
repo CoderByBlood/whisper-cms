@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use domain::address::{Address, PageNumber};
+use domain::component::Components;
 use domain::configuration::SiteConfiguration;
 use domain::content::{ContentId, ContentItem, ContentKind};
 use domain::repository::CommitId;
@@ -249,14 +250,18 @@ impl SiteSearchError {
 pub fn search_site<S: IndexStore>(
     store: &S,
     checked_out: &CommitId,
-    site: &SiteConfiguration,
+    (site, components): (&SiteConfiguration, &Components),
     moment: Timestamp,
     question: &SiteQuestion<'_>,
     metrics: &impl Metrics,
 ) -> Result<SearchReport, SiteSearchError> {
     let index = store.open()?;
     let build = index.build();
-    same_site(build, checked_out, SiteRules::of(site))?;
+    same_site(
+        build,
+        checked_out,
+        SiteRules::of(site).with_components(components),
+    )?;
     let terms = SearchTerms::read(question.typed, build.language.as_ref());
     let all = searched_kinds(build, site);
     let visitors = Visitors::new(&index, moment);

@@ -315,6 +315,7 @@
             "endpoints",
             "services",
             "widgets",
+            "components",
             "tells_of_visitors"
           ],
           "additionalProperties": false,
@@ -428,6 +429,13 @@
                     "type": "string"
                   }
                 }
+              }
+            },
+            "components": {
+              "description": "The components that the plugin offers to content, in the order of their names (specs/036-content-components). Empty for one that offers none, and for a theme.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/component"
               }
             },
             "tells_of_visitors": {
@@ -618,6 +626,7 @@
         "locations",
         "regions",
         "widgets",
+        "components",
         "not_accepted",
         "not_accepted_in_feeds",
         "events",
@@ -823,6 +832,13 @@
                 "type": "string"
               }
             }
+          }
+        },
+        "components": {
+          "description": "The components that the plugin offers to content, in the order of their names (specs/036-content-components). Empty for one that offers none, and for a theme.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/component"
           }
         },
         "not_accepted": {
@@ -1443,132 +1459,7 @@
           "description": "The fields of each entry of a group. Empty for the other types.",
           "type": "array",
           "items": {
-            "description": "A field.",
-            "type": "object",
-            "required": [
-              "name",
-              "type",
-              "list",
-              "label",
-              "description",
-              "required",
-              "default",
-              "min",
-              "max",
-              "min_length",
-              "max_length",
-              "min_count",
-              "max_count",
-              "values",
-              "fields"
-            ],
-            "additionalProperties": false,
-            "properties": {
-              "name": {
-                "description": "Its name in the manifest.",
-                "type": "string"
-              },
-              "type": {
-                "description": "What its value is.",
-                "enum": [
-                  "text",
-                  "long_text",
-                  "integer",
-                  "decimal",
-                  "boolean",
-                  "date",
-                  "choice",
-                  "color",
-                  "address",
-                  "media"
-                ]
-              },
-              "list": {
-                "description": "Whether it takes a list of them.",
-                "type": "boolean"
-              },
-              "label": {
-                "description": "What people call it, if the manifest says so.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "description": {
-                "description": "What it is for, if the manifest says so.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "required": {
-                "description": "Whether it needs a value.",
-                "type": "boolean"
-              },
-              "default": {
-                "description": "What it is without a value of its own; `null` when it has no default."
-              },
-              "min": {
-                "description": "The least number or the first date.",
-                "type": [
-                  "number",
-                  "string",
-                  "null"
-                ]
-              },
-              "max": {
-                "description": "The greatest number or the last date.",
-                "type": [
-                  "number",
-                  "string",
-                  "null"
-                ]
-              },
-              "min_length": {
-                "description": "The fewest characters.",
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 0
-              },
-              "max_length": {
-                "description": "The most characters.",
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 0
-              },
-              "min_count": {
-                "description": "The fewest values of a list, or entries of a group.",
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 0
-              },
-              "max_count": {
-                "description": "The most values of a list, or entries of a group.",
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 0
-              },
-              "values": {
-                "description": "What a choice is one of. Empty for the other types.",
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "fields": {
-                "description": "Empty: a field has none.",
-                "type": "array",
-                "maxItems": 0
-              }
-            }
+            "$ref": "#/$defs/field"
           }
         },
         "sources": {
@@ -1631,6 +1522,176 @@
             "site",
             "whisper"
           ]
+        }
+      }
+    },
+    "field": {
+      "description": "A field.",
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "list",
+        "label",
+        "description",
+        "required",
+        "default",
+        "min",
+        "max",
+        "min_length",
+        "max_length",
+        "min_count",
+        "max_count",
+        "values",
+        "fields"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Its name in the manifest.",
+          "type": "string"
+        },
+        "type": {
+          "description": "What its value is.",
+          "enum": [
+            "text",
+            "long_text",
+            "integer",
+            "decimal",
+            "boolean",
+            "date",
+            "choice",
+            "color",
+            "address",
+            "media"
+          ]
+        },
+        "list": {
+          "description": "Whether it takes a list of them.",
+          "type": "boolean"
+        },
+        "label": {
+          "description": "What people call it, if the manifest says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "What it is for, if the manifest says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "required": {
+          "description": "Whether it needs a value.",
+          "type": "boolean"
+        },
+        "default": {
+          "description": "What it is without a value of its own; `null` when it has no default."
+        },
+        "min": {
+          "description": "The least number or the first date.",
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "description": "The greatest number or the last date.",
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "min_length": {
+          "description": "The fewest characters.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_length": {
+          "description": "The most characters.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "min_count": {
+          "description": "The fewest values of a list, or entries of a group.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_count": {
+          "description": "The most values of a list, or entries of a group.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "values": {
+          "description": "What a choice is one of. Empty for the other types.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "description": "Empty: a field has none.",
+          "type": "array",
+          "maxItems": 0
+        }
+      }
+    },
+    "component": {
+      "description": "A component that content can use (docs/guide/components.md).",
+      "type": "object",
+      "required": [
+        "tag",
+        "description",
+        "inside",
+        "inline",
+        "values",
+        "example"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tag": {
+          "description": "What an author writes between `<` and `>`.",
+          "type": "string"
+        },
+        "description": {
+          "description": "What it is for, in the words of its author.",
+          "type": "string"
+        },
+        "inside": {
+          "description": "Whether something stands between its tags.",
+          "type": "boolean"
+        },
+        "inline": {
+          "description": "Whether it stands in a sentence. Any other stands on its own.",
+          "type": "boolean"
+        },
+        "values": {
+          "description": "Its values, in the order of the declaration, each as a field of a group of settings.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        },
+        "example": {
+          "description": "A use of it, with the values that it needs.",
+          "type": "string"
         }
       }
     }

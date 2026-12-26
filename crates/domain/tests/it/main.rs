@@ -5,6 +5,8 @@ mod address_pattern;
 mod addresses;
 mod anchors;
 mod certificate;
+mod component;
+mod component_form;
 mod configuration;
 mod content_dates;
 mod content_properties;

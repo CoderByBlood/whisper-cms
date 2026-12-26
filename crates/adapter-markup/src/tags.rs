@@ -2,6 +2,8 @@
 //! back (specs/016-content-rendering research R4).
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::ops::Range;
 
 use html5ever::Attribute;
 use html5ever::buffer_queue::BufferQueue;
@@ -128,12 +130,12 @@ pub(crate) fn write(tokens: &[Token]) -> String {
     html
 }
 
-/// Where the start tags of some HTML are.
+/// Where the tags of some HTML are.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Scan {
-    /// The byte offset of each start tag's `<`, in order, but for `<plaintext>`: one for each
-    /// [`Token::Open`].
-    pub(crate) opens: Vec<usize>,
+    /// The byte offset of each tag's `<`, in order, but for a start of `<plaintext>`: one for each [`Token::Open`]
+    /// and [`Token::Close`], and whether it is a start.
+    pub(crate) tags: Vec<(usize, bool)>,
     /// The most attributes on one tag.
     pub(crate) most_attributes: usize,
     /// Where the tag starts that ends before its `>`, if one does.
@@ -157,12 +159,14 @@ pub(crate) fn scan(html: &str) -> Scan {
             }
             Some('!' | '?') => after(html, start, ">").map(|end| end + 1),
             Some('/') if next.next().is_some_and(|c| c.is_ascii_alphabetic()) => {
-                tag(html, start + 2, &mut found)
+                let end = tag(html, start + 2, &mut found);
+                found.tags.extend(end.map(|_| (start, false)));
+                end
             }
             Some(c) if c.is_ascii_alphabetic() => {
                 let end = tag(html, start + 1, &mut found);
                 if end.is_some() && name_of(rest.get(1..).unwrap_or_default()) != "plaintext" {
-                    found.opens.push(start);
+                    found.tags.push((start, true));
                 }
                 end.and_then(|end| content_end(html, start, end, &mut found))
             }
@@ -193,6 +197,19 @@ fn after(html: &str, from: usize, part: &str) -> Option<usize> {
 /// Reads the name and attributes of the tag whose name starts at `from`, and gives the offset
 /// after its `>`; `None` when it has none.
 fn tag(html: &str, from: usize, found: &mut Scan) -> Option<usize> {
+    let mut attributes = 0;
+    let (end, _) = attributes_of(html, from, |_| attributes += 1)?;
+    found.most_attributes = found.most_attributes.max(attributes);
+    Some(end)
+}
+
+/// Gives `found` the place of the name of each attribute of the tag whose name starts at `from`, and gives the
+/// offset after its `>`, and whether a `/` that is no part of a value is before that; `None` when it has none.
+fn attributes_of(
+    html: &str,
+    from: usize,
+    mut found: impl FnMut(Range<usize>),
+) -> Option<(usize, bool)> {
     let bytes = html.as_bytes();
     let is = |at: usize, stops: &[u8]| bytes.get(at).is_some_and(|byte| stops.contains(byte));
     let until = |mut at: usize, stops: &[u8]| {
@@ -208,17 +225,18 @@ fn tag(html: &str, from: usize, found: &mut Scan) -> Option<usize> {
         at
     };
     let mut at = until(from, b" \t\n\r\x0c/>");
-    let mut attributes = 0;
-    loop {
+    let single = loop {
+        let before = at;
         at = past(at, b" \t\n\r\x0c/");
         match bytes.get(at) {
             None => return None,
-            Some(b'>') => break,
+            Some(b'>') => break at > before && is(at - 1, b"/"),
             Some(_) => {}
         }
-        attributes += 1;
         // A `=` before any name is part of the name.
-        at = past(until(at + 1, b" \t\n\r\x0c/>="), b" \t\n\r\x0c");
+        let end = until(at + 1, b" \t\n\r\x0c/>=");
+        found(at..end);
+        at = past(end, b" \t\n\r\x0c");
         if is(at, b"=") {
             at = past(at + 1, b" \t\n\r\x0c");
             at = match bytes.get(at) {
@@ -226,9 +244,22 @@ fn tag(html: &str, from: usize, found: &mut Scan) -> Option<usize> {
                 _ => until(at, b" \t\n\r\x0c>"),
             };
         }
-    }
-    found.most_attributes = found.most_attributes.max(attributes);
-    Some(at + 1)
+    };
+    Some((at + 1, single))
+}
+
+/// The names, in lowercase, of the attributes that the start tag at `start` has more than once, one for each time
+/// after the first; and whether the tag ends with `/>`. Reading the tag keeps only the first.
+pub(crate) fn repeated(html: &str, start: usize) -> (Vec<String>, bool) {
+    let mut names = BTreeSet::new();
+    let mut again = Vec::new();
+    let end = attributes_of(html, start + 1, |place| {
+        let name = html.get(place).unwrap_or_default().to_ascii_lowercase();
+        if !names.insert(name.clone()) {
+            again.push(name);
+        }
+    });
+    (again, end.is_some_and(|(_, single)| single))
 }
 
 /// The offset after the `>` of the tag whose `<` is at `start`; `None` when it has none.

@@ -54,6 +54,13 @@ impl<I: ContentIndex> ContentIndex for Nth<I> {
         self.index.build()
     }
 
+    fn pattern(
+        &self,
+        name: &domain::content::PatternName,
+    ) -> Result<Option<String>, application::index::IndexError> {
+        self.read()?.pattern(name)
+    }
+
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
         self.read()?.get(id)
     }

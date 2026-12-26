@@ -94,6 +94,36 @@ fn settings_come_from_the_cargo_manifest() -> Result<(), ToolchainError> {
     Ok(())
 }
 
+/// specs/036-content-components contracts/sdk.md: components come from the project, read as those of a manifest.
+#[test]
+fn components_come_from_the_cargo_manifest() -> Result<(), String> {
+    let compilers = Compilers::default();
+    let root = scratch()?;
+    let read = |components: &str| -> Result<_, String> {
+        package(
+            root.path(),
+            &format!("[package.metadata.whispercms]\n{components}"),
+            "",
+        )?;
+        Ok(compilers.settings(root.path(), Language::Rust))
+    };
+    let key = "components.key = { description = \"A key\", inside = true, form = \"<div>{{ inside }}</div>\" }\n";
+    let settings = read(key)?.map_err(|error| format!("{error:?}"))?;
+    let names: Vec<_> = settings
+        .components
+        .all()
+        .iter()
+        .map(|one| one.name().as_str())
+        .collect();
+    assert_eq!(names, ["key"]);
+    let reason = "`package.metadata.whispercms.components` must be a table, but is an integer; expected a table";
+    let refused = ToolchainError::Refused {
+        reason: reason.to_owned(),
+    };
+    assert_eq!(read("components = 1\n")?, Err(refused));
+    Ok(())
+}
+
 #[test]
 fn a_plugin_compiles_to_a_module_that_the_host_accepts() -> Result<(), ToolchainError> {
     let built = compile(&fixture("rust", "two"))?;

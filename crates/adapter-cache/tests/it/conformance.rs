@@ -25,6 +25,7 @@ fn made(items: &MemoryItems, name: &str, size: usize) -> bool {
             content: Arc::new(RenderedContent {
                 html: "x".repeat(size),
                 outline: Vec::new(),
+                uses: Vec::new(),
             }),
             validity: Validity::default(),
         })

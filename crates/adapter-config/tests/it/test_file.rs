@@ -17,8 +17,9 @@ use application::extensions::parse_manifest;
 use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
-    EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, GivenSettings, Inputs, Level,
-    Line, MadeUpAnswer, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
+    ComponentUse, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, GivenSettings,
+    Inputs, Level, Line, MadeUpAnswer, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile,
+    Trial,
 };
 use domain::extension::{Capability, EventName, HostCall, Manifest};
 use domain::feed::FeedFormat;
@@ -155,6 +156,7 @@ expect.outcome = "not-subscribed"
     let expected = TestFile {
         site: None,
         tests: vec![Trial {
+            component: None,
             name: "everything".to_owned(),
             moment: None,
             secrets: BTreeMap::new(),
@@ -305,7 +307,7 @@ fn each_refusal_has_its_line_and_column() {
         // Line 4 is the first after the name.
         (
             "color = 1\n",
-            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `settings`, `refused_settings`, `start`, and `step`",
+            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `settings`, `refused_settings`, `start`, `step`, and `component`",
         ),
         (
             "[[test.step]]\nsend = \"request.received\"\nstatus = 200\n",
@@ -365,7 +367,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "name2 = 1\nstart = 3\n",
-            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `settings`, `refused_settings`, `start`, and `step`",
+            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `settings`, `refused_settings`, `start`, `step`, and `component`",
         ),
     ];
     for (test, expected) in cases {
@@ -1489,5 +1491,77 @@ fn a_moment_is_in_utc() {
             problems[0].to_string(),
             "4:10: `moment` must be a date and a time in UTC, such as 2026-12-21T09:00:00Z"
         );
+    }
+}
+
+/// specs/036-content-components contracts/sdk.md: a test of a component, which has no steps.
+#[test]
+fn a_test_of_a_component_has_markdown_and_what_comes_of_it() {
+    let file = read(
+        "format = 1\n[[test]]\nname = \"a\"\ncomponent = \"\"\"\n<acme-hello-notice>\n\"\"\"\n\
+         expect = { html = \"<p>x</p>\", problems = [\"unknown-value\", \"missing-value\"] }\n\
+         [[test]]\nname = \"b\"\ncomponent = \"x\"\nexpect.html = \"\"\n",
+    );
+    let uses: Vec<_> = file
+        .tests
+        .iter()
+        .map(|test| test.component.clone())
+        .collect();
+    assert_eq!(
+        uses,
+        [
+            Some(ComponentUse {
+                body: "<acme-hello-notice>\n".to_owned(),
+                html: Some("<p>x</p>".to_owned()),
+                problems: vec!["unknown-value".to_owned(), "missing-value".to_owned()],
+            }),
+            Some(ComponentUse {
+                body: "x".to_owned(),
+                html: Some(String::new()),
+                problems: vec![],
+            }),
+        ]
+    );
+    assert!(file.tests.iter().all(|test| test.steps.is_empty()));
+
+    let theme = refused(
+        "format = 1\n[[test]]\nname = \"a\"\ncomponent = \"x\"\nexpect.html = \"\"\n",
+        &plain(),
+    );
+    assert_eq!(
+        theme,
+        ["4:13: `component` is only for the tests of a plugin"]
+    );
+
+    let nothing = "a test with `component` must say in `expect` what visitors get, as `html`, or which `problems` there \
+                   are";
+    let codes = "it is one of `unknown-component`, `component-taken`, `unknown-value`, `invalid-component-value`, \
+                 `missing-value`, `misplaced-component`, `unknown-pattern`, `pattern-loop`, and `too-many-components`";
+    for (test, expected) in [
+        ("component = \"x\"\n", vec![format!("4:13: {nothing}")]),
+        ("component = \"x\"\nexpect = {}\n", vec![format!("5:10: {nothing}")]),
+        (
+            "component = 1\nexpect = { html = 2, page = \"x\" }\n",
+            vec![
+                "4:13: `component` must be a string, not an integer".to_owned(),
+                "5:19: `html` must be a string, not an integer".to_owned(),
+                "5:22: `page` is not a key of `expect` of a test with `component`; its keys are `html`, and `problems`"
+                    .to_owned(),
+            ],
+        ),
+        (
+            "component = \"x\"\ngrants = []\nexpect = { problems = [\"wrong\", 1] }\n",
+            vec![
+                "5:1: `grants` is not a key of a test with `component`; its keys are `name`, `component`, and `expect`"
+                    .to_owned(),
+                format!("6:24: `wrong` is nothing that can be wrong with a component; {codes}"),
+                "6:33: a problem must be a string, not an integer".to_owned(),
+            ],
+        ),
+    ] {
+        assert_eq!(refused(
+                &format!("format = 1\n[[test]]\nname = \"a\"\n{test}"),
+                &hello()
+            ), expected, "{test}");
     }
 }

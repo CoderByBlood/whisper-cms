@@ -25,6 +25,7 @@ use super::{
     site_configuration,
 };
 use crate::cli::{ExtensionInstallArgs, InstanceArgs};
+use crate::component;
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::report::ExitStatus;
 use crate::validate::{files_json, notices_json};
@@ -173,6 +174,7 @@ fn text(installed: &Installed, path: &str, at: Option<&str>) -> String {
         + &routes(package)
         + &places::lines_of(&manifest.templates)
         + &places::widgets_of([manifest])
+        + &component::lines_of([manifest])
         + &refusals(manifest);
     let what = match &installed.outcome {
         InstallOutcome::Unchanged => {

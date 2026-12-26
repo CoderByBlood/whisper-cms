@@ -317,6 +317,7 @@ impl FeedSite {
         let view = SiteView {
             index: &index,
             site: &self.settings,
+            components: domain::component::Components::NONE,
             about: &AboutSite::default(),
             rendered: &FakeRenderedItems::new(1 << 20),
             markup: &FakeMarkup,
