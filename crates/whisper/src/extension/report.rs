@@ -10,6 +10,7 @@ use application::extensions::{
     CheckError, CheckedPackage, CheckedSettings, Notice, PlaceError, Trust, first_problem,
     grant_advice,
 };
+use application::themes::TakeError;
 use domain::extension::{Capability, HomePage, HostInterface, Manifest, ShownText};
 use domain::plugin_event::EventShape;
 use domain::policy::PolicySet;
@@ -51,6 +52,20 @@ pub struct Refusal {
     invalid: Option<(Invalid, &'static str)>,
 }
 
+impl Done {
+    /// This, whose report in JSON has `more` fields too.
+    pub fn with(mut self, more: [(&str, Value); 3]) -> Self {
+        let more = more
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value));
+        let fields = self.fields.as_object_mut().into_iter();
+        fields
+            .zip([more])
+            .for_each(|(fields, more)| fields.extend(more));
+        self
+    }
+}
+
 impl Refusal {
     pub fn new(status: ExitStatus, reason: &'static str, message: String) -> Self {
         Self {
@@ -79,6 +94,19 @@ impl Refusal {
         }
     }
 
+    /// Child themes in the site do not fit the package, as `message` says, with these problems.
+    pub fn of_children(message: String, invalid: Invalid) -> Self {
+        Self {
+            status: ExitStatus::Failure,
+            message,
+            ..Self::invalid_site(
+                "child-does-not-fit",
+                invalid,
+                "a child theme that would not work any more",
+            )
+        }
+    }
+
     /// The project has problems, each with its code.
     pub fn invalid_project(invalid: Invalid) -> Self {
         let reason =
@@ -89,6 +117,12 @@ impl Refusal {
             message: invalid.summary("the project"),
             invalid: Some((invalid, "the project")),
         }
+    }
+
+    /// This, after `done` was found.
+    pub fn after(mut self, done: &str) -> Self {
+        self.message = format!("{done}: {}", self.message);
+        self
     }
 
     /// There is no folder at `path`, or it cannot be reached.
@@ -106,14 +140,29 @@ impl Refusal {
 
     /// The package at `folder` was not accepted.
     pub fn of_check(folder: &Path, error: CheckError) -> Self {
+        Self::of_theme(folder, error, "the package")
+    }
+
+    /// The theme at `folder`, `subject`, was not accepted.
+    pub fn of_theme(folder: &Path, error: CheckError, subject: &'static str) -> Self {
         let reason = error.code().as_str();
         match error {
-            CheckError::Refused(invalid) => Self::invalid_files(reason, invalid, "the package"),
+            CheckError::Refused(invalid) => Self::invalid_files(reason, invalid, subject),
             error => Self::new(
                 ExitStatus::NoInput,
                 reason,
                 format!("{}: {error}", folder.display()),
             ),
+        }
+    }
+
+    /// Files of a parent cannot be had.
+    pub fn of_taking(error: TakeError) -> Self {
+        Self {
+            status: ExitStatus::Failure,
+            reason: error.reason(),
+            message: error.to_string(),
+            invalid: error.into_problems().zip(Some("the parent")),
         }
     }
 

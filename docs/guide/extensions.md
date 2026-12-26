@@ -376,6 +376,7 @@ one that requests it as optional receives only the events of the system.
 | `events-not-matched` | An installed plugin needs an event of another, and the two do not fit, so a server does not load it. Only an install tells of this as a notice. | Install the other plugin, or versions that fit. |
 | `events-left-out` | A plugin runs without an event of another that does not fit. | The same, if you want the plugin to have it. |
 | `never-emitted` | A plugin listens to one that may not emit events. | Grant the other `emit-events`, if you want to allow it. |
+| `parent-needed` | A child theme was installed, and its parent is not there, or does not fit it. | Install a version of the parent that fits, before you commit. |
 | `proof-dropped` | Anybody can send messages to an endpoint, where the version before needed a proof of who sent them. | Ask the publisher why, before you commit the new version. |
 | `requests-not-observed` | A plugin listens to others and may not observe requests, so it is told only of what they emit while the server starts or stops. | Grant it `observe-requests`, if you want to allow it. |
 | `service-not-granted` | A plugin may call some of its services, and this one is not granted. | Add it to `services` in the grant, if you want to allow it. |
@@ -1182,6 +1183,7 @@ x-whisper-proposals: acme/seo header x-robots-tag applied, acme/shop html body-e
 | ------ | ----------- |
 | `X-Whisper-Route` | the route of the theme that answered |
 | `X-Whisper-Template` | the names of [templates](themes.md#which-template-shows-a-page) that were tried for the page, each with `-`, and last the one that is `used` |
+| `X-Whisper-Template-Theme` | the theme that this template is from, which tells the files of a [child theme](child-themes.md) from those of its parent |
 | `X-Whisper-Handlers` | each handler that ran, with its event, how it ended, and how long it took |
 | `X-Whisper-Proposals` | each proposal with its kind, its header or place, and its decision; and refused ones, as `refused:` and the reason |
 
@@ -2353,6 +2355,9 @@ homepage = "https://acme.example/gallery"
 | `description` | string | no | — | What it does, on one line of at most 500 characters. |
 | `license` | string | no | — | Its licence, such as `Apache-2.0`, at most 100 characters. |
 | `homepage` | string | no | — | Where to read more: an `https` or `http` address without credentials. |
+| `parent.id` | string | no | — | The theme that this one builds on, as `publisher/name`; themes only, with `parent.version`. |
+| `parent.version` | string | no | — | The versions of the parent that it works with, such as `^0.1`. |
+| `defaults` | table | no | — | Values for settings that the parent declares, where the site gives none; themes with a parent only. |
 | `capabilities` | table | no | — | The capabilities it requests, each a `[capabilities.<name>]` table. |
 | `events` | array of strings | no | — | The events it subscribes to, such as `["request.received"]`; plugins only. |
 | `emits` | table | no | — | The events it defines for other plugins, each an `[emits."<name>"]` table; plugins only. |
@@ -2441,13 +2446,25 @@ one type, as `item:recipes`. A theme offers at most 50, and a plugin has no such
 
 `[settings.<name>]` declares a [setting](#settings) that a site can give a value. A plugin or a theme with any requests `read-settings`.
 
+`[parent]` makes a theme a [child](child-themes.md) of another. It has no `module.wasm`, and of the settings above that say what code does it can have none: no `routes`, no `events`, no
+`templates.hierarchy`, and no capability but `read-settings`. What it leaves out of `[accepts]` is as its parent says. `[defaults]` has other values for settings that the parent declares:
+
+```toml
+[parent]
+id = "whispercms/default"
+version = "^0.1"
+
+[defaults]
+accent = "#8a1538"
+```
+
 Any other setting is refused. `agents` is refused with `not-supported-yet`: a later version of WhisperCMS will
 support it.
 
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.9` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.10` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -2460,7 +2477,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.9. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.10. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -2853,6 +2870,16 @@ A package is refused with every problem that can be found, each with its file an
 | `offer-without-template` | A theme offers a template to authors that it does not have, or one that makes a feed. | Add the template, or delete the offer. |
 | `plugin-templates` | A plugin has `[templates]`, which only themes have. | Delete it, or make it a theme. |
 | `plugin-accepts` | A plugin has `[accepts]`, which only themes have. | Delete it, or make it a theme. |
+| `not-a-child` | `[parent]` or `[defaults]` in a plugin, or `[defaults]` in a theme without a parent. | Delete it, or name the parent of the theme in `[parent]`. |
+| `child-with-code` | A theme with a parent has a module, or something in its manifest that only code has a use for. | Delete it: the code of the parent runs. |
+| `own-parent` | A theme names itself as its parent. | Name the theme that it builds on, or delete `[parent]`. |
+| `parent-not-installed` | The parent of a theme is not installed in the site. | Install it. |
+| `parent-refused` | The parent of a theme is installed, and is refused itself. | Do what its own problem says. |
+| `parent-not-a-theme` | The parent of a theme is a plugin. | Correct `parent.id`. |
+| `parent-has-parent` | The parent of a theme has a parent too. | Name a theme without a parent. |
+| `parent-version` | The installed version of the parent is none that the theme works with. | Install a version of either that fits the other. |
+| `case-differs` | A file of a theme has the name of one of its parent but for capitals. | Rename it to that name to take its place, or to another. |
+| `setting-taken` | A theme declares a setting that its parent has too. | Rename it, or give the parent's another value in `[defaults]`. |
 | `route-syntax` | A route is not written as routes are. | Write it as `GET post`, or as `GET /projects/{name}/`. |
 | `route-method` | A route is for another method than `GET`. | Write `GET`, which also answers `HEAD`. |
 | `route-kind` | A route names a page kind that does not exist. | Correct its name. |

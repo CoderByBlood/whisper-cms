@@ -17,7 +17,9 @@ visitors, and with which values: [Themes](themes.md).
   `parts/nav`. The name of an XML template keeps its ending: `templates/feed.xml` is `feed.xml`.
 - The manifest names the language they are written in, with `template_language = "jinja"`. A theme
   with templates must name it; a plugin names none.
-- A theme has at most 1,000 templates, each of at most 1 MiB of UTF-8 text.
+- A theme has at most 1,000 templates, each of at most 1 MiB of UTF-8 text. A [child theme](child-themes.md) and its parent have as many together.
+- In a child theme, `parent:` before a name in `extends` and `include` means the parent's own template: `{% extends "parent:layout" %}`. Every
+  other name is that of the child's template, if there is one, and otherwise the parent's.
 
 To try a template, give `whisper theme render` the theme's folder, the template's name, and a
 context with the values it shows. The folder need not be signed, nothing is written, and the theme's

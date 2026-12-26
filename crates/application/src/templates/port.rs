@@ -17,6 +17,9 @@ pub struct TemplateSource<'a> {
     pub file: &'a Path,
     /// Its bytes, which may not be UTF-8.
     pub text: &'a [u8],
+    /// Whether it is the parent theme's own template, for a child theme's that names it as
+    /// `parent:<name>` (specs/033-child-themes research R4). It may have the name of another.
+    pub original: bool,
 }
 
 /// What a rendering needs besides its context.
@@ -78,6 +81,10 @@ pub trait TemplateEngine {
     /// The compiled templates of a theme that has `assets`, each by its path below `assets/`, or
     /// every problem of every template (research R10 of
     /// specs/023-template-engine), in the order of the files and of their places in them.
+    ///
+    /// A source that is an [`original`](TemplateSource::original) is compiled only if another that is
+    /// none names it as [`PARENT`](domain::template::PARENT) and its name. Otherwise it has no problem,
+    /// and it is never among the [`Self::names`] or the [`Self::parts`].
     ///
     /// # Errors
     ///

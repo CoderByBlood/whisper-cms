@@ -6,14 +6,18 @@
 
 mod active;
 mod answer;
+mod author;
 mod built_in;
 mod check;
 pub(crate) mod facts;
+mod inherit;
 mod lookup;
 
 pub use active::{ActiveTheme, Themes};
 pub use answer::{Chosen, Shown, SitePage, Wanted, WithoutTheme, answer};
 pub(crate) use answer::{answer_watched, step_of};
+pub use author::{Part, Share, TakeError, listed, taken};
 pub use built_in::BuiltInPages;
-pub(crate) use check::hidden_routes;
 pub use check::{NotShown, check_addresses, check_order, check_site, never_accepted};
+pub(crate) use check::{Showing, hidden_routes};
+pub use inherit::{Parts, ResolvedTheme, Unfit, inherit, named_parent, parent_of, without_parent};

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use super::TemplateName;
+use super::{PARENT, TemplateName};
 
 /// Why a rendering stopped (research R10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,12 +44,14 @@ impl RenderReason {
 
 /// A rendering that stopped: why, and where. It never holds a value of the context.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-#[error("{template}:{line}:{column}: {}", reason.says())]
+#[error("{}{template}:{line}:{column}: {}", if *original { PARENT } else { "" }, reason.says())]
 pub struct RenderFailure {
     /// Why.
     pub reason: RenderReason,
     /// The template where it stopped.
     pub template: TemplateName,
+    /// Whether it is the parent theme's own template of that name, which a child theme's names as `parent:<name>`.
+    pub original: bool,
     /// The line, from 1; 0 when not known.
     pub line: u32,
     /// The column in characters, from 1; 0 when not known.

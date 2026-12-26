@@ -1,6 +1,6 @@
 //! What a theme accepts, and what becomes of a proposal (research R10).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::{Detour, Place, Proposal, ProposalKind};
 use crate::feed::FeedPlace;
@@ -84,8 +84,8 @@ impl AcceptanceRule {
 /// What a theme accepts: everything but what it refuses, for pages and for feeds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AcceptanceRules {
-    /// What it refuses for pages.
-    refused: BTreeSet<AcceptanceRule>,
+    /// What it says about pages.
+    pages: BTreeMap<AcceptanceRule, bool>,
     /// What it says about feeds.
     feeds: BTreeMap<AcceptanceRule, bool>,
 }
@@ -101,9 +101,45 @@ impl AcceptanceRules {
     /// ```
     #[must_use]
     pub fn refusing(refused: impl IntoIterator<Item = AcceptanceRule>) -> Self {
+        Self::saying(refused.into_iter().map(|rule| (rule, false)))
+    }
+
+    /// The rules of a theme that says `said` about pages: whether it accepts each. It accepts what it says
+    /// nothing about.
+    ///
+    /// ```
+    /// use domain::proposal::{AcceptanceRule, AcceptanceRules};
+    ///
+    /// let rules = AcceptanceRules::saying([(AcceptanceRule::Status, false), (AcceptanceRule::Headers, true)]);
+    /// assert!(rules.refused().eq([AcceptanceRule::Status]));
+    /// ```
+    #[must_use]
+    pub fn saying(said: impl IntoIterator<Item = (AcceptanceRule, bool)>) -> Self {
         Self {
-            refused: refused.into_iter().collect(),
+            pages: said.into_iter().collect(),
             feeds: BTreeMap::new(),
+        }
+    }
+
+    /// These rules of a child theme, and what its `parent` says where it says nothing itself, for pages and for
+    /// feeds.
+    ///
+    /// ```
+    /// use domain::proposal::{AcceptanceRule, AcceptanceRules};
+    ///
+    /// let parent = AcceptanceRules::refusing([AcceptanceRule::Status, AcceptanceRule::Headers]);
+    /// let child = AcceptanceRules::saying([(AcceptanceRule::Status, true)]);
+    /// assert!(child.over(&parent).refused().eq([AcceptanceRule::Headers]));
+    /// ```
+    #[must_use]
+    pub fn over(&self, parent: &Self) -> Self {
+        let both = |child: &BTreeMap<_, _>, parent: &BTreeMap<_, _>| {
+            let all = parent.iter().chain(child);
+            all.map(|(rule, accepts)| (*rule, *accepts)).collect()
+        };
+        Self {
+            pages: both(&self.pages, &parent.pages),
+            feeds: both(&self.feeds, &parent.feeds),
         }
     }
 
@@ -126,6 +162,11 @@ impl AcceptanceRules {
         }
     }
 
+    /// What it says about pages, in the order of the documentation.
+    pub fn of_pages(&self) -> impl Iterator<Item = (AcceptanceRule, bool)> {
+        self.pages.iter().map(|(rule, accepts)| (*rule, *accepts))
+    }
+
     /// What it says about feeds, in the order of the documentation.
     pub fn of_feeds(&self) -> impl Iterator<Item = (AcceptanceRule, bool)> {
         self.feeds.iter().map(|(rule, accepts)| (*rule, *accepts))
@@ -140,12 +181,14 @@ impl AcceptanceRules {
     /// Whether it refuses what `rule` is about, for a feed or for a page.
     fn refuses(&self, rule: AcceptanceRule, feed: bool) -> bool {
         let said = self.feeds.get(&rule).filter(|_| feed);
-        said.map_or_else(|| self.refused.contains(&rule), |accepts| !accepts)
+        let said = said.or_else(|| self.pages.get(&rule));
+        said.is_some_and(|accepts| !accepts)
     }
 
     /// What it refuses for pages, in the order of the documentation.
     pub fn refused(&self) -> impl Iterator<Item = AcceptanceRule> {
-        self.refused.iter().copied()
+        let refused = self.pages.iter().filter(|(_, accepts)| !**accepts);
+        refused.map(|(rule, _)| *rule)
     }
 
     /// Whether it accepts `proposal`, for a `feed` or for a page.
@@ -170,7 +213,7 @@ impl AcceptanceRules {
     /// Whether it accepts no script, wherever it is.
     #[must_use]
     pub fn never_scripts(&self) -> bool {
-        self.refused.contains(&AcceptanceRule::Scripts) || self.no_place()
+        self.refuses(AcceptanceRule::Scripts, false) || self.no_place()
     }
 
     /// Whether it accepts nothing at all.
@@ -180,7 +223,7 @@ impl AcceptanceRules {
         let others = AcceptanceRule::ALL.iter();
         others
             .filter(|rule| **rule != AcceptanceRule::Scripts)
-            .all(|rule| self.refused.contains(rule))
+            .all(|rule| self.refuses(*rule, false))
             && AcceptanceRule::FEEDS
                 .iter()
                 .all(|rule| self.refuses(*rule, true))
@@ -188,7 +231,7 @@ impl AcceptanceRules {
 
     fn no_place(&self) -> bool {
         let mut places = Place::ALL.iter();
-        places.all(|place| self.refused.contains(&AcceptanceRule::Place(*place)))
+        places.all(|place| self.refuses(AcceptanceRule::Place(*place), false))
     }
 }
 

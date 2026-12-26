@@ -10,7 +10,7 @@ use domain::template::TemplateName;
 use testkit::fakes::{FakeSandbox, site_page};
 
 use crate::proposal_events::{Bus, PAGE, answer_facts, bus_with, facts, making, text};
-use crate::support::packages::module;
+use crate::support::packages::{extension, module};
 
 const TRACED: Mode = Mode::Development { dry_run: false };
 const DRY: Mode = Mode::Development { dry_run: true };
@@ -197,12 +197,13 @@ fn a_site_without_plugins_is_traced_too() {
     assert_eq!(visit(&none, PAGE).2, []);
 }
 
-/// The header with the names that were tried for a page that `mode` traces: `tried`, and the last is used.
+/// The headers with the names that were tried for a page that `mode` traces: `tried`, and the last is used;
+/// and with the theme that has it.
 #[expect(
     clippy::unwrap_used,
     reason = "a test helper: a failure fails the test"
 )]
-fn templates(mode: Mode, tried: &[String]) -> Option<String> {
+fn templates(mode: Mode, tried: &[String]) -> [Option<String>; 2] {
     let bus = traced(&[], FakeSandbox::default(), mode);
     let names: Vec<_> = tried
         .iter()
@@ -210,6 +211,7 @@ fn templates(mode: Mode, tried: &[String]) -> Option<String> {
         .collect();
     let mut page = SitePage {
         chosen: Some(Box::new(Chosen {
+            theme: extension("acme/child"),
             template: names.last().unwrap().clone(),
             tried: names,
         })),
@@ -218,7 +220,7 @@ fn templates(mode: Mode, tried: &[String]) -> Option<String> {
     let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")));
     let (answered, _) = bus.answer(proposed, || page.clone(), answer_facts);
     let (_, trace) = bus.apply(answered, Made::Page(&mut page));
-    header(&trace, "x-whisper-template")
+    ["x-whisper-template", "x-whisper-template-theme"].map(|name| header(&trace, name))
 }
 
 /// specs/032-default-theme/contracts/http.md, *Development mode*, and FR-020.
@@ -226,14 +228,18 @@ fn templates(mode: Mode, tried: &[String]) -> Option<String> {
 fn the_names_of_templates_that_were_tried_are_told_in_development_only() {
     let tried = ["category-guides/boats", "category-boats", "category"].map(str::to_owned);
     assert_eq!(
-        templates(TRACED, &tried).as_deref(),
-        Some("category-guides/boats -, category-boats -, category used")
+        templates(TRACED, &tried),
+        [
+            "category-guides/boats -, category-boats -, category used",
+            "acme/child"
+        ]
+        .map(|told| Some(told.to_owned()))
     );
-    assert_eq!(templates(Mode::Serving, &tried), None);
+    assert_eq!(templates(Mode::Serving, &tried), [None, None]);
     let many: Vec<_> = (0..100)
         .map(|n| format!("{}-{n}", "a".repeat(80)))
         .collect();
-    let told = templates(DRY, &many).unwrap();
+    let [told, _] = templates(DRY, &many).map(Option::unwrap);
     assert!(told.len() <= 4_096, "{}", told.len());
     let (shown, left) = told.rsplit_once(", +").unwrap();
     let shown = shown.split(", ").count();

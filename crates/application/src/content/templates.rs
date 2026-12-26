@@ -8,7 +8,8 @@ use domain::policy::ExtensionId;
 use domain::template::TemplateName;
 
 use super::CheckedContent;
-use crate::extensions::{CheckedPackage, InstalledExtensions, Notice, NoticeCode};
+use crate::extensions::{InstalledExtensions, Notice, NoticeCode};
+use crate::themes::Showing;
 
 /// What is worth knowing of the items of `content`, of the repository at `top`, that ask for a template which `theme`, one of the
 /// packages `installed`, does not offer for them. Without a theme that can show the site there is nothing.
@@ -19,9 +20,8 @@ pub fn review_templates(
     installed: &InstalledExtensions,
     content: &CheckedContent,
 ) -> Vec<Notice> {
-    let mut manifests = installed.loaded.iter().map(CheckedPackage::manifest);
-    let theme = theme.and_then(|theme| manifests.find(|manifest| manifest.id() == theme));
-    let offers = theme.map(|theme| &theme.templates.offers);
+    let theme = theme.and_then(|theme| Showing::of(theme, installed));
+    let offers = theme.map(|theme| &theme.said.offers);
     let unoffered = |item: &ContentItem| {
         let template = item.details().template.as_ref()?;
         let offers = offers.filter(|offers| !offers.has(template, item.kind()))?;

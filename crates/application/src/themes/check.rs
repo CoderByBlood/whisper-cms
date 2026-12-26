@@ -4,8 +4,11 @@ use std::path::Path;
 
 use domain::address::{Address, Addresses};
 use domain::configuration::SiteConfiguration;
-use domain::extension::{Capability, EXTENSIONS_DIRECTORY, ExtensionKind, Manifest, PluginOrder};
+use domain::extension::{
+    Capability, EXTENSIONS_DIRECTORY, ExtensionKind, Manifest, PluginOrder, Templates,
+};
 use domain::policy::{ExtensionId, PolicySet};
+use domain::proposal::AcceptanceRules;
 use domain::theme::{Route, RoutePattern, Routes};
 
 use crate::configuration::{Problem, ProblemCode};
@@ -45,8 +48,36 @@ impl NotShown {
     /// Why `theme` does not show a site whose server loaded `found`, unless it does.
     #[must_use]
     pub fn at_start<L, T>(theme: &ExtensionId, found: &LoadedExtensions<L, T>) -> Option<Self> {
-        let loaded = found.loaded.iter().map(|one| one.package.manifest());
-        Self::of(theme, loaded, &found.refused)
+        // A child theme is shown through the code of its parent.
+        let child = found.child.iter().map(|child| &child.package);
+        let loaded = found.loaded.iter().map(|one| &one.package).chain(child);
+        Self::of(theme, loaded.map(CheckedPackage::manifest), &found.refused)
+    }
+}
+
+/// What a theme among the installed packages shows a site with, its parent's parts included.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Showing<'a> {
+    /// The manifest of the theme whose code runs.
+    manifest: &'a Manifest,
+    /// What there is to say of the templates.
+    pub(crate) said: &'a Templates,
+    accepts: &'a AcceptanceRules,
+}
+
+impl<'a> Showing<'a> {
+    /// That of `theme`, if it is one of the packages `installed` that passed their checks.
+    pub(crate) fn of(theme: &ExtensionId, installed: &'a InstalledExtensions) -> Option<Self> {
+        let mut children = installed.children.iter();
+        let child = children.find(|child| child.child.0 == *theme);
+        let code = child.map_or(theme, |child| &child.code.0);
+        let mut manifests = installed.loaded.iter().map(CheckedPackage::manifest);
+        let manifest = manifests.find(|manifest| manifest.id() == code)?;
+        Some(Self {
+            manifest,
+            said: child.map_or(&manifest.templates, |child| &child.said),
+            accepts: child.map_or(&manifest.accepts, |child| &child.accepts),
+        })
     }
 }
 
@@ -70,9 +101,8 @@ pub fn check_addresses(
     installed: &InstalledExtensions,
     content: &CheckedContent,
 ) -> Vec<Problem> {
-    let mut manifests = installed.loaded.iter().map(CheckedPackage::manifest);
-    let active = manifests.find(|manifest| Some(manifest.id()) == site.theme());
-    let Some(routes) = active.and_then(|manifest| manifest.routes.as_ref()) else {
+    let active = site.theme().and_then(|theme| Showing::of(theme, installed));
+    let Some(routes) = active.and_then(|active| active.manifest.routes.as_ref()) else {
         return Vec::new();
     };
     let rules = SiteRules::of(site);
@@ -200,6 +230,13 @@ pub fn check_site(
                 "correct the problems of its package, or choose another theme".to_owned(),
             ),
         };
+        let place = format!("{EXTENSIONS_DIRECTORY}/{theme}");
+        let mut refused = installed.refused.iter().filter(|one| one.place == place);
+        let parent = refused.find_map(|one| one.parent.as_ref());
+        let what = parent.map_or_else(
+            || what.to_owned(),
+            |parent| format!("cannot be shown with its parent `{parent}`"),
+        );
         Problem::new(code, file, format!("the theme `{theme}` {what}"))
             .setting("site.theme")
             .help(Some(help))
@@ -263,11 +300,10 @@ pub fn never_accepted(
     installed: &InstalledExtensions,
     policy: &PolicySet,
 ) -> Vec<Notice> {
-    let mut manifests = installed.loaded.iter().map(CheckedPackage::manifest);
-    let Some(active) = manifests.find(|manifest| Some(manifest.id()) == theme) else {
+    let active = theme.and_then(|theme| Showing::of(theme, installed).zip(Some(theme)));
+    let Some((Showing { accepts: rules, .. }, theme)) = active else {
         return Vec::new();
     };
-    let rules = &active.accepts;
     let notice = |plugin: &Manifest| {
         let granted = policy.granted(plugin.id());
         let may = |capability| {
@@ -280,7 +316,7 @@ pub fn never_accepted(
         } else {
             return None;
         };
-        let (theme, plugin) = (active.id(), plugin.id());
+        let plugin = plugin.id();
         Some(Notice {
             code: NoticeCode::NeverAccepted,
             file: file.to_owned(),

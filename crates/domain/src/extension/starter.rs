@@ -97,6 +97,16 @@ pub(crate) fn quoted(text: &str) -> String {
     quoted
 }
 
+/// The name people see of the new extension `id`: the identity's name, capitalised.
+#[must_use]
+pub fn display_name(id: &ExtensionId) -> String {
+    let mut characters = id.name().as_str().chars();
+    // A name is never empty.
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    })
+}
+
 /// What a new project is: its kind, language, identity, and SDK.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StarterSpec {
@@ -129,12 +139,7 @@ impl StarterSpec {
     /// ```
     #[must_use]
     pub fn display_name(&self) -> String {
-        let name = self.id.name().as_str();
-        let mut characters = name.chars();
-        // A name is never empty.
-        characters.next().map_or_else(String::new, |first| {
-            first.to_uppercase().chain(characters).collect()
-        })
+        display_name(&self.id)
     }
 
     /// The name of the crate or the package: `<publisher>-<name>`.

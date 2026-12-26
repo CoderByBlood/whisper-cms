@@ -105,7 +105,7 @@ fn the_limits_are_those_that_are_applied() {
 }
 
 /// Why a package, a project, or what a site says of extensions is refused.
-const REASONS: [ProblemCode; 82] = [
+const REASONS: [ProblemCode; 92] = [
     ProblemCode::TooManyFiles,
     ProblemCode::IsLink,
     ProblemCode::UnexpectedFile,
@@ -151,6 +151,16 @@ const REASONS: [ProblemCode; 82] = [
     ProblemCode::OfferWithoutTemplate,
     ProblemCode::PluginTemplates,
     ProblemCode::PluginAccepts,
+    ProblemCode::NotAChild,
+    ProblemCode::ChildWithCode,
+    ProblemCode::OwnParent,
+    ProblemCode::ParentNotInstalled,
+    ProblemCode::ParentRefused,
+    ProblemCode::ParentNotATheme,
+    ProblemCode::ParentHasParent,
+    ProblemCode::ParentVersion,
+    ProblemCode::CaseDiffers,
+    ProblemCode::SettingTaken,
     ProblemCode::RouteSyntax,
     ProblemCode::RouteMethod,
     ProblemCode::RouteKind,

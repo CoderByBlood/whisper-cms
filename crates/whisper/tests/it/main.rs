@@ -4,6 +4,8 @@
 // Shared by the test modules below.
 #[path = "support/callers.rs"]
 mod callers;
+#[path = "support/child.rs"]
+mod child;
 #[path = "support/default_theme.rs"]
 mod default_theme;
 #[path = "support/extensions.rs"]
@@ -31,6 +33,15 @@ mod themes;
 
 mod accessibility;
 mod address_resolve;
+mod child_theme_commands;
+mod child_theme_docs;
+mod child_theme_hostile;
+mod child_theme_pages;
+mod child_theme_reports;
+mod child_theme_settings;
+mod child_theme_timing;
+mod child_theme_unusable;
+mod child_theme_update;
 mod cli;
 mod content_list;
 mod content_render;

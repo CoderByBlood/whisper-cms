@@ -37,6 +37,7 @@ fn compiled(theme: Theme<'_>) -> Compiled {
             name,
             file,
             text: text.as_bytes(),
+            original: false,
         })
         .collect();
     Templates

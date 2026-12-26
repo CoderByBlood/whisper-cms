@@ -66,6 +66,20 @@ impl Package {
             .with("assets/css/site.css", b"body { margin: 0 }\n")
     }
 
+    /// A theme whose parent is `parent`, of the versions `versions`, without any file but its manifest, not
+    /// sealed.
+    #[must_use]
+    pub fn child(id: &str, version: &str, (parent, versions): (&str, &str)) -> Self {
+        let text = manifest(id, version, "theme").replace("\"^0.3\"", "\"^0.3.10\"");
+        Self {
+            files: BTreeMap::new(),
+        }
+        .with(PackagePath::MANIFEST, text.as_bytes())
+        .stating(&format!(
+            "[parent]\nid = \"{parent}\"\nversion = \"{versions}\"\n"
+        ))
+    }
+
     /// This package, whose manifest also requests `capability`, as `need` says.
     #[must_use]
     pub fn requesting(self, capability: Capability, need: Need) -> Self {

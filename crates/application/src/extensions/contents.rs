@@ -23,7 +23,9 @@ pub(super) struct Contents {
     kept: BTreeMap<FileRole, Vec<u8>>,
     /// The templates that were read, by path.
     templates: BTreeMap<PackagePath, Vec<u8>>,
-    /// The bytes of the files that have a digest.
+    /// The bytes of every file that has a digest.
+    pub(super) sizes: BTreeMap<PackagePath, u64>,
+    /// Those of all together.
     pub(super) size: u64,
 }
 
@@ -59,6 +61,37 @@ impl Contents {
         self.present
             .iter()
             .find(|path| matches!(path.role(), Some(FileRole::Template | FileRole::Asset)))
+    }
+
+    /// The problem that the file at `path` of the package in `folder` is not there, unless it is.
+    fn missing(&self, folder: &Path, path: &str) -> Option<Problem> {
+        (!self.has(path)).then(|| {
+            Problem::new(
+                ProblemCode::MissingFile,
+                &at(folder, path),
+                "the package does not have this file, which every extension must have",
+            )
+            .help(Some(
+                "check that this is the folder of the package".to_owned(),
+            ))
+        })
+    }
+
+    /// The problem that the package in `folder` has no module, or that it is a `child` theme and has one
+    /// (specs/033-child-themes research R2).
+    pub(super) fn module_problem(&self, folder: &Path, child: bool) -> Option<Problem> {
+        let path = PackagePath::MODULE;
+        if !child {
+            return self.missing(folder, path);
+        }
+        self.has(path).then(|| {
+            let message = "a theme with a parent has code, but it is the parent's that runs";
+            let problem = Problem::new(ProblemCode::ChildWithCode, &at(folder, path), message);
+            problem.help(Some(
+                "delete the file; to have code of its own, a theme must do without `[parent]`"
+                    .to_owned(),
+            ))
+        })
     }
 
     /// The list that these files ought to have.
@@ -126,7 +159,7 @@ pub(super) fn changed(folder: &Path, path: &PackagePath) -> Problem {
 }
 
 /// `path`, written with `/`, below `folder`.
-pub(super) fn at(folder: &Path, path: &str) -> PathBuf {
+pub(crate) fn at(folder: &Path, path: &str) -> PathBuf {
     path.split('/')
         .fold(folder.to_path_buf(), |whole, part| whole.join(part))
 }
@@ -177,20 +210,7 @@ pub(super) fn read_contents(
     for (path, role) in usable {
         contents.read(files, folder, &path, role, &mut problems)?;
     }
-    for path in [PackagePath::MANIFEST, PackagePath::MODULE] {
-        if !contents.has(path) {
-            problems.push(
-                Problem::new(
-                    ProblemCode::MissingFile,
-                    &at(folder, path),
-                    "the package does not have this file, which every extension must have",
-                )
-                .help(Some(
-                    "check that this is the folder of the package".to_owned(),
-                )),
-            );
-        }
-    }
+    problems.extend(contents.missing(folder, PackagePath::MANIFEST));
     Ok((contents, problems))
 }
 
@@ -375,6 +395,24 @@ impl Contents {
         }
     }
 
+    /// Takes in the `bytes` of the file at `path`, which has `role`.
+    pub(super) fn keep(&mut self, path: &PackagePath, role: FileRole, bytes: Vec<u8>) {
+        if !matches!(role, FileRole::List | FileRole::Signature) {
+            self.size += bytes.len() as u64;
+            self.digests.insert(path.clone(), Digest::of(&bytes));
+            self.sizes.insert(path.clone(), bytes.len() as u64);
+        }
+        match role {
+            FileRole::Template => {
+                self.templates.insert(path.clone(), bytes);
+            }
+            FileRole::Asset => {}
+            role => {
+                self.kept.insert(role, bytes);
+            }
+        }
+    }
+
     /// Takes in what reading at most `most` bytes of the file at `path` gave.
     fn take(
         &mut self,
@@ -385,28 +423,15 @@ impl Contents {
         problems: &mut Vec<Problem>,
     ) -> Result<(), Invalid> {
         let file = at(folder, path.as_str());
-        let counted = !matches!(role, FileRole::List | FileRole::Signature);
         match read {
             Ok(bytes) => {
-                if counted {
-                    self.size += bytes.len() as u64;
-                    self.digests.insert(path.clone(), Digest::of(&bytes));
-                }
-                match role {
-                    FileRole::Template => {
-                        self.templates.insert(path.clone(), bytes);
-                    }
-                    FileRole::Asset => {}
-                    role => {
-                        self.kept.insert(role, bytes);
-                    }
-                }
+                self.keep(path, role, bytes);
                 Ok(())
             }
             Err(ReadError::TooLarge { .. }) if most < limit(role) => Err(too_large(folder)),
             Err(ReadError::TooLarge { .. }) => {
                 // What was read of it counts, so that a package of large files ends too.
-                if counted {
+                if !matches!(role, FileRole::List | FileRole::Signature) {
                     self.size += most;
                 }
                 problems.push(

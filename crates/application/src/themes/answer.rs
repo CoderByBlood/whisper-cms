@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use domain::address::{Address, Paged, RequestPath, Target};
 use domain::extension::{Ending, InvocationLimits};
 use domain::feed::FeedFormat;
+use domain::policy::ExtensionId;
 use domain::proposal::{AddedHeader, ErrorStatus, Joining};
 use domain::template::{RenderFailure, TemplateName, Value};
 use domain::theme::hierarchy::{Step, names};
@@ -177,7 +178,7 @@ pub(crate) struct Watched<'a> {
     /// The route that answered.
     pub(crate) route: Option<&'a RouteTarget>,
     /// The template of the theme's page, and what it got.
-    pub(crate) template: Option<(Chosen, Value)>,
+    pub(crate) template: Option<(Box<Chosen>, Value)>,
     /// What the sandbox gave; `None` when the handler did not run.
     pub(crate) invocation: Option<Invocation>,
 }
@@ -186,6 +187,8 @@ pub(crate) struct Watched<'a> {
 /// themes, and never in a page (specs/032-default-theme).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chosen {
+    /// The theme that has the template: the one that the site names, or its parent.
+    pub theme: ExtensionId,
     /// The template.
     pub template: TemplateName,
     /// The names that were tried, in their order; the last one is the template's.
@@ -193,7 +196,7 @@ pub struct Chosen {
 }
 
 /// The template of a page of the theme, and what that got.
-type Of = Option<(Chosen, Value)>;
+type Of = Option<(Box<Chosen>, Value)>;
 
 /// What came of asking the theme.
 enum Told {
@@ -357,6 +360,7 @@ fn answer_span(route: Option<&RouteTarget>, feed: bool) -> tracing::Span {
         route = route.map(ToString::to_string).or(built_in),
         outcome = tracing::field::Empty,
         template = tracing::field::Empty,
+        template_theme = tracing::field::Empty,
         lookups = tracing::field::Empty,
     )
 }
@@ -604,18 +608,19 @@ where
                 render(
                     engine,
                     metrics,
-                    theme.id(),
+                    &|name, original| theme.whose(name, original),
                     templates,
                     &chosen.template,
                     &context,
                     &settings,
                 )
-                .map_err(|failure: RenderFailure| failure.to_string())
+                .map_err(|failure| of_theme(theme, &failure))
                 .and_then(|made| self.sendable(made, asking))
                 .map(|(html, feed)| {
                     let usual = kind.as_ref().map_or(200, PageKind::status);
                     let instead = self.instead.map(ErrorStatus::get);
                     let own = own.map(domain::theme::PageStatus::get);
+                    let chosen = Box::new(chosen);
                     let page = SitePage {
                         status: instead.or(own).unwrap_or(usual),
                         headers,
@@ -624,7 +629,7 @@ where
                         kind,
                         added: Vec::new(),
                         feed,
-                        chosen: Some(Box::new(chosen.clone())),
+                        chosen: Some(chosen.clone()),
                     };
                     (Shown::Page(page), Some((chosen, context)))
                 })
@@ -644,7 +649,7 @@ where
         let step = match choice {
             Choice::Named(template) => {
                 let tried = vec![template.clone()];
-                return Ok(Chosen { template, tried });
+                return Ok(self.chosen(theme, template, tried));
             }
             Choice::Hierarchy if !theme.templates_said().hierarchy => {
                 return Err(AnswerProblem::NoHierarchy);
@@ -657,10 +662,27 @@ where
             tried.push(template.clone());
             if self.themes.engine.has(templates, &template) {
                 self.span.record("template", step.reason(&template));
-                return Ok(Chosen { template, tried });
+                return Ok(self.chosen(theme, template, tried));
             }
         }
         Err(AnswerProblem::NoTemplate)
+    }
+
+    /// `template` of `theme`, which was chosen after those that were `tried`.
+    fn chosen(
+        &self,
+        theme: &ActiveTheme<S::Module, E::Templates>,
+        template: TemplateName,
+        tried: Vec<TemplateName>,
+    ) -> Chosen {
+        let of = theme.theme_of_template(&template);
+        self.span
+            .record("template_theme", tracing::field::display(of));
+        Chosen {
+            theme: of.clone(),
+            template,
+            tried,
+        }
     }
 
     /// What a template `made`, which for a feed keeps to the rules of feeds, with what it was made from, or the
@@ -721,6 +743,16 @@ where
                     why,
                 },
             )
+    }
+}
+
+/// What `failure` was, and whose template it was in if `theme` has a parent.
+fn of_theme<L, C>(theme: &ActiveTheme<L, C>, failure: &RenderFailure) -> String {
+    let of = theme.whose(&failure.template, failure.original);
+    if theme.has_parent() {
+        format!("{failure}, in a template of `{of}`")
+    } else {
+        failure.to_string()
     }
 }
 

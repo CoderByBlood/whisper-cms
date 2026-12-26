@@ -345,7 +345,7 @@ fn what_another_host_interface_needs_is_refused_with_who_must_be_updated() {
         assert_eq!(found[0].position.map(|at| at.line), Some(5));
         let message = &found[0].message;
         assert!(
-            message.contains(range) && message.contains("0.3.9"),
+            message.contains(range) && message.contains("0.3.10"),
             "{message}"
         );
         assert!(
@@ -1151,4 +1151,47 @@ fn the_assets_of_a_theme_have_known_types_and_templates_name_only_those() {
         .without("templates/post.html")
         .with("assets/NOTICE", b"");
     assert_eq!(refused(&signed(bare)), one("assets/NOTICE", kind));
+}
+
+/// specs/033-child-themes research R2, FR-004, FR-016.
+#[test]
+fn a_child_has_no_module_and_every_other_theme_has_one() {
+    let child = Package::child("acme/harbour", "0.1.0", ("acme/plain", "^1"));
+    let whole = child
+        .clone()
+        .with("templates/footer.html", b"{% nothing reads this alone %}")
+        .with("assets/a.css", b"a{}");
+    let shop = Shop::with(&signed(whole.clone()));
+    let checked = shop.check(None, Some(&policy(&[("acme", &[1])]))).unwrap();
+    assert_eq!(checked.files().iter().count(), 3);
+    assert_eq!(checked.trust(), Trust::Trusted);
+    assert_eq!(shop.templates.compiled().len(), 0);
+    assert_eq!(
+        refused(&signed(
+            child.clone().with("module.wasm", &modules::theme())
+        )),
+        one("module.wasm", ProblemCode::ChildWithCode)
+    );
+    assert_eq!(
+        refused(&signed(
+            Package::theme("acme/plain", "1.0.0").without("module.wasm")
+        )),
+        one("module.wasm", ProblemCode::MissingFile)
+    );
+    // Its own files are checked as those of any theme.
+    let files = child.with("templates/a.txt", b"").with("assets/a.exe", b"");
+    assert_eq!(
+        refused(&signed(files)),
+        [
+            ("assets/a.exe".to_owned(), ProblemCode::AssetType),
+            ("templates/a.txt".to_owned(), ProblemCode::TemplateNotHtml),
+        ]
+    );
+    // Its signature counts, whoever its parent is of.
+    let publishers = policy(&[("acme", &[2])]);
+    let distrusted = Shop::with(&signed(whole.clone())).check(None, Some(&publishers));
+    assert_eq!(distrusted.unwrap_err().code(), ProblemCode::UntrustedKey);
+    let changed = signed(whole).with("assets/a.css", b"b{}");
+    let changed = Shop::with(&changed).check(None, None);
+    assert_eq!(changed.unwrap_err().code(), ProblemCode::ChangedFile);
 }

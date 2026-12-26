@@ -10,6 +10,7 @@ pub use check::{CheckedSettings, InEnvironment, check_settings};
 pub(super) use declared::settings;
 pub use declared::{SETTING_SCHEMA, declarations};
 pub use files::{SETTINGS_FILE_SCHEMA, SettingsFiles, SettingsReview, SiteSettings};
+pub(crate) use trial::child_defaults;
 pub use trial::trial_settings;
 
 use std::path::Path;

@@ -27,18 +27,28 @@ use std::path::PathBuf;
 use application::configuration::ProblemCode;
 use application::templates::{RenderSettings, TemplateEngine, TemplateProblem, TemplateSource};
 use domain::template::{
-    RenderFailure, RenderReason, TemplateLanguage, TemplateLimits, TemplateName, Value,
+    PARENT, RenderFailure, RenderReason, TemplateLanguage, TemplateLimits, TemplateName, Value,
 };
 use minijinja::Environment;
 
 use crate::analyse::{Analysis, analyse};
-use crate::graph::{Edge, Links, graph};
+use crate::graph::{Edge, Links, Named, graph};
 use crate::parse::{Found, Node, parse};
 use crate::rewrite::{Additions, position, rewrite};
 use crate::state::State;
 
-/// The text of each template and what the guard added to it, by name.
-type Sources = BTreeMap<String, (TemplateName, String, Additions)>;
+/// Each compiled template, as others name it.
+type Sources = BTreeMap<String, Source>;
+
+/// A compiled template.
+struct Source {
+    name: TemplateName,
+    /// Whether it is the parent theme's own, which others name with [`PARENT`] before its name.
+    original: bool,
+    text: String,
+    /// What the guard added to the text.
+    additions: Additions,
+}
 
 /// The template engine: the guard in front of `minijinja`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,7 +60,6 @@ pub struct Compiled {
     names: Vec<TemplateName>,
     /// The names of those that others include or build on.
     parts: Vec<TemplateName>,
-    /// The text of each template and what the guard added to it, by name.
     sources: Sources,
 }
 
@@ -67,6 +76,10 @@ impl std::fmt::Debug for Compiled {
 /// One template while it is checked.
 struct Checked<'s> {
     name: &'s TemplateName,
+    /// Whether it is the parent theme's own.
+    original: bool,
+    /// Its name, as others write it.
+    key: String,
     file: PathBuf,
     text: &'s str,
     nodes: Vec<Node<'s>>,
@@ -86,26 +99,14 @@ impl TemplateEngine for Templates {
         assets: &[&str],
     ) -> Result<Compiled, Vec<TemplateProblem>> {
         let TemplateLanguage::Jinja = language;
-        if let Some(beyond) = sources.get(TemplateLimits::TEMPLATES) {
-            return Err(vec![whole(
-                ProblemCode::TemplateTooMany,
-                beyond,
-                format!(
-                    "the theme has {} templates, more than {}",
-                    sources.len(),
-                    TemplateLimits::TEMPLATES
-                ),
-            )]);
-        }
+        let (originals, own): (Vec<_>, Vec<_>) = sources.iter().partition(|one| one.original);
+        at_most(&own)?;
         let assets: BTreeSet<&str> = assets.iter().copied().collect();
         let mut problems = Vec::new();
-        let mut checked: Vec<Checked<'_>> = Vec::new();
-        for source in sources {
-            match read(source, &assets) {
-                Ok(item) => checked.push(item),
-                Err(problem) => problems.push(problem),
-            }
-        }
+        let mut checked = read_all(&own, &assets, &mut problems);
+        let used = used(&checked, originals);
+        at_most(&[own, used.clone()].concat())?;
+        checked.extend(read_all(&used, &assets, &mut problems));
         let parts: BTreeSet<_> = checked
             .iter()
             .flat_map(|item| edges(&item.nodes))
@@ -124,12 +125,15 @@ impl TemplateEngine for Templates {
                     .map_or_else(BTreeMap::new, |analysis| analysis.escapers.clone());
                 let (rewritten, additions) =
                     rewrite(item.text, &item.nodes, &item.calls, &escapers);
-                match environment.add_template_owned(item.name.as_str().to_owned(), rewritten) {
+                match environment.add_template_owned(item.key.clone(), rewritten) {
                     Ok(()) => {
-                        compiled.insert(
-                            item.name.as_str().to_owned(),
-                            (item.name.clone(), item.text.to_owned(), additions),
-                        );
+                        let source = Source {
+                            name: item.name.clone(),
+                            original: item.original,
+                            text: item.text.to_owned(),
+                            additions,
+                        };
+                        compiled.insert(item.key.clone(), source);
                     }
                     Err(error) => {
                         let at = additions.original(error.range().map_or(0, |range| range.start));
@@ -148,7 +152,8 @@ impl TemplateEngine for Templates {
             problems.extend(text_problems.into_iter().map(|found| problem(item, found)));
         }
         if problems.is_empty() {
-            let names = || compiled.values().map(|(name, _, _)| name.clone());
+            let own = || compiled.values().filter(|source| !source.original);
+            let names = || own().map(|source| source.name.clone());
             Ok(Compiled {
                 environment,
                 parts: names()
@@ -176,6 +181,7 @@ impl TemplateEngine for Templates {
             .map_err(|_| RenderFailure {
                 reason: RenderReason::NoTemplate,
                 template: name.clone(),
+                original: false,
                 line: 0,
                 column: 0,
             })?;
@@ -200,6 +206,48 @@ impl TemplateEngine for Templates {
     fn parts<'t>(&self, templates: &'t Compiled) -> impl Iterator<Item = &'t TemplateName> {
         templates.parts.iter()
     }
+}
+
+/// The problem of a theme with more `sources` than it may have.
+fn at_most(sources: &[&TemplateSource<'_>]) -> Result<(), Vec<TemplateProblem>> {
+    sources
+        .get(TemplateLimits::TEMPLATES)
+        .map_or(Ok(()), |beyond| {
+            Err(vec![whole(
+                ProblemCode::TemplateTooMany,
+                beyond,
+                format!(
+                    "the theme has {} templates, more than {}",
+                    sources.len(),
+                    TemplateLimits::TEMPLATES
+                ),
+            )])
+        })
+}
+
+/// Reads the `sources`, and adds the problems of those that cannot be read to `problems`.
+fn read_all<'s>(
+    sources: &[&TemplateSource<'s>],
+    assets: &BTreeSet<&str>,
+    problems: &mut Vec<TemplateProblem>,
+) -> Vec<Checked<'s>> {
+    let read = sources.iter().map(|source| read(source, assets));
+    read.filter_map(|read| read.map_err(|problem| problems.push(problem)).ok())
+        .collect()
+}
+
+/// Those of the `originals` that the templates `checked` name.
+fn used<'a, 's>(
+    checked: &[Checked<'_>],
+    originals: Vec<&'a TemplateSource<'s>>,
+) -> Vec<&'a TemplateSource<'s>> {
+    let edges = checked.iter().flat_map(|item| edges(&item.nodes));
+    let named = edges.filter_map(|edge| edge.target.strip_prefix(PARENT).map(ToOwned::to_owned));
+    let named: BTreeSet<String> = named.collect();
+    let originals = originals.into_iter();
+    originals
+        .filter(|one| named.contains(one.name.as_str()))
+        .collect()
 }
 
 /// A problem of a whole file.
@@ -283,8 +331,11 @@ fn read<'s>(
             ),
         ),
     };
+    let prefix = if source.original { PARENT } else { "" };
     Ok(Checked {
         name: source.name,
+        original: source.original,
+        key: format!("{prefix}{}", source.name),
         file: source.file.to_path_buf(),
         text,
         nodes,
@@ -297,7 +348,13 @@ fn read<'s>(
 /// Checks the partials and layouts that the templates name, then walks each template's HTML or XML, each
 /// layout before the templates that build on it.
 fn links(checked: &mut [Checked<'_>]) {
-    let names: Vec<&TemplateName> = checked.iter().map(|item| item.name).collect();
+    let names: Vec<_> = checked
+        .iter()
+        .map(|item| Named {
+            key: &item.key,
+            is_xml: item.name.is_xml(),
+        })
+        .collect();
     let edges: Vec<Vec<Edge>> = checked.iter().map(|item| edges(&item.nodes)).collect();
     let (found, links) = graph(&names, &edges);
     for (index, found) in found {

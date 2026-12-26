@@ -162,7 +162,21 @@ pub fn activated(
     engine: &FakeTemplates,
     base: &BaseAddress,
 ) -> ActiveTheme<Vec<u8>, FakeCompiled> {
-    let files = signed(package).add_to(FakePackageFiles::default(), &Path::new("/x").join(PLAIN));
+    shown([(PLAIN, package)], engine, base)
+}
+
+/// The theme that the site at `base` shows, which is the first of `packages`, each with its id. The others
+/// are installed too, and may use what they ask for.
+pub fn shown<const N: usize>(
+    packages: [(&str, Package); N],
+    engine: &FakeTemplates,
+    base: &BaseAddress,
+) -> ActiveTheme<Vec<u8>, FakeCompiled> {
+    let ids = packages.each_ref().map(|(id, _)| *id);
+    let files = packages.into_iter();
+    let files = files.fold(FakePackageFiles::default(), |files, (id, package)| {
+        signed(package).add_to(files, &Path::new("/x").join(id))
+    });
     let mut shop = Shop::new(files);
     shop.modules = shop
         .modules
@@ -172,11 +186,11 @@ pub fn activated(
         check: shop.ports(),
         sandbox: &FakeSandbox::default(),
     };
-    let id = extension(PLAIN);
+    let id = extension(ids.first().unwrap());
     let mut loaded = load_installed(
         &ports,
         Path::new("/x"),
-        &granting(&[PLAIN]),
+        &granting(&ids),
         (Some(&id), &PluginOrder::default()),
     );
     let theme = ActiveTheme::of(&mut loaded, &id, base).unwrap();

@@ -129,6 +129,19 @@ impl Offers {
         }
     }
 
+    /// These offers of a child theme, and those of its `parent` for templates that it does not offer itself.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::TooMany`].
+    pub fn over(&self, parent: &Self) -> Result<Self, InvalidValue> {
+        let all = parent.0.iter().chain(&self.0);
+        Self::new(
+            all.map(|(name, offer)| (name.clone(), offer.clone()))
+                .collect(),
+        )
+    }
+
     /// Every offer, by the names of the templates.
     #[must_use]
     pub const fn all(&self) -> &BTreeMap<TemplateName, Offer> {

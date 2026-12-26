@@ -377,6 +377,12 @@
 - The starter of themes is the default theme under another name. Its tests show every kind of page. Themes made from the former one go on as they are.
 - `cargo xtask check` has one more guardrail, `accessibility`, which opens every page of the default theme in a browser.
 - The host interface is 0.3.9. Extensions made before run unchanged. The index has schema version 13: run `whisper rebuild-index`, or start the server.
+- **A theme can build on another one**: a child theme has only the templates, partials, assets, and values of settings that differ, and no code. Everything else is its parent's, and stays up to date with it. `{% extends "parent:layout" %}`
+  uses the parent's own template. `whisper extension new --parent` starts one, `whisper theme parts` lists what can be changed, and `whisper theme take` copies a file of the parent to start from. See `docs/guide/child-themes.md`.
+- `whisper validate` and `whisper extension install` check a child with its parent. A new version of a parent that an installed child would not work with is refused before anything is written. When the two do not fit at a start, visitors get the built-in pages.
+- `whisper theme names`, the start report, and the header `X-Whisper-Template-Theme` of development tell which theme a template is from, and test files expect it with `expect.theme`.
+- The default theme has two new places for child themes: the block `head`, for a style of their own, and `brand`, for a logo.
+- The host interface is 0.3.10, which child themes need. Extensions made before run unchanged.
 
 ## v0.0.1
 

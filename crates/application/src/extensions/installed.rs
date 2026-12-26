@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use domain::extension::{EXTENSIONS_DIRECTORY, Manifest, ModuleLimits, PackageLimits};
 use domain::policy::{ExtensionId, PolicySet};
+use domain::setting::FileValues;
 
 use super::check::{Prepared, Watch, prepare};
 use super::contents::{at, why_unreadable};
@@ -21,6 +22,7 @@ use crate::content::{ContentEntry, EntryKind};
 use crate::repository::SignatureVerifier;
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
+use crate::themes::{Parts, ResolvedTheme, Unfit, inherit, without_parent};
 
 /// The most files, and folders, that all installed packages may have together.
 const MOST: usize = 50 * PackageLimits::FILES;
@@ -38,6 +40,8 @@ pub struct RefusedPackage {
     pub reason: ProblemCode,
     /// Every problem.
     pub problems: Invalid,
+    /// The parent of a child theme that does not fit it.
+    pub parent: Option<ExtensionId>,
 }
 
 impl RefusedPackage {
@@ -47,6 +51,7 @@ impl RefusedPackage {
             reason: error.code(),
             problems: problems(&place, error),
             place,
+            parent: None,
         }
     }
 
@@ -70,6 +75,8 @@ pub struct InstalledExtensions {
     pub loaded: Vec<CheckedPackage>,
     /// Those that did not, in the order of their folders, after anything that is no package.
     pub refused: Vec<RefusedPackage>,
+    /// Each child theme that passed, as one with its parent, in the order of the names of the children.
+    pub children: Vec<ResolvedTheme<()>>,
     /// The settings of each that passed, in the same order, if the site is known.
     pub settings: Vec<CheckedSettings>,
     /// What there is to say of other settings files.
@@ -78,7 +85,8 @@ pub struct InstalledExtensions {
 
 /// Checks every package below `top`, the site's folder `extensions`, as
 /// [`super::check_package`] does, with `publishers` as the policy. A site without that folder has
-/// none. Anything there that is no package is refused too. Never fails because of a package.
+/// none. Anything there that is no package is refused too, and so is a child theme that does not fit its
+/// parent. Never fails because of a package.
 ///
 /// Modules are checked several at a time, in portions that keep to the limits of
 /// [`ModuleReader::check`].
@@ -98,30 +106,143 @@ where
 {
     let given = Given::find(ports);
     let mut loaded = Vec::new();
-    let mut settings = Vec::new();
     let mut places = BTreeSet::new();
-    let refused = each_portion(ports, top, publishers, |candidates| {
+    let mut refused = each_portion(ports, top, publishers, |candidates| {
         let mut refused = Vec::new();
         for candidate in candidates {
             let checked = candidate.checked;
             places.insert(candidate.place.clone());
             candidate.watch.stop(ports.metrics, checked.as_ref().err());
             match checked {
-                Ok((package, _, _)) => {
-                    settings.push(given.check(package.manifest()));
-                    loaded.push(package);
-                }
+                Ok((package, _, _)) => loaded.push(package),
                 Err(error) => refused.push(RefusedPackage::of(candidate.place, error)),
             }
         }
         refused
     });
+    let (children, unfit) = join_all(ports, top, &loaded, &refused);
+    loaded.retain(|one| !unfit.iter().any(|(id, _)| id == one.manifest().id()));
+    refused.extend(unfit.into_iter().map(|(_, unfit)| unfit));
+    sort_refused(&mut refused);
+    let active = ports.settings.and_then(|site| site.theme);
+    let shown = children.iter().find(|child| Some(&child.child.0) == active);
+    let nothing = FileValues::default();
+    let settings = loaded.iter().map(|one| {
+        let manifest = one.manifest();
+        let parent = shown.filter(|child| child.code.0 == *manifest.id());
+        given.check(manifest, parent.map_or(&nothing, |child| &child.defaults))
+    });
     InstalledExtensions {
+        settings: settings.collect(),
         loaded,
         refused,
-        settings,
+        children,
         review: given.review(&places),
     }
+}
+
+/// Makes each child theme among the packages `loaded` from `top` one with its parent: the resolved themes, and
+/// each child that does not fit, with its name.
+fn join_all<F, D, V, W, M, T>(
+    ports: &CheckPorts<'_, F, D, V, W, M, T>,
+    top: &Path,
+    loaded: &[CheckedPackage],
+    refused: &[RefusedPackage],
+) -> (Vec<ResolvedTheme<()>>, Vec<(ExtensionId, RefusedPackage)>)
+where
+    F: PackageFiles,
+    D: ConfigurationFiles,
+    T: TemplateEngine,
+{
+    let read = |package: &CheckedPackage| {
+        let folder = at(top, &package.manifest().id().to_string());
+        Parts::read(ports.files, ports.documents, &folder, package)
+    };
+    let mut children = Vec::new();
+    let mut unfit = Vec::new();
+    for child in loaded {
+        let Some(parent) = &child.manifest().parent else {
+            continue;
+        };
+        let found = loaded.iter().find(|one| *one.manifest().id() == parent.id);
+        let joined = read(child).and_then(|own| {
+            let joined = match found {
+                Some(found) => inherit(ports.templates, &own, &read(found)?),
+                None => Err(without_parent(&own, refused)),
+            };
+            joined.map_err(|unfit| CheckError::Refused(unfit.problems))
+        });
+        match joined {
+            Ok(theme) => children.push(theme.without_templates()),
+            Err(error) => {
+                let id = child.manifest().id();
+                let refused = RefusedPackage {
+                    parent: Some(parent.id.clone()),
+                    ..RefusedPackage::of(format!("{EXTENSIONS_DIRECTORY}/{id}"), error)
+                };
+                unfit.push((id.clone(), refused));
+            }
+        }
+    }
+    (children, unfit)
+}
+
+/// The child themes among the packages below `top` that name the package `parent` in `folder`, and that it does
+/// not fit, with what is wrong. A child that is refused itself is not among them.
+///
+/// # Errors
+///
+/// [`CheckError`] if a file cannot be read, or was changed since its check.
+pub(super) fn unfit_children<F, D, V, W, M, T>(
+    ports: &CheckPorts<'_, F, D, V, W, M, T>,
+    top: &Path,
+    publishers: &PolicySet,
+    (folder, parent): (&Path, &CheckedPackage),
+) -> Result<Vec<Unfit>, CheckError>
+where
+    F: PackageFiles,
+    D: ConfigurationFiles,
+    V: SignatureVerifier,
+    W: ModuleReader,
+    M: Metrics,
+    T: TemplateEngine,
+{
+    let id = parent.manifest().id();
+    let mut children = Vec::new();
+    each_portion(ports, top, Some(publishers), |candidates| {
+        for candidate in candidates {
+            let checked = candidate.checked;
+            candidate.watch.stop(ports.metrics, checked.as_ref().err());
+            let package = checked.ok().map(|(package, _, _)| package);
+            let named = |package: &CheckedPackage| {
+                let parent = package.manifest().parent.as_ref();
+                parent.is_some_and(|parent| parent.id == *id)
+            };
+            children.extend(package.filter(named).map(|child| (candidate.folder, child)));
+        }
+        Vec::new()
+    });
+    if children.is_empty() {
+        return Ok(Vec::new());
+    }
+    let read = |folder: &Path, package: &CheckedPackage| {
+        Parts::read(ports.files, ports.documents, folder, package)
+    };
+    let theirs = read(folder, parent)?;
+    let joined = children.iter().map(|(folder, child)| {
+        let own = read(folder, child)?;
+        Ok(inherit(ports.templates, &own, &theirs).err())
+    });
+    let joined: Result<Vec<_>, CheckError> = joined.collect();
+    joined.map(|unfit| unfit.into_iter().flatten().collect())
+}
+
+/// Puts `refused` in the order of their folders, as the parts of a path and not its text decide.
+pub(super) fn sort_refused(refused: &mut [RefusedPackage]) {
+    let parts = |one: &RefusedPackage| -> Vec<String> {
+        one.place.split('/').map(ToOwned::to_owned).collect()
+    };
+    refused.sort_by_key(parts);
 }
 
 /// The settings files of a site, and what reads them.
@@ -140,10 +261,13 @@ impl<'a, F: PackageFiles, D: ConfigurationFiles> Given<'a, F, D> {
         }
     }
 
-    /// The settings of the extension with `manifest`, in every environment.
-    pub(super) fn check(&self, manifest: &Manifest) -> CheckedSettings {
+    /// The settings of the extension with `manifest`, in every environment, where the `child` theme that
+    /// shows the site gives these.
+    pub(super) fn check(&self, manifest: &Manifest, child: &FileValues) -> CheckedSettings {
         let site = self.site.as_ref();
-        site.map_or_default(|(site, files)| check_settings(self.ports, manifest, files, site))
+        site.map_or_default(|(site, files)| {
+            check_settings(self.ports, manifest, files, site, child)
+        })
     }
 
     /// What there is to say of the other files, where extensions are at `places`.
@@ -320,6 +444,7 @@ fn refused_strangers(top: &Path, strangers: &[&ContentEntry]) -> RefusedPackage 
         place: EXTENSIONS_DIRECTORY.to_owned(),
         reason: first_problem(&problems).map_or(ProblemCode::UnexpectedFile, |first| first.code),
         problems,
+        parent: None,
     }
 }
 
@@ -383,5 +508,6 @@ fn none_of(top: &Path, reason: ProblemCode, message: String) -> Vec<RefusedPacka
         place: EXTENSIONS_DIRECTORY.to_owned(),
         reason,
         problems: Invalid::one(problem),
+        parent: None,
     }]
 }

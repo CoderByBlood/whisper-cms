@@ -137,7 +137,7 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   `debug` event `a handler was skipped` with `extension`, `event`, and `outcome`. A call that its phase does not allow is
   the `warn` event `an extension made a call that its phase does not allow` with `extension`, `entry`, `call`, and
   `times`, at most once a minute for each extension; it is counted every time.
-- **A template that fails to render** is the `warn` event `a template failed to render` with `theme`, `template` (the
+- **A template that fails to render** is the `warn` event `a template failed to render` with `theme` (the one that the template is from), `template` (the
   partial or layout where it failed), `line`, `column`, and `reason`, and never a value of what it was rendered with
   (docs/guide/templates.md).
 - **Levels:**

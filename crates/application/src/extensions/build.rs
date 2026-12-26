@@ -21,6 +21,7 @@ use super::{
 use crate::configuration::walk::shown_up_to;
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode};
 use crate::templates::TemplateEngine;
+use crate::themes::ResolvedTheme;
 
 /// What a build uses.
 #[derive(Debug)]
@@ -44,16 +45,18 @@ pub struct BuildPorts<'a, T, D, W, F, P, E> {
 pub struct BuildReport {
     /// The package folder.
     pub package: PathBuf,
-    /// The project's language.
-    pub language: Language,
+    /// The project's language; `None` for a child theme, which has no code.
+    pub language: Option<Language>,
     /// The manifest, as `extension.toml` has it.
     pub manifest: Manifest,
-    /// The size of `module.wasm`, in bytes.
-    pub module_bytes: usize,
+    /// The size of `module.wasm`, in bytes, if there is one.
+    pub module_bytes: Option<usize>,
     /// How many templates and assets the package has.
     pub presentation: usize,
     /// What the project's author may want to know.
     pub notices: Vec<Notice>,
+    /// A child theme and its parent as one theme.
+    pub theme: Option<ResolvedTheme<()>>,
 }
 
 /// Why a project was not built. Nothing was written, unless the folder could not be written.
@@ -112,13 +115,7 @@ where
     P: PackageFiles,
     E: TemplateEngine,
 {
-    let span = tracing::info_span!(
-        "whisper.extension.build",
-        language = tracing::field::Empty,
-        outcome = tracing::field::Empty,
-        reason = tracing::field::Empty,
-    );
-    let result = span.in_scope(|| {
+    recorded(|span| {
         let toolchain = ports.toolchain;
         let language = toolchain.language(project).map_err(BuildError::Toolchain)?;
         span.record("language", language.as_str());
@@ -160,13 +157,27 @@ where
             .map_err(BuildError::Folder)?;
         Ok(BuildReport {
             package: out.to_path_buf(),
-            language,
+            language: Some(language),
             manifest,
-            module_bytes: built.module.len(),
+            module_bytes: Some(built.module.len()),
             presentation: added,
             notices,
+            theme: None,
         })
-    });
+    })
+}
+
+/// What `build` gives, which runs in the span `whisper.extension.build`.
+pub(super) fn recorded(
+    build: impl FnOnce(&tracing::Span) -> Result<BuildReport, BuildError>,
+) -> Result<BuildReport, BuildError> {
+    let span = tracing::info_span!(
+        "whisper.extension.build",
+        language = tracing::field::Empty,
+        outcome = tracing::field::Empty,
+        reason = tracing::field::Empty,
+    );
+    let result = span.in_scope(|| build(&span));
     let (outcome, reason) = result.as_ref().map_or_else(
         |error: &BuildError| ("refused", error.reason()),
         |_| ("built", "none"),

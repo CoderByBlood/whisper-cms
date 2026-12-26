@@ -11,6 +11,7 @@ get the site's content on WhisperCMS's [built-in pages](#the-built-in-pages).
 A new site has the [default theme](default-theme.md), which is also what you start from when you write one.
 
 - To use another theme: [Choose a theme](#choose-a-theme).
+- To change some parts of one, without code: [Child themes](child-themes.md).
 - To write one: [Write a theme](#write-a-theme), in Rust or in AssemblyScript.
 
 ## Choose a theme
@@ -56,7 +57,8 @@ With `--language assemblyscript`, run `npm install` before you build. The new pr
 | `tests/front-page.toml`, `tests/front-page/` | A test of a site with a page as its front page, and that site. |
 | `tests/site/` | The small site that the tests show. |
 
-Change the templates and the style sheet for another look. For that alone you need no line of Rust or AssemblyScript.
+Change the templates and the style sheet for another look. For that alone you need no line of Rust or AssemblyScript, and to change only a few of them,
+a [child theme](child-themes.md) is less to keep up with. If others may make children of your theme, read [what they build on](child-themes.md#for-authors-of-themes-that-others-change).
 
 A project from an earlier version of `whisper` goes on as it is: it names each template in its code. To have WhisperCMS choose instead, add
 `templates = { hierarchy = true }` to its settings, answer with `hierarchy()`, and name the templates as [the table](#which-template-shows-a-page) does.
@@ -285,6 +287,7 @@ These keys come beside those of [plugins' tests](extensions.md#test):
 | `expect.route` | text | What the route answers, without its method: `post`, `item:recipes`, `/topics/{name}/`, `fallback`. |
 | `expect.status` | integer | The status of the answer. |
 | `expect.template` | text | The template that was rendered. |
+| `expect.theme` | text | The theme that the template is from, as `publisher/name`: the one that is tested, or its parent. |
 | `expect.tried` | array of texts | The names of templates that were tried, in order; the last one is the template that was rendered. See [which template shows a page](#which-template-shows-a-page). |
 | `expect.headers` | table of texts | Headers of the answer; two of one name are joined with `, `. |
 | `expect.context` | table | Values that the template got, by their paths, such as `"item.title"`: texts, numbers, and booleans. |

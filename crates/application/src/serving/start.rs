@@ -316,9 +316,8 @@ where
         if let Some((theme, why)) = not_shown {
             observer(StartStep::Warning(&StartWarning::Theme { theme, why }));
         }
-        let mut loaded = extensions.loaded.iter().map(|one| one.package.manifest());
-        let active = loaded.find(|manifest| Some(manifest.id()) == site.theme());
-        let routes = active.and_then(|manifest| manifest.routes.as_ref());
+        let active = site.theme().and_then(|theme| extensions.showing(theme));
+        let routes = active.and_then(|one| one.package.manifest().routes.as_ref());
         let ((index, index_use), hidden) = step_span("content").in_scope(|| {
             open_index(ports, &repository, &served.commit, &site, &policy)
                 .and_then(|opened| {
@@ -579,6 +578,7 @@ where
                     folder: Path::new(SETTINGS_DIRECTORY),
                     environments: site.environments(),
                     serving: Some(environment),
+                    theme: site.theme(),
                     base: site.base_address(),
                 }),
             },

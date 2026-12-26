@@ -7,21 +7,26 @@ use adapter_config::{PackageFolder, TomlFiles};
 use adapter_templates::Templates;
 use adapter_toolchain::{Compilers, Folders};
 use adapter_wasm::WasmModules;
-use application::extensions::{BuildError, BuildPorts, BuildReport, ToolchainError, build};
-use domain::extension::{Capability, ExtensionKind, HomePage, Manifest, ShownText};
+use application::extensions::{
+    BuildError, BuildPorts, BuildReport, ToolchainError, build, build_child,
+};
+use application::telemetry::Metrics;
+use domain::extension::{Capability, ExtensionKind, HomePage, Manifest, PackagePath, ShownText};
 use serde_json::{Value, json};
 
 use super::report::{
     Done, Refusal, events_of, plugin_events_json, plugin_events_of, refusals, routes_of, tell,
 };
 use super::{endpoints, resolved, services};
+use crate::children;
 use crate::cli::ExtensionBuildArgs;
 use crate::instance::current_directory;
+use crate::parent::{self, Found};
 use crate::report::ExitStatus;
 use crate::validate::notices_json;
 
 /// Builds the project.
-pub fn run(args: &ExtensionBuildArgs) -> Result<Done, Refusal> {
+pub fn run(args: &ExtensionBuildArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
     let project =
         resolved(&args.project).map_err(|error| Refusal::no_folder(&args.project, &error))?;
     let out = args.out.as_ref().map_or_else(
@@ -36,10 +41,22 @@ pub fn run(args: &ExtensionBuildArgs) -> Result<Done, Refusal> {
         files: &PackageFolder,
         templates: &Templates,
     };
-    let report = build(&ports, &project, &out).map_err(refusal)?;
+    // Only a child theme has a manifest that its author wrote.
+    let (report, parent) = if project.join(PackagePath::MANIFEST).is_file() {
+        let named = parent::of(&project);
+        let found = named.map(|named| parent::find(&named, &args.parent, metrics));
+        let found = found.transpose()?;
+        let theirs = found.as_ref().map(|found| &found.parts);
+        let modules = WasmModules::default();
+        let ports = parent::ports(&modules);
+        let built = build_child(&ports, &Folders, (&project, &out), theirs);
+        (built.map_err(refusal)?, found)
+    } else {
+        (build(&ports, &project, &out).map_err(refusal)?, None)
+    };
     tell(args.format, &report.notices);
     Ok(Done {
-        text: text(&report),
+        text: text(&report, parent.as_ref()),
         outcome: "built",
         fields: json!({
             "package": report.package.display().to_string(),
@@ -48,7 +65,8 @@ pub fn run(args: &ExtensionBuildArgs) -> Result<Done, Refusal> {
             "presentation_files": report.presentation,
             "notices": notices_json(&report.notices),
         }),
-    })
+    }
+    .with(parent::fields(parent.as_ref().zip(report.theme.as_ref()))))
 }
 
 /// Why nothing was built, with the exit status of contracts/whisper-cli.md.
@@ -68,17 +86,17 @@ fn refusal(error: BuildError) -> Refusal {
 }
 
 /// The report for people: what was written, and how to go on.
-fn text(report: &BuildReport) -> String {
+fn text(report: &BuildReport, parent: Option<&Found>) -> String {
     let manifest = &report.manifest;
     let folder = report.package.display();
-    let mut text = format!(
-        "built {folder}\n{} {}, a {} in {}\nmodule     {} bytes\n",
-        manifest.id(),
-        manifest.version,
-        manifest.kind,
-        report.language,
-        report.module_bytes,
-    );
+    let mut text = format!("built {folder}\n");
+    if let Some((language, bytes)) = report.language.zip(report.module_bytes) {
+        let (id, version, kind) = (manifest.id(), &manifest.version, manifest.kind);
+        let _ = writeln!(text, "{id} {version}, a {kind} in {language}");
+        let _ = writeln!(text, "module     {bytes} bytes");
+    }
+    text.extend(report.theme.iter().map(children::lines));
+    text.extend(parent.map(Found::line));
     text.push_str("capabilities\n");
     if manifest.capabilities.is_empty() {
         text.push_str("  none\n");

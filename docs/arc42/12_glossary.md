@@ -173,6 +173,8 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Package Folder** | The folder that `whisper extension build` writes a plugin's package to, `package/` in its project by default: `extension.toml` and `module.wasm`, and, once sealed and signed, the list of files and the signature. It belongs to the build, which removes a seal that no longer matches (AD-088). |
 | **Publisher** | Who makes and signs extensions. Their name begins the names of their extensions, `publisher/name`, and the policy of a site says which publishers it trusts, with their keys (AD-075). |
 | **Default Theme** | `whispercms/default`: the theme that comes with WhisperCMS and that a new site is shown with. It is built from the starter of themes and signed by the project (AD-132). |
+| **Child Theme** | A theme without code that names another one, its **parent**, and has only the templates, assets, and values of settings that differ (AD-136). |
+| **Resolved Theme** | What a child theme and its parent are together, made once when a server starts (AD-135). |
 | **Template Hierarchy** | The names of templates that fit a page, from the most to the least specific, as WordPress has them. The host shows the page with the first that the theme has (AD-131). |
 | **Offered Template** | A template that a theme lets authors choose for an item, such as `landing`. |
 | **Manifest** | A metadata file describing an extension's type, version, required host interface, capabilities, event subscriptions, page or endpoint routes, and agents. |

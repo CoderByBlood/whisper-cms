@@ -135,8 +135,8 @@ fn a_build_writes_the_manifest_from_the_module_and_never_seals() -> Result<(), B
     bench.folder.put(out, PackagePath::SIGNATURE, b"stale");
     let report = bench.build()?;
     assert_eq!(report.package, out);
-    assert_eq!(report.language, Language::Rust);
-    assert_eq!(report.module_bytes, modules::echoing(1).len());
+    assert_eq!(report.language, Some(Language::Rust));
+    assert_eq!(report.module_bytes, Some(modules::echoing(1).len()));
     assert_eq!(
         report.manifest.events,
         BTreeSet::from([EventName::RequestReceived])
@@ -172,7 +172,7 @@ fn two_builds_write_the_same_bytes() -> Result<(), BuildError> {
         bench.build()?;
         let first = [PackagePath::MANIFEST, PackagePath::MODULE].map(|path| bench.file(path));
         let report = bench.build()?;
-        assert_eq!(report.language, language);
+        assert_eq!(report.language, Some(language));
         let second = [PackagePath::MANIFEST, PackagePath::MODULE].map(|path| bench.file(path));
         assert_eq!(first, second);
     }

@@ -284,6 +284,26 @@ pub enum ProblemCode {
     NotForKind,
     /// A theme whose module exports no handler for its routes.
     RoutesWithoutHandler,
+    /// What only a child theme has, in an extension that is none (specs/033-child-themes).
+    NotAChild,
+    /// A child theme with a module, or with what only code has a use for.
+    ChildWithCode,
+    /// A theme that names itself as its parent.
+    OwnParent,
+    /// The parent of a child theme is not installed.
+    ParentNotInstalled,
+    /// The parent of a child theme cannot be loaded.
+    ParentRefused,
+    /// The parent of a child theme is a plugin.
+    ParentNotATheme,
+    /// The parent of a child theme is a child itself.
+    ParentHasParent,
+    /// The parent of a child theme has a version that the child does not work with.
+    ParentVersion,
+    /// A file of a child theme has the name of one of its parent but for capitals.
+    CaseDiffers,
+    /// A child theme declares a setting that its parent has too.
+    SettingTaken,
     /// The site names a theme that is not installed.
     ThemeNotInstalled,
     /// The site names a plugin as its theme.
@@ -439,6 +459,16 @@ impl ProblemCode {
             Self::RouteFallback => "route-fallback",
             Self::NotForKind => "not-for-kind",
             Self::RoutesWithoutHandler => "routes-without-handler",
+            Self::NotAChild => "not-a-child",
+            Self::ChildWithCode => "child-with-code",
+            Self::OwnParent => "own-parent",
+            Self::ParentNotInstalled => "parent-not-installed",
+            Self::ParentRefused => "parent-refused",
+            Self::ParentNotATheme => "parent-not-a-theme",
+            Self::ParentHasParent => "parent-has-parent",
+            Self::ParentVersion => "parent-version",
+            Self::CaseDiffers => "case-differs",
+            Self::SettingTaken => "setting-taken",
             Self::ThemeNotInstalled => "theme-not-installed",
             Self::ThemeNotATheme => "theme-not-a-theme",
             Self::ThemeRefused => "theme-refused",

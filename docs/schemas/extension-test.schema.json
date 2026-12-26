@@ -17,6 +17,7 @@
         "format",
         "outcome",
         "passed",
+        "parent",
         "files"
       ],
       "additionalProperties": false,
@@ -106,6 +107,9 @@
               }
             }
           }
+        },
+        "parent": {
+          "$ref": "#/$defs/parent"
         }
       }
     },
@@ -320,6 +324,7 @@
             "status",
             "headers",
             "template",
+            "theme",
             "tried",
             "redirect",
             "built_in",
@@ -345,6 +350,13 @@
             },
             "template": {
               "description": "The template of the page; null for a redirect.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "theme": {
+              "description": "The theme that the template is from, as `publisher/name`: the one that is tested, or its parent. Null without a template.",
               "type": [
                 "string",
                 "null"
@@ -557,6 +569,35 @@
         "files": {
           "description": "The files with problems of the package, or of the site of the tests, as `whisper extension validate` reports them; empty for any other reason.",
           "type": "array"
+        }
+      }
+    },
+    "parent": {
+      "description": "The parent of a child theme, as the command found it (specs/033-child-themes contracts/whisper-cli.md); null for every other extension.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "id",
+        "version",
+        "from"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "from": {
+          "description": "Where it was found: in the folder that `--parent` names, in the site, or in `whisper`, which holds the default theme.",
+          "enum": [
+            "folder",
+            "site",
+            "whisper"
+          ]
         }
       }
     }

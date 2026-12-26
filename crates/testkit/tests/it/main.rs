@@ -21,6 +21,7 @@ mod metrics_conformance;
 mod packages;
 mod packages_conformance;
 mod plain_hierarchy;
+mod plain_inheritance;
 mod plain_search;
 mod policy_conformance;
 mod proxy;

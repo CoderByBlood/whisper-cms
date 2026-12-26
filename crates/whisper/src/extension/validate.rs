@@ -8,14 +8,21 @@ use application::extensions::{
 };
 use application::policy::load_policy;
 use application::telemetry::Metrics;
+use application::themes::Parts;
 use domain::extension::PackagePath;
-use domain::setting::SETTINGS_DIRECTORY;
+use domain::setting::{FileValues, SETTINGS_DIRECTORY};
 use serde_json::json;
 
 use super::report::{Done, OnSite, Refusal, description, extension_json, tell};
 use super::{package_folder, ports, resolved, settings, settings_of, site_configuration};
-use crate::cli::ExtensionValidateArgs;
+use crate::children;
+use crate::cli::{ExtensionValidateArgs, ParentArgs};
+use crate::parent;
 use crate::validate::{files_json, notices_json};
+
+/// What was checked of a child theme whose parent was not found.
+const CHECKED: &str = "the files, the signature, and the manifest of this package are good, but not whether it \
+                       fits its parent, or its templates";
 
 /// Checks the package, by the policy of the site if one is named.
 pub fn run(args: &ExtensionValidateArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
@@ -36,17 +43,36 @@ pub fn run(args: &ExtensionValidateArgs, metrics: &impl Metrics) -> Result<Done,
     let (policy, configuration) = policy.map_or((None, None), |(policy, configuration, site)| {
         (Some(policy), configuration.map(|one| (one, site)))
     });
-    let package = check_package(
+    let checked = check_package(
         &ports(&WasmModules::default(), metrics),
         &folder,
         None,
         policy.as_ref(),
         Operation::Validate,
-    )
-    .map_err(|error| Refusal::of_check(&folder, error))?;
+    );
+    let checked = checked.and_then(|package| {
+        let parent = package.manifest().parent.clone();
+        let parts = parent.map(|parent| {
+            let parts = Parts::read(&PackageFolder, &TomlFiles, &folder, &package);
+            parts.map(|parts| (parent, parts))
+        });
+        parts.transpose().map(|parts| (package, parts))
+    });
+    let (package, parts) = checked.map_err(|error| Refusal::of_check(&folder, error))?;
+    let child = parts.map(|(named, parts)| {
+        let place = ParentArgs {
+            parent: args.parent.clone(),
+            site: args.site.clone(),
+        };
+        let found = parent::find(&named.id, &place, metrics);
+        let found = found.map_err(|refusal| refusal.after(CHECKED))?;
+        parent::joined(&parts, &found.parts).map(|theme| (found, theme))
+    });
+    let child = child.transpose()?;
     let file = args.folder.join(PackagePath::MANIFEST);
     let notice = requests_not_observed(package.manifest(), &file, policy.as_ref());
     let notices = package.notices().iter().cloned().chain(notice);
+    let notices = notices.chain(child.iter().flat_map(|(_, theme)| theme.notices.clone()));
     let notices: Vec<_> = notices.collect();
     tell(args.format, &notices);
     let origin = configuration
@@ -61,6 +87,7 @@ pub fn run(args: &ExtensionValidateArgs, metrics: &impl Metrics) -> Result<Done,
             package.manifest(),
             &found,
             &of,
+            &FileValues::default(),
         )
     });
     let by = OnSite {
@@ -68,13 +95,20 @@ pub fn run(args: &ExtensionValidateArgs, metrics: &impl Metrics) -> Result<Done,
         origin: origin.as_deref(),
         settings: settings.as_ref(),
     };
+    let mut text = description(&package, by);
+    if let Some((found, theme)) = &child {
+        text.push_str(&children::lines(theme));
+        text.push_str(&found.line());
+    }
+    let child = child.as_ref().map(|(found, theme)| (found, theme));
     Ok(Done {
-        text: description(&package, by),
+        text,
         outcome: "valid",
         fields: json!({
             "extension": extension_json(&package, by),
             "notices": notices_json(&notices),
             "settings_problems": files_json(&settings::problems(settings.as_ref())),
         }),
-    })
+    }
+    .with(parent::fields(child)))
 }

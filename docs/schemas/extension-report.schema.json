@@ -30,7 +30,10 @@
         "outcome",
         "extension",
         "notices",
-        "settings_problems"
+        "settings_problems",
+        "parent",
+        "overrides",
+        "adds"
       ],
       "additionalProperties": false,
       "properties": {
@@ -55,6 +58,23 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/file"
+          }
+        },
+        "parent": {
+          "$ref": "#/$defs/parent"
+        },
+        "overrides": {
+          "description": "The files of a child theme that take the place of one of its parent.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "adds": {
+          "description": "The files of a child theme that its parent does not have.",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       },
@@ -258,7 +278,10 @@
         "manifest",
         "module_bytes",
         "presentation_files",
-        "notices"
+        "notices",
+        "parent",
+        "overrides",
+        "adds"
       ],
       "additionalProperties": false,
       "properties": {
@@ -391,8 +414,11 @@
           }
         },
         "module_bytes": {
-          "description": "The size of `module.wasm`, in bytes.",
-          "type": "integer",
+          "description": "The size of `module.wasm`, in bytes. Null for a child theme, which has no module.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1
         },
         "presentation_files": {
@@ -405,6 +431,23 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/notice"
+          }
+        },
+        "parent": {
+          "$ref": "#/$defs/parent"
+        },
+        "overrides": {
+          "description": "The files of a child theme that take the place of one of its parent.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "adds": {
+          "description": "The files of a child theme that its parent does not have.",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       },
@@ -822,6 +865,7 @@
         "id",
         "kind",
         "language",
+        "parent",
         "files"
       ],
       "additionalProperties": false,
@@ -849,8 +893,10 @@
         "language": {
           "enum": [
             "rust",
-            "assemblyscript"
-          ]
+            "assemblyscript",
+            null
+          ],
+          "description": "Null for a child theme, which has no code."
         },
         "files": {
           "description": "The files written, relative to the folder, with `/` between folders.",
@@ -858,6 +904,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "parent": {
+          "$ref": "#/$defs/parent"
         }
       }
     },
@@ -1450,16 +1499,46 @@
                 "type": "string"
               },
               "source": {
-                "description": "`shared`: from `settings.toml`. `own`: from the file of the environment. `default`: from the manifest. `none`: there is no value.",
+                "description": "`shared`: from `settings.toml`. `own`: from the file of the environment. `child`: from the child theme that shows the site through this one. `default`: from the manifest. `none`: there is no value.",
                 "enum": [
                   "shared",
                   "own",
+                  "child",
                   "default",
                   "none"
                 ]
               }
             }
           }
+        }
+      }
+    },
+    "parent": {
+      "description": "The parent of a child theme, as the command found it (specs/033-child-themes contracts/whisper-cli.md); null for every other extension.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "id",
+        "version",
+        "from"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "from": {
+          "description": "Where it was found: in the folder that `--parent` names, in the site, or in `whisper`, which holds the default theme.",
+          "enum": [
+            "folder",
+            "site",
+            "whisper"
+          ]
         }
       }
     }

@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper theme parts and whisper theme take --format json",
+  "description": "What `whisper theme parts` and `whisper theme take` report with `--format json` (specs/033-child-themes contracts/whisper-cli.md). `outcome` says which of the reports it is.",
+  "oneOf": [
+    { "$ref": "#/$defs/listed" },
+    { "$ref": "#/$defs/taken" },
+    { "$ref": "#/$defs/refused" }
+  ],
+  "$defs": {
+    "listed": {
+      "description": "`whisper theme parts`: every template, asset, and setting that a site is shown with.",
+      "type": "object",
+      "required": ["format", "outcome", "id", "parent", "parts"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": 1 },
+        "outcome": { "const": "listed" },
+        "id": { "description": "The child theme.", "type": "string" },
+        "parent": { "$ref": "#/$defs/parent" },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "name", "state"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "enum": ["template", "asset", "setting"] },
+              "name": { "description": "The path of the file, or the name of the setting.", "type": "string" },
+              "state": {
+                "description": "Whose it is: the parent's, the child's in place of the parent's, or only the child's.",
+                "enum": ["inherited", "overridden", "added"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "taken": {
+      "description": "`whisper theme take`: the files of the parent that were copied into the project.",
+      "type": "object",
+      "required": ["format", "outcome", "parent", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": 1 },
+        "outcome": { "const": "taken" },
+        "parent": { "$ref": "#/$defs/parent" },
+        "files": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      }
+    },
+    "refused": {
+      "description": "Nothing was listed or written, for `reason`.",
+      "type": "object",
+      "required": ["format", "outcome", "reason", "message", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": 1 },
+        "outcome": { "const": "refused" },
+        "reason": { "type": "string" },
+        "message": { "type": "string" },
+        "files": {
+          "description": "The problems of each file, as in extension-report.schema.json.",
+          "type": "array",
+          "items": { "type": "object" }
+        }
+      }
+    },
+    "parent": {
+      "type": "object",
+      "required": ["id", "version", "from"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "version": { "type": "string" },
+        "from": {
+          "description": "Where it was found: in the folder that `--parent` names, in the site, or in `whisper`, which holds the default theme.",
+          "enum": ["folder", "site", "whisper"]
+        }
+      }
+    }
+  }
+}

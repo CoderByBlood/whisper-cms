@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use adapter_telemetry::{LogFilter, LogFormat};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use domain::configuration::{EnvironmentName, TimeZoneName};
 use domain::template::TemplateName;
 
@@ -133,6 +133,8 @@ impl Command {
             Self::Theme(ThemeCommand::Add(_)) => "theme-add",
             Self::Theme(ThemeCommand::Names(_)) => "theme-names",
             Self::Theme(ThemeCommand::Render(_)) => "theme-render",
+            Self::Theme(ThemeCommand::Parts(_)) => "theme-parts",
+            Self::Theme(ThemeCommand::Take(_)) => "theme-take",
             Self::Serve(_) => "serve",
             Self::SelfTest(_) => "self-test",
         }
@@ -432,8 +434,8 @@ pub enum ExtensionCommand {
     /// Runs test files against a built plugin, as a server would run it: no site, server,
     /// network, or key is touched (docs/guide/extensions.md, *Test*).
     Test(ExtensionTestArgs),
-    /// Writes a new plugin project, in Rust or AssemblyScript, that builds, tests, and runs
-    /// unchanged. Nothing is written unless all of it is.
+    /// Writes a new project, of a plugin or a theme in Rust or AssemblyScript, or of a child of another theme,
+    /// that builds, tests, and runs unchanged. Nothing is written unless all of it is.
     New(ExtensionNewArgs),
 }
 
@@ -457,6 +459,7 @@ pub enum StarterKind {
 
 /// Options of `extension new`.
 #[derive(Args)]
+#[command(group(ArgGroup::new("made").required(true).args(["language", "parent"])))]
 pub struct ExtensionNewArgs {
     /// The folder to write the project in, which must not exist or must be empty.
     #[arg(value_name = "FOLDER")]
@@ -466,13 +469,28 @@ pub struct ExtensionNewArgs {
     #[arg(long, value_name = "PUBLISHER/NAME")]
     pub id: String,
 
+    /// Make a child of this theme, which shows a site as its parent does until files are added: a package
+    /// folder, or the name of a theme that is installed in the site or comes with WhisperCMS. It has no code, so it
+    /// has no language.
+    #[arg(
+        long,
+        value_name = "FOLDER or PUBLISHER/NAME",
+        conflicts_with_all = ["kind", "sdk"]
+    )]
+    pub parent: Option<PathBuf>,
+
+    /// The working copy of the site that the parent is installed in [default: the site of the local
+    /// settings, if there are any].
+    #[arg(long, value_name = "REPOSITORY", requires = "parent")]
+    pub site: Option<PathBuf>,
+
     /// What the project makes.
     #[arg(long, value_name = "KIND", default_value = "plugin")]
     pub kind: StarterKind,
 
     /// The language of the project.
     #[arg(long, value_name = "LANGUAGE")]
-    pub language: StarterLanguage,
+    pub language: Option<StarterLanguage>,
 
     /// Where the project gets the SDK: a checkout of WhisperCMS, or `git:<tag or commit>` of its
     /// repository. The tag of this version of `whisper` if not given.
@@ -482,6 +500,21 @@ pub struct ExtensionNewArgs {
     /// How to write the report.
     #[arg(long, value_name = "FORMAT", default_value = "human")]
     pub format: ReportFormat,
+}
+
+/// Where commands for the authors of child themes find the parent of one: the folder that is named, else the site,
+/// else `whisper` itself, which holds the default theme (specs/033-child-themes research R12).
+#[derive(Args)]
+pub struct ParentArgs {
+    /// The package folder of the parent of a child theme [default: the one that is installed in the site, or
+    /// else the default theme that comes with WhisperCMS].
+    #[arg(long, value_name = "FOLDER")]
+    pub parent: Option<PathBuf>,
+
+    /// The working copy of the site that the parent is installed in [default: the site of the local
+    /// settings, if there are any].
+    #[arg(long, value_name = "REPOSITORY")]
+    pub site: Option<PathBuf>,
 }
 
 /// Options of `extension test`.
@@ -500,6 +533,10 @@ pub struct ExtensionTestArgs {
     #[arg(long, value_name = "FOLDER")]
     pub package: Option<PathBuf>,
 
+    /// Where its parent is, if it is a child theme.
+    #[command(flatten)]
+    pub parent: ParentArgs,
+
     /// How to write the report.
     #[arg(long, value_name = "FORMAT", default_value = "human")]
     pub format: ReportFormat,
@@ -516,6 +553,10 @@ pub struct ExtensionBuildArgs {
     #[arg(long, value_name = "FOLDER")]
     pub out: Option<PathBuf>,
 
+    /// Where its parent is, if it is a child theme.
+    #[command(flatten)]
+    pub parent: ParentArgs,
+
     /// How to write the report.
     #[arg(long, value_name = "FORMAT", default_value = "human")]
     pub format: ReportFormat,
@@ -527,6 +568,11 @@ pub struct ExtensionValidateArgs {
     /// The folder of the package.
     #[arg(value_name = "FOLDER")]
     pub folder: PathBuf,
+
+    /// The package folder of its parent, if it is a child theme [default: the one that is installed in the
+    /// site, or else the default theme that comes with WhisperCMS].
+    #[arg(long, value_name = "FOLDER")]
+    pub parent: Option<PathBuf>,
 
     /// Also check that the policy in this working copy of a site trusts the publisher's key.
     #[arg(long, value_name = "REPOSITORY")]
@@ -579,7 +625,7 @@ pub struct ExtensionInstallArgs {
 
 /// The options that say which site this instance uses. Each overrides its environment variable,
 /// which overrides the settings file; an empty variable counts as unset.
-#[derive(Args)]
+#[derive(Args, Default)]
 pub struct InstanceArgs {
     /// The local instance settings file [env: `WHISPER_SETTINGS`] [default: the platform's
     /// location, in docs/guide/configuration.md].
@@ -616,6 +662,47 @@ pub enum ThemeCommand {
     /// Renders a template of the theme in a folder with a context, and prints the HTML. The folder
     /// need not be signed; nothing is written, and its module is not run.
     Render(ThemeRenderArgs),
+    /// Lists every template, asset, and setting of a child theme, and which of them are its parent's.
+    Parts(ThemePartsArgs),
+    /// Copies files of the parent of a child theme into its project, to change them there. Copies all of them or
+    /// none, and never overwrites one.
+    Take(ThemeTakeArgs),
+}
+
+/// Options of `theme parts` (specs/033-child-themes/contracts/whisper-cli.md).
+#[derive(Args)]
+pub struct ThemePartsArgs {
+    /// The folder of the child theme's project.
+    #[arg(value_name = "PROJECT", default_value = ".")]
+    pub project: PathBuf,
+
+    /// Where its parent is.
+    #[command(flatten)]
+    pub parent: ParentArgs,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// Options of `theme take`.
+#[derive(Args)]
+pub struct ThemeTakeArgs {
+    /// The files of the parent, such as `templates/parts/footer.html`: `whisper theme parts` lists them.
+    #[arg(value_name = "FILE", required = true)]
+    pub files: Vec<String>,
+
+    /// The folder of the child theme's project.
+    #[arg(long, value_name = "PROJECT", default_value = ".")]
+    pub project: PathBuf,
+
+    /// Where its parent is.
+    #[command(flatten)]
+    pub parent: ParentArgs,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// Options of `theme add`.
@@ -681,6 +768,10 @@ pub struct ThemeRenderArgs {
     /// The IANA time zone that dates are shown in.
     #[arg(long, value_name = "ZONE", default_value = "UTC", value_parser = time_zone)]
     pub time_zone: TimeZoneName,
+
+    /// Where its parent is, if it is a child theme.
+    #[command(flatten)]
+    pub parent: ParentArgs,
 
     /// How to write the report.
     #[arg(long, value_name = "FORMAT", default_value = "human")]

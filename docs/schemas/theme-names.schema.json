@@ -5,7 +5,7 @@
   "oneOf": [
     {
       "type": "object",
-      "required": ["format", "outcome", "address", "theme", "names", "used"],
+      "required": ["format", "outcome", "address", "theme", "parent", "names", "used"],
       "additionalProperties": false,
       "properties": {
         "format": { "const": 1 },
@@ -15,16 +15,18 @@
         },
         "address": { "description": "The address as it was given.", "type": "string" },
         "theme": { "description": "The id of the theme that the site names, if it names one.", "type": ["string", "null"] },
+        "parent": { "description": "The id of its parent, if it is a child theme.", "type": ["string", "null"] },
         "names": {
           "description": "The names of the templates, in the order in which they are tried.",
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["name", "there"],
+            "required": ["name", "there", "theme"],
             "additionalProperties": false,
             "properties": {
               "name": { "type": "string" },
-              "there": { "description": "Whether the theme has it.", "type": "boolean" }
+              "there": { "description": "Whether the theme has it, or its parent.", "type": "boolean" },
+              "theme": { "description": "The id of the theme that has it: the child or its parent; null when it is not there.", "type": ["string", "null"] }
             }
           }
         },

@@ -42,6 +42,7 @@ impl Site {
             folder: Path::new(SETTINGS),
             environments: &self.environments,
             serving: Some(&self.serving),
+            theme: None,
             base: &self.base,
         }
     }

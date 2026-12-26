@@ -6,18 +6,19 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use application::configuration::ProblemCode;
 use application::extensions::{
-    Invocation, TrialLoadPorts, TrialPorts, TrialReport, TrialSite, load_trial, run_theme_trial,
-    run_trial,
+    AuthorPorts, Invocation, TrialLoadPorts, TrialPorts, TrialReport, TrialSite, load_child_trial,
+    load_trial, run_theme_trial, run_trial, theme_parts,
 };
 use application::serving::Answer;
 use domain::configuration::BaseAddress;
-use domain::content::ContentKind;
+use domain::content::{ContentKind, Written};
 use domain::extension::trial::{
-    Answered, Expectation, ExpectedAnswer, Get, Inputs, Outcome, Sent, Step, StepResult, TestFile,
-    Trial,
+    Answered, Expectation, ExpectedAnswer, Get, GivenSettings, Inputs, Outcome, Sent, Step,
+    StepResult, TestFile, Trial,
 };
-use domain::extension::{Capability, Ending, EventName, Health, Need};
+use domain::extension::{Capability, Ending, EventName, Health, Manifest, Need};
 use domain::feed::Identity;
 use domain::policy::ExtensionId;
 use domain::proposal::Decision;
@@ -28,6 +29,7 @@ use testkit::fakes::{
 };
 use testkit::packages::{Package, modules};
 
+use crate::child_theme::CHILD;
 use crate::history::published;
 use crate::served::{BLOG, SOURCES, Served, ask, id};
 use crate::themed::{PLAIN, now, post, says, site, site_at, theme_module, themed};
@@ -61,7 +63,7 @@ fn package(routes: &[&str]) -> Package {
 }
 
 /// A step that asks for `address`.
-fn get(address: &str, expect: ExpectedAnswer) -> Step {
+pub fn get(address: &str, expect: ExpectedAnswer) -> Step {
     Step {
         services: Vec::new(),
         sent: Sent::Get(Get {
@@ -88,7 +90,27 @@ fn plain(address: &str) -> Step {
 
 /// What the theme in `package`, run by `sandbox`, does in the test with `steps` on `served`.
 fn run(package: &Package, sandbox: &FakeSandbox, served: &Served, steps: Vec<Step>) -> TrialReport {
+    let trial = |_: &Manifest| Trial {
+        name: "t".to_owned(),
+        moment: Some(now()),
+        steps,
+        ..Trial::default()
+    };
+    run_of((None, package), sandbox, served, trial)
+}
+
+/// What a theme does in the test that `trial` makes for what it is: `package`, or that `child` of it.
+pub fn run_of(
+    (child, package): (Option<&Package>, &Package),
+    sandbox: &FakeSandbox,
+    served: &Served,
+    trial: impl FnOnce(&Manifest) -> Trial,
+) -> TrialReport {
     let files = package.add_to(FakePackageFiles::default(), Path::new(FOLDER));
+    let own = Path::new("/c");
+    let files = child
+        .into_iter()
+        .fold(files, |files, child| child.add_to(files, own));
     let shape = modules::answering_shape();
     let load = TrialLoadPorts {
         files: &files,
@@ -97,7 +119,18 @@ fn run(package: &Package, sandbox: &FakeSandbox, served: &Served, steps: Vec<Ste
         sandbox,
         templates: &served.themes.engine,
     };
-    let loaded = load_trial(&load, Path::new(FOLDER)).unwrap();
+    let loaded = if child.is_some() {
+        let reading = AuthorPorts {
+            files: load.files,
+            documents: load.documents,
+            modules: load.modules,
+            templates: load.templates,
+        };
+        let parent = theme_parts(&reading, Path::new(FOLDER)).unwrap();
+        load_child_trial(&load, own, &parent).unwrap()
+    } else {
+        load_trial(&load, Path::new(FOLDER)).unwrap()
+    };
     let ports = TrialPorts {
         sandbox,
         states: FakeExtensionStates::default,
@@ -114,12 +147,7 @@ fn run(package: &Package, sandbox: &FakeSandbox, served: &Served, steps: Vec<Ste
         built_in: &SOURCES,
         media: &media,
     };
-    let tests = vec![Trial {
-        name: "t".to_owned(),
-        moment: Some(now()),
-        steps,
-        ..Trial::default()
-    }];
+    let tests = vec![trial(loaded.manifest())];
     let file = TestFile {
         site: Some("s".to_owned()),
         tests,
@@ -150,6 +178,7 @@ fn an_address_has_the_page_that_visitors_get() {
         route: Some("post".to_owned()),
         status: Some(200),
         template: Some("post".to_owned()),
+        theme: Some(PLAIN.to_owned()),
         tried: Some(vec!["post".to_owned()]),
         context: [("title".to_owned(), Value::text("A"))].into(),
         page: vec!["{{ title }}".to_owned()],
@@ -194,6 +223,7 @@ fn a_redirect_of_the_theme_has_its_target_and_status() {
             status,
             headers: BTreeMap::new(),
             template: None,
+            theme: None,
             tried: Vec::new(),
             page: None,
             redirect: Some("/about/".to_owned()),
@@ -522,4 +552,137 @@ fn nothing_applies_where_the_theme_makes_no_page() {
     assert_eq!(decided(moved, "/about/"), [Decision::Conflict, none[1]]);
     assert_eq!(decided(says("{}"), "/about/"), none);
     assert_eq!(decided(says("{}"), "/media/logo.png"), none);
+}
+
+/// A test with `steps` whose settings are `given`, texts, on a site that grants `grants`.
+fn with_settings<'a>(
+    steps: &'a [Step],
+    given: &'a [(&'a str, &'a str)],
+    grants: Option<&'a [Capability]>,
+) -> impl FnOnce(&Manifest) -> Trial + 'a {
+    let given = given
+        .iter()
+        .map(|(name, value)| (*name, Written::Text(value)));
+    let given: Vec<_> = given.collect();
+    move |manifest| Trial {
+        name: "t".to_owned(),
+        moment: Some(now()),
+        settings: GivenSettings {
+            values: manifest.settings.read(&given).0,
+            refused: Vec::new(),
+        },
+        grants: grants.map(|all| all.iter().copied().collect()),
+        steps: steps.to_vec(),
+        ..Trial::default()
+    }
+}
+
+/// specs/033-child-themes FR-031: the tests of a child run with its parent.
+#[test]
+fn a_child_is_tested_with_its_parent() {
+    let child = |more: &str| {
+        Package::child(CHILD, "0.1.0", (PLAIN, "^1"))
+            .stating(more)
+            .with("templates/post.html", b"mine")
+    };
+    let text = |more: &str| format!("type = \"text\"\n{more}");
+    let read = "[capabilities.read-settings]\nneed = \"optional\"\n";
+    let accent = format!("[settings.accent]\n{}{read}", text("default = \"red\"\n"));
+    let parent = package(&["GET post", "GET page", "GET fallback"]).stating(&accent);
+    let motto = format!(
+        "[defaults]\naccent = \"blue\"\n[settings.motto]\n{}{read}",
+        text("default = \"Ahoy\"\n")
+    );
+    let other = says(r#"{"template":"other","context":{}}"#);
+    let expects = |template: &str, theme: &str| ExpectedAnswer {
+        template: Some(template.to_owned()),
+        theme: Some(theme.to_owned()),
+        ..ExpectedAnswer::default()
+    };
+    let steps = vec![
+        get("/2026/01/02/a/", expects("post", CHILD)),
+        get("/about/", expects("other", PLAIN)),
+    ];
+    let told = |served: &Served| {
+        let rendered = served.themes.engine.rendered();
+        let (_, context) = rendered.first().unwrap();
+        let Value::Fields(fields) = context else {
+            panic!("{context:?}")
+        };
+        fields.get("settings").cloned()
+    };
+    let settings = |accent: &str, motto: &str| {
+        Some(Value::fields([
+            ("accent", Value::text(accent)),
+            ("motto", Value::text(motto)),
+        ]))
+    };
+    for (given, grants, seen) in [
+        (&[][..], None, settings("blue", "Ahoy")),
+        (
+            &[("accent", "green"), ("motto", "Hi")][..],
+            None,
+            settings("green", "Hi"),
+        ),
+        (&[][..], Some(&[][..]), None),
+    ] {
+        let served = example();
+        let answers = started([says(PAGE), other.clone()]);
+        let sandbox = FakeSandbox::default().running(&theme_module(), answers);
+        let child = child(&motto);
+        let trial = with_settings(&steps, given, grants);
+        let report = run_of((Some(&child), &parent), &sandbox, &served, trial);
+        assert!(report.passed(), "{report:?}");
+        assert_eq!(told(&served), seen);
+    }
+    // One without settings of its own, over a parent that has none.
+    let served = example();
+    let sandbox = FakeSandbox::default().running(&theme_module(), started([says(PAGE)]));
+    let bare = package(&["GET post", "GET fallback"]);
+    let trial = with_settings(&steps[..1], &[], None);
+    let report = run_of((Some(&child("")), &bare), &sandbox, &served, trial);
+    assert!(report.passed(), "{report:?}");
+}
+
+/// Nothing is tested of a child that cannot be shown.
+#[test]
+fn a_child_that_does_not_fit_has_no_tests() {
+    let child = Package::child(CHILD, "0.1.0", (PLAIN, "^1"));
+    let parent = package(&["GET post", "GET fallback"]);
+    let sandbox = FakeSandbox::default();
+    let load = |child: &Package, stays: bool| {
+        let (own, theirs) = (Path::new("/c"), Path::new(FOLDER));
+        let files = parent.add_to(FakePackageFiles::default(), theirs);
+        let files = child.add_to(files, own);
+        let shape = modules::answering_shape();
+        let ports = TrialLoadPorts {
+            files: &files,
+            documents: &FakeConfigurationFiles::default().with_flat_documents(),
+            modules: &FakeModuleReader::default().shaping(&theme_module(), shape),
+            sandbox: &sandbox,
+            templates: &FakeTemplates::default(),
+        };
+        let reading = AuthorPorts {
+            files: ports.files,
+            documents: ports.documents,
+            modules: ports.modules,
+            templates: ports.templates,
+        };
+        let parent = theme_parts(&reading, theirs).unwrap();
+        // What is there of the parent once it was read.
+        let left = child.add_to(FakePackageFiles::default(), own);
+        let left = if stays { &files } else { &left };
+        let ports = TrialLoadPorts {
+            files: left,
+            ..ports
+        };
+        let loaded = load_child_trial(&ports, own, &parent);
+        loaded.map(|_| ()).map_err(|error| error.code())
+    };
+    assert_eq!(load(&child, true), Ok(()));
+    let broken = child.clone().with("assets/a.none", b"");
+    assert_eq!(load(&broken, true), Err(ProblemCode::AssetType));
+    let unfit = child.clone().stating("[defaults]\nnone = 1\n");
+    assert_eq!(load(&unfit, true), Err(ProblemCode::UnknownSetting));
+    assert_eq!(load(&child, false), Err(ProblemCode::NotFound));
 }

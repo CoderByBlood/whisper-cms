@@ -612,17 +612,26 @@ fn the_value_of_the_environment_comes_first_then_the_shared_one_then_the_default
     assert_eq!(rates(&own.over(&shared))?, 2);
     assert_eq!(rates(&empty.over(&shared))?, 3);
 
+    let child = file(&[
+        ("days", Written::Integer(2)),
+        ("currency", text("USD")),
+        ("note", text("n")),
+    ]);
     let source = |name: &str| {
         let declared = shop.all().iter().find(|one| one.name().as_str() == name);
-        declared.map(|one| Source::of(one, &own, &shared).as_str())
+        declared.map(|one| Source::of(one, &own, &shared, &child).as_str())
     };
     assert_eq!(source("days"), Some("own"));
     assert_eq!(source("currency"), Some("shared"));
-    assert_eq!(source("note"), Some("none"));
+    assert_eq!(source("note"), Some("child"));
     let days = shop.all().iter().find(|one| one.name().as_str() == "days");
     let none = FileValues::default();
-    let source = days.map(|one| Source::of(one, &none, &none).as_str());
-    assert_eq!(source, Some("default"));
+    let source = |child: &FileValues| days.map(|one| Source::of(one, &none, &none, child).as_str());
+    assert_eq!(source(&none), Some("default"));
+    assert_eq!(source(&child), Some("child"));
+    let motto = shop.all().iter().find(|one| one.name().as_str() == "note");
+    let source = motto.map(|one| Source::of(one, &none, &none, &none).as_str());
+    assert_eq!(source, Some("none"));
     Ok(())
 }
 

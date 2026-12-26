@@ -91,6 +91,46 @@ fn loading_records_how_many_settings_there_are_and_none_of_them() {
     assert_eq!(recorded("days = \"SECRET\"\n").as_deref(), Some("2"));
 }
 
+/// specs/033-child-themes FR-028.
+#[test]
+fn a_child_that_shows_the_site_is_told_with_its_parent() {
+    let top = Path::new("/site/extensions");
+    let own = Package::child("acme/harbour", "0.1.0", ("acme/plain", "^1"))
+        .with("templates/post.html", b"mine")
+        .with("assets/new.css", b"");
+    let files = signed(own).add_to(FakePackageFiles::default(), &top.join("acme/harbour"));
+    let theirs = signed(Package::theme("acme/plain", "1.2.3"));
+    let mut shop = Shop::new(theirs.add_to(files, &top.join("acme/plain")));
+    let shape = testkit::packages::modules::answering_shape();
+    let module = Package::theme("acme/plain", "1.2.3").files()["module.wasm"].clone();
+    shop.modules = shop.modules.shaping(&module, shape);
+    let theme = support::packages::extension("acme/harbour");
+    let (found, captured) = capture(|_| {
+        let sandbox = &FakeSandbox::default();
+        let ports = LoadPorts {
+            check: shop.ports(),
+            sandbox,
+        };
+        let order = PluginOrder::default();
+        let trusted = policy(&[("acme", &[1])]);
+        load_installed(&ports, top, &trusted, (Some(&theme), &order)).refused
+    });
+    assert_eq!(found, []);
+    let mut events = captured.events.iter();
+    let told = events.find(|one| one.message == "a theme is shown with its parent");
+    let fields = &told.unwrap().fields;
+    for (name, value) in [
+        ("theme", "acme/harbour"),
+        ("version", "0.1.0"),
+        ("parent", "acme/plain"),
+        ("parent_version", "1.2.3"),
+        ("overrides", "1"),
+        ("adds", "1"),
+    ] {
+        assert_eq!(fields.get(name).map(String::as_str), Some(value), "{name}");
+    }
+}
+
 fn row(operation: &str, outcome: &str, reason: &str) -> [String; 3] {
     [operation, outcome, reason].map(str::to_owned)
 }

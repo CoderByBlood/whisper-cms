@@ -28,11 +28,21 @@ fn rendering(name: &str) -> (Result<String, String>, Captured) {
         name,
         file,
         text: b"",
+        original: false,
     });
     let templates = engine
         .compile(TemplateLanguage::Jinja, &sources, &[])
         .unwrap();
-    let theme = ExtensionId::parse("acme/theme").unwrap();
+    let themes = ["acme/theme", "acme/child"].map(|id| ExtensionId::parse(id).unwrap());
+    // `page` is the child's.
+    let whose = |name: &TemplateName, original: bool| {
+        let [parent, child] = &themes;
+        if *name == page && !original {
+            child
+        } else {
+            parent
+        }
+    };
     let context = Value::fields([("secret", Value::text("SECRET-VALUE"))]);
     let metrics = FakeMetrics::default();
     let name = TemplateName::new(name).unwrap();
@@ -40,7 +50,7 @@ fn rendering(name: &str) -> (Result<String, String>, Captured) {
         render(
             &engine,
             &metrics,
-            &theme,
+            &whose,
             &templates,
             &name,
             &context,
@@ -105,6 +115,8 @@ fn a_failure_is_counted_by_reason_and_told_where_it_is() {
             assert!(event.fields.contains_key(field), "{field}");
         }
         assert_eq!(event.fields.get("reason").unwrap(), reason);
+        let theme = if name == "page" { "child" } else { "theme" };
+        assert_eq!(event.fields.get("theme").unwrap(), &format!("acme/{theme}"));
         let counted = &captured.metrics[0];
         assert_eq!(counted.labels, [("outcome", "failed"), ("reason", reason)]);
     }

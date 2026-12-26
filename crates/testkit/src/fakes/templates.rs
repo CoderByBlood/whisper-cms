@@ -5,11 +5,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use application::configuration::ProblemCode;
 use application::templates::{RenderSettings, TemplateEngine, TemplateProblem, TemplateSource};
-use domain::template::{RenderFailure, RenderReason, TemplateLanguage, TemplateName, Value};
+use domain::template::{
+    PARENT, RenderFailure, RenderReason, TemplateLanguage, TemplateName, Value,
+};
 
 /// Renders each template as its own text, with no tags read but `{{ asset("…") }}`, unless a fixed
 /// output or failure is set for its name. One can be forgotten once it is compiled. A template that is not UTF-8 is refused with `template-encoding`, and problems can be
 /// set by name. It records the names of every theme it compiled.
+/// An original is only checked, if the text of another template names it.
 #[derive(Clone, Debug, Default)]
 pub struct FakeTemplates {
     outputs: BTreeMap<TemplateName, String>,
@@ -154,14 +157,24 @@ impl TemplateEngine for FakeTemplates {
         sources: &[TemplateSource<'_>],
         assets: &[&str],
     ) -> Result<FakeCompiled, Vec<TemplateProblem>> {
-        let problems: Vec<_> = sources
+        let (originals, own): (Vec<&TemplateSource<'_>>, Vec<_>) =
+            sources.iter().partition(|one| one.original);
+        // Problems are set for the templates of the theme, and an original has the name of one.
+        let used = originals.into_iter().filter(|original| {
+            let named = format!("\"{PARENT}{}\"", original.name);
+            let texts = own.iter().map(|one| String::from_utf8_lossy(one.text));
+            texts.into_iter().any(|text| text.contains(&named))
+        });
+        let encoding = used.flat_map(|one| Self::default().problems_of(one, assets));
+        let problems: Vec<_> = own
             .iter()
             .flat_map(|source| self.problems_of(source, assets))
+            .chain(encoding)
             .collect();
         if !problems.is_empty() {
             return Err(problems);
         }
-        let compiled: BTreeMap<_, _> = sources
+        let compiled: BTreeMap<_, _> = own
             .iter()
             .map(|source| {
                 let text = String::from_utf8_lossy(source.text).into_owned();
@@ -194,6 +207,7 @@ impl TemplateEngine for FakeTemplates {
         let failure = |reason, line| RenderFailure {
             reason,
             template: name.clone(),
+            original: false,
             line,
             column: line,
         };

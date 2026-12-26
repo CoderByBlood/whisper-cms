@@ -39,6 +39,9 @@ pub enum NoticeCode {
     RequestsNotObserved,
     /// Anybody can send messages where the version before needed a proof.
     ProofDropped,
+    /// A child theme whose parent is not installed, or does not fit it. Only an install tells of this as a
+    /// notice.
+    ParentNeeded,
     /// A service that a plugin may call others beside, and that the site does not grant.
     ServiceNotGranted,
     /// A grant of a service that the plugin does not declare.
@@ -57,7 +60,7 @@ pub enum NoticeCode {
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -68,6 +71,7 @@ impl NoticeCode {
         Self::NeverEmitted,
         Self::RequestsNotObserved,
         Self::ProofDropped,
+        Self::ParentNeeded,
         Self::ServiceNotGranted,
         Self::NeedlessService,
         Self::SettingsNotInstalled,
@@ -91,6 +95,7 @@ impl NoticeCode {
             Self::NeverEmitted => "never-emitted",
             Self::RequestsNotObserved => "requests-not-observed",
             Self::ProofDropped => "proof-dropped",
+            Self::ParentNeeded => "parent-needed",
             Self::ServiceNotGranted => "service-not-granted",
             Self::NeedlessService => "needless-service",
             Self::SettingsNotInstalled => "settings-not-installed",

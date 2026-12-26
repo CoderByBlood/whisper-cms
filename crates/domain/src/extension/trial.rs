@@ -551,6 +551,8 @@ pub struct ExpectedAnswer {
     pub status: Option<u16>,
     /// The template.
     pub template: Option<String>,
+    /// The theme that the template is from, as `publisher/name`: the one that is tested, or its parent.
+    pub theme: Option<String>,
     /// The names of templates that are tried, in order, up to the one that is used.
     pub tried: Option<Vec<String>>,
     /// The values of these headers, by their names in lower case.
@@ -580,6 +582,8 @@ pub struct Answered {
     pub headers: BTreeMap<String, String>,
     /// The template, and what it got.
     pub template: Option<(String, Value)>,
+    /// The theme that the template is from.
+    pub theme: Option<String>,
     /// The names of templates that were tried, in order, up to the one that was used; empty without one.
     pub tried: Vec<String>,
     /// The page.
@@ -841,6 +845,11 @@ impl ExpectedAnswer {
                 "template",
                 self.template.as_ref(),
                 template.map(|(name, _)| name),
+            ),
+            differs(
+                "theme",
+                self.theme.as_ref(),
+                found.and_then(|found| found.theme.as_ref()),
             ),
             differs(
                 "tried",

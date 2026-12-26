@@ -48,6 +48,7 @@ fn compiled() -> Result<Compiled, String> {
             name,
             file,
             text: text.as_bytes(),
+            original: false,
         })
         .collect();
     Templates

@@ -8,7 +8,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use application::extensions::starter::{StarterError, files};
+use application::extensions::starter::{StarterError, child_files, files};
+use application::telemetry::Metrics;
 use domain::extension::ExtensionKind;
 use domain::extension::project::Language;
 use domain::extension::starter::{SdkSource, StarterFile, StarterSpec};
@@ -18,6 +19,7 @@ use serde_json::json;
 use super::report::{Done, Refusal};
 use crate::cli::{ExtensionNewArgs, StarterKind, StarterLanguage};
 use crate::instance::current_directory;
+use crate::parent::{self, Found};
 use crate::report::ExitStatus;
 
 /// How `--sdk` names a tag or a commit of the repository.
@@ -335,6 +337,41 @@ const THEME: [(&str, &str); 43] = [
     ),
 ];
 
+/// The templates of a child theme: each path and text.
+const CHILD: [(&str, &str); 7] = [
+    (
+        "extension.toml",
+        include_str!("../../starters/child/extension.toml"),
+    ),
+    (
+        "tests/pages.toml",
+        include_str!("../../starters/child/tests/pages.toml"),
+    ),
+    (
+        "tests/site/site.toml",
+        include_str!("../../starters/child/tests/site/site.toml"),
+    ),
+    (
+        "tests/site/content/posts/first.md",
+        include_str!("../../starters/child/tests/site/content/posts/first.md"),
+    ),
+    (
+        "tests/site/content/pages/about.md",
+        include_str!("../../starters/child/tests/site/content/pages/about.md"),
+    ),
+    ("README.md", include_str!("../../starters/child/README.md")),
+    (
+        ".gitignore",
+        include_str!("../../starters/child/.gitignore"),
+    ),
+];
+
+/// The template of `path` in the project of a child theme.
+fn child_template(path: &str) -> Option<&'static str> {
+    let found = CHILD.iter().find(|(at, _)| *at == path);
+    found.map(|(_, text)| *text)
+}
+
 /// The template of `path` in a project of `kind` in `language`.
 fn template(kind: ExtensionKind, language: Language, path: &str) -> Option<&'static str> {
     let own = TEMPLATES
@@ -359,7 +396,7 @@ enum NotWritten {
 }
 
 /// Writes the project.
-pub fn run(args: &ExtensionNewArgs) -> Result<Done, Refusal> {
+pub fn run(args: &ExtensionNewArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
     let id = ExtensionId::parse(&args.id).map_err(|error| {
         Refusal::new(
             ExitStatus::Usage,
@@ -370,9 +407,15 @@ pub fn run(args: &ExtensionNewArgs) -> Result<Done, Refusal> {
             ),
         )
     })?;
-    let language = match args.language {
-        StarterLanguage::Rust => Language::Rust,
-        StarterLanguage::Assemblyscript => Language::AssemblyScript,
+    let folder = current_directory().join(&args.folder);
+    let language = match (args.language, &args.parent) {
+        (_, Some(parent)) => {
+            let parent = parent::given(parent, args.site.as_deref(), metrics)?;
+            return child(&id, &parent, &folder);
+        }
+        (Some(StarterLanguage::Assemblyscript), _) => Language::AssemblyScript,
+        // One of the two is always given.
+        _ => Language::Rust,
     };
     let kind = match args.kind {
         StarterKind::Plugin => ExtensionKind::Plugin,
@@ -385,11 +428,7 @@ pub fn run(args: &ExtensionNewArgs) -> Result<Done, Refusal> {
         id,
         sdk,
     };
-    let folder = current_directory().join(&args.folder);
-    let made = files(&spec, template)
-        .map_err(NotWritten::Starter)
-        .and_then(|made| write(&folder, &made).map(|()| made).map_err(NotWritten::Io))
-        .map_err(|error| not_written(&folder, &error))?;
+    let made = written(&folder, files(&spec, template))?;
     Ok(Done {
         text: text(&spec, &folder, &made),
         outcome: "written",
@@ -398,9 +437,53 @@ pub fn run(args: &ExtensionNewArgs) -> Result<Done, Refusal> {
             "id": spec.id.to_string(),
             "kind": kind.as_str(),
             "language": language.as_str(),
+            "parent": null,
             "files": made.iter().map(|file| file.path).collect::<Vec<_>>(),
         }),
     })
+}
+
+/// Writes the project of the child `id` of the `parent` that was found in `folder`.
+fn child(id: &ExtensionId, parent: &Found, folder: &Path) -> Result<Done, Refusal> {
+    let of = parent.parts.manifest();
+    if of.kind != ExtensionKind::Theme || of.parent.is_some() {
+        let (reason, says) = if of.kind == ExtensionKind::Theme {
+            (
+                "parent-has-parent",
+                "has a parent itself; name a theme that has none",
+            )
+        } else {
+            ("parent-not-a-theme", "is a plugin; name a theme")
+        };
+        let message = format!("{} {says}", of.id());
+        return Err(Refusal::new(ExitStatus::InvalidInput, reason, message));
+    }
+    let made = child_files(id, (of.id(), &of.version), child_template);
+    let made = written(folder, made)?;
+    let what = format!("child theme {id}");
+    let first = ["whisper theme parts"];
+    Ok(Done {
+        text: report(&what, folder, &made, &first) + &parent.line(),
+        outcome: "written",
+        fields: json!({
+            "folder": folder.display().to_string(),
+            "id": id.to_string(),
+            "kind": of.kind.as_str(),
+            "language": null,
+            "parent": parent.json(),
+            "files": made.iter().map(|file| file.path).collect::<Vec<_>>(),
+        }),
+    })
+}
+
+/// Writes the files that were `made` in `folder`, and gives them.
+fn written(
+    folder: &Path,
+    made: Result<Vec<StarterFile>, StarterError>,
+) -> Result<Vec<StarterFile>, Refusal> {
+    made.map_err(NotWritten::Starter)
+        .and_then(|made| write(folder, &made).map(|()| made).map_err(NotWritten::Io))
+        .map_err(|error| not_written(folder, &error))
 }
 
 /// The SDK that `--sdk` names: by default the tag of this version.
@@ -500,29 +583,30 @@ fn text(spec: &StarterSpec, folder: &Path, made: &[StarterFile]) -> String {
         Language::Rust => "Rust",
         Language::AssemblyScript => "AssemblyScript",
     };
-    let mut text = format!(
-        "wrote the {} {}, in {language}, in {}:\n",
-        spec.kind.as_str(),
-        spec.id,
-        folder.display()
-    );
+    let first: &[&str] = match spec.language {
+        Language::Rust => &[],
+        Language::AssemblyScript => &["npm install"],
+    };
+    let what = format!("{} {}, in {language}", spec.kind.as_str(), spec.id);
+    report(&what, folder, made, first)
+}
+
+/// The same, for `what` was written, with the commands to run `first`.
+fn report(what: &str, folder: &Path, made: &[StarterFile], first: &[&str]) -> String {
+    let mut text = format!("wrote the {what}, in {}:\n", folder.display());
     for file in made {
         let _ = writeln!(text, "  {}", file.path);
     }
     let _ = writeln!(text, "next:\n  cd {}", folder.display());
-    let mut next = Vec::new();
-    if spec.language == Language::AssemblyScript {
-        next.push("npm install");
-    }
-    next.extend([
+    let next = [
         "whisper extension build",
         "whisper extension test",
         "whisper extension seal package",
         "ssh-keygen -Y sign -f ~/.ssh/your-key -n whispercms-extension package/files.sha256",
         "whisper extension validate package",
         "whisper extension install package --site path/to/site",
-    ]);
-    for line in next {
+    ];
+    for line in first.iter().chain(&next) {
         let _ = writeln!(text, "  {line}");
     }
     text

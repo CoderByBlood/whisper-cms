@@ -37,6 +37,7 @@ fn render_as(name: &str, text: &str, x: &Value) -> Result<String, Vec<ProblemCod
         name: &name,
         file: Path::new(&file),
         text: text.as_bytes(),
+        original: false,
     }];
     let html = CleanedHtml::from(RenderedContent {
         html: "<b>cleaned</b>".to_owned(),
@@ -358,6 +359,7 @@ pub fn random_templates_add_nothing_and_read_back(seeds: std::ops::Range<u64>) {
                     name: &name,
                     file,
                     text: random.text.as_bytes(),
+                    original: false,
                 }];
                 let compiled = Templates
                     .compile(TemplateLanguage::Jinja, &sources, &[])

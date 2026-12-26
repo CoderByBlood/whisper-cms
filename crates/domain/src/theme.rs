@@ -6,6 +6,7 @@ mod answer;
 mod asset;
 pub(crate) mod header;
 pub mod hierarchy;
+pub mod inheritance;
 mod json;
 mod kind;
 mod lookup;

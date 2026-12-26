@@ -33,3 +33,11 @@ fn the_engine_keeps_every_rendering_within_its_limits() {
         Ok(())
     );
 }
+
+#[test]
+fn the_engine_gives_a_child_theme_the_templates_of_its_parent() {
+    assert_eq!(
+        testkit::conformance::template_engine::check_child(&Templates),
+        Ok(())
+    );
+}

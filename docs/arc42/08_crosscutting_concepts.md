@@ -228,6 +228,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - The guard accepts only the listed tags, filters, tests, and calls; layouts, partials, and blocks are named in quotes, so a theme is checked whole: missing templates, circles, and chains deeper than 32 are problems.
   - Every output is escaped for its place, chosen when compiling by an HTML state machine: entities in text and quoted attributes; a scheme check at the start of an address and percent-encoding later in it; each address of `srcset`. Values inside scripts, styles, comments, event attributes, `style`, unquoted attributes, and names are refused. Branches, loops, and blocks end where they begin in the HTML. Templates cannot mark a value as safe: only HTML the host cleaned is shown as it is, and only in text (AD-085).
   - **Hierarchy:** With `templates = { hierarchy = true }`, the host shows a page with the most specific template by its name, such as `category-news`, then `category`, `archive`, and `index` (AD-131). Slugs in other scripts are written as domain names write them. Only names of compiled templates are compared: nothing of a request or of content reaches a file.
+  - **Inheritance:** The templates of a child theme and of its parent are compiled together, the child's in place of those of the same name. `parent:` before a name means the parent's own; no file can have such a name. Only originals that a template of the child names are compiled a second time (AD-137).
   - Limits: 1 MiB a template, 1,000 templates, 64 nested tags, 32 nested layouts and partials, 8 MiB a page, and a work budget that is counted, not timed, so every machine stops a template at the same point.
   - Templates are compiled when a package is checked, in validate, install, and serve alike, and a loaded theme keeps them for the life of the server (AD-086).
 
@@ -236,7 +237,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - A handler reads the request without the visitor's address, cookies, or credentials, and only the headers that events pass (AD-083). Its lookups need `read-content`, and find only what visitors see at the request's moment.
   - An answer is checked whole before anything is sent: 1 MiB, 32 levels, 20 headers with 8 KiB, all from a fixed list without `Set-Cookie`.
   - Every page has `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` against framing, plug-ins, and a changed base address. A theme's own policy is a second header, so it can only forbid more. Pages are `no-cache` unless the theme says otherwise.
-  - Assets come from the served commit, whose package was checked, at addresses with a version made of their SHA-256 (AD-095).
+  - Assets come from the served commit, whose package was checked, at addresses with a version made of their SHA-256 (AD-095). For a child theme, each comes from the package of the theme whose file it is, and its address does not say which.
+  - Settings of a parent have, in this order, the value of the environment's file, of the shared file, of the child's `[defaults]`, and of the declaration.
   - Pages being made or sent take at most 64 MiB together; a page waits until there is room.
   - A failure is one of the theme, not of the site: visitors get the content on built-in pages (AD-096).
 

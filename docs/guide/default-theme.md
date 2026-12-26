@@ -5,7 +5,8 @@ page of yours at the front, posts, pages, content of your own types, archives, t
 small and large screens, with a keyboard and a screen reader, in light and in dark. It loads nothing from other servers and
 sets no cookies.
 
-To change how it looks, make a theme of your own from it: [Write a theme](themes.md#write-a-theme).
+To change some of how it looks, such as the footer or the colours, make a [child theme](child-themes.md) of it: you write only what differs, without code, and
+still get its new versions. To change most of it, make a theme of your own from it: [Write a theme](themes.md#write-a-theme).
 
 ## A new site
 
@@ -121,13 +122,14 @@ Come and see them.
 - **A list**: its items, and links to its first, previous, next, and last page.
 
 The theme's own words are English. On a site in another language they say so, so that a screen reader pronounces them well. To translate them,
-[make a theme from it](themes.md#start): they are all in `templates/parts/words.html`.
+make a [child theme](child-themes.md) with a `templates/parts/words.html` of its own: they are all there.
 
 ## A new version
 
 A new version of `whisper` may have a new version of the theme. Your site keeps the one in its repository until you run
 `whisper theme add` again, look at the change with `git diff`, and commit it. The command refuses to replace files that somebody changed, and
-never goes back to an older version. If you changed the theme, make it one of your own instead.
+never goes back to an older version. Do not change the theme's own files: put what differs in a [child theme](child-themes.md). A child that would not work with the
+new version is named, and then nothing is written.
 
 ## Whom the site trusts, and how to take it back
 

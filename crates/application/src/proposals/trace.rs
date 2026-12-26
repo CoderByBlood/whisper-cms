@@ -51,6 +51,13 @@ impl RequestTrace {
             Made::Page(page) => page.chosen.as_deref().map_or_default(tried),
             _ => Vec::new(),
         };
+        let of = match made {
+            Made::Page(page) => page
+                .chosen
+                .as_deref()
+                .map(|chosen| chosen.theme.to_string()),
+            _ => None,
+        };
         let decided = collected.decided().map(|(plugin, proposal, decision)| {
             let (kind, what) = (proposal.kind().as_str(), subject(proposal));
             format!("{plugin} {kind}{what} {}", decision.as_str())
@@ -59,6 +66,7 @@ impl RequestTrace {
         let headers = [
             ("x-whisper-route", route.map(str::to_owned)),
             ("x-whisper-template", listed(&templates)),
+            ("x-whisper-template-theme", of),
             ("x-whisper-handlers", listed(&self.handlers)),
             ("x-whisper-proposals", listed(&proposals)),
         ];

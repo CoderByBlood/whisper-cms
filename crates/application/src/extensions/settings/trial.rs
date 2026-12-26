@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use domain::extension::trial::{GivenSettings, RefusedSetting};
-use domain::setting::SettingDeclarations;
+use domain::setting::{FileValues, SettingDeclarations};
 
 use super::files::{told, values};
 use crate::configuration::{Key, Node, Problem};
@@ -24,6 +24,22 @@ pub fn trial_settings(declared: &SettingDeclarations, given: &[(Key, Node)]) -> 
         refused: refused.collect(),
         values,
     }
+}
+
+/// What the values `given` in the `table` of the manifest `file` of a child theme are to its parent, which
+/// declares `declared`, as those of a settings file (specs/033-child-themes research R7).
+pub(crate) fn child_defaults(
+    (file, table): (&Path, &str),
+    declared: &SettingDeclarations,
+    given: &[(Key, Node)],
+) -> (FileValues, Vec<Problem>) {
+    let (values, found) = values(declared, given);
+    let problems = found.iter().map(|one| {
+        let mut problem = told(file, given, one, declared);
+        problem.setting = problem.setting.map(|name| format!("{table}.{name}"));
+        problem
+    });
+    (values, problems.collect())
 }
 
 /// All that `problem` says, in one line.

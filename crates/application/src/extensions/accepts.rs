@@ -45,9 +45,8 @@ pub(super) fn accepts(
     };
     let pages = said(ACCEPTS, AcceptanceRule::ALL);
     let feeds = said(FEEDS, AcceptanceRule::FEEDS);
-    let refused = pages.into_iter().filter(|(_, accepted)| !accepted);
     if problems.is_empty() {
-        Ok(AcceptanceRules::refusing(refused.map(|(rule, _)| rule)).with_feeds(feeds))
+        Ok(AcceptanceRules::saying(pages).with_feeds(feeds))
     } else {
         Err(problems)
     }
