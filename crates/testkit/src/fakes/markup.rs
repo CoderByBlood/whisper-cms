@@ -7,12 +7,13 @@ use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRul
 use application::markup::{
     ContentMarkup, Excess, FoundLink, LinkAnswer, MarkupReport, Refused, RefusedHtml,
 };
+use application::proposals::{InsertionMarkup, PagePlaces};
 use domain::feed::FeedFormat;
 use domain::html::{
     AddressUse, Anchor, AttributeName, ElementName, OutlineEntry, PermittedHtml, RenderedContent,
 };
 
-use super::FakeFeedMarkup;
+use super::{FakeFeedMarkup, FakeInsertionMarkup};
 
 /// Reads a small part of Markdown, one thing on each line: `[text](address)`, `![text](address)`,
 /// `# heading` (one to six `#`), an element as `<name attribute="value">text</name>`, and any other
@@ -143,6 +144,17 @@ impl FeedMarkup for FakeMarkup {
 
     fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
         FakeFeedMarkup.feed_places(feed, format)
+    }
+}
+
+/// What an owner writes into a widget, as [`FakeInsertionMarkup`] does it.
+impl InsertionMarkup for FakeMarkup {
+    fn snippet(&self, html: &str, permitted: &PermittedHtml) -> Option<String> {
+        FakeInsertionMarkup.snippet(html, permitted)
+    }
+
+    fn places(&self, page: &str) -> PagePlaces {
+        FakeInsertionMarkup.places(page)
     }
 }
 

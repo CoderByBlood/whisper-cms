@@ -67,7 +67,7 @@ fn creates_a_valid_site(more: &[&str]) {
     let theme_folder: PathBuf = ["extensions", "whispercms", "default"].iter().collect();
     let theme_folder = repository.join(theme_folder);
     let theme = format!(
-        "added the theme whispercms/default 0.1.1\n  {package}\n      its files, as their publisher signed them\n  {publisher}\n      trusts whispercms: the site accepts what is signed with this key\n  {grants}\n      lets the theme look published content up, and write to the log\n  {toml}\n      names the theme that shows the site\nmenu locations\n  footer   At the end of every page\n  primary  In the header of every page\nTo take it back, delete the line `theme` in site.toml, and these files.\n",
+        "added the theme whispercms/default 0.1.2\n  {package}\n      its files, as their publisher signed them\n  {publisher}\n      trusts whispercms: the site accepts what is signed with this key\n  {grants}\n      lets the theme look published content up, and write to the log\n  {toml}\n      names the theme that shows the site\nmenu locations\n  footer   At the end of every page\n  primary  In the header of every page\nregions for widgets\n  sidebar  Beside the content, and after it on a narrow screen\nTo take it back, delete the line `theme` in site.toml, and these files.\n",
         package = theme_folder.display(),
         publisher = policy.join("whispercms-publisher.toml").display(),
         grants = policy.join("whispercms-grants.toml").display(),

@@ -21,7 +21,7 @@ use super::report::{
     refusals, routes, tell, title,
 };
 use super::{
-    endpoints, locations, package_folder, ports, resolved, services, settings, settings_of,
+    endpoints, package_folder, places, ports, resolved, services, settings, settings_of,
     site_configuration,
 };
 use crate::cli::{ExtensionInstallArgs, InstanceArgs};
@@ -171,7 +171,8 @@ fn text(installed: &Installed, path: &str, at: Option<&str>) -> String {
         + &settings::changes(&installed.setting_changes)
         + &settings::problems_text(installed.settings.as_ref())
         + &routes(package)
-        + &locations::lines_of(&manifest.templates.locations)
+        + &places::lines_of(&manifest.templates)
+        + &places::widgets_of([manifest])
         + &refusals(manifest);
     let what = match &installed.outcome {
         InstallOutcome::Unchanged => {

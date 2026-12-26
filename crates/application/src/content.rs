@@ -10,6 +10,7 @@ mod check;
 pub(crate) mod fields;
 mod front_page;
 mod links;
+pub(crate) use links::refused_words;
 mod ports;
 mod schema;
 mod split;

@@ -15,6 +15,7 @@ pub mod menus;
 pub mod places;
 pub mod policy;
 pub mod proposals;
+pub mod regions;
 pub mod repository;
 pub mod search;
 pub mod secrets;

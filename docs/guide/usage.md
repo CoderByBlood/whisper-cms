@@ -639,7 +639,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.11
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.12
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -1033,7 +1033,8 @@ main (primary)
   Boats            /category/boats/
 ```
 
-The locations that the menu is assigned to are in brackets, with a note for each that the theme does not have.
+The locations that the menu is assigned to are in brackets, and the regions with a [widget](widgets.md) that shows it, such as
+`widget in sidebar`, with a note for each that the theme does not have.
 A line with `-` is an entry that visitors do not see. Entries that plugins add are not shown, as they depend on
 the page.
 
@@ -1054,6 +1055,46 @@ are those of `whisper content list`, and also:
 | Status | When |
 | ------ | ---- |
 | 1 | The site has no menu `NAME` (`unknown-menu`). |
+
+### `whisper region show [NAME] [--at MOMENT] [--format human|json]`
+
+Shows the [regions](configuration.md#widgets) of the site's theme and of `site.toml`, or only the region `NAME`, with their widgets as visitors see
+them at a moment, and tells why a widget is left out. `--at` and the instance are as for `whisper content list`.
+
+```text
+$ whisper region show
+moment: 2026-12-27T09:00:00+00:00 [UTC]
+
+sidebar
+  search           Search
+  recent-posts     Recent posts: 5 items
+  - tag-cloud      Tags: left out, there is nothing to list yet
+  acme/shop:offers Offers: given for each page
+
+footer (not in the theme)
+  html (no title)
+```
+
+A line with `-` is a widget that visitors do not see. What a plugin gives depends on the page, so it is not shown.
+
+| Reason | Meaning |
+| ------ | ------- |
+| `nothing-to-list` | Visitors see nothing that it could list. |
+| `no-search` | The site has [no search](configuration.md#search). |
+| `missing` | The term, the plugin, or the widget of a plugin that it names is not there. |
+| `html` | Its HTML has something that content may not have, or an `id`, or nothing. |
+| `empty-menu` | Visitors see no entry of its menu. |
+| `not-loaded` | Its plugin has problems, which `whisper validate` tells. |
+| `not-granted` | The policy does not grant its plugin `propose-responses`. |
+| `discarded` | The theme refuses the widgets of plugins. |
+
+`--format json` prints `{"outcome":"listed","commit","moment","regions"}`, as the JSON Schema
+[`docs/schemas/region-show.schema.json`](../schemas/region-show.schema.json) describes. Refusals and exit statuses
+are those of `whisper content list`, and also:
+
+| Status | When |
+| ------ | ---- |
+| 1 | Neither the site nor its theme has a region `NAME` (`unknown-region`). |
 
 ### `whisper redirect list [--at MOMENT] [--format human|json]`
 

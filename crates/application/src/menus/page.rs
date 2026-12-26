@@ -119,7 +119,7 @@ pub fn for_page<'a>(
 
 impl PreparedMenu {
     /// Its entries on the page `here`: those that lead to it are marked, and those above them.
-    fn on(&self, here: Option<Here<'_>>) -> Value {
+    pub(crate) fn on(&self, here: Option<Here<'_>>) -> Value {
         let places = here.and_then(|here| self.places.get(here.page).map(|places| (here, places)));
         let Some((here, places)) = places else {
             return self.entries.clone();

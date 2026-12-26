@@ -10,11 +10,13 @@ use application::proposals::{InsertionMarkup, KeptSnippets, PagePlaces};
 use domain::feed::FeedFormat;
 use domain::html::PermittedHtml;
 use testkit::conformance::{insertion_markup, kept_snippets};
-use testkit::fakes::{FakeFeedMarkup, FakeInsertionMarkup, FakeKeptSnippets};
+use testkit::fakes::{FakeFeedMarkup, FakeInsertionMarkup, FakeKeptSnippets, FakeMarkup};
 
 #[test]
 fn the_fakes_pass() {
     assert_eq!(insertion_markup::check(&FakeInsertionMarkup), Ok(()));
+    // What makes pages checks HTML in the same way.
+    assert_eq!(insertion_markup::check(&FakeMarkup), Ok(()));
     let kept = FakeKeptSnippets::new(kept_snippets::LIMIT);
     assert_eq!(kept_snippets::check(&kept), Ok(()));
 }

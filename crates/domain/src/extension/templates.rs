@@ -11,6 +11,7 @@ use crate::configuration::InvalidValue;
 use crate::menu::LocationName;
 use crate::template::TemplateName;
 use crate::theme::{Locations, Offer, OfferedFor, Offers};
+use crate::widget::{OfferedWidgets, WidgetName};
 
 /// What a theme says about its templates: `[templates]` of its manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -21,10 +22,13 @@ pub struct Templates {
     pub offers: Offers,
     /// The places where menus can be shown.
     pub locations: Locations,
+    /// The places where widgets can be shown (specs/035-theme-regions-widgets).
+    pub regions: Locations,
 }
 
 impl Templates {
-    /// Whether it says anything that came with host interface 0.3.9, which is everything but locations.
+    /// Whether it says anything that came with host interface 0.3.9, which is everything but locations
+    /// and regions.
     #[must_use]
     pub fn is_used(&self) -> bool {
         self.hierarchy || !self.offers.all().is_empty()
@@ -49,13 +53,16 @@ impl Templates {
                 kinds.join(", ")
             )
         });
-        let locations = self.locations.all().iter().map(|(location, text)| {
-            let text = quoted(text.as_str());
-            format!("\n[templates.locations.{location}]\ndescription = {text}\n")
+        let places = [("locations", &self.locations), ("regions", &self.regions)];
+        let places = places.into_iter().flat_map(|(what, places)| {
+            places.all().iter().map(move |(place, text)| {
+                let text = quoted(text.as_str());
+                format!("\n[templates.{what}.{place}]\ndescription = {text}\n")
+            })
         });
         std::iter::once(hierarchy.to_owned())
             .chain(offers)
-            .chain(locations)
+            .chain(places)
             .collect()
     }
 
@@ -65,7 +72,7 @@ impl Templates {
     ///
     /// Each key that is wrong, and why.
     pub(super) fn read(json: &Json) -> Result<Self, Vec<(String, InvalidValue)>> {
-        let mut read = Read::default();
+        let mut read = Read::of("templates");
         let mut templates = Self::default();
         for (key, value) in read.table("", json) {
             match key.as_str() {
@@ -86,17 +93,8 @@ impl Templates {
                     let offers = read.take(&key, Offers::new(offers));
                     templates.offers = offers.unwrap_or_default();
                 }
-                "locations" => {
-                    let locations = read.table("locations", value);
-                    let locations = locations.into_iter().filter_map(|(name, location)| {
-                        let place = format!("locations.{name}");
-                        let name = read.take(&place, LocationName::new(&name));
-                        name.zip(read.location(&place, location))
-                    });
-                    let locations: BTreeMap<_, _> = locations.collect();
-                    let locations = read.take(&key, Locations::new(locations));
-                    templates.locations = locations.unwrap_or_default();
-                }
+                "locations" => templates.locations = read.places(&key, value),
+                "regions" => templates.regions = read.places(&key, value),
                 _ => read.unknown(key),
             }
         }
@@ -108,13 +106,31 @@ impl Templates {
     }
 }
 
-/// What was found wrong while reading.
-#[derive(Default)]
+/// Reads the widgets that the settings of a project offer, each a table with its description.
+///
+/// # Errors
+///
+/// Each key that is wrong, and why.
+pub(super) fn offered(json: &Json) -> Result<OfferedWidgets, Vec<(String, InvalidValue)>> {
+    let mut read = Read::of("widgets");
+    let widgets = read.described("", json, WidgetName::new);
+    let widgets = read.take("", OfferedWidgets::new(widgets));
+    widgets.filter(|_| read.wrong.is_empty()).ok_or(read.wrong)
+}
+
+/// What was found wrong while reading the settings of something.
 struct Read {
+    /// What it is.
+    of: &'static str,
     wrong: Vec<(String, InvalidValue)>,
 }
 
 impl Read {
+    const fn of(of: &'static str) -> Self {
+        let wrong = Vec::new();
+        Self { of, wrong }
+    }
+
     /// The entries of the table at `place`.
     fn table<'a>(&mut self, place: &str, json: &'a Json) -> Vec<(String, &'a Json)> {
         let table = json.as_object().ok_or(InvalidValue::Malformed {
@@ -162,8 +178,30 @@ impl Read {
         self.take(&format!("{place}.kinds"), Offer::new(name, kinds))
     }
 
-    /// The description of the location at `place`.
-    fn location(&mut self, place: &str, json: &Json) -> Option<ShownText> {
+    /// The locations or regions, whichever `key` says.
+    fn places(&mut self, key: &str, json: &Json) -> Locations {
+        let places = self.described(key, json, LocationName::new);
+        self.take(key, Locations::new(places)).unwrap_or_default()
+    }
+
+    /// The description of each entry of the table at `key`, whose names `named` reads.
+    fn described<N: Ord>(
+        &mut self,
+        key: &str,
+        json: &Json,
+        named: fn(&str) -> Result<N, InvalidValue>,
+    ) -> BTreeMap<N, ShownText> {
+        let entries = self.table(key, json).into_iter();
+        let entries = entries.filter_map(|(name, described)| {
+            let place = place(key, &name);
+            let name = self.take(&place, named(&name));
+            name.zip(self.description(&place, described))
+        });
+        entries.collect()
+    }
+
+    /// The description of what is at `place`.
+    fn description(&mut self, place: &str, json: &Json) -> Option<ShownText> {
         let before = self.wrong.len();
         let mut description = None;
         for (key, value) in self.table(place, json) {
@@ -191,7 +229,11 @@ impl Read {
     }
 
     fn unknown(&mut self, key: String) {
-        let reason = "is no setting of templates";
+        let reason = if self.of == "widgets" {
+            "is no setting of widgets"
+        } else {
+            "is no setting of templates"
+        };
         self.wrong.push((key, InvalidValue::Malformed { reason }));
     }
 
@@ -200,5 +242,14 @@ impl Read {
         value
             .map_err(|error| self.wrong.push((place.to_owned(), error)))
             .ok()
+    }
+}
+
+/// The place of `name` in the table at `key`, which is none for the whole.
+fn place(key: &str, name: &str) -> String {
+    if key.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{key}.{name}")
     }
 }

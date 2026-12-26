@@ -12,8 +12,8 @@ mod view;
 pub use answer::ServedSite;
 pub(crate) use answer::without_content;
 pub use ports::{
-    Answer, AnswerError, Answers, Finding, FoundItem, Kept, MediaError, MediaFile, Place,
-    RenderedItems, SiteFiles, Validity,
+    Answer, AnswerError, Answers, Finding, FoundItem, Kept, KeptPrepared, MediaError, MediaFile,
+    Place, Prepared, RenderedItems, SiteFiles, Validity,
 };
 pub use start::{
     IndexUse, Ready, ServedState, StartError, StartPorts, StartStep, StartWarning, Started, start,

@@ -224,6 +224,16 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
             .visible(self.moment, ContentKind::Post, Sticky::Any, offset, limit)
     }
 
+    /// At most `limit` visible items of the dated `kind`, newest first, whether sticky or not; none of a
+    /// hierarchical kind, which has no such order.
+    pub(crate) fn newest(
+        &self,
+        kind: ContentKind,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        self.index.visible(self.moment, kind, Sticky::Any, 0, limit)
+    }
+
     /// The visible post with `slug`; a hidden post is answered as a missing one.
     ///
     /// # Errors

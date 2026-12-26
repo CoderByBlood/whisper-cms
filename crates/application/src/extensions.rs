@@ -70,7 +70,7 @@ pub use invoke::{Invocable, InvokePorts, Invoked, Judged, invoke, invoke_judged,
 pub use load::{LoadPorts, LoadedChild, LoadedExtension, LoadedExtensions, load_installed};
 pub use manifest::{MANIFEST_SCHEMA, RESERVED_MANIFEST_SETTINGS};
 pub use matching::{Settled, Unfit, requests_not_observed, review_events, settle};
-pub use offered::{LOCATION_SCHEMA, OFFER_SCHEMA};
+pub use offered::{LOCATION_SCHEMA, OFFER_SCHEMA, REGION_SCHEMA, WIDGET_SCHEMA};
 pub(crate) use parent::{DEFAULTS, PARENT_ID, PARENT_VERSION};
 pub use plugin_events::{EMITS_SCHEMA, LISTENS_SCHEMA};
 pub use ports::{
@@ -90,7 +90,7 @@ pub use settings::{
     CheckedSettings, InEnvironment, SETTING_SCHEMA, SETTINGS_FILE_SCHEMA, SettingsFiles,
     SettingsReview, SiteSettings, check_settings, declarations, trial_settings,
 };
-pub(crate) use templates::{MENUS, never_used, not_offered, undeclared, unmatched};
+pub(crate) use templates::{Places, never_used, not_offered, unmatched};
 pub use toolchain::{RawSettings, Toolchain, ToolchainError};
 pub use trial::{
     Addressed, StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,

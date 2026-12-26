@@ -1,0 +1,5 @@
+{#- The form of the search. The header has one too, so nothing here has an `id`. #}
+<form action="{{ widget.address }}">
+<label>{% with word = "search" %}{% include "parts/say" %}{% endwith %} <input type="search" name="q" maxlength="200"></label>
+<button type="submit">{% with word = "find" %}{% include "parts/say" %}{% endwith %}</button>
+</form>

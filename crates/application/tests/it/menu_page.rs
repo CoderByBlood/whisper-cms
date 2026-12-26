@@ -380,8 +380,8 @@ fn proposing_to(served: &Served, more: &[&str]) -> Bus {
     bus_of(&[("acme/a", events), ("acme/b", events)], sandbox, judging)
 }
 
-/// The value `menus` of the page of `served` for `path` with what `bus` proposes, and what a developer is told.
-fn page_with(served: &Served, bus: &Bus, path: &str) -> (Value, String) {
+/// The value `part` of the page of `served` for `path` with what `bus` proposes, and what a developer is told.
+pub fn page_with(served: &Served, bus: &Bus, path: &str, part: &str) -> (Value, String) {
     let asked = || RequestFacts {
         method: "GET".to_owned(),
         path: path.to_owned(),
@@ -400,8 +400,8 @@ fn page_with(served: &Served, bus: &Bus, path: &str) -> (Value, String) {
         panic!("{path}: {answer:?}");
     };
     let (_, trace) = bus.apply(answered, page.made());
-    let menus = rendered(served).1.part("menus").cloned().unwrap();
-    (menus, header(&trace, "x-whisper-proposals").unwrap())
+    let value = rendered(served).1.part(part).cloned().unwrap();
+    (value, header(&trace, "x-whisper-proposals").unwrap())
 }
 
 fn at(menus: &Value, location: &str) -> Vec<String> {
@@ -415,7 +415,7 @@ fn entries_of_plugins_are_around_those_of_the_owner() {
     let served = with_menus(content(), primary(own));
     let served = through(served, LOCATIONS, &[says(PAGE)]);
     let bus = proposing_to(&served, &[]);
-    let (menus, _) = page_with(&served, &bus, "/about/");
+    let (menus, _) = page_with(&served, &bus, "/about/", "menus");
     assert_eq!(
         at(&menus, "primary"),
         [
@@ -458,7 +458,7 @@ fn the_page_and_what_is_told_of_it_agree() {
             "/own/",
             "/2026/01/01/p1/",
         ] {
-            let (menus, told) = page_with(&served, &bus, path);
+            let (menus, told) = page_with(&served, &bus, path, "menus");
             let shown = at(&menus, "primary")
                 .into_iter()
                 .chain(at(&menus, "footer"));

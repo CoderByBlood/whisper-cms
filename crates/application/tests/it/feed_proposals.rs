@@ -44,6 +44,7 @@ fn bus(a: &[&str], b: &[&str], rules: Option<AcceptanceRules>, mode: Mode) -> Bu
     let judging = Proposing {
         rules: own.rules,
         locations: own.locations,
+        placed: own.placed,
         base: own.base,
         html: own.html,
         mode,
@@ -443,5 +444,15 @@ fn an_entry_of_a_menu_is_not_for_a_feed() {
     for path in ["/category/news/feed/", "/feed/"] {
         let (_, told) = page(&site(), &accepting(&[&entry], &[]), path);
         assert_eq!(told, "acme/a menu primary not-here", "{path}");
+    }
+}
+
+/// specs/035-theme-regions-widgets: nor has it regions.
+#[test]
+fn a_widget_is_not_for_a_feed() {
+    let widget = crate::proposal_events::widget("offers", "a");
+    for path in ["/category/news/feed/", "/feed/"] {
+        let (_, told) = page(&site(), &accepting(&[&widget], &[]), path);
+        assert_eq!(told, "acme/a widget offers not-here", "{path}");
     }
 }

@@ -425,7 +425,7 @@ provides a primary and a footer location.
 
 ### 35. Theme regions and widgets
 
-**Status:** Planned
+**Status:** Implemented — specs/035-theme-regions-widgets/
 
 Let themes declare regions, the equivalent of WordPress sidebars and widget areas. Site
 configuration places widgets into them. Plugins provide widget content as response proposals, and

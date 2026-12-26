@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use application::configuration::{Field, ProblemCode};
 use application::extensions::{
     MANIFEST_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS, SETTING_SCHEMA, SETTINGS_FILE_SCHEMA,
+    WIDGET_SCHEMA,
 };
 use domain::extension::project::{Language, Setting};
 use domain::extension::{
@@ -49,6 +50,12 @@ fn documented(schema: &[Field]) -> Vec<Vec<String>> {
 #[test]
 fn the_manifest_table_matches_the_schema() {
     assert_eq!(rows("\n## The manifest\n"), documented(MANIFEST_SCHEMA));
+}
+
+/// specs/035-theme-regions-widgets.
+#[test]
+fn the_table_of_a_widget_is_what_is_read() {
+    assert_eq!(rows("\n### Widgets\n"), documented(WIDGET_SCHEMA));
 }
 
 /// specs/029-extension-configuration FR-024.
@@ -596,12 +603,13 @@ fn every_example_taken_from_a_file_is_that_file_byte_for_byte() {
         assert_eq!(*text, wanted, "{path}");
     }
     // Nothing builds an example of AssemblyScript but the tests that build its file, and `proposals_docs`,
-    // `plugin_events_docs`, `endpoints_docs`, `services_docs`, `settings_docs`, `feeds_docs`, and `menus_docs` of the
-    // crate `whisper`, which build those that are named for them.
+    // `plugin_events_docs`, `endpoints_docs`, `services_docs`, `settings_docs`, `feeds_docs`, `menus_docs`, and
+    // `widgets_docs` of the crate `whisper`, which build those that are named for them.
     let of = [
         "proposals",
         "feeds",
         "menus",
+        "widgets",
         "emits",
         "listens",
         "endpoints",

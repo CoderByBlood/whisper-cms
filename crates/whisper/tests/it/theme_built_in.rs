@@ -113,6 +113,27 @@ fn whatever_ails_the_theme_the_pages_are_the_same() {
     }
 }
 
+/// specs/035-theme-regions-widgets FR-028: widgets change no built-in page, and no feed, whether there is no theme
+/// or one that fails.
+#[test]
+fn placed_widgets_are_on_no_built_in_page() {
+    let site = shown(None, &[]);
+    let answers = |site: &Site| -> Vec<_> {
+        let server = serve(site);
+        let feed = server.get("/feed/");
+        let all = pages(&server).into_iter().chain([feed]);
+        all.map(|reply| (reply.status, reply.text())).collect()
+    };
+    let before = answers(&site);
+    let widgets =
+        "\n[regions]\nsidebar = [{ widget = \"recent-posts\" }, { widget = \"search\" }]\n";
+    settings(&site, widgets);
+    assert_eq!(answers(&site), before);
+    let failing = shown(Some(THEME), &[(THEME, &only(&handling("unreachable")))]);
+    settings(&failing, widgets);
+    assert_eq!(answers(&failing), before);
+}
+
 /// The settings of a menu for the header, with an entry of every kind, one of them hidden, and three levels.
 const MENU: &str = "
 [menus]

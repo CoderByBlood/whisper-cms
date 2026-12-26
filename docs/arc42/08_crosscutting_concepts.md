@@ -84,7 +84,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Places for Searches:** At most half of the processors search at the same moment, and never more than eight; at most 48 searches wait, for one second, and get their places in the order in which they came (AD-122). A search counts at most 200 characters and 10 words. With 10,000 posts of 10 KB, its bounds are 50 ms for 95 % of searches by 50 visitors at once and 200 ms for the costliest (timing test `search_timing`, benchmark `search/words`). A site that turns searching off pays nothing for it.
 - **Feeds:** A feed is made for each request, from texts that the index has ready. All texts of one take at most 2 MiB as they are written, and a whole feed 4 MiB. It holds one of the places for searches while it is made (AD-129). With 50 readers at once, 95 % get the feed in under 50 ms, and pages beside them stay as fast (`feeds_timing`, benchmark `serving/feed`). A site that turns feeds off pays nothing for them.
 - **Told Once:** What templates and handlers are told of the site as a whole, such as its title and the addresses of its search and feeds, is made once for each server, and shared by all pages.
-- **Limits for Each Visitor:** A request's head may take 16 KiB and 15 seconds, and an unread answer 30 seconds. One visitor may send 600 requests at once and 1,200 a minute, unless the site says otherwise, and have 100 connections, 16 answers in preparation, and 200 begun and not wholly sent (AD-069, TD-36). Over HTTP/2, a connection that cancels, sends without a purpose, or leaves answers unread beyond fixed bounds is closed (AD-071). All visitors together have 1,000 connections and 64 answers in preparation at the same moment; more wait (AD-065).
+- **Limits for Each Visitor:** A request's head may take 16 KiB and 15 seconds, and an unread answer 30 seconds. One visitor may send 600 requests at once and 1,200 a minute, unless the site says otherwise, and have 100 connections, 16 answers in preparation, and 200 begun and not wholly sent (AD-069, TD-36). Over HTTP/2, a connection that cancels, sends without a purpose, or leaves answers unread beyond fixed bounds is closed (AD-071). All visitors together have 1,000 connections and, for each processor, four answers in preparation at the same moment, at most 64; more wait (AD-065, AD-144).
 - **Policy Evaluation:** Policy is compiled once when it is loaded, and the policies that could apply are prepared per role set and per action, so a decision evaluates only those. A decision takes a few microseconds; its time is held to SC-003 of feature 05 by a timing test, and its cost to that of earlier commits by the benchmarks.
 
 ## 8.4 Configuration and Environment
@@ -246,6 +246,13 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Labels are text of one line without control characters. Addresses are paths of the site, or `https`, `http`, `mailto`, or `tel`. Limits: 32 menus, 500 entries and 5 levels in each, 16 locations.
   - An entry that leads to nothing is an error of `whisper validate` and a warning of the server, which goes on without it (R-42).
   - Plugins only add entries, before or after those of the owner, and the theme can refuse them.
+
+- **Widgets** ([docs/guide/widgets.md](../guide/widgets.md)): a widget belongs to the site, a region to the theme (AD-141).
+  - Lists, numbers, and months come only from what visitors see at the moment of the request, so nothing tells of hidden content. A widget with nothing to show is left out, with its title.
+  - HTML of the owner and of plugins is cleaned by the rules of content, and refused if it has an `id`, as a page may show it twice. The plain forms of WhisperCMS have no `id`, `class`, or landmark, and mark its own words with their language.
+  - What names a missing term or plugin, or has HTML that is not permitted, is an error of `whisper validate` and a warning of the server, which goes on without it (R-43).
+  - A plugin declares each widget that it offers. Only the owner places one. A theme can refuse those of plugins, and a plugin is told neither where its widgets are nor whether they are shown.
+  - Limits: 16 regions with 32 widgets each, 16 KiB for the HTML of one, 500 categories, and 16 widgets for a plugin.
   - Pages being made or sent take at most 64 MiB together; a page waits until there is room.
   - A failure is one of the theme, not of the site: visitors get the content on built-in pages (AD-096).
 

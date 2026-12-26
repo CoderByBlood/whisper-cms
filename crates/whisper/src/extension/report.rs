@@ -19,7 +19,7 @@ use domain::template::{TemplateLanguage, TemplateName};
 use domain::theme::Routes;
 use serde_json::{Value, json};
 
-use super::{endpoints, locations, services, settings};
+use super::{endpoints, places, services, settings};
 use crate::cli::ReportFormat;
 use crate::report::ExitStatus;
 use crate::validate::{files_json, notice_lines, report_invalid};
@@ -303,7 +303,8 @@ pub fn description(package: &CheckedPackage, on: OnSite<'_>) -> String {
     text.push_str(&settings::lines_of(manifest, checked));
     text.push_str(&settings::problems_text(checked));
     text.push_str(&routes(package));
-    text.push_str(&locations::lines_of(&manifest.templates.locations));
+    text.push_str(&places::lines_of(&manifest.templates));
+    text.push_str(&places::widgets_of([manifest]));
     text.push_str(&refusals(manifest));
     text
 }
@@ -546,7 +547,9 @@ pub fn extension_json(package: &CheckedPackage, on: OnSite<'_>) -> Value {
         "routes": manifest.routes.as_ref().map_or_default(|routes| {
             routes.all().iter().map(ToString::to_string).collect::<Vec<_>>()
         }),
-        "locations": locations::json_of(&manifest.templates.locations),
+        "locations": places::json_of(manifest.templates.locations.all()),
+        "regions": places::json_of(manifest.templates.regions.all()),
+        "widgets": places::json_of(manifest.widgets.all()),
         "not_accepted": manifest.accepts.refused().map(AcceptanceRule::key).collect::<Vec<_>>(),
         "not_accepted_in_feeds": in_feeds,
         "events": manifest.events.iter().map(|event| json!({

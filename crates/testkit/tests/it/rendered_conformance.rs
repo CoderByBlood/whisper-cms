@@ -4,8 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use application::menus::{KeptMenus, PreparedMenus};
-use application::serving::{Kept, RenderedItems, Validity};
+use application::serving::{Kept, KeptPrepared, Prepared, RenderedItems, Validity};
 use domain::address::Target;
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::html::RenderedContent;
@@ -131,10 +130,10 @@ impl RenderedItems for Broken {
     fn get_or_prepare<E>(
         &self,
         moment: Timestamp,
-        make: impl FnOnce() -> Result<KeptMenus, E>,
-    ) -> Result<Arc<PreparedMenus>, E> {
+        make: impl FnOnce() -> Result<KeptPrepared, E>,
+    ) -> Result<Arc<Prepared>, E> {
         match self.rule {
-            Rule::PreparesAgain => make().map(|made| made.menus),
+            Rule::PreparesAgain => make().map(|made| made.prepared),
             Rule::KeepsBrokenMenus => {
                 let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
                 let one = ContentPath::new("menus").ok();
@@ -142,7 +141,7 @@ impl RenderedItems for Broken {
                 if one.as_ref().is_some_and(|one| failed.contains(one)) {
                     return Ok(Arc::default());
                 }
-                let given = make().map(|made| made.menus);
+                let given = make().map(|made| made.prepared);
                 failed.extend(one.filter(|_| given.is_err()));
                 given
             }

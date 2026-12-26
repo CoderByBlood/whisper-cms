@@ -14,15 +14,21 @@ import {
   ResponseAnswering,
   Script,
   When,
+  Widget,
   log,
   propose,
 } from "@whispercms/sdk";
 
 const SCRIPT: string = "https://stats.example/js/s.js";
 
+// What came of the proposal `name`.
+function told(name: string, result: Proposed): string {
+  return name + "=" + (<i32>result).toString();
+}
+
 // Logs what came of the proposal `name`.
 function tell(name: string, result: Proposed): void {
-  log.info(name + "=" + (<i32>result).toString());
+  log.info(told(name, result));
 }
 
 export function start(): void {
@@ -36,6 +42,7 @@ export function requestReceived(request: RequestReceived): void {
   if (request.path == "/moved-for-good/") tell("moved for good", propose.redirect("/about/", true));
   if (request.path == "/menu/") menu();
   if (request.path == "/refused/") refused();
+  if (request.path == "/widget/") widget();
 }
 
 function cart(): MenuItem {
@@ -59,6 +66,25 @@ function menu(): void {
   tell("bad heading", propose.menu(Menu.end("primary", MenuItem.heading("a"))));
   tell("too deep", propose.menu(Menu.end("primary", deep)));
   tell("too many entries", propose.menu(Menu.end("primary", many)));
+}
+
+function rope(): Widget {
+  return new Widget("offers", "<p>\"Rope\" &amp; more</p>").title("Offers & \"more\"");
+}
+
+// What a widget shows, and what is refused of widgets, on one line: a plugin may log 100 a minute.
+function widget(): void {
+  const there = new When().onKind("home").onKind("not-found").below("/widget/");
+  const results = [
+    told("widget", propose.widget(rope())),
+    told("again", propose.widget(rope(), there)),
+    told("nothing", propose.widget(new Widget("offers", ""))),
+    told("undeclared", propose.widget(new Widget("lost", "a"))),
+    told("bad title", propose.widget(new Widget("offers", "a").title(""))),
+    told("an id", propose.widget(new Widget("offers", "<p id=\"a\">a</p>"))),
+    told("too large", propose.widget(new Widget("offers", "0123456789abcdef".repeat(1024) + "a"))),
+  ];
+  log.info(results.join(" "));
 }
 
 // Everything that is refused at once.
@@ -101,6 +127,7 @@ export function responseAnswering(_: ResponseAnswering): void {
   const module = new Script(SCRIPT).loaded(Load.Module);
   tell("late", propose.status(410));
   tell("late entry", propose.menu(Menu.end("primary", new MenuItem("a", "/"))));
+  tell("late widget", propose.widget(new Widget("offers", "a")));
   tell("posts", propose.html(Place.BodyEnd, "<p>A post</p>", posts));
   tell("below", propose.html(Place.BodyEnd, "<p>Below</p>", below));
   tell("deferred", propose.script(Place.BodyEnd, plain));

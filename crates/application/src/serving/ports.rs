@@ -19,8 +19,9 @@ use jiff::Timestamp;
 use crate::extensions::RequestFacts;
 use crate::index::IndexError;
 use crate::markup::Excess;
-use crate::menus::{KeptMenus, PreparedMenus};
+use crate::menus::PreparedMenus;
 use crate::proposals::BeforePage;
+use crate::regions::PreparedRegions;
 use crate::themes::SitePage;
 
 /// A file of the site's media, found but not yet read.
@@ -180,7 +181,7 @@ pub trait RenderedItems: Send + Sync {
         count: impl FnOnce() -> Result<(u64, Validity), E>,
     ) -> Result<u64, E>;
 
-    /// The menus at `moment`: what was kept, when its validity holds `moment`, also when an earlier call
+    /// The menus and the widgets at `moment`: what was kept, when its validity holds `moment`, also when an earlier call
     /// was for a later moment; otherwise what `make` gives, which is then kept. They do not count for the
     /// limit, as a site has few. Calls at the same time wait for the first of them.
     ///
@@ -191,8 +192,27 @@ pub trait RenderedItems: Send + Sync {
     fn get_or_prepare<E>(
         &self,
         moment: Timestamp,
-        make: impl FnOnce() -> Result<KeptMenus, E>,
-    ) -> Result<Arc<PreparedMenus>, E>;
+        make: impl FnOnce() -> Result<KeptPrepared, E>,
+    ) -> Result<Arc<Prepared>, E>;
+}
+
+/// What is on many pages and the same on all of them, but for the marks of the page that it is on. It holds
+/// only what visitors see.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Prepared {
+    /// The menus of the locations that have one.
+    pub menus: PreparedMenus,
+    /// The widgets of the regions that have some (specs/035-theme-regions-widgets research R6).
+    pub regions: PreparedRegions,
+}
+
+/// What was prepared, kept for reuse, and when it may be used again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeptPrepared {
+    /// What was prepared.
+    pub prepared: Arc<Prepared>,
+    /// The moments at which all of it is the same.
+    pub validity: Validity,
 }
 
 /// An item that a request names (specs/022-event-bus-phases research R9).

@@ -60,7 +60,7 @@
         "theme": {
           "description": "How the site is shown: through its active theme, or on the built-in pages when it names none or the named one is not loaded (specs/025-theme-runtime contracts/whisper-cli.md).",
           "type": "object",
-          "required": ["state", "id", "version", "parent", "routes", "locations"],
+          "required": ["state", "id", "version", "parent", "routes", "locations", "regions"],
           "additionalProperties": false,
           "properties": {
             "state": { "enum": ["active", "none", "not-loaded"] },
@@ -77,7 +77,8 @@
               }
             },
             "routes": { "description": "The routes of the active theme, in the order of its manifest, such as `GET post`.", "type": "array", "items": { "type": "string" } },
-            "locations": { "description": "Where the theme can show menus, by name (specs/034-navigation-menus). Empty for one that declares no location, and without an active theme.", "type": "array", "items": { "type": "object", "required": ["name", "description"], "additionalProperties": false, "properties": { "name": { "description": "What `[menu_locations]` of `site.toml` names.", "type": "string" }, "description": { "description": "What it is for, in the words of its author.", "type": "string" } } } }
+            "locations": { "description": "Where the theme can show menus, by name (specs/034-navigation-menus). Empty for one that declares no location, and without an active theme.", "type": "array", "items": { "type": "object", "required": ["name", "description"], "additionalProperties": false, "properties": { "name": { "description": "What `[menu_locations]` of `site.toml` names.", "type": "string" }, "description": { "description": "What it is for, in the words of its author.", "type": "string" } } } },
+            "regions": { "description": "Where the theme can show widgets, by name (specs/035-theme-regions-widgets). Empty for one that declares no region, and without an active theme.", "type": "array", "items": { "type": "object", "required": ["name", "description"], "additionalProperties": false, "properties": { "name": { "description": "What `[regions]` of `site.toml` names.", "type": "string" }, "description": { "description": "What it is for, in the words of its author.", "type": "string" } } } }
           }
         },
         "proxy": {
@@ -397,7 +398,7 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["id", "version", "kind", "package", "capabilities", "denied", "events"],
+                "required": ["id", "version", "kind", "package", "capabilities", "denied", "events", "widgets"],
                 "additionalProperties": false,
                 "properties": {
                   "id": { "description": "Its name, `<publisher>/<name>`.", "type": "string" },
@@ -406,7 +407,8 @@
                   "package": { "description": "Identifies everything in it: the SHA-256 of the list of its files.", "type": "string" },
                   "capabilities": { "description": "What it requests and the policy grants it.", "type": "array", "items": { "type": "string" } },
                   "denied": { "description": "What it requests, can do without, and is not granted.", "type": "array", "items": { "type": "string" } },
-                  "events": { "description": "The events it was registered for, in their order: those it subscribes to, without those it is not granted what they need for.", "type": "array", "items": { "type": "string" } }
+                  "events": { "description": "The events it was registered for, in their order: those it subscribes to, without those it is not granted what they need for.", "type": "array", "items": { "type": "string" } },
+                  "widgets": { "description": "The widgets that it offers, by name (specs/035-theme-regions-widgets). Empty for a theme.", "type": "array", "items": { "type": "object", "required": ["name", "description"], "additionalProperties": false, "properties": { "name": { "description": "Its name in the plugin; `site.toml` has it as `publisher/name:widget`.", "type": "string" }, "description": { "description": "What it is for, in the words of its author.", "type": "string" } } } }
                 }
               }
             },

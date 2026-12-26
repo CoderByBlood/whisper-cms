@@ -12,17 +12,20 @@ use domain::content::{
     ContentKind, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermName, TermPath,
 };
 use domain::extension::PluginOrder;
+use domain::menu::Menus;
 use domain::policy::ExtensionId;
 use domain::repository::CommitId;
+use domain::widget::Regions;
 
 use super::feeds::feed_settings;
 use super::fields::site_fields;
 use super::html::site_html;
 use super::ingress::{site_cors, site_rate_limit, trusted_proxies};
-use super::menus::site_menus;
+use super::menus::{Known, site_menus};
 use super::outbound::outbound;
 use super::permalinks::{base_of, same_base, site_permalinks};
 use super::redirects::site_redirects;
+use super::regions::site_regions;
 use super::search::{left_out, site_language};
 use super::serving;
 use super::types::{keys_of, site_types, type_names};
@@ -101,7 +104,8 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
     let language = site_language(&walk, &mut problems);
     let left_out = left_out(&walk, types.as_ref(), &mut problems);
     let feeds = feed_settings(&walk, &mut problems);
-    let menus = site_menus(&walk, types.as_ref(), taxonomies.as_ref(), &mut problems);
+    let known = (types.as_ref(), taxonomies.as_ref());
+    let (menus, regions) = placed(&walk, known, &mut problems);
     // The types are checked against the taxonomies above, so the configuration takes them.
     let site = match (
         problems.is_empty(),
@@ -131,12 +135,26 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .with_search_leaving_out(left_out)
             .with_feeds(feeds)
             .with_menus(menus)
+            .with_regions(regions)
             .with_permalinks(permalinks)
             .and_then(|site| site.with_taxonomies(taxonomies).with_content_types(types))
             .ok(),
         _ => None,
     };
     site.ok_or_else(|| Invalid::new(problems))
+}
+
+/// What the site, which has `types` and `taxonomies`, shows on every page: its menus, and the widgets in its
+/// regions.
+fn placed(
+    walk: &Walk<'_>,
+    (types, taxonomies): (Option<&ContentTypes>, Option<&Taxonomies>),
+    problems: &mut Vec<Problem>,
+) -> (Menus, Regions) {
+    let known = Known { types, taxonomies };
+    let menus = site_menus(walk, &known, problems);
+    let regions = site_regions(walk, &known, &keys_of(walk, "menus"), problems);
+    (menus, regions)
 }
 
 /// The order of plugins in the list `leaf`, or every name in it that is none.

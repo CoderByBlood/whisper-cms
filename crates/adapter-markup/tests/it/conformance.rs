@@ -12,6 +12,8 @@ fn markdown_honors_the_contract() {
 #[test]
 fn insertions_honor_the_contract() {
     assert_eq!(insertion_markup::check(&Insertions), Ok(()));
+    // What makes pages checks HTML in the same way.
+    assert_eq!(insertion_markup::check(&Markdown), Ok(()));
 }
 
 #[test]

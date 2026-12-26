@@ -47,17 +47,16 @@ primary = "main"
    page, and `footer`, at its end. `whisper extension validate extensions/<publisher>/<name>`
    lists those of another theme.
 
-Check it, and look at the menu as visitors will see it:
+Check it, and commit it:
 
 <!-- menu: commands -->
 ```sh
 whisper validate
 git commit -S -m "Add a menu" site.toml
-whisper rebuild-index
-whisper menu show
 ```
 
-`whisper validate` names each entry that leads to nothing, with its line. The others show the menus of that commit, at this moment:
+`whisper validate` names each entry that leads to nothing, with its line. Start the server again with `whisper serve`, and the menu is on every page. The entry of the page that a
+visitor is on is marked. In another terminal, `whisper menu show` lists what visitors see at this moment:
 
 <!-- menu: shown -->
 ```text
@@ -71,8 +70,6 @@ main (primary)
 
 The page `history` is a draft here. An entry whose page visitors do not see is left out, with everything below it, and comes back by itself when the page is
 published. `whisper menu show --at 2027-01-01T00:00:00Z` shows the menu at another moment.
-
-Start the server again, and the menu is on every page. The entry of the page that a visitor is on is marked.
 
 - **To take a menu away**, delete its line below `[menu_locations]`. The menu stays in the file for later.
 - **When the site gets another theme**, the menus stay. If the new theme has no location of that name, `whisper validate` says so (`location-not-in-theme`)

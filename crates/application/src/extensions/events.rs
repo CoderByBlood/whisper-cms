@@ -941,7 +941,7 @@ where
             metrics: &self.metrics,
         };
         let call = calling.call;
-        let declared = &extension.package.manifest().emits;
+        let declared = extension.package.manifest();
         let sources = extension.access.scripts();
         let (path, made) = (hearing.path, hearing.made);
         let so_far = (made, hearing.collected.entries_of(extension.id()));
@@ -949,7 +949,7 @@ where
         let runs = extension.as_invocable();
         let now = self.began.elapsed();
         // How long a handler took matters for its events, and to a developer.
-        let timed = hearing.trace.is_some() || !declared.is_empty();
+        let timed = hearing.trace.is_some() || !declared.emits.is_empty();
         let began = timed.then(Instant::now);
         let reach = self.services.as_ref().map(|services| Reach {
             outbound: &services.outbound,

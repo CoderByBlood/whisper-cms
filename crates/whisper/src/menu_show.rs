@@ -26,8 +26,8 @@ struct Shown {
 
 /// Where the site can show menus.
 struct Places {
-    /// The locations; `None` if the site's theme cannot be read.
-    has: Option<BTreeSet<LocationName>>,
+    /// The locations, and the regions for widgets; `None` if the site's theme cannot be read.
+    has: Option<[BTreeSet<LocationName>; 2]>,
     /// What it is that has them.
     whose: &'static str,
 }
@@ -37,21 +37,38 @@ impl Places {
     fn of(folder: &std::path::Path, site: &SiteConfiguration, metrics: &impl Metrics) -> Self {
         let Some(theme) = site.theme() else {
             return Self {
-                has: Some([LocationName::primary()].into()),
+                has: Some([[LocationName::primary()].into(), BTreeSet::new()]),
                 whose: "on the built-in pages",
             };
         };
         let theme = theme_of(folder, theme, metrics).ok();
-        let locations = theme.map(|theme| theme.manifest.templates.locations);
         Self {
-            has: locations.map(|all| all.all().keys().cloned().collect()),
+            has: theme.map(|theme| {
+                let templates = theme.manifest.templates;
+                let places = [templates.locations, templates.regions];
+                places.map(|all| all.all().keys().cloned().collect())
+            }),
             whose: "in the theme",
         }
     }
 
-    /// Whether `location` is one of them, if that is known.
+    /// Whether `location` is one of the locations, if that is known.
     fn has(&self, location: &LocationName) -> Option<bool> {
-        self.has.as_ref().map(|all| all.contains(location))
+        self.has.as_ref().map(|[all, _]| all.contains(location))
+    }
+
+    /// Whether `region` is one of the regions, if that is known.
+    fn has_region(&self, region: &LocationName) -> Option<bool> {
+        self.has.as_ref().map(|[_, all]| all.contains(region))
+    }
+
+    /// What to tell of the place called `name`, which is `there` or not.
+    fn told(&self, name: &str, there: Option<bool>) -> String {
+        if there == Some(false) {
+            format!("{name}: not {}", self.whose)
+        } else {
+            name.to_owned()
+        }
     }
 }
 
@@ -84,17 +101,15 @@ fn human(shown: &Shown, zone: &TimeZoneName) -> String {
         return start + "\nthe site has no menus\n";
     }
     let menus = shown.menus.iter().map(|menu| {
-        let locations = menu.locations.iter().map(|location| {
-            let known = shown.places.has(location);
-            let lacks = known.is_some_and(|has| !has);
-            let lacks = if lacks {
-                format!(": not {}", shown.places.whose)
-            } else {
-                String::new()
-            };
-            format!("{location}{lacks}")
-        });
-        let locations: Vec<_> = locations.collect();
+        let places = &shown.places;
+        let locations = menu.locations.iter();
+        let locations =
+            locations.map(|location| places.told(location.as_str(), places.has(location)));
+        let regions = menu
+            .regions
+            .iter()
+            .map(|region| places.told(&format!("widget in {region}"), places.has_region(region)));
+        let locations: Vec<_> = locations.chain(regions).collect();
         let locations = if locations.is_empty() {
             "shown nowhere".to_owned()
         } else {
@@ -143,6 +158,9 @@ fn written(shown: &Shown) -> Value {
         let locations = locations.map(
             |location| json!({ "name": location.as_str(), "there": shown.places.has(location) }),
         );
+        let regions = menu.regions.iter().map(
+            |region| json!({ "name": region.as_str(), "there": shown.places.has_region(region) }),
+        );
         let entries = menu.entries.iter().map(|entry| {
             let left_out = entry.left_out.map(|why| {
                 json!({
@@ -161,6 +179,7 @@ fn written(shown: &Shown) -> Value {
         json!({
             "name": menu.name.as_str(),
             "locations": locations.collect::<Vec<_>>(),
+            "regions": regions.collect::<Vec<_>>(),
             "entries": entries.collect::<Vec<_>>(),
         })
     });

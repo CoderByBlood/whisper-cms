@@ -128,6 +128,7 @@ To change something later, change the project, give it a higher `version` in `ex
 | `[settings]` | Settings of its own, for its templates: they are beside those of the parent in `settings`. It asks for `read-settings`. |
 | `[templates.offers]` | Templates that authors can choose, beside those of the parent. |
 | `[templates.locations]` | More [locations for menus](menus.md#show-menus-in-a-theme), beside those of the parent. |
+| `[templates.regions]` | More [regions for widgets](widgets.md#show-widgets-in-a-theme), beside those of the parent. |
 | `[accepts]` | What it accepts of plugins. What it does not say is as the parent says. |
 
 Everything else is the parent's: which addresses the theme answers itself, the values that its templates get, and what it may do. A child cannot have code, routes, or

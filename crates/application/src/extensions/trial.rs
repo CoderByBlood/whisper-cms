@@ -51,7 +51,6 @@ use super::{
 };
 use crate::configuration::load::read_problems;
 use crate::configuration::{ConfigurationFiles, Invalid, ReadError};
-use crate::feeds::FeedMarkup;
 use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
 use crate::places::{CostlyPlaces, Turn};
@@ -370,7 +369,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup + FeedMarkup,
+    P: ContentMarkup + InsertionMarkup,
 {
     run_with(ports, package, file, |run, get, moment| {
         ask_with_proposals(ports, package, site, run, get, moment)
@@ -415,7 +414,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup + FeedMarkup,
+    P: ContentMarkup + InsertionMarkup,
 {
     let mut collected = Collected::default();
     for (at, (plugin, proposal)) in get.proposals.iter().enumerate() {
@@ -496,7 +495,7 @@ where
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup + FeedMarkup,
+    P: ContentMarkup + InsertionMarkup,
 {
     let base = site.site.base_address();
     let (path, query) = get.parts();
@@ -565,6 +564,7 @@ where
     let suggested = Suggested {
         instead,
         entries: &before.entries,
+        widgets: &before.widgets,
     };
     let watched = answer_watched(&themes, &view, &wanted, &facts(get), suggested)?;
     let route = watched.route.map_or_default(ToString::to_string);
@@ -928,7 +928,7 @@ where
         sources,
         inputs.path(),
         (made, 0),
-        &extension.manifest.emits,
+        extension.manifest,
     );
     let origin = Origin::first(inputs.name().of_a_request());
     let handled = Handled {

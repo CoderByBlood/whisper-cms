@@ -129,8 +129,14 @@ fn bad_link(file: &Path, error: LinkError) -> Problem {
 
 /// The problem of HTML that is not permitted.
 fn refused_html(file: &Path, what: Refused) -> Problem {
+    let (message, help) = refused_words(what);
+    Problem::new(ProblemCode::HtmlNotPermitted, file, message).help(Some(help.to_owned()))
+}
+
+/// What is wrong with HTML that is not permitted, and what to do.
+pub(crate) fn refused_words(what: Refused) -> (String, &'static str) {
     let permit = "remove it, or permit it in `[html]` of `site.toml`";
-    let (message, help) = match what {
+    match what {
         Refused::Element(Some(name)) if ElementName::parse(name).is_ok() => (
             format!("`<{name}>` is not permitted"),
             "remove it, or permit it in `[html.elements]` of `site.toml`",
@@ -157,8 +163,7 @@ fn refused_html(file: &Path, what: Refused) -> Problem {
             "a tag is not finished, so what follows it would be lost".to_owned(),
             "finish or close it, or write `&lt;` for `<`",
         ),
-    };
-    Problem::new(ProblemCode::HtmlNotPermitted, file, message).help(Some(help.to_owned()))
+    }
 }
 
 /// The problem of a body over the limit `excess`.

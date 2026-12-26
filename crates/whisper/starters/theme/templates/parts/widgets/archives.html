@@ -1,0 +1,8 @@
+{#- The months, or years, with posts. On a site in another language months are numbers, as in parts/date. #}
+<ul>
+{%- for one in widget.periods %}
+<li><a href="{{ one.address }}"{% if one.current %} aria-current="page"{% endif %}>
+{%- if one.month and not marked %}{{ (one.name ~ "-15T12:00:00Z")|date("%B %Y") }}{% else %}<bdi>{{ one.name }}</bdi>{% endif %}</a>
+{%- if one.count %} <span class="quiet">({{ one.count }})</span>{% endif %}</li>
+{%- endfor %}
+</ul>

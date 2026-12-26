@@ -40,7 +40,7 @@ mod templates;
 mod theme_setting_file;
 mod toolchain;
 
-pub use answers::{FakeAnswers, Gate, menu_entry, page, site_page};
+pub use answers::{FakeAnswers, Gate, menu_entry, page, plugin_widget, site_page};
 pub use certificate_authority::{Asked, FakeCertificateAuthority};
 pub use certificate_files::FakeCertificateFiles;
 pub use certificate_use::{FakeCertificateUse, fake_pair};

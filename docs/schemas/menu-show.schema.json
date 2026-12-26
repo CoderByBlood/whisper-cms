@@ -24,7 +24,7 @@
   "$defs": {
     "menu": {
       "type": "object",
-      "required": ["name", "locations", "entries"],
+      "required": ["name", "locations", "regions", "entries"],
       "additionalProperties": false,
       "properties": {
         "name": { "description": "The name in `site.toml`.", "type": "string" },
@@ -39,6 +39,22 @@
               "name": { "type": "string" },
               "there": {
                 "description": "Whether the theme has it, or the built-in pages of a site without a theme; `null` if the theme cannot be read.",
+                "type": ["boolean", "null"]
+              }
+            }
+          }
+        },
+        "regions": {
+          "description": "The regions with a widget that shows the menu.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "there"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "there": {
+                "description": "Whether the theme has it; the built-in pages of a site without a theme have none. `null` if the theme cannot be read.",
                 "type": ["boolean", "null"]
               }
             }

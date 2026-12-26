@@ -1261,7 +1261,7 @@ A server must serve only verified commits, always start in the same order, and n
 The server needs routing of its own, since every address is resolved by the index, and limits on what a visitor may take.
 
 **Decision:**  
-`adapter-http` uses `hyper` and `tokio`. (It began with HTTP/1.1 and without encryption, which was left to a proxy; AD-070 and AD-071 replace that.) Requests are answered on up to 64 blocking threads, as the index and the files are read without `async`; only the adapter knows of `async`. `/_whisper/` holds the server's own addresses. Limits hold for each connection and for all together.
+`adapter-http` uses `hyper` and `tokio`. (It began with HTTP/1.1 and without encryption, which was left to a proxy; AD-070 and AD-071 replace that.) Requests are answered on up to 64 blocking threads, as the index and the files are read without `async`; only the adapter knows of `async`. How many pages are made at the same moment is AD-144. `/_whisper/` holds the server's own addresses. Limits hold for each connection and for all together.
 
 **Rationale:**  
 - A framework's router would have one route.  
@@ -2516,3 +2516,64 @@ Entries have entries below them. The guard of templates refuses macros and inclu
 
 **Consequences:**  
 - An `if` or `else` of such a loop counts only for the outermost values; the guide says so.
+
+## 9.142 AD-141 — Regions Belong to the Theme, Widgets to the Site
+**Context:**  
+Owners want blocks beside the content, such as the newest posts, a search, or what a plugin has. A place for them is part of the look; what is there is a choice of the owner.
+
+**Decision (2026-12-26):**  
+A theme declares regions with a description in its manifest, and `[regions]` in `site.toml` lists the widgets of each, in order. Seven kinds are of WhisperCMS. A plugin declares the widgets that it offers, and the owner places them as `publisher/name:widget`; what a plugin gives for one that is not placed is shown nowhere. A theme can refuse those of plugins. The built-in pages have no regions. A widget that names what is not there, or has HTML that is not permitted, is an error of `whisper validate`, but stops neither a server nor a new index. Specification: `specs/035-theme-regions-widgets/`, research R1, R2, R7 to R9, R11.
+
+**Rationale:**  
+- It is the rule of menus (AD-138): the placement is versioned and signed, and stays when the theme changes.  
+- Nothing gets onto a page beside the content that the owner did not put there.  
+- Rejected: plugins that place themselves (the owner would not know why something is there); regions that a site declares (no template would show them); a file for each widget (one more kind of file for a line).
+
+**Consequences:**  
+- A widget can disappear without anybody noticing (R-43).  
+- A region has the same widgets on every page (TD-64), and a changed one needs a restart (TD-63).
+
+## 9.143 AD-142 — Every Widget Has a Plain Form
+**Context:**  
+Themes should be able to give each kind of widget a look of its own. But plugins offer widgets that no theme knows, and later versions add kinds.
+
+**Decision (2026-12-26):**  
+Each widget comes to templates with its title, its kind, its plain form in HTML, and the values that the plain form was made of. The plain form has no `id`, `class`, or landmark, and is right for screen readers by itself. A theme shows it unchanged, or makes its own form from the values. The default theme has a partial for each kind of WhisperCMS. Specification: `specs/035-theme-regions-widgets/`, research R3, R7, R10.
+
+**Rationale:**  
+- A region takes a theme four lines, and shows every widget that there is or will be.  
+- A child theme changes the look of one kind with one small file.  
+- Rejected: values only (a theme would show nothing for a kind that it does not know); HTML only (the look is the theme's); templates of plugins (a plugin would decide the look of a page).
+
+**Consequences:**  
+- The plain forms are an interface: a change of their elements can be seen in themes.
+
+## 9.144 AD-143 — Widgets and Menus Are Prepared Together
+**Context:**  
+The categories and archives of a site with 10,000 posts take many lookups, and are the same on every page but for the mark of the current link. What visitors see changes with time.
+
+**Decision (2026-12-26):**  
+The widgets of WhisperCMS are prepared with the menus (AD-139) and kept in the same place of `RenderedItems`, with one interval in which both hold: until the next item appears. For a page, an index from address to links finds the widgets with a current one; only those are made anew, and all others are shared. Months are found from the newest post backwards, a lookup for each month that is shown. Specification: `specs/035-theme-regions-widgets/`, research R4 to R6.
+
+**Rationale:**  
+- A page with a widget of each kind is answered about as fast as one without.  
+- A scheduled post is in every list at its moment, without a timer.  
+- Rejected: widgets in the index (they depend on the moment); a store for each widget (more to keep in step, for nothing that a visitor notices).
+
+**Consequences:**  
+- The first page after a start, or after an item appears, takes a little longer.
+
+## 9.145 AD-144 — As Many Pages at Once as the Processors Are Good For
+**Context:**  
+Pages were made on up to 64 threads at once, whatever the machine. Making a page is almost only work for the processor: about a quarter of a millisecond of it. With 50 visitors on four processors, the threads interrupted each other, and the slowest twentieth of the pages took three times as long as the average. On a slow machine that was more than the 50 ms that the specifications allow.
+
+**Decision (2026-12-26):**  
+At most four pages for each processor are made at the same moment, and at most 64 (`Limits::pages`). More wait, the first to come first, without a thread. A search or a feed gives its place back as soon as it is known to be one, as it waits for a place among the costly ones (AD-122, AD-129). Health, endpoints, and what runs after an answer do not need a place.
+
+**Rationale:**  
+- A page that has begun is finished soon, instead of all being finished late.  
+- More than one for each processor, as a page may wait for the disk. Four and sixteen for four processors were measured, and thirty-two and more were worse.  
+- Rejected: fewer threads (searches and feeds wait on them, and would keep pages from being made).
+
+**Consequences:**  
+- With up to four processors, the 16 answers of one visitor can take every place. Whoever comes next is the next to get one.

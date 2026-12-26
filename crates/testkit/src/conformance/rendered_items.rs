@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
-use application::menus::{KeptMenus, PreparedMenu, PreparedMenus};
-use application::serving::{Kept, RenderedItems, Validity};
+use application::menus::{PreparedMenu, PreparedMenus};
+use application::serving::{Kept, KeptPrepared, Prepared, RenderedItems, Validity};
 use domain::address::Target;
 use domain::configuration::BaseAddress;
 use domain::content::{ContentId, ContentKind, ContentPath};
@@ -111,8 +111,9 @@ fn keeps_counts(items: &impl RenderedItems) -> bool {
         && others
 }
 
-/// Menus with one entry called `label`, valid from second 10 until second 20.
-fn menus(label: &str) -> KeptMenus {
+/// Menus with one entry called `label`, valid from second 10 until second 20. What is kept with them is the same
+/// value, so they stand for all of it.
+fn menus(label: &str) -> KeptPrepared {
     let entry = ShownEntry {
         label: label.to_owned(),
         address: None,
@@ -121,8 +122,12 @@ fn menus(label: &str) -> KeptMenus {
     let base = BaseAddress::parse("https://example.com/");
     let menu = base.map(|base| Arc::new(PreparedMenu::new(&[entry], &base)));
     let menus = menu.map(|menu| (LocationName::primary(), menu));
-    KeptMenus {
-        menus: Arc::new(PreparedMenus::new(menus.into_iter().collect())),
+    let prepared = Prepared {
+        menus: PreparedMenus::new(menus.into_iter().collect()),
+        ..Prepared::default()
+    };
+    KeptPrepared {
+        prepared: Arc::new(prepared),
         validity: kept("").validity,
     }
 }
@@ -131,7 +136,7 @@ fn menus(label: &str) -> KeptMenus {
 /// those called `fresh`.
 fn has_menus(items: &impl RenderedItems, second: i64, fresh: &str, label: &str) -> bool {
     let given = items.get_or_prepare(at(second), || Ok::<_, ()>(menus(fresh)));
-    given == Ok(menus(label).menus)
+    given == Ok(menus(label).prepared)
 }
 
 /// Whether menus are kept for as long as they are valid, whether errors and panics leave nothing behind,
@@ -139,7 +144,7 @@ fn has_menus(items: &impl RenderedItems, second: i64, fresh: &str, label: &str) 
 fn keeps_menus(items: &impl RenderedItems) -> (bool, bool, usize) {
     let failed = items.get_or_prepare(at(15), || Err("no")) == Err("no");
     let panicked = catch_unwind(AssertUnwindSafe(|| {
-        items.get_or_prepare(at(15), || -> Result<KeptMenus, ()> {
+        items.get_or_prepare(at(15), || -> Result<KeptPrepared, ()> {
             resume_unwind(Box::new("a failure in `make`"))
         })
     }));
@@ -165,9 +170,9 @@ fn keeps_menus(items: &impl RenderedItems) -> (bool, bool, usize) {
     let ended = items.get_or_prepare(at(30), || {
         let validity = Validity::default();
         let until = Some(at(5));
-        let menus = menus("ended").menus;
-        Ok::<_, ()>(KeptMenus {
-            menus,
+        let prepared = menus("ended").prepared;
+        Ok::<_, ()>(KeptPrepared {
+            prepared,
             validity: Validity { until, ..validity },
         })
     });

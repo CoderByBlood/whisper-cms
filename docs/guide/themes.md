@@ -56,6 +56,7 @@ With `--language assemblyscript`, run `npm install` before you build. The new pr
 | `tests/pages.toml` | A test that asks for every kind of page. |
 | `tests/front-page.toml`, `tests/front-page/` | A test of a site with a page as its front page, and that site. |
 | `tests/menus.toml`, `tests/menus/` | A test of a site with a menu in each location, and that site. |
+| `tests/widgets.toml`, `tests/widgets/` | A test of a site with a widget of each kind, and that site. |
 | `tests/site/` | The small site that the tests show. |
 
 Change the templates and the style sheet for another look. For that alone you need no line of Rust or AssemblyScript, and to change only a few of them,
@@ -81,7 +82,8 @@ After a change, build, seal, sign, and install again with `--replace`, commit, a
 
 A handler gets the request, and gives an **answer**. This theme shows posts with others of the same author, has
 addresses of its own, `/topics/<name>/`, and shows everything else with one template. In the new project, put it in the
-place of the starter's handler, and delete the starter's tests: `tests/pages.toml`, `tests/front-page.toml`, `tests/menus.toml`, and, in Rust, `tests/pages.rs`.
+place of the starter's handler, and delete the starter's tests: `tests/pages.toml`, `tests/front-page.toml`, `tests/menus.toml`,
+`tests/widgets.toml`, and, in Rust, `tests/pages.rs`.
 
 In Rust, `src/lib.rs`:
 
@@ -550,7 +552,7 @@ nothing else, without a change of code. These are the names, tried from left to 
 - A template that the theme offers, and that the item names with [`template`](content.md#fields-of-a-post), comes before all of these but `front-page`.
 - A feed is not chosen this way: its handler names the template.
 - The names are those of WordPress, with `.html` in the place of `.php`. There are none with a number, such as `category-6`: use the slug. There are
-  none for attachments and embeds, as WhisperCMS has no pages for them. `sidebar`, `header`, and `footer` are partials of your own.
+  none for attachments and embeds, as WhisperCMS has no pages for them. `header` and `footer` are partials of your own, and so is `sidebar`, which shows a [region](widgets.md#show-widgets-in-a-theme).
 - `whisper extension build` and `whisper extension validate` warn of a template that no page can ever have, as `template-never-used`.
 
 To see why a page looks as it does, ask for the names of its address. This one is on a site with the default theme:
@@ -806,7 +808,8 @@ A theme can leave to the site what differs between sites, such as a colour or a 
 does not grant `read-settings`, `settings` is missing, and so are its values.
 
 This theme has a colour for its links, and says how many columns there are. In a [new project](#start), put it in the place of the starter's
-handlers, and delete the starter's tests: `tests/pages.toml`, `tests/front-page.toml`, `tests/menus.toml`, and, in Rust, `tests/pages.rs`. In Rust, `src/lib.rs`:
+handlers, and delete the starter's tests: `tests/pages.toml`, `tests/front-page.toml`, `tests/menus.toml`,
+`tests/widgets.toml`, and, in Rust, `tests/pages.rs`. In Rust, `src/lib.rs`:
 
 <!-- settings: rust src/lib.rs -->
 ```rust
@@ -963,7 +966,7 @@ Mistakes in the settings of a theme stop the theme, not the site: until they are
 
 ## What plugins propose
 
-[Plugins](extensions.md#proposals) suggest changes to pages: a status, a redirect, headers, entries of the head, HTML, scripts, and entries of menus.
+[Plugins](extensions.md#proposals) suggest changes to pages: a status, a redirect, headers, entries of the head, HTML, scripts, entries of menus, and what their widgets show.
 The theme has the last word. It accepts everything, unless its settings refuse something:
 
 | Setting | What it is about |
@@ -978,6 +981,7 @@ The theme has the last word. It accepts everything, unless its settings refuse s
 | `body_start` | everything after `<body>` |
 | `body_end` | everything before `</body>` |
 | `menus` | [entries of menus](extensions.md#entries-of-menus) |
+| `widgets` | [widgets of plugins](extensions.md#widgets) that the owner places |
 
 A plugin's policy can only be stricter, and so it can stop the theme's own scripts and styles: refuse `content_policy` if the theme cannot do
 without them. A page without one of the tags has no such place, and what is for it is left out.
@@ -1171,7 +1175,7 @@ gives no answer: its handler failed, it is in quarantine, or no place was free f
 - They are there for the front page, every post, page, and item of a declared type, listings, archives, and *not found*. They have
   the site's title, the content with its title, date, author, and body, and links to the other pages of a listing and to the feeds.
 - The feeds that no route of the theme answers are WhisperCMS's own too, and so is every feed while the theme fails.
-- They do not show declared fields: only a theme knows what those mean.
+- They do not show declared fields: only a theme knows what those mean. They have no [widgets](widgets.md) either.
 - They follow the device's light or dark mode, need no script, and cannot be configured.
 - Caches do not keep them, so visitors see the theme again as soon as it answers.
 - An address of the theme's own has none. While the theme fails, visitors get a short error page there: 500, or 503 while the

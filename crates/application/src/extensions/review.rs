@@ -64,11 +64,17 @@ pub enum NoticeCode {
     LocationNotInTheme,
     /// A template of a theme reads a location that the theme does not declare.
     UndeclaredLocation,
+    /// Visitors do not see a widget.
+    HiddenWidget,
+    /// Widgets are placed in a region that the site's theme does not have.
+    RegionNotInTheme,
+    /// A template of a theme reads a region that the theme does not declare.
+    UndeclaredRegion,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 25] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -91,6 +97,9 @@ impl NoticeCode {
         Self::MenuNotShown,
         Self::LocationNotInTheme,
         Self::UndeclaredLocation,
+        Self::HiddenWidget,
+        Self::RegionNotInTheme,
+        Self::UndeclaredRegion,
     ];
 
     /// The stable name in reports.
@@ -119,6 +128,9 @@ impl NoticeCode {
             Self::MenuNotShown => "menu-not-shown",
             Self::LocationNotInTheme => "location-not-in-theme",
             Self::UndeclaredLocation => "undeclared-location",
+            Self::HiddenWidget => "hidden-widget",
+            Self::RegionNotInTheme => "region-not-in-theme",
+            Self::UndeclaredRegion => "undeclared-region",
         }
     }
 }

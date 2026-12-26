@@ -112,7 +112,7 @@ fn the_package_is_made_from_the_starter_and_waits_for_its_signature() {
     // Only the version of the project is raised.
     assert_eq!(
         manifest,
-        "{\n  \"version\": \"0.1.1\",\n  \"sdk\": \"0.1.0\"\n}\n"
+        "{\n  \"version\": \"0.1.2\",\n  \"sdk\": \"0.1.0\"\n}\n"
     );
     assert_eq!(
         there(&root, "templates/index.html").unwrap(),

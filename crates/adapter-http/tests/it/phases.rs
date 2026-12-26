@@ -16,7 +16,7 @@ use domain::content::ContentKind;
 use domain::media::MediaType;
 use domain::proposal::{AddedHeader, Detour, ErrorStatus};
 use domain::theme::SitePath;
-use testkit::fakes::{Doing, Driven, FakeAnswers, Gate, menu_entry, page};
+use testkit::fakes::{Doing, Driven, FakeAnswers, Gate, menu_entry, page, plugin_widget};
 use testkit::http::Connection;
 
 use crate::support::Running;
@@ -382,4 +382,17 @@ fn entries_for_menus_are_there_when_the_page_is_made() {
         ..Doing::default()
     });
     assert_eq!(site.get("/post/").text(), format!("{plain}ShopCart"));
+}
+
+/// specs/035-theme-regions-widgets FR-030: and what they gave for their widgets.
+#[test]
+fn widgets_of_plugins_are_there_when_the_page_is_made() {
+    let site = site();
+    let plain = site.get("/post/").text();
+    site.phases.doing(Doing {
+        widgets: vec![plugin_widget("<p>Rope</p>"), plugin_widget("<p>Sail</p>")],
+        ..Doing::default()
+    });
+    let page = format!("{plain}<p>Rope</p><p>Sail</p>");
+    assert_eq!(site.get("/post/").text(), page);
 }

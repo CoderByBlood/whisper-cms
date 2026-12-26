@@ -163,6 +163,7 @@ impl SiteConfiguration {
                     .chain(self.rate_limit_line())
                     .chain(self.cors().lines())
                     .chain(self.menus().lines())
+                    .chain(self.regions().lines())
                     .map(|(key, value)| (key, Some(value))),
             )
             .collect();

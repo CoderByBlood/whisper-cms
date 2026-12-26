@@ -1,0 +1,12 @@
+{#- One of the menus of the site, all of it open. #}
+<ul>
+{%- for one in widget.entries recursive %}
+<li>
+{%- if one.address %}<a href="{{ one.address }}"{% if one.current %} aria-current="page"{% endif %}{% if one.above_current %} class="on"{% endif %}>{{ one.label }}</a>
+{%- else %}<span class="group{% if one.above_current %} on{% endif %}">{{ one.label }}</span>
+{%- endif %}
+{%- if one.below %}
+<ul>{{ loop(one.below) }}</ul>
+{%- endif %}</li>
+{%- endfor %}
+</ul>

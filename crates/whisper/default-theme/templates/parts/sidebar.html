@@ -1,0 +1,8 @@
+{#- What the owner placed beside the content. Without a widget to show there is nothing here. #}
+{%- if regions.sidebar.widgets %}
+<aside aria-labelledby="beside">
+<h2 id="beside" class="hidden">{% with word = "beside" %}{% include "parts/say" %}{% endwith %}</h2>
+{%- for widget in regions.sidebar.widgets %}{% include "parts/widget" %}
+{%- endfor %}
+</aside>
+{%- endif -%}

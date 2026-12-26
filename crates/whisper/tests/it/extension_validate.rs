@@ -46,7 +46,7 @@ fn a_good_package_is_described_with_and_without_a_site() {
     let tenths = (size * 10).div_ceil(1000);
     let described = format!(
         "acme/gallery 1.2.0, a theme by acme\n\
-         requires   host interface ^0.3; this version of WhisperCMS has 0.3.11\n\
+         requires   host interface ^0.3; this version of WhisperCMS has 0.3.12\n\
          files      4, {}.{} KB\n\
          templates  jinja, 1 template\n\
          signed by  {}\n\
@@ -77,12 +77,14 @@ fn a_good_package_is_described_with_and_without_a_site() {
         "format": 1, "outcome": "valid", "extension": {
             "id": "acme/gallery", "version": "1.2.0", "kind": "theme", "publisher": "acme",
             "name": null, "description": null, "license": null, "homepage": null,
-            "requires_host_interface": "^0.3", "host_interface": "0.3.11", "files": 4,
+            "requires_host_interface": "^0.3", "host_interface": "0.3.12", "files": 4,
             "size": size, "signer": acme().key().fingerprint().to_string(),
             "package": fingerprint(&package), "trusted": true, "capabilities": [], "grant": null,
             "templates": { "language": "jinja", "names": ["post"] }, "events": [],
             "routes": ["GET fallback"],
             "locations": [],
+            "regions": [],
+            "widgets": [],
             "not_accepted": [],
             "not_accepted_in_feeds": [],
             "emits": [],
@@ -261,7 +263,7 @@ fn a_package_for_another_host_interface_says_who_has_to_be_updated() {
             .unwrap();
         let folder = shop.offer("gallery", &package);
         let (_, errors) = shop.run(&["validate", &folder], 65);
-        for part in ["error[incompatible-host]", range, "0.3.11", who] {
+        for part in ["error[incompatible-host]", range, "0.3.12", who] {
             assert!(errors.contains(part), "{part} in {errors}");
         }
     }

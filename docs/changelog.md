@@ -390,6 +390,14 @@
   new words `menu`, `under`, and `foot` from `extensions/whispercms/default/templates/parts/words.html`: without them the headings of the menus, which screen readers read, are empty.
 - **Plugins can add entries to menus**, before or after the owner's: `MenuItem` in Rust and AssemblyScript, in `request.received` and `content.resolved`. They are proposals, so a theme can refuse them, with `menus = false` below `accepts`.
 - The host interface is 0.3.11. Extensions made before run unchanged. The index stays as it is.
+- **Sites have widgets**: `[regions]` in `site.toml` places them in the regions of the theme, such as its sidebar: the newest posts, categories, a tag cloud, a search, archives, a menu, HTML of your own, and those of plugins. They
+  show only what visitors may see, and one with nothing to show is left out. `whisper validate` names what cannot be shown, and `whisper region show` lists each region and says why a widget is left out. See `docs/guide/widgets.md`.
+- **Themes declare regions**, `[templates.regions.<name>]`, and every template has `regions`, with each widget as plain HTML and as values, to give it a form of its own.
+- The default theme, now 0.1.2, has the region `sidebar` beside the content of every page, with a partial for each kind of widget. Run `whisper theme add` for it. **If a child of it has a copy of `templates/layout.html`**, it goes on
+  as it is, without the sidebar: add the block `sidebar` from the new one after `main`. **If it has a copy of `templates/parts/words.html`**, add the new words from the new one too: without them, headings are empty.
+- **Plugins can offer widgets**: they declare them, `[widgets.<name>]`, owners place them, and `Widget` in Rust and AssemblyScript gives what each shows for a page, in `request.received` and `content.resolved`. They are proposals, so a theme can
+  refuse them, with `widgets = false` below `accepts`.
+- The host interface is 0.3.12. Extensions made before run unchanged. The index stays as it is.
 
 ## v0.0.1
 

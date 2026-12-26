@@ -11,10 +11,10 @@ use domain::theme::hierarchy::names;
 use jiff::Timestamp;
 
 use super::{TrialSite, searched};
-use crate::feeds::FeedMarkup;
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
 use crate::places::CostlyPlaces;
+use crate::proposals::InsertionMarkup;
 use crate::serving::{AboutSite, AnswerError, RenderedItems, Searching, without_content};
 use crate::telemetry::Metrics;
 use crate::themes::{Wanted, step_of};
@@ -53,7 +53,7 @@ pub fn page_names<E, I, K, P, M>(
 where
     I: ContentIndex,
     K: RenderedItems,
-    P: ContentMarkup + FeedMarkup,
+    P: ContentMarkup + InsertionMarkup,
     M: Metrics,
 {
     let (path, query) = address

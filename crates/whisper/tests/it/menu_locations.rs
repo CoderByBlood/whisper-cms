@@ -31,10 +31,10 @@ side = \"main\"
 ";
 
 /// A theme without code of its own to speak of, with `more` in its manifest and the page `shown`.
-fn plain(more: &str, shown: &str) -> Package {
+pub fn plain(more: &str, shown: &str) -> Package {
     let module = testkit::packages::modules::answering(&[], &[&crate::themes::everything("page")]);
     crate::themes::theme(&["GET fallback"], &module)
-        .manifest_with("host_interface = \"^0.3\"", "host_interface = \"^0.3.11\"")
+        .manifest_with("host_interface = \"^0.3\"", "host_interface = \"^0.3.12\"")
         .with("templates/page.html", shown.as_bytes())
         .stating(more)
         .signed(&acme())
@@ -66,7 +66,7 @@ fn listed(all: &[(&str, &str)]) -> Value {
 }
 
 /// Has `site` show `package`, which is of `acme`, under `id`.
-fn show_through(site: &Site, id: &str, package: &Package) {
+pub fn show_through(site: &Site, id: &str, package: &Package) {
     extension_load::commit(site, id, package);
     let trusted = publishers(&[("acme", &acme())]);
     site.commit("main", &[("policy/acme.toml", trusted.as_bytes())]);

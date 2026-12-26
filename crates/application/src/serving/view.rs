@@ -12,12 +12,14 @@ use domain::search::{SearchTerms, Typed};
 use domain::template::Value;
 use jiff::Timestamp;
 
-use super::ports::{AnswerError, Kept, RenderedItems, Validity};
+use super::ports::{AnswerError, Kept, KeptPrepared, Prepared, RenderedItems, Validity};
 use crate::content::SiteRules;
 use crate::index::{Among, ContentIndex, IndexError, IndexedItem};
 use crate::markup::ContentMarkup;
-use crate::menus::{PreparedMenus, prepare};
+use crate::menus;
 use crate::places::Turn;
+use crate::proposals::InsertionMarkup;
+use crate::regions;
 use crate::search::{SearchError, SearchPage, SearchQuestion, search, searched_kinds};
 use crate::telemetry::catalogue::CONTENT_RENDERS;
 use crate::telemetry::{Label, Metrics};
@@ -128,17 +130,33 @@ where
         Visitors::new(self.index, self.moment)
     }
 
-    /// The menus of the site's assigned locations: what was kept, or else prepared now.
+    /// The menus of the site's assigned locations, and the widgets of its regions: what was kept, or else
+    /// prepared now.
     ///
     /// # Errors
     ///
     /// [`IndexError::Damaged`].
-    pub fn menus(&self) -> Result<Arc<PreparedMenus>, IndexError> {
-        if self.site.menus().assigned().is_empty() {
+    pub fn prepared(&self) -> Result<Arc<Prepared>, IndexError>
+    where
+        P: InsertionMarkup,
+    {
+        let site = self.site;
+        if site.menus().assigned().is_empty() && site.regions().all().is_empty() {
             return Ok(Arc::default());
         }
-        let make = || prepare(&self.visitors(), self.site);
-        self.rendered.get_or_prepare(self.moment, make)
+        self.rendered.get_or_prepare(self.moment, || {
+            let visitors = self.visitors();
+            let menus = menus::prepare(&visitors, site)?;
+            let (regions, validity) = regions::prepare(&visitors, site, self.markup)?;
+            let menus::KeptMenus {
+                menus,
+                validity: until,
+            } = menus;
+            Ok(KeptPrepared {
+                prepared: Arc::new(Prepared { menus, regions }),
+                validity: validity.and(until),
+            })
+        })
     }
 
     /// The content of the item `id` as [`Visitors::render`] gives it: what was kept, or what the index

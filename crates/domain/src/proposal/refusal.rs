@@ -11,11 +11,13 @@ pub enum ProposalRefusal {
         "a handler may make at most 16 proposals, and a plugin may add at most 20 entries to the menus of a page"
     )]
     TooMany,
-    /// It, or all insertions of the handler together, are too large.
-    #[error("an insertion may have at most 16 KiB, and those of one handler 128 KiB")]
+    /// It, or all insertions and widgets of the handler together, are too large.
+    #[error("an insertion or a widget may have at most 16 KiB, and those of one handler 128 KiB")]
     TooLarge,
-    /// A status, a redirect, or an entry of a menu, and the page is made.
-    #[error("a status, a redirect, or an entry of a menu is possible only before the page is made")]
+    /// A status, a redirect, an entry of a menu, or a widget, and the page is made.
+    #[error(
+        "a status, a redirect, an entry of a menu, or a widget is possible only before the page is made"
+    )]
     TooLate,
     /// A status that is not on the list.
     #[error("a status must be 403, 404, 410, 451, or 503")]
@@ -40,8 +42,8 @@ pub enum ProposalRefusal {
         "it is no name of a `meta` entry, no relation of a link, or no element of a feed, that is permitted"
     )]
     Entry,
-    /// HTML that the site does not permit in content.
-    #[error("it has HTML that the site does not permit in content")]
+    /// HTML that the site does not permit in content, or a widget with an `id`.
+    #[error("it has HTML that the site does not permit in content, or is a widget with an `id`")]
     Markup,
     /// A script from an address that is not granted.
     #[error("the site does not grant scripts from this address")]

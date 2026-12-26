@@ -699,6 +699,75 @@ pub fn parse_manifest(
     read.manifest.ok_or_else(|| Invalid::new(read.problems))
 }
 
+/// The problem of a manifest that says something which came with a later host interface than the `host` that it
+/// names, in the package in `folder`.
+fn too_early(
+    manifest: Option<&Manifest>,
+    host: Option<&(HostRequirement, Position)>,
+    folder: &Path,
+) -> Option<Problem> {
+    let routes = manifest.into_iter().flat_map(|manifest| &manifest.routes);
+    let says =
+        { manifest.into_iter() }.any(|manifest| manifest.accepts.of_feeds().next().is_some());
+    let feeds = says || { routes.flat_map(Routes::all) }.any(|route| route.target.is_feed());
+    let chooses = { manifest.into_iter() }.any(|manifest| manifest.templates.is_used());
+    let parent = (
+        "has a parent, which came with host interface 0.3.10",
+        HostRequirement::with_parent as _,
+    );
+    let child = { manifest.into_iter() }.any(|manifest| manifest.parent.is_some());
+    let templates = (
+        "says something about its templates, which came with host interface 0.3.9",
+        HostRequirement::with_templates as _,
+    );
+    let feeds = feeds.then_some((
+            "has a route for feeds or says what it accepts for them, which came with host interface 0.3.8",
+            HostRequirement::with_feeds as _,
+        ));
+    let places =
+        { manifest.into_iter() }.any(|manifest| !manifest.templates.locations.all().is_empty());
+    let accepts = { manifest.into_iter() }.flat_map(|manifest| manifest.accepts.of_pages());
+    let accepts: Vec<_> = accepts.map(|(rule, _)| rule).collect();
+    let places = places || accepts.contains(&AcceptanceRule::Menus);
+    let menus: (_, fn(&HostRequirement) -> HostRequirement) = (
+        "declares locations for menus or says whether plugins may add to them, which came with host interface 0.3.11",
+        HostRequirement::with_menus,
+    );
+    let regions =
+        { manifest.into_iter() }.any(|manifest| !manifest.templates.regions.all().is_empty());
+    let regions = regions || accepts.contains(&AcceptanceRule::Widgets);
+    let offers = { manifest.into_iter() }.any(|manifest| !manifest.widgets.all().is_empty());
+    let widgets: (_, fn(&HostRequirement) -> HostRequirement) = (
+        if offers {
+            "offers widgets, which came with host interface 0.3.12"
+        } else {
+            "declares regions for widgets or says whether plugins may give them, which came with host interface 0.3.12"
+        },
+        HostRequirement::with_widgets,
+    );
+    let needs = (regions || offers)
+        .then_some(widgets)
+        .or(places.then_some(menus));
+    let needs = needs.or(child.then_some(parent));
+    let needs = needs.or(chooses.then_some(templates)).or(feeds);
+    let what = if offers { "plugin" } else { "theme" };
+    let early = host.zip(needs);
+    let early = early.and_then(|((range, position), (why, since))| {
+        let needed = Some(since(range)).filter(|needed| needed != range)?;
+        Some((range, *position, why, needed))
+    });
+    early.map(|(range, position, why, needed)| {
+        Problem::new(
+            ProblemCode::IncompatibleHost,
+            &at(folder, PackagePath::MANIFEST),
+            format!("the {what} {why}, but `host_interface` is {range}"),
+        )
+        .at(position)
+        .setting("host_interface")
+        .help(Some(format!("write `host_interface = \"{needed}\"`")))
+    })
+}
+
 /// The problems of the manifest, and of what it says.
 pub(super) fn describe_problems(
     described: ManifestRead,
@@ -712,48 +781,7 @@ pub(super) fn describe_problems(
         mut problems,
         ..
     } = described;
-    let routes = manifest.iter().flat_map(|manifest| &manifest.routes);
-    let says = { manifest.iter() }.any(|manifest| manifest.accepts.of_feeds().next().is_some());
-    let feeds = says || { routes.flat_map(Routes::all) }.any(|route| route.target.is_feed());
-    let chooses = { manifest.iter() }.any(|manifest| manifest.templates.is_used());
-    let parent = (
-        "has a parent, which came with host interface 0.3.10",
-        HostRequirement::with_parent as _,
-    );
-    let child = { manifest.iter() }.any(|manifest| manifest.parent.is_some());
-    let templates = (
-        "says something about its templates, which came with host interface 0.3.9",
-        HostRequirement::with_templates as _,
-    );
-    let feeds = feeds.then_some((
-            "has a route for feeds or says what it accepts for them, which came with host interface 0.3.8",
-            HostRequirement::with_feeds as _,
-        ));
-    let places = { manifest.iter() }.any(|manifest| !manifest.templates.locations.all().is_empty());
-    let accepts = { manifest.iter() }.flat_map(|manifest| manifest.accepts.of_pages());
-    let mut accepts = accepts.map(|(rule, _)| rule);
-    let places = places || accepts.any(|rule| rule == AcceptanceRule::Menus);
-    let menus: (_, fn(&HostRequirement) -> HostRequirement) = (
-        "declares locations for menus or says whether plugins may add to them, which came with host interface 0.3.11",
-        HostRequirement::with_menus,
-    );
-    let needs = places.then_some(menus).or(child.then_some(parent));
-    let needs = needs.or(chooses.then_some(templates)).or(feeds);
-    let early = host.as_ref().zip(needs);
-    let early = early.and_then(|((range, position), (why, since))| {
-        let needed = Some(since(range)).filter(|needed| needed != range)?;
-        Some((range, *position, why, needed))
-    });
-    problems.extend(early.map(|(range, position, why, needed)| {
-        Problem::new(
-            ProblemCode::IncompatibleHost,
-            &at(folder, PackagePath::MANIFEST),
-            format!("the theme {why}, but `host_interface` is {range}"),
-        )
-        .at(position)
-        .setting("host_interface")
-        .help(Some(format!("write `host_interface = \"{needed}\"`")))
-    }));
+    problems.extend(too_early(manifest.as_ref(), host.as_ref(), folder));
     let offered = HostInterface::CURRENT;
     let refused = host.and_then(|(range, position)| {
         range

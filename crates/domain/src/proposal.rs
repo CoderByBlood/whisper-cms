@@ -9,6 +9,7 @@ mod menu;
 mod refusal;
 mod rules;
 mod script;
+mod widget;
 
 pub use header::{AddedHeader, Joining};
 pub use insertion::{Condition, Inserted, Insertion, Place};
@@ -17,3 +18,4 @@ pub use menu::{MenuEnd, MenuProposal};
 pub use refusal::ProposalRefusal;
 pub use rules::{AcceptanceRule, AcceptanceRules, Decision};
 pub use script::{Loading, ScriptSources};
+pub use widget::WidgetProposal;

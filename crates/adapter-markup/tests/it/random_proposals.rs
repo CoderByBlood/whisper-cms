@@ -7,13 +7,14 @@
     reason = "test helpers: a failure fails the test"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use adapter_markup::Insertions;
 use application::proposals::{InsertionMarkup as _, judge};
 use application::themes::SitePage;
 use domain::configuration::BaseAddress;
 use domain::html::PermittedHtml;
+use domain::policy::ExtensionId;
 use domain::proposal::{
     AcceptanceRules, Decision, Detour, Place, Proposal, ProposalRules, ScriptSources,
 };
@@ -123,6 +124,7 @@ pub fn check(first: u64, last: u64) -> BTreeMap<&'static str, usize> {
     let before = read(&PAGE.concat());
     let own = |name: &str| element(&before, name).unwrap().parts().to_vec();
     let (own_head, own_body) = (own("head"), own("body"));
+    let plugin = ExtensionId::parse("acme/a").unwrap();
     let mut applied = BTreeMap::new();
     for start in (first..last).step_by(8) {
         let made = (start..last.min(start + 8)).filter_map(|seed| {
@@ -141,8 +143,13 @@ pub fn check(first: u64, last: u64) -> BTreeMap<&'static str, usize> {
             ..site_page(&PAGE.concat())
         };
         let places = |html: &str| Insertions.places(html);
-        let theme = (&AcceptanceRules::default(), &Locations::default());
-        let judgement = judge(&page, path, places, &made, theme);
+        let theme = (
+            &AcceptanceRules::default(),
+            &Locations::default(),
+            &BTreeSet::new(),
+        );
+        let given: Vec<_> = made.iter().map(|one| (&plugin, one)).collect();
+        let judgement = judge(&page, path, places, &given, theme);
         let decisions = judgement.decisions.clone();
         judgement.apply(&mut page);
         let mut wanted = PAGE.map(str::to_owned);

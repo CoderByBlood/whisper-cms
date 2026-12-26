@@ -216,7 +216,7 @@ fn what_git_left_out_what_is_for_another_version_and_strangers_are_refused() {
     let strangers = "warning: something in the folder extensions is not loaded: ";
     assert!(errors.starts_with(strangers), "{errors}");
     assert!(errors.contains("host interface ^0.4"), "{errors}");
-    assert!(errors.contains("has 0.3.11"), "{errors}");
+    assert!(errors.contains("has 0.3.12"), "{errors}");
 }
 
 #[test]

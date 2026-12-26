@@ -305,6 +305,13 @@ pub const SITE_SCHEMA: &[Field] = &[
         summary: "The menu that each location of the theme shows, by its name.",
     },
     Field {
+        name: "regions",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The widgets in each region of the theme, each a list of them, `[[regions.<region>]]`.",
+    },
+    Field {
         name: "redirects",
         kind: FieldKind::TableArray,
         required: false,
@@ -425,6 +432,95 @@ pub const MENU_ENTRY_SCHEMA: &[Field] = &[
         required: false,
         default: None,
         summary: "The entries below this one, to five levels in all.",
+    },
+];
+
+/// The settings of a widget, a `[[regions.<region>]]` table of `site.toml`
+/// (specs/035-theme-regions-widgets contracts/configuration.md). Which of them it has depends on `widget`.
+pub const WIDGET_SCHEMA: &[Field] = &[
+    Field {
+        name: "widget",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "What it is: `recent-posts`, `categories`, `tag-cloud`, `search`, `archives`, `html`, `menu`, or `publisher/name:widget` for one of a plugin. Every widget needs it.",
+    },
+    Field {
+        name: "title",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "What is above it, at most 200 characters; the usual title of its kind when not there, and none for `\"\"`.",
+    },
+    Field {
+        name: "type",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("posts"),
+        summary: "For `recent-posts`: `posts`, or a declared type whose items have dates.",
+    },
+    Field {
+        name: "term",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "For `recent-posts`: only items with this term or one below it, such as `categories:boats/sail`.",
+    },
+    Field {
+        name: "count",
+        kind: FieldKind::Integer,
+        required: false,
+        default: None,
+        summary: "How many it shows. For `recent-posts` 1 to 20, usually 5; for `tag-cloud` 1 to 100, usually 45; for `archives` 1 to 120, usually 12.",
+    },
+    Field {
+        name: "dates",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "For `recent-posts`: whether each has its date.",
+    },
+    Field {
+        name: "taxonomy",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "For `categories` one with levels, usually `categories`; for `tag-cloud` any, usually `tags`.",
+    },
+    Field {
+        name: "counts",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "For `categories` and `archives`: whether each has the number of its items.",
+    },
+    Field {
+        name: "nested",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "For `categories`: whether terms are below their parents; `false` shows one list.",
+    },
+    Field {
+        name: "by",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("month"),
+        summary: "For `archives`: `month` or `year`.",
+    },
+    Field {
+        name: "html",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "For `html`, which needs it: what it shows, at most 16 KiB, of what content of the site may have, and without `id`.",
+    },
+    Field {
+        name: "menu",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "For `menu`, which needs it: the name of a menu of the site.",
     },
 ];
 
@@ -810,6 +906,7 @@ pub(crate) const SITE_SETTING_NAMES: &[&str] = &[
     "front_page",
     "menus",
     "menu_locations",
+    "regions",
     "redirects",
     "rate_limit",
     "cors",

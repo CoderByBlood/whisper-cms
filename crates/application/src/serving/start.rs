@@ -29,6 +29,8 @@ use crate::index::{
 use crate::markup::ContentMarkup;
 use crate::menus::missing_targets;
 use crate::policy::{LoadedPolicy, PolicyEngine, load_policy_at};
+use crate::proposals::InsertionMarkup;
+use crate::regions::{self, WhyNotShown};
 use crate::repository::{
     GitError, RemoteCredentials, SignatureVerifier, SiteRepositories, SiteRepository, Verification,
     check_integrity, environment_head, open_or_clone, pull, verify_environments,
@@ -37,6 +39,7 @@ use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
 use crate::themes::{NotShown, hidden_routes};
 use crate::visibility::same_site;
+use domain::widget::PluginWidget;
 
 /// What starting needs.
 #[derive(Debug)]
@@ -113,6 +116,9 @@ pub enum StartWarning {
     /// Entries of the site's menus lead to an item or a term that is not there: where each is, and what it names.
     /// The menus are shown without them (specs/034-navigation-menus FR-031).
     MenusLeadNowhere(Vec<(String, String)>),
+    /// Widgets of the site cannot be shown until something is corrected: the setting that is wrong of each, and why
+    /// (specs/035-theme-regions-widgets FR-012).
+    WidgetsNotShown(Vec<(String, WhyNotShown)>),
     /// Content or a redirect has the addresses of these routes of the theme's own, and wins
     /// (specs/025-theme-runtime US6).
     RoutesHidden {
@@ -274,7 +280,7 @@ where
     F: ConfigurationFiles,
     E: PolicyEngine,
     P: FrontMatter,
-    K: ContentMarkup,
+    K: ContentMarkup + InsertionMarkup,
     W: ModuleReader,
     X: Sandbox,
     I: IndexStore,
@@ -322,25 +328,35 @@ where
         }
         let active = site.theme().and_then(|theme| extensions.showing(theme));
         let routes = active.and_then(|one| one.package.manifest().routes.as_ref());
-        let ((index, index_use), hidden, missing) = step_span("content").in_scope(|| {
-            open_index(ports, &repository, &served.commit, &site, &policy)
-                .and_then(|opened| {
-                    let hidden = routes.map_or(Ok(Vec::new()), |routes| {
-                        hidden_routes(routes, &opened.0, &site)
-                    });
-                    let missing = missing_targets(&opened.0, &site);
-                    hidden
-                        .and_then(|hidden| missing.map(|missing| (opened, hidden, missing)))
-                        .map_err(RebuildError::from)
-                })
-                .map_err(StartError::Index)
-        })?;
+        let ((index, index_use), hidden, missing, unshown) =
+            step_span("content").in_scope(|| {
+                open_index(ports, &repository, &served.commit, &site, &policy)
+                    .and_then(|opened| {
+                        let hidden = routes.map_or(Ok(Vec::new()), |routes| {
+                            hidden_routes(routes, &opened.0, &site)
+                        });
+                        let missing = missing_targets(&opened.0, &site);
+                        let offers = |widget: &PluginWidget| extensions.offers(widget);
+                        let unshown =
+                            regions::not_shown(&opened.0, &site, ports.formats.markup, offers);
+                        hidden
+                            .and_then(|hidden| missing.map(|missing| (hidden, missing)))
+                            .and_then(|(hidden, missing)| {
+                                unshown.map(|unshown| (opened, hidden, missing, unshown))
+                            })
+                            .map_err(RebuildError::from)
+                    })
+                    .map_err(StartError::Index)
+            })?;
         observer(StartStep::Content {
             build: index.build(),
             index: index_use,
         });
         if !missing.is_empty() {
             observer(StartStep::Warning(&StartWarning::MenusLeadNowhere(missing)));
+        }
+        if !unshown.is_empty() {
+            observer(StartStep::Warning(&StartWarning::WidgetsNotShown(unshown)));
         }
         let theme = theme.cloned().filter(|_| !hidden.is_empty());
         if let Some(theme) = theme {

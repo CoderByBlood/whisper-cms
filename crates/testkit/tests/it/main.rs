@@ -23,6 +23,7 @@ mod packages_conformance;
 mod plain_hierarchy;
 mod plain_inheritance;
 mod plain_menus;
+mod plain_regions;
 mod plain_search;
 mod policy_conformance;
 mod proxy;

@@ -4,20 +4,25 @@
 
 use whispercms::{
     ContentResolved, Header, Host, Html, Insert, Link, MenuItem, Meta, ProposeError, Redirect,
-    RequestReceived, ResponseAnswering, Script, Status,
+    RequestReceived, ResponseAnswering, Script, Status, Widget,
 };
 
 const SCRIPT: &str = "https://stats.example/js/s.js";
 
-/// Logs what came of the proposal `name`.
-fn tell(host: &impl Host, name: &str, result: Result<(), ProposeError>) {
+/// What came of the proposal `name`.
+fn told(name: &str, result: Result<(), ProposeError>) -> String {
     let number = match result {
         Ok(()) => 0,
         Err(ProposeError::OutOfPhase) => -1,
         Err(ProposeError::Denied) => -2,
         Err(ProposeError::Refused(refusal)) => refusal.number(),
     };
-    let _ = host.info(&format!("{name}={number}"));
+    format!("{name}={number}")
+}
+
+/// Logs what came of the proposal `name`.
+fn tell(host: &impl Host, name: &str, result: Result<(), ProposeError>) {
+    let _ = host.info(&told(name, result));
 }
 
 fn start(host: &impl Host) {
@@ -35,6 +40,7 @@ fn on_request(request: &RequestReceived, host: &impl Host) {
         }
         "/menu/" => menu(host),
         "/refused/" => refused(host),
+        "/widget/" => widget(host),
         _ => {}
     }
 }
@@ -70,6 +76,22 @@ fn menu(host: &impl Host) {
     for (name, result) in results {
         tell(host, name, result);
     }
+}
+
+/// What a widget shows, and what is refused of widgets, on one line: a plugin may log 100 a minute.
+fn widget(host: &impl Host) {
+    let rope = Widget::new("offers", "<p>\"Rope\" &amp; more</p>").title("Offers & \"more\"");
+    let results = [
+        ("widget", host.propose(rope.clone())),
+        ("again", host.propose(rope.on_kind("home").on_kind("not-found").below("/widget/"))),
+        ("nothing", host.propose(Widget::new("offers", ""))),
+        ("undeclared", host.propose(Widget::new("lost", "a"))),
+        ("bad title", host.propose(Widget::new("offers", "a").title(""))),
+        ("an id", host.propose(Widget::new("offers", "<p id=\"a\">a</p>"))),
+        ("too large", host.propose(Widget::new("offers", "a".repeat(16 * 1024 + 1)))),
+    ];
+    let results = results.map(|(name, result)| told(name, result));
+    let _ = host.info(&results.join(" "));
 }
 
 /// Everything that is refused at once.
@@ -160,6 +182,7 @@ fn on_answering(_: &ResponseAnswering, host: &impl Host) {
     let results = [
         ("late", host.propose(Status::GONE)),
         ("late entry", host.propose(MenuItem::new("a", "/").at_end("primary"))),
+        ("late widget", host.propose(Widget::new("offers", "a"))),
         ("posts", host.propose(posts)),
         ("below", host.propose(below)),
         ("deferred", host.add_script(Insert::body_end(plain))),

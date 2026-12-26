@@ -140,7 +140,7 @@ async fn http2<S, A, P, C, M>(
         http2::Builder::new(TokioExecutor::new())
             .timer(TokioTimer::new())
             .max_concurrent_streams(limits.streams)
-            .max_local_error_reset_streams(limits.own_resets)
+            .max_local_error_reset_streams(usize::from(limits.own_resets))
             .max_header_list_size(head)
             .max_send_buf_size(SEND_BUFFER)
             .initial_stream_window_size(WINDOW)

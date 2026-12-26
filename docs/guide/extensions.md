@@ -130,6 +130,7 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 | `capabilities` | `package.metadata.whispercms.optional` | `whispercms.optional` |
 | `capabilities` | `package.metadata.whispercms.scripts` | `whispercms.scripts` |
 | `templates` | `package.metadata.whispercms.templates` | `whispercms.templates` |
+| `widgets` | `package.metadata.whispercms.widgets` | `whispercms.widgets` |
 | `accepts` | `package.metadata.whispercms.accepts` | `whispercms.accepts` |
 
 What a site can choose, the extension's own [`settings`](#settings) in the manifest, come from `setting!` and from `plugin!` or `theme!` in Rust, and
@@ -387,8 +388,11 @@ one that requests it as optional receives only the events of the system.
 | `template-never-used` | A theme leaves the choice of its templates to WhisperCMS, and the name of this one looks like one that WhisperCMS chooses, but is none, such as `categry-news` or `category-Boats`. | Rename it as the notice says. If your code names the template, nothing is wrong. |
 | `template-not-offered` | An item asks for a [template](content.md#fields-of-a-post) that the active theme does not offer, or not for items of its kind. It is shown without it. | Name one that the notice lists, or delete `template`. |
 | `hidden-menu-entry` | An entry of a [menu](configuration.md#menus) leads to what visitors do not see now, and is left out: a draft, something private, an item whose date has not come or that is below a hidden one, or a list with nothing in it. | Nothing, or publish it: the entry comes with it. |
-| `menu-not-shown` | A menu is assigned to no location that the site shows. | Assign it to one that the notice lists, or delete it. |
+| `menu-not-shown` | A menu is assigned to no location that the site shows, and no widget shows it. | Assign it to one that the notice lists, or delete it. |
 | `undeclared-location` | A template reads `menus.<name>`, and the theme declares no location of that name. The message says where. | Declare it, or correct the name. If your code gives the page a value `menus` of its own, nothing is wrong. |
+| `hidden-widget` | Visitors do not see a [widget](configuration.md#widgets) now: there is nothing that it could list, the site has no search, its menu is empty, or the plugin that gives it may not propose, or is refused by the theme. | Nothing, if it is to come with the content. Otherwise do what the notice says. |
+| `region-not-in-theme` | Widgets are placed in a region that the active theme does not have. The built-in pages have none. | Place them in one that the notice lists. |
+| `undeclared-region` | A template reads `regions.<name>`, and the theme declares no region of that name. The message says where. | Declare it, or correct the name. If your code gives the page a value `regions` of its own, nothing is wrong. |
 | `location-not-in-theme` | A menu is assigned to a location that the active theme does not have. The built-in pages have only `primary`. | Assign it to one that the notice lists. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
 
@@ -894,6 +898,7 @@ expect = { outcome = "completed", denied = { add-scripts = 1 } }
 | `element` | `Element::ttl(60)`, … | `Element.ttl(60)`, … | `{"insert":"feed","element":"ttl","text":"60"}` | `propose-responses` |
 | `script` | `Script::new(address)` | `propose.script(place, script)` | `{"insert":"body-end","script":"https://stats.example/js/s.js"}` | `add-scripts` |
 | `menu` | `MenuItem::new(label, address).at_end(location)` | `propose.menu(Menu.end(location, item))` | `{"menu":"primary","at":"end","entry":{"label":"Shop","address":"/shop/"}}` | `propose-responses` |
+| `widget` | `Widget::new(name, html)` | `propose.widget(new Widget(name, html))` | `{"widget":"offers","html":"<p>Rope</p>"}` | `propose-responses` |
 
 In Rust, `host.propose(…)` makes a proposal, and `host.add_script(…)` one of a script; `Insert::body_end(…)` and its siblings say where an
 entry, HTML, or a script goes. They can be made while handling `request.received`, `content.resolved`, and `response.answering`, but for those
@@ -1039,6 +1044,100 @@ proposals = [
   that location on this page is up to the theme.
 - WhisperCMS does not check that there is something at the address. On the [built-in pages](themes.md#the-built-in-pages) and in feeds there are no such entries.
 - A server older than host interface 0.3.11 refuses these proposals, and the plugin goes on.
+
+### Widgets
+
+A plugin can offer widgets. The owner of a site places them in a [region of the theme](widgets.md), among the others, and the plugin says for each page
+what they show. In a [new project](#start-a-project), this takes the place of the starter's plugin and tests. The project declares each widget,
+with a line on what it is for owners. In Rust, the plugin's table in `Cargo.toml` gets this beside its other settings:
+
+<!-- widgets: rust Cargo.toml -->
+```toml
+[package.metadata.whispercms]
+widgets.offers.description = "The offers of the week"
+```
+
+And `src/lib.rs` is:
+
+<!-- widgets: rust src/lib.rs -->
+```rust
+//! Gives the offers of the week to the widget `offers`.
+
+use whispercms::{Host, RequestReceived, Widget};
+
+fn on_request(_: &RequestReceived, host: &impl Host) {
+    let offers = Widget::new("offers", "<ul><li>Rope, 20 m</li></ul>").title("Offers of the week");
+    if let Err(refused) = host.propose(offers) {
+        let _ = host.warning(&refused.to_string());
+    }
+}
+
+whispercms::plugin! {
+    request_received: on_request,
+}
+```
+
+In AssemblyScript, `package.json` declares them, beside the other settings in `whispercms`:
+
+<!-- widgets: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "widgets": {
+      "offers": { "description": "The offers of the week" }
+    }
+  }
+}
+```
+
+And `assembly/index.ts`:
+
+<!-- widgets: assemblyscript assembly/index.ts -->
+```ts
+// Gives the offers of the week to the widget `offers`.
+import { Proposed, RequestReceived, Widget, log, propose } from "@whispercms/sdk";
+
+export function requestReceived(_: RequestReceived): void {
+  const offers = new Widget("offers", "<ul><li>Rope, 20 m</li></ul>").title("Offers of the week");
+  if (propose.widget(offers) != Proposed.Taken) log.warning("the offers were refused");
+}
+```
+
+Its test, `tests/widgets.toml`:
+
+<!-- widgets: both tests/widgets.toml -->
+```toml
+format = 1
+
+[[test]]
+name = "gives the offers"
+
+[[test.step]]
+send = "request.received"
+path = "/about/"
+[test.step.expect]
+proposals = [
+    { widget = "offers", title = "Offers of the week", html = "<ul><li>Rope, 20 m</li></ul>" },
+]
+```
+
+An owner writes `{ widget = "acme/shop:offers" }`, with the `id` of the plugin and the name of the widget. `whisper extension validate`, `install`, and the
+server list the widgets of a plugin.
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `description` | string | yes | — | What owners get when they place it, on one line of at most 500 characters. |
+
+- A name is lowercase letters, digits, and `-`, starting with a letter, at most 32 characters. A plugin offers at most 16.
+- The HTML may have what [content may have](configuration.md#html-in-content) on this site, but no `id`, as an owner may place a widget twice.
+- A title has 1 to 200 characters, on one line. One that the owner gave goes first.
+- Give nothing, or empty HTML, for a page where there is nothing to show: the widget is then left out, with its title.
+- It can have the same conditions as an insertion: `.on_kind("home")` and `.below("/shop/")` in Rust, and a `When` as the second argument of `propose.widget`.
+- A plugin can give it only in `request.received` and `content.resolved`, before the page is made. What it gives first for a widget is shown, wherever the owner
+  has it.
+- A plugin is not told where its widgets are, or whether they are placed. Every theme with regions shows them, unless it
+  [refuses them](themes.md#what-plugins-propose). On the [built-in pages](themes.md#the-built-in-pages) and in feeds there are none.
+- It needs `host_interface = "^0.3.12"`, which `whisper extension build` writes by itself.
 
 ### Additions to feeds
 
@@ -1188,9 +1287,9 @@ RSS, `link` is written as `atom:link`. `itunes:category` can have one more insid
 | What | At most |
 | ---- | ------- |
 | Proposals of a handler | 16 |
-| One insertion | 16 KiB |
-| All insertions of a handler | 128 KiB |
-| All insertions of a page | 128 KiB |
+| One insertion or widget | 16 KiB |
+| All insertions and widgets of a handler | 128 KiB |
+| All insertions and widgets of a page | 128 KiB |
 | One proposal, as JSON | 128 KiB |
 | Entries of a plugin in the menus of one page | 20 |
 
@@ -1205,14 +1304,14 @@ A proposal that breaks a rule is refused at once, and the handler goes on. The S
 | 1 | `malformed` | It is not the JSON of a proposal. |
 | 2 | `too-many` | The handler made 16 already, or the plugin would have more than 20 entries in the menus of the page. |
 | 3 | `too-large` | It is larger than a limit, alone or with the handler's others. |
-| 4 | `too-late` | It is a status, a redirect, or an entry of a menu, and the page is made. |
+| 4 | `too-late` | It is a status, a redirect, an entry of a menu, or a widget, and the page is made. |
 | 5 | `status` | The status is not on the list. |
 | 6 | `address` | A redirect leads away from the site, or to the address that was asked for, or an entry of a menu has an address that it may not have. |
 | 7 | `header` | The header is not on the list. |
-| 8 | `value` | A value is not valid, or would weaken the page. |
+| 8 | `value` | A value is not valid, or would weaken the page, or the plugin declares no widget of this name. |
 | 9 | `place` | The entry does not belong at this place. |
 | 10 | `entry` | The name of a `meta` entry, or the relation of a link, is not on the list. |
-| 11 | `markup` | The HTML has something that the site does not permit in content. |
+| 11 | `markup` | The HTML has something that the site does not permit in content, or that of a widget has an `id`. |
 | 12 | `source` | The site does not grant scripts from this address. |
 
 The log has the reason at most once a minute for each plugin, and the metric `whisper.proposals.refused` counts every one.
@@ -1226,9 +1325,9 @@ A proposal that was taken gets a decision when the page is there:
 | `applied` | The visitor gets it. |
 | `discarded` | The theme does not accept it. |
 | `conflict` | The page, or a proposal before it, has something else in its place, or the visitor is sent elsewhere. |
-| `no-place` | The page has no such place: a theme's page without `</body>` has no `body-end`, or the theme has no such location for a menu. |
+| `no-place` | The page has no such place: a theme's page without `</body>` has no `body-end`, the theme has no such location for a menu, or the owner has placed the widget in no region of the theme. |
 | `not-here` | Its condition does not hold for this page. |
-| `too-large` | The page has 128 KiB of insertions already. |
+| `too-large` | The page has 128 KiB of insertions and widgets already. |
 | `no-theme` | No theme made this answer. |
 
 ### The order of plugins
@@ -2448,6 +2547,8 @@ homepage = "https://acme.example/gallery"
 | `templates.hierarchy` | boolean | no | false | Whether the theme leaves the choice of templates to WhisperCMS, by their names; themes only. |
 | `templates.offers` | table | no | — | The templates that authors can choose for an item, each a `[templates.offers.<template>]` table; themes only. |
 | `templates.locations` | table | no | — | The places where the theme can show a menu, each a `[templates.locations.<location>]` table; themes only. |
+| `templates.regions` | table | no | — | The places where the theme can show widgets, each a `[templates.regions.<region>]` table; themes only. |
+| `widgets` | table | no | — | The widgets that it offers to owners, each a `[widgets.<widget>]` table; plugins only. |
 | `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
 | `accepts.redirect` | boolean | no | true | Whether the theme accepts the redirects that plugins suggest. |
 | `accepts.headers` | boolean | no | true | Whether the theme accepts the headers that plugins add, but for content policies. |
@@ -2458,6 +2559,7 @@ homepage = "https://acme.example/gallery"
 | `accepts.body_start` | boolean | no | true | Whether the theme accepts what plugins insert at the start of the body. |
 | `accepts.body_end` | boolean | no | true | Whether the theme accepts what plugins insert at the end of the body. |
 | `accepts.menus` | boolean | no | true | Whether the theme accepts the entries that plugins add to its menus. |
+| `accepts.widgets` | boolean | no | true | Whether the theme accepts the widgets of plugins that the owner places. |
 | `accepts.feeds.status` | boolean | no | — | Whether the theme accepts the statuses that plugins suggest for feeds; if it does not say so, as for pages. |
 | `accepts.feeds.redirect` | boolean | no | — | Whether the theme accepts the redirects that plugins suggest for feeds; if it does not say so, as for pages. |
 | `accepts.feeds.headers` | boolean | no | — | Whether the theme accepts the headers that plugins add to feeds, but for content policies; if it does not say so, as for pages. |
@@ -2515,6 +2617,9 @@ kinds = ["page"]
 
 [templates.locations.primary]
 description = "In the header of every page"
+
+[templates.regions.sidebar]
+description = "Beside the content of every page"
 ```
 
 `name` is what authors see, at most 200 characters. `kinds` says what it is for: `post`, `page`, `item` for every declared type, or
@@ -2523,6 +2628,11 @@ one type, as `item:recipes`. A theme offers at most 50, and a plugin has no such
 `[templates.locations.<location>]` declares a place where the theme can show a [menu of the site](configuration.md#menus). Its name is lowercase letters,
 digits, and `_`, starting with a letter, and `description` tells people where it is, in at most 500 characters. A theme declares at most 16, and needs
 `host_interface = "^0.3.11"`. [Menus](menus.md#show-menus-in-a-theme) says how templates show them.
+
+`[templates.regions.<region>]` declares a place where the theme can show [widgets](configuration.md#widgets), by the same rules. It needs
+`host_interface = "^0.3.12"`. [Widgets](widgets.md#show-widgets-in-a-theme) says how templates show them.
+
+`[widgets.<widget>]` declares a [widget](#widgets) that a plugin offers to owners. A plugin with any requests `propose-responses`, and a theme has none.
 
 `[accepts]` says what a theme accepts of what plugins propose. It accepts everything that it does not mention. A plugin has no such table.
 
@@ -2551,7 +2661,7 @@ support it.
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.11` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.12` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -2564,7 +2674,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.11. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.12. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls

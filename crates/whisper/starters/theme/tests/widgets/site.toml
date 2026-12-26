@@ -1,0 +1,25 @@
+# The site that the tests of the widgets show with the theme. It is never served.
+schema = 1
+
+[site]
+title = "Sea & Salt"
+base_address = "https://example.com/"
+time_zone = "UTC"
+language = "en"
+
+[environments]
+production = "main"
+
+[menus]
+links = [{ front_page = true, label = "Home" }]
+
+[regions]
+sidebar = [
+  { widget = "recent-posts", dates = true },
+  { widget = "categories", title = "Topics", counts = true },
+  { widget = "tag-cloud" },
+  { widget = "search" },
+  { widget = "archives" },
+  { widget = "menu", menu = "links", title = "Links" },
+  { widget = "html", html = "<p>Write to <a href='mailto:ana@example.com'>Ana</a>.</p>" },
+]

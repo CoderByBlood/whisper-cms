@@ -15,15 +15,14 @@ use application::extensions::{CheckError, CheckPorts};
 use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
 use domain::configuration::{InvalidValue, SITE_CONFIGURATION_FILE};
-use domain::extension::EXTENSIONS_DIRECTORY;
+use domain::extension::{EXTENSIONS_DIRECTORY, Templates as Said};
 use domain::policy::{ExtensionId, Publisher, SigningKey};
-use domain::theme::Locations;
 use serde_json::{Value, json};
 
 use crate::cli::ThemeAddArgs;
 use crate::extension::embedded::{DEFAULT_THEME, Embedded, PACKAGE, PUBLISHER_KEY};
 use crate::extension::install::{refusal as install_refusal, site_of, tell_recovered};
-use crate::extension::locations;
+use crate::extension::places;
 use crate::extension::report::{Done, Refusal, finish};
 use crate::extension::resolved;
 use crate::report::ExitStatus;
@@ -136,15 +135,16 @@ fn put(args: &ThemeAddArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
             "package": change(&added.package, &folder(&site)),
             "publisher": change(&added.publisher, &added.files[0]),
             "grants": change(&added.grants, &added.files[1]),
-            "locations": locations::json_of(places(&added)),
+            "locations": places::json_of(said(&added).locations.all()),
+            "regions": places::json_of(said(&added).regions.all()),
             "setting": change(&added.theme, &site.join(SITE_CONFIGURATION_FILE)),
         }),
     })
 }
 
-/// Where the theme can show menus.
-const fn places(added: &ThemeAdded) -> &Locations {
-    &added.installed.package.manifest().templates.locations
+/// What the theme says of its templates, among it where it can show menus and widgets.
+const fn said(added: &ThemeAdded) -> &Said {
+    &added.installed.package.manifest().templates
 }
 
 /// Where the package is, in the site at `site`.
@@ -197,7 +197,7 @@ pub fn lines(added: &ThemeAdded, site: &Path) -> String {
     for (_, path, meaning) in written {
         let _ = writeln!(text, "  {}\n      {meaning}", path.display());
     }
-    text.push_str(&locations::lines_of(places(added)));
+    text.push_str(&places::lines_of(said(added)));
     text + "To take it back, delete the line `theme` in site.toml, and these files.\n"
 }
 

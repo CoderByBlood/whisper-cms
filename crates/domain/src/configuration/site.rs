@@ -14,6 +14,7 @@ use crate::policy::ExtensionId;
 use crate::redirect::Redirects;
 use crate::search::Language;
 use crate::setting::SETTINGS_FILE_SCHEMA;
+use crate::widget::Regions;
 
 /// A schema version this release reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -469,6 +470,7 @@ pub struct SiteConfiguration {
     search_leaves_out: BTreeSet<ContentKind>,
     feeds: FeedSettings,
     menus: Menus,
+    regions: Regions,
 }
 
 impl SiteConfiguration {
@@ -501,6 +503,7 @@ impl SiteConfiguration {
             search_leaves_out: BTreeSet::new(),
             feeds: FeedSettings::default(),
             menus: Menus::default(),
+            regions: Regions::default(),
         }
     }
 
@@ -650,6 +653,20 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn menus(&self) -> &Menus {
         &self.menus
+    }
+
+    /// The same configuration with the widgets in `regions` (specs/035-theme-regions-widgets
+    /// data-model.md).
+    #[must_use]
+    pub fn with_regions(self, regions: Regions) -> Self {
+        Self { regions, ..self }
+    }
+
+    /// The widgets that the site has placed. Whether the theme has the regions, and what the widgets name is
+    /// there, is not known here.
+    #[must_use]
+    pub const fn regions(&self) -> &Regions {
+        &self.regions
     }
 
     /// The site's permalink settings.

@@ -18,6 +18,7 @@ use testkit::fakes::{FakeSandbox, FakeTemplates};
 
 use crate::history::published;
 use crate::menu_prepare::{lines, menus, primary, with_menus};
+use crate::region_prepare::with_sidebar;
 use crate::served::{Served, ask};
 use crate::themed::{now, post, rendered, says, site, theme_module, themed};
 
@@ -138,6 +139,23 @@ fn a_built_in_page_gets_the_menu_of_the_header() {
     assert_eq!(menu(&hidden, "/about/"), Some(vec![]));
     let other = "[menus]\nmain = [{address = \"/x\", label = \"X\"}]\n[menu_locations]\nfooter = \"main\"\n";
     assert_eq!(menu(&with_menus(content(), menus(other)), "/about/"), None);
+}
+
+/// specs/035-theme-regions-widgets FR-028: whether there is no theme, or one with a region that fails.
+#[test]
+fn a_built_in_page_gets_no_widgets() {
+    let placed = || with_sidebar(content(), &["widget = \"recent-posts\""]);
+    let bad = Invocation::ended(Ending::OutOfWork);
+    let sandbox = FakeSandbox::default().running(&theme_module(), [bad]);
+    let sites = [placed(), themed(placed(), &["GET fallback"], sandbox)];
+    for served in sites {
+        for request in ["/", "/about/", "/nothing/", "/feed/"] {
+            let without = content();
+            ask(&without, request, now()).unwrap();
+            ask(&served, request, now()).unwrap();
+            assert_eq!(rendered(&served), rendered(&without), "{request}");
+        }
+    }
 }
 
 #[test]

@@ -21,11 +21,12 @@ use crate::connection;
 use crate::endpoint::{self, Endpoints};
 use crate::ingress::{Ingress, IngressRules};
 use crate::page::Room;
-use crate::respond::{Site, Visit, connection_refused};
+use crate::respond::{self, Site, Visit, connection_refused};
 use crate::signals::{Signals, stop_at};
 use crate::tls::ServingCertificates;
 
-/// The most requests that are answered at the same moment; more wait.
+/// The most threads that answer requests. Searches and feeds wait for their turn on them, and so there are more
+/// than pages that are made at the same moment.
 pub(crate) const ANSWERING_THREADS: usize = 64;
 
 /// What one visitor, or all of them together, may take.
@@ -63,13 +64,16 @@ pub struct Limits {
     pub cancelled: usize,
     /// The requests of one connection of HTTP/2 that the server may have to give up because of the
     /// visitor's errors.
-    pub own_resets: usize,
+    pub own_resets: u16,
     /// The bytes that one connection of HTTP/2 may send besides those that its requests need.
     pub idle_bytes: u64,
     /// How long the answers over a connection of HTTP/2 may wait for the visitor to read more.
     pub unread: Duration,
     /// The bytes of pages that are being sent, to all visitors together; more wait.
     pub page_bytes: usize,
+    /// The pages and files that are made ready at the same moment, for all visitors together; more wait, the
+    /// first to come first. Searches and feeds do not count, as they have places of their own.
+    pub pages: u16,
     /// The time that a message to an endpoint has to arrive.
     pub message_time: Duration,
     /// The bytes of messages to endpoints that are there, of all callers together; more are refused.
@@ -107,6 +111,7 @@ impl Default for Limits {
             idle_bytes: 256 * 1024,
             unread: Duration::from_secs(30),
             page_bytes: 64 * 1024 * 1024,
+            pages: respond::pages(),
             message_time: Duration::from_secs(30),
             messages: 64 * 1024 * 1024,
             visitor_messages: 4 * 1024 * 1024,
@@ -359,6 +364,7 @@ impl Server {
             ingress,
             room,
             Endpoints::new(&limits),
+            limits.pages,
         );
         self.runtime.spawn(stop_at(self.signals, self.stopper));
         let closed = self

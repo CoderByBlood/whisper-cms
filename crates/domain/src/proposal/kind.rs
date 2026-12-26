@@ -3,8 +3,10 @@
 use serde_json::{Map, Value as Json, json};
 
 use super::insertion::{self, Inserted};
-use super::menu;
-use super::{AddedHeader, Insertion, MenuProposal, ProposalRefusal, ScriptSources};
+use super::{
+    AddedHeader, Insertion, MenuProposal, ProposalRefusal, ScriptSources, WidgetProposal, menu,
+    widget,
+};
 use crate::address::RequestPath;
 use crate::configuration::BaseAddress;
 use crate::theme::SitePath;
@@ -19,9 +21,9 @@ impl ProposalLimits {
     /// The entries that one plugin adds to the menus of a page, with all of its handlers, those below
     /// others included.
     pub const ENTRIES: usize = 20;
-    /// The bytes of one insertion, as the page gets it.
+    /// The bytes of one insertion, or of the HTML of one widget, as the page gets it.
     pub const INSERTION: usize = 16 << 10;
-    /// The bytes of the insertions of one handler, and of one answer.
+    /// The bytes of the insertions and widgets of one handler, and of one answer.
     pub const INSERTIONS: usize = 128 << 10;
     /// The bytes of one proposal, as it is written: an insertion may be written with escapes.
     pub const BYTES: usize = 128 << 10;
@@ -112,6 +114,8 @@ pub enum ProposalKind {
     Script,
     /// An entry of a menu.
     Menu,
+    /// The content of a widget.
+    Widget,
 }
 
 impl ProposalKind {
@@ -126,6 +130,7 @@ impl ProposalKind {
         Self::Element,
         Self::Script,
         Self::Menu,
+        Self::Widget,
     ];
 
     /// Its name.
@@ -141,6 +146,7 @@ impl ProposalKind {
             Self::Element => "element",
             Self::Script => "script",
             Self::Menu => "menu",
+            Self::Widget => "widget",
         }
     }
 }
@@ -152,7 +158,8 @@ pub struct ProposalRules<'a> {
     pub base: &'a BaseAddress,
     /// The path that the visitor asked for.
     pub path: &'a str,
-    /// Whether the page is made, so that it is too late for another answer and for the entries of menus.
+    /// Whether the page is made, so that it is too late for another answer, for the entries of menus,
+    /// and for widgets.
     pub made: bool,
 }
 
@@ -167,11 +174,13 @@ pub enum Proposal {
     Insertion(Insertion),
     /// An entry to add to a menu.
     Menu(MenuProposal),
+    /// What a widget of the plugin shows.
+    Widget(WidgetProposal),
 }
 
 impl Proposal {
     /// Reads the proposal that a module makes, of which nothing is to be trusted. `clean` gives the
-    /// HTML of an insertion as it may be in the site's content and whole by itself, or `None` if it
+    /// HTML of an insertion or of a widget as it may be in the site's content and whole by itself, or `None` if it
     /// has anything else.
     ///
     /// ```
@@ -196,53 +205,20 @@ impl Proposal {
         clean: impl FnOnce(&str) -> Option<String>,
     ) -> Result<Self, ProposalRefusal> {
         let mut fields = fields(bytes)?;
-        let first = ["status", "redirect", "header", "menu", "insert"]
+        let first = ["status", "redirect", "header", "menu", "widget", "insert"]
             .into_iter()
             .find_map(|name| fields.remove(name).map(|value| (name, value)));
         let Some((name, value)) = first else {
             return Err(ProposalRefusal::Malformed);
         };
         match name {
-            "status" => {
-                let number = value.as_u64().filter(|_| fields.is_empty());
-                let number = number.ok_or(ProposalRefusal::Malformed)?;
-                in_time(rules)?;
-                u16::try_from(number)
-                    .ok()
-                    .and_then(ErrorStatus::new)
-                    .map(|status| Self::Detour(Detour::Status(status)))
-                    .ok_or(ProposalRefusal::Status)
-            }
-            "redirect" => {
-                let permanent = fields.remove("permanent").unwrap_or(Json::Bool(false));
-                let (Some(to), Some(permanent), true) =
-                    (value.as_str(), permanent.as_bool(), fields.is_empty())
-                else {
-                    return Err(ProposalRefusal::Malformed);
-                };
-                in_time(rules)?;
-                let to = SitePath::new(to)
-                    .filter(|to| is_another(to.as_str(), rules))
-                    .ok_or(ProposalRefusal::Address)?;
-                Ok(Self::Detour(Detour::Redirect { to, permanent }))
-            }
-            "header" => {
-                let parts: Option<Vec<&str>> = value
-                    .as_array()
-                    .filter(|_| fields.is_empty())
-                    .and_then(|parts| parts.iter().map(Json::as_str).collect());
-                match parts.as_deref() {
-                    Some([name, value]) => AddedHeader::new(name, value).map(Self::Header),
-                    _ => Err(ProposalRefusal::Malformed),
-                }
-            }
-            "menu" => {
-                let read = menu::parse(&value, fields, rules.base);
-                if read != Err(ProposalRefusal::Malformed) {
-                    in_time(rules)?;
-                }
-                read.map(Self::Menu)
-            }
+            "status" => status(&value, &fields, rules),
+            "redirect" => redirect(&value, fields, rules),
+            "header" => header(&value, &fields),
+            "menu" => menu(&value, fields, rules),
+            "widget" => widget(&value, fields, rules)?
+                .cleaned(clean)
+                .map(Self::Widget),
             _ => insertion::parse(&value, fields, rules.base, clean).map(Self::Insertion),
         }
     }
@@ -324,6 +300,7 @@ impl Proposal {
             Self::Header(header) => json!({"header": [header.name(), header.value()]}),
             Self::Insertion(insertion) => insertion.to_json(),
             Self::Menu(menu) => menu.to_json(),
+            Self::Widget(widget) => widget.to_json(),
         }
     }
 
@@ -336,10 +313,11 @@ impl Proposal {
             Self::Header(_) => ProposalKind::Header,
             Self::Insertion(insertion) => insertion.kind(),
             Self::Menu(_) => ProposalKind::Menu,
+            Self::Widget(_) => ProposalKind::Widget,
         }
     }
 
-    /// Its kind, and which header, place, or location it is for: what may be told of it without its values.
+    /// Its kind, and which header, place, location, or widget it is for: what may be told of it without its values.
     #[must_use]
     pub fn label(&self) -> String {
         let kind = self.kind().as_str();
@@ -348,6 +326,7 @@ impl Proposal {
             Self::Header(header) => format!("{kind} {}", header.name()),
             Self::Insertion(insertion) => format!("{kind} {}", insertion.place().as_str()),
             Self::Menu(menu) => format!("{kind} {}", menu.location()),
+            Self::Widget(widget) => format!("{kind} {}", widget.name()),
         }
     }
 }
@@ -391,4 +370,79 @@ fn is_another(to: &str, rules: &ProposalRules<'_>) -> bool {
     RequestPath::parse(to, rules.base).is_ok_and(|to| {
         RequestPath::parse(rules.path, rules.base).map_or(true, |from| from.key() != to.key())
     })
+}
+
+// What follows is not generic, so it is made once whatever cleans the HTML.
+
+/// The status that is written as `value`.
+fn status(
+    value: &Json,
+    others: &Map<String, Json>,
+    rules: &ProposalRules<'_>,
+) -> Result<Proposal, ProposalRefusal> {
+    let number = value.as_u64().filter(|_| others.is_empty());
+    let number = number.ok_or(ProposalRefusal::Malformed)?;
+    in_time(rules)?;
+    u16::try_from(number)
+        .ok()
+        .and_then(ErrorStatus::new)
+        .map(|status| Proposal::Detour(Detour::Status(status)))
+        .ok_or(ProposalRefusal::Status)
+}
+
+/// The redirect to the address that is written as `value`.
+fn redirect(
+    value: &Json,
+    mut others: Map<String, Json>,
+    rules: &ProposalRules<'_>,
+) -> Result<Proposal, ProposalRefusal> {
+    let permanent = others.remove("permanent").unwrap_or(Json::Bool(false));
+    let (Some(to), Some(permanent), true) =
+        (value.as_str(), permanent.as_bool(), others.is_empty())
+    else {
+        return Err(ProposalRefusal::Malformed);
+    };
+    in_time(rules)?;
+    let to = SitePath::new(to)
+        .filter(|to| is_another(to.as_str(), rules))
+        .ok_or(ProposalRefusal::Address)?;
+    Ok(Proposal::Detour(Detour::Redirect { to, permanent }))
+}
+
+/// The header whose name and value are the list `value`.
+fn header(value: &Json, others: &Map<String, Json>) -> Result<Proposal, ProposalRefusal> {
+    let parts: Option<Vec<&str>> = value
+        .as_array()
+        .filter(|_| others.is_empty())
+        .and_then(|parts| parts.iter().map(Json::as_str).collect());
+    match parts.as_deref() {
+        Some([name, value]) => AddedHeader::new(name, value).map(Proposal::Header),
+        _ => Err(ProposalRefusal::Malformed),
+    }
+}
+
+/// The entry for the menu at the location `value`.
+fn menu(
+    value: &Json,
+    others: Map<String, Json>,
+    rules: &ProposalRules<'_>,
+) -> Result<Proposal, ProposalRefusal> {
+    let read = menu::parse(value, others, rules.base);
+    if read != Err(ProposalRefusal::Malformed) {
+        in_time(rules)?;
+    }
+    read.map(Proposal::Menu)
+}
+
+/// What the widget `value` shows, whose HTML is not cleaned yet.
+fn widget(
+    value: &Json,
+    others: Map<String, Json>,
+    rules: &ProposalRules<'_>,
+) -> Result<widget::Written, ProposalRefusal> {
+    let read = widget::parse(value, others, rules.base);
+    if !matches!(read, Err(ProposalRefusal::Malformed)) {
+        in_time(rules)?;
+    }
+    read
 }

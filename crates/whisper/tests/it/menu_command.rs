@@ -162,8 +162,25 @@ fn the_locations_are_those_of_what_shows_the_site() {
         assert_status(&site.pull(&[]), 0);
         assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
     };
+    let widget = "[{ widget = \"menu\", menu = \"spare\" }]";
+    change(&site, |text| {
+        format!("{text}\n[regions]\naside = {widget}\nsidebar = {widget}\n")
+    });
+    again();
+    let shown = text(&show(&site, &["spare"]).stdout);
+    let expected = "spare (widget in aside: not in the theme, widget in sidebar)\n";
+    assert!(shown.contains(expected), "{shown}");
+    let report = listing(&site, &["spare"]);
+    let regions =
+        json!([{ "name": "aside", "there": false }, { "name": "sidebar", "there": true }]);
+    assert_eq!(report["menus"][0]["regions"], regions);
     change(&site, |text| text.replace("theme = \"", "# theme = \""));
     again();
+    let shown = text(&show(&site, &["spare"]).stdout);
+    assert!(
+        shown.contains("widget in sidebar: not on the built-in pages"),
+        "{shown}"
+    );
     let shown = show(&site, &["main"]);
     let shown = text(&shown.stdout);
     let expected = "main (footer: not on the built-in pages, primary)\n";

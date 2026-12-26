@@ -41,6 +41,10 @@ fn load(plugins: &[(&str, &[&str])]) -> LoadedExtensions<Vec<u8>> {
                 .requesting(Capability::Log, Need::Required)
                 .requesting(Capability::ObserveRequests, Need::Required)
                 .requesting(Capability::ProposeResponses, Need::Optional)
+                .manifest_with("\"^0.3\"", "\"^0.3.12\"")
+                .stating(
+                    "[widgets.offers]\ndescription = \"x\"\n[widgets.note]\ndescription = \"x\"\n",
+                )
                 .with("module.wasm", &module(id));
             signed(package).add_to(files, &Path::new("/x").join(id))
         });
@@ -387,5 +391,118 @@ fn no_page_is_made_with_entries_in_a_feed_a_dry_run_or_without_a_theme() {
             [Ok(())],
             "it was taken all the same"
         );
+    }
+}
+
+/// What a plugin gives for its widget `name`.
+pub fn widget(name: &str, html: &str) -> String {
+    format!(r#"{{"widget":{name:?},"html":{html:?}}}"#)
+}
+
+/// What `bus` has for the regions of a page before it is made: the plugin and the HTML of each widget.
+fn widgets(bus: &Bus) -> Vec<(String, String)> {
+    let (_, before) = bus.propose(bus.observe(None, || facts("/a/")));
+    let widgets = before.widgets.iter();
+    widgets
+        .map(|(plugin, one)| (plugin.to_string(), one.html().as_str().to_owned()))
+        .collect()
+}
+
+/// specs/035-theme-regions-widgets FR-030 and FR-031.
+#[test]
+fn a_plugin_gives_the_widgets_that_it_declares() {
+    let (a, b) = (widget("offers", "a"), widget("note", "b"));
+    let sandbox = making(
+        FakeSandbox::default(),
+        "acme/a",
+        &[&a, &widget("lost", "a"), &a],
+    );
+    let sandbox = making(sandbox, "acme/b", &[&b]);
+    let plugins = ["acme/b", "acme/a"].map(|id| (id, &ALL[..1]));
+    let bus = bus(&plugins, sandbox);
+    let given = [("acme/a", "a"), ("acme/a", "a"), ("acme/b", "b")];
+    assert_eq!(
+        widgets(&bus),
+        given.map(|(plugin, html)| (plugin.to_owned(), html.to_owned()))
+    );
+    let (ok, no) = (Ok(()), Err(ProposalRefusal::Value));
+    assert_eq!(bus.sandbox().answers(), [ok, no, ok, ok]);
+}
+
+/// The insertions and widgets of a handler have one limit, 128 KiB.
+#[test]
+fn widgets_count_with_what_a_handler_inserts() {
+    let large = "a".repeat(16 << 10);
+    let insertion = format!(r#"{{"insert":"body-end","html":{large:?}}}"#);
+    let (large, small) = (widget("offers", &large), widget("offers", "a"));
+    let mut all = vec![insertion.as_str(); 4];
+    all.extend([large.as_str(); 4]);
+    all.extend([small.as_str(), "{\"status\":410}"]);
+    let bus = bus(
+        &[("acme/a", &ALL[..1])],
+        making(FakeSandbox::default(), "acme/a", &all),
+    );
+    assert_eq!(widgets(&bus).len(), 4);
+    let answers = bus.sandbox().answers();
+    assert_eq!(answers[..8], [Ok(()); 8]);
+    assert_eq!(answers[8..], [Err(ProposalRefusal::TooLarge), Ok(())]);
+}
+
+/// HTML with an `id` can be inserted once, and a widget may be at several places: what is kept of the one
+/// says nothing about the other.
+#[test]
+fn html_with_an_id_is_no_widget_whichever_comes_first() {
+    let html = "<p id=\"a\">a</p>";
+    let insertion = format!(r#"{{"insert":"body-end","html":{html:?}}}"#);
+    let widget = widget("offers", html);
+    let (ok, no) = (Ok(()), Err(ProposalRefusal::Markup));
+    for (all, expected) in [
+        ([&insertion, &widget], [ok, no]),
+        ([&widget, &insertion], [no, ok]),
+    ] {
+        let all = all.map(String::as_str);
+        let sandbox = making(FakeSandbox::default(), "acme/a", &all);
+        let bus = bus(&[("acme/a", &ALL[..1])], sandbox);
+        assert_eq!(widgets(&bus), []);
+        assert_eq!(bus.sandbox().answers(), expected);
+    }
+}
+
+#[test]
+fn a_plugin_that_fails_gives_no_widget() {
+    let ending = Ending::Fault {
+        reason: "unreachable".to_owned(),
+    };
+    let sandbox = making(FakeSandbox::default(), "acme/a", &[&widget("offers", "a")]);
+    let sandbox = making(sandbox, "acme/b", &[&widget("offers", "b")]);
+    let sandbox = sandbox.running(&module("acme/a"), [Invocation::ended(ending)]);
+    let plugins = [("acme/a", &ALL[..1]), ("acme/b", &ALL[..1])];
+    let bus = bus(&plugins, sandbox);
+    assert_eq!(widgets(&bus), [("acme/b".to_owned(), "b".to_owned())]);
+}
+
+#[test]
+fn a_widget_after_the_page_was_made_is_too_late() {
+    let sandbox = making(FakeSandbox::default(), "acme/a", &[&widget("offers", "a")]);
+    let bus = bus(&[("acme/a", &["response.answering"])], sandbox);
+    assert_eq!(visit(&bus, "/a/"), (site_page(PAGE), None));
+    assert_eq!(bus.sandbox().answers(), [Err(ProposalRefusal::TooLate)]);
+}
+
+#[test]
+fn no_page_is_made_with_widgets_in_a_feed_a_dry_run_or_without_a_theme() {
+    let accepting = || Some(AcceptanceRules::default());
+    let dry = Mode::Development { dry_run: true };
+    for (rules, mode, feed, there) in [
+        (accepting(), Mode::Serving, None, 1),
+        (accepting(), Mode::Serving, Some(FeedFormat::Rss), 0),
+        (accepting(), dry, None, 0),
+        (None, Mode::Serving, None, 0),
+    ] {
+        let sandbox = making(FakeSandbox::default(), "acme/a", &[&widget("offers", "a")]);
+        let bus = bus_with(&[("acme/a", &ALL[..1])], sandbox, rules, mode);
+        let (_, before) = bus.propose(bus.observe(feed, || facts("/a/")));
+        assert_eq!(before.widgets.len(), there, "{mode:?} {feed:?}");
+        assert_eq!(bus.sandbox().answers(), [Ok(())]);
     }
 }

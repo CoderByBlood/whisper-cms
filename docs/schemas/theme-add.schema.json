@@ -5,7 +5,7 @@
   "oneOf": [
     {
       "type": "object",
-      "required": ["format", "outcome", "theme", "version", "package", "publisher", "grants", "locations", "setting"],
+      "required": ["format", "outcome", "theme", "version", "package", "publisher", "grants", "locations", "regions", "setting"],
       "additionalProperties": false,
       "properties": {
         "format": { "const": 1 },
@@ -19,6 +19,7 @@
         "publisher": { "$ref": "#/$defs/change" },
         "grants": { "$ref": "#/$defs/change" },
         "locations": { "description": "Where the theme can show menus, by name (specs/034-navigation-menus). Empty for one that declares no location.", "type": "array", "items": { "type": "object", "required": ["name", "description"], "additionalProperties": false, "properties": { "name": { "description": "What `[menu_locations]` of `site.toml` names.", "type": "string" }, "description": { "description": "What it is for, in the words of its author.", "type": "string" } } } },
+        "regions": { "description": "Where the theme can show widgets, by name (specs/035-theme-regions-widgets). Empty for one that declares no region.", "type": "array", "items": { "type": "object", "required": ["name", "description"], "additionalProperties": false, "properties": { "name": { "description": "What `[regions]` of `site.toml` names.", "type": "string" }, "description": { "description": "What it is for, in the words of its author.", "type": "string" } } } },
         "setting": { "$ref": "#/$defs/change" }
       }
     },

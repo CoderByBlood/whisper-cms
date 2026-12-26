@@ -36,6 +36,7 @@ use application::extensions::{
 use application::index::{IndexStore, RebuildError};
 use application::places::CostlyPlaces;
 use application::proposals::{Mode, Proposing};
+use application::regions::WhyNotShown;
 use application::repository::SecretCredentials;
 use application::secrets::{TrustedReader, read_secret};
 use application::serving::{
@@ -47,6 +48,7 @@ use domain::certificate::CertificateFacts;
 use domain::configuration::{EnvironmentName, Environments, InstanceSettings, SiteConfiguration};
 use domain::extension::{
     Capability, EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, FileRole, Manifest, Subscriber,
+    Templates as Said,
 };
 use domain::ingress::TrustedProxies;
 use domain::plugin_event::PluginEventName;
@@ -60,7 +62,7 @@ use serde_json::{Value, json};
 use crate::certificate::{Keeper, KeptFor, NoCertificate};
 use crate::cli::{ReportFormat, ServeArgs};
 use crate::extension::endpoints::{json, lines};
-use crate::extension::{locations, services, settings};
+use crate::extension::{places, services, settings};
 use crate::instance::{current_directory, overrides, settings_location, variable};
 use crate::outbound::{self, Calling};
 use crate::proxy;
@@ -573,6 +575,8 @@ fn proposing(
     Proposing {
         rules: theme.map(|theme| theme.accepts().clone()),
         locations: theme.map_or_default(|theme| theme.templates_said().locations.clone()),
+        placed: theme
+            .map_or_default(|theme| site.regions().of_plugins(&theme.templates_said().regions)),
         base: site.base_address().clone(),
         html: site.html().clone(),
         mode,
@@ -802,6 +806,18 @@ fn tell(format: ReportFormat, step: &StartStep<'_, PreparedModule, Compiled>) {
     }
 }
 
+/// That widgets cannot be shown, each `unshown` with the setting that is wrong, and why.
+fn unshown_text(unshown: &[(String, WhyNotShown)]) -> String {
+    let unshown = unshown
+        .iter()
+        .map(|(setting, why)| format!("`{setting}` ({why})"));
+    let unshown: Vec<_> = unshown.collect();
+    format!(
+        "warning: a widget cannot be shown: {}; everything else is shown, and `whisper validate` tells more\n",
+        unshown.join(", ")
+    )
+}
+
 /// What the operator is told of `warning`, and what they can do.
 fn warning_text(warning: &StartWarning) -> String {
     match warning {
@@ -867,6 +883,7 @@ fn warning_text(warning: &StartWarning) -> String {
                 missing.join(", ")
             )
         }
+        StartWarning::WidgetsNotShown(unshown) => unshown_text(unshown),
         StartWarning::RoutesHidden { theme, routes } => {
             let routes: Vec<_> = routes.iter().map(|route| format!("`{route}`")).collect();
             format!(
@@ -936,8 +953,8 @@ struct ShownTheme<'a> {
     /// Its parent, if it has one, whose code runs.
     parent: Option<&'a (ExtensionId, ExtensionVersion)>,
     routes: &'a Routes,
-    /// Where it can show menus, those of the parent included.
-    locations: &'a Locations,
+    /// What it says of its templates, among it where it can show menus and widgets, those of the parent included.
+    said: &'a Said,
     /// How many assets there are, those of the parent included.
     assets: usize,
 }
@@ -955,9 +972,7 @@ fn shown<'a>(named: Option<&ExtensionId>, found: &'a Extensions) -> Option<Shown
         version: child.map_or(&code.manifest().version, |child| &child.child.1),
         parent: child.map(|child| &child.code),
         routes,
-        locations: child.map_or(&code.manifest().templates.locations, |child| {
-            &child.said.locations
-        }),
+        said: child.map_or(&code.manifest().templates, |child| &child.said),
         assets: child.map_or_else(|| assets.count(), |child| child.assets.iter().count()),
     })
 }
@@ -974,7 +989,7 @@ fn theme_line(named: Option<&ExtensionId>, found: &Extensions) -> String {
                 theme.version,
                 theme.routes.all().len(),
                 theme.assets,
-                locations::lines_of(theme.locations)
+                places::lines_of(theme.said)
             )
         }
         (Some(named), None) => {
@@ -989,6 +1004,9 @@ fn theme_json(named: Option<&ExtensionId>, found: &Extensions) -> Value {
     let shown = shown(named, found);
     let shown = shown.as_ref();
     let routes = shown.map_or_default(|theme| theme.routes.all());
+    let places = |of: fn(&Said) -> &Locations| {
+        shown.map_or_else(|| json!([]), |theme| places::json_of(of(theme.said).all()))
+    };
     let state = match (named, shown) {
         (_, Some(_)) => "active",
         (Some(_), None) => "not-loaded",
@@ -1002,7 +1020,8 @@ fn theme_json(named: Option<&ExtensionId>, found: &Extensions) -> Value {
             json!({ "id": id.to_string(), "version": version.to_string() })
         }),
         "routes": routes.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        "locations": shown.map_or_else(|| json!([]), |theme| locations::json_of(theme.locations)),
+        "locations": places(|said| &said.locations),
+        "regions": places(|said| &said.regions),
     })
 }
 
@@ -1042,10 +1061,11 @@ fn extensions_line(found: &Extensions) -> Option<String> {
         ([], []) => None,
         ([], _) => Some("extensions  none\n".to_owned()),
         _ => Some(format!(
-            "extensions  {}\n{}{}",
+            "extensions  {}\n{}{}{}",
             loaded.join(", "),
             handlers_line(found),
-            plugin_events_line(found)
+            plugin_events_line(found),
+            places::widgets_of(found.loaded.iter().map(|one| one.package.manifest())),
         )),
     }
 }
@@ -1121,6 +1141,7 @@ fn extensions_json(
                 "capabilities": names(extension.access.granted()),
                 "denied": names(extension.access.denied()),
                 "events": registered(found, extension.id()),
+                "widgets": places::json_of(manifest.widgets.all()),
             })
         })
         .collect();

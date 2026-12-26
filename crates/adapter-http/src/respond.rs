@@ -24,7 +24,7 @@ use hyper::header::{CONNECTION, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Request, Response, Version};
 use jiff::Timestamp;
 use tokio::runtime::Handle;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::spawn_blocking;
 
 use crate::budget::Asking;
@@ -49,6 +49,8 @@ pub(crate) struct Site<A, P, C, M> {
     references: References,
     room: Room,
     pub(crate) endpoints: Endpoints,
+    /// The places of the pages that are being made. The others wait, without a thread.
+    making: Arc<Semaphore>,
     /// Each request has a permit until it is finalized.
     unfinished: Arc<Semaphore>,
     /// The places of requests that are being finalized. The others wait, without a thread.
@@ -60,6 +62,19 @@ const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 
 /// More requests than can be unfinished at the same moment.
 const REQUESTS: u32 = u32::MAX >> 3;
+
+/// The most pages that are made at the same moment, on whatever machine: as many as there are threads for.
+const MOST_PAGES: u16 = 64;
+
+/// How many pages are made at the same moment, unless a server is told otherwise: four for each thing that the
+/// machine can do at once. Making a page is work for the processor, so with many more they only interrupt each
+/// other, and each visitor waits longer. Some more than the machine can do, as a page may wait for the disk.
+pub(crate) fn pages() -> u16 {
+    let processors = available_parallelism().map_or(1, NonZero::get);
+    // The bound is a small number, so that the other one is as well.
+    let processors = u16::try_from(processors).unwrap_or(MOST_PAGES);
+    processors.saturating_mul(4).min(MOST_PAGES)
+}
 
 /// How many requests are finalized at the same moment: half as many as the machine can do things at
 /// once, so that their work leaves room for the visitors who still wait for an answer. At least one,
@@ -83,6 +98,7 @@ impl<A, P, C, M> Site<A, P, C, M> {
         ingress: Ingress,
         room: Room,
         endpoints: Endpoints,
+        pages: u16,
     ) -> Self {
         Self {
             answers,
@@ -97,6 +113,7 @@ impl<A, P, C, M> Site<A, P, C, M> {
             },
             room,
             endpoints,
+            making: Arc::new(Semaphore::new(usize::from(pages))),
             // As many as every platform allows: a semaphore holds an eighth of a `usize`.
             unfinished: Arc::new(Semaphore::new(REQUESTS as usize)),
             finalizing: Arc::new(Semaphore::new(finalizing())),
@@ -411,10 +428,11 @@ where
         Some(share) => Some(share.prepare().await),
         None => None,
     };
+    let place = Arc::clone(&site.making).acquire_owned().await.ok();
     let (visiting, inside) = (Arc::clone(site), span.clone());
     let moment = (site.clock)();
     let answered = spawn_blocking(move || {
-        inside.in_scope(|| answer_and_observe(&visiting, &wanted, &headers, moment, sizes))
+        inside.in_scope(|| answer_and_observe(&visiting, &wanted, &headers, moment, sizes, place))
     });
     let (reply, applied) = answered.await.unwrap_or_else(|_| {
         let page = span.in_scope(|| site.failed(PANICKED));
@@ -433,13 +451,15 @@ where
 pub(crate) const PANICKED: &str = "answering it panicked";
 
 /// The answer of `site` to `wanted` with `headers`, or the page of its failure, made in the phases
-/// before it is sent. Blocks.
+/// before it is sent. It has a `place` until then; a search or a feed gives it back as soon as it is known to be
+/// one, as it waits for a place of its own and pages must not wait with it. Blocks.
 fn answer_and_observe<A, P, C, M>(
     site: &Site<A, P, C, M>,
     wanted: &Admitted,
     headers: &HeaderMap,
     moment: Timestamp,
     sizes: Sizes,
+    place: Option<OwnedSemaphorePermit>,
 ) -> (Reply<A::File>, Option<Applied<P::State>>)
 where
     A: Answers,
@@ -453,6 +473,7 @@ where
     });
     let item = || finding.as_ref().ok().and_then(|found| found.item.clone());
     let feed = finding.as_ref().ok().and_then(|found| found.feed);
+    let _place = place.filter(|_| !searching && feed.is_none());
     let observed = phases.observe(feed, || (asked(), item()));
     let (proposed, before) = phases.propose(observed);
     let make = || {

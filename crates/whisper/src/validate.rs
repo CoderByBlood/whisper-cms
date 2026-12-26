@@ -22,6 +22,7 @@ use application::extensions::{
 };
 use application::menus::review_menus;
 use application::policy::load_policy;
+use application::regions::review_regions;
 use application::repository::SiteRepositories;
 use application::search::review_language;
 use application::telemetry::Metrics;
@@ -205,7 +206,7 @@ fn joined(invalid: Option<Invalid>, problems: Vec<Problem>) -> Option<Invalid> {
 /// Checks the installed extensions in the working copy `repository`, with the policy `set` if it is
 /// valid, compares them with what it grants and with the theme that `site` names, that one's addresses
 /// with those of its `content`, and looks for one that an interrupted install took away: how many there are, every problem of any, what else there
-/// is to know, and the problems of menus that lead to missing content.
+/// is to know, and the problems of menus and widgets that name what is not there.
 fn installed(
     repository: &Path,
     set: Option<&PolicySet>,
@@ -229,8 +230,13 @@ fn installed(
     notices.extend(review_language(&file, site));
     let front = review_front_page(&file, site.permalinks(), content, Timestamp::now());
     notices.extend(front);
-    let (nowhere, menus) = review_menus(&file, site, &found, content, Timestamp::now());
+    let (mut nowhere, menus) = review_menus(&file, site, &found, content, Timestamp::now());
     notices.extend(menus);
+    let plugins = (&found, set);
+    let now = Timestamp::now();
+    let (wrong_widgets, widgets) = review_regions(&file, site, plugins, content, &Markdown, now);
+    nowhere.extend(wrong_widgets);
+    notices.extend(widgets);
     notices.extend(review_templates(repository, site.theme(), &found, content));
     notices.extend(set.map_or_default(|set| never_accepted(&file, site.theme(), &found, set)));
     let (unfit, events) = set.map_or_default(|set| review_events(&found, &top, set));

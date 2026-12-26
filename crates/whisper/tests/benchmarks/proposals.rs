@@ -1,6 +1,7 @@
 //! What plugins' proposals cost beside their modules: a page that gets none, one that gets those of 20
 //! plugins, and the cleaning of HTML (specs/026-plugin-response-proposals plan, principle VIII).
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use adapter_markup::Insertions;
@@ -8,6 +9,7 @@ use application::proposals::{InsertionMarkup as _, judge};
 use application::themes::SitePage;
 use domain::configuration::BaseAddress;
 use domain::html::PermittedHtml;
+use domain::policy::ExtensionId;
 use domain::proposal::{AcceptanceRules, Decision, Proposal, ProposalRules};
 use domain::theme::Locations;
 use testkit::fakes::site_page;
@@ -74,12 +76,21 @@ fn applied(rounds: u32, plugins: usize) -> Result<Duration, String> {
         .map_err(text)?;
     let proposals: Vec<_> = std::iter::repeat_n(both, plugins).flatten().collect();
     let (accepting, locations) = (AcceptanceRules::default(), Locations::default());
+    let wanted = BTreeSet::new();
+    let plugin = ExtensionId::parse("acme/a").map_err(text)?;
+    let proposals: Vec<_> = proposals.iter().map(|one| (&plugin, one)).collect();
     let page = page();
     let whole = page.html.len() + plugins * html.len();
     timed(rounds, |_| {
         let mut page = page.clone();
         let places = |html: &str| Insertions.places(html);
-        let judgement = judge(&page, PATH, places, &proposals, (&accepting, &locations));
+        let judgement = judge(
+            &page,
+            PATH,
+            places,
+            &proposals,
+            (&accepting, &locations, &wanted),
+        );
         let all = judgement.decisions.iter();
         let right = all.filter(|one| **one == Decision::Applied).count() == plugins * 2;
         judgement.apply(&mut page);

@@ -162,7 +162,7 @@ const TEMPLATES: [(ExtensionKind, Language, &str, &str); 22] = [
 ];
 
 /// The templates that a theme has in every language: each path and text.
-const THEME: [(&str, &str); 50] = [
+const THEME: [(&str, &str); 63] = [
     (
         "templates/layout.html",
         include_str!("../../starters/theme/templates/layout.html"),
@@ -250,6 +250,42 @@ const THEME: [(&str, &str); 50] = [
     (
         "templates/parts/footer.html",
         include_str!("../../starters/theme/templates/parts/footer.html"),
+    ),
+    (
+        "templates/parts/sidebar.html",
+        include_str!("../../starters/theme/templates/parts/sidebar.html"),
+    ),
+    (
+        "templates/parts/widget.html",
+        include_str!("../../starters/theme/templates/parts/widget.html"),
+    ),
+    (
+        "templates/parts/widgets/recent-posts.html",
+        include_str!("../../starters/theme/templates/parts/widgets/recent-posts.html"),
+    ),
+    (
+        "templates/parts/widgets/categories.html",
+        include_str!("../../starters/theme/templates/parts/widgets/categories.html"),
+    ),
+    (
+        "templates/parts/widgets/tag-cloud.html",
+        include_str!("../../starters/theme/templates/parts/widgets/tag-cloud.html"),
+    ),
+    (
+        "templates/parts/widgets/search.html",
+        include_str!("../../starters/theme/templates/parts/widgets/search.html"),
+    ),
+    (
+        "templates/parts/widgets/archives.html",
+        include_str!("../../starters/theme/templates/parts/widgets/archives.html"),
+    ),
+    (
+        "templates/parts/widgets/menu.html",
+        include_str!("../../starters/theme/templates/parts/widgets/menu.html"),
+    ),
+    (
+        "templates/parts/widgets/html.html",
+        include_str!("../../starters/theme/templates/parts/widgets/html.html"),
     ),
     (
         "assets/site.css",
@@ -362,6 +398,22 @@ const THEME: [(&str, &str); 50] = [
     (
         "tests/menus/content/pages/plans.md",
         include_str!("../../starters/theme/tests/menus/content/pages/plans.md"),
+    ),
+    (
+        "tests/widgets.toml",
+        include_str!("../../starters/theme/tests/widgets.toml"),
+    ),
+    (
+        "tests/widgets/site.toml",
+        include_str!("../../starters/theme/tests/widgets/site.toml"),
+    ),
+    (
+        "tests/widgets/content/posts/a-boat.md",
+        include_str!("../../starters/theme/tests/widgets/content/posts/a-boat.md"),
+    ),
+    (
+        "tests/widgets/content/taxonomies/categories.toml",
+        include_str!("../../starters/theme/tests/widgets/content/taxonomies/categories.toml"),
     ),
 ];
 

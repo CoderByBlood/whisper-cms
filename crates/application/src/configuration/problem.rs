@@ -92,6 +92,10 @@ pub enum ProblemCode {
     UnknownPage,
     /// A location with a menu that the site does not have.
     UnknownMenu,
+    /// A widget that no installed plugin offers (specs/035-theme-regions-widgets).
+    UnknownWidget,
+    /// HTML of a widget that content of the site may not have, or with an `id`.
+    WidgetHtml,
     /// An entry of a menu that names an item that is not there.
     UnknownItem,
     /// A page that is its own ancestor.
@@ -369,6 +373,8 @@ impl ProblemCode {
             Self::UnknownParent => "unknown-parent",
             Self::UnknownPage => "unknown-page",
             Self::UnknownMenu => "unknown-menu",
+            Self::UnknownWidget => "unknown-widget",
+            Self::WidgetHtml => "widget-html",
             Self::UnknownItem => "unknown-item",
             Self::PageCycle => "page-cycle",
             Self::PageTooDeep => "page-too-deep",

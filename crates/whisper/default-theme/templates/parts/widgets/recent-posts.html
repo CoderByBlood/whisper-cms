@@ -1,0 +1,7 @@
+{#- The newest items, with their dates if the owner wants them. #}
+<ul>
+{%- for one in widget.items %}
+<li><a href="{{ one.address }}"{% if one.current %} aria-current="page"{% endif %}>{{ one.title }}</a>
+{%- if one.date %} <span class="quiet">{% with day = one.date %}{% include "parts/date" %}{% endwith %}</span>{% endif %}</li>
+{%- endfor %}
+</ul>

@@ -1,5 +1,7 @@
 //! What a bus judges proposals with, made of fakes.
 
+use std::collections::BTreeSet;
+
 use application::proposals::{Mode, Proposing};
 use domain::configuration::{BaseAddress, InvalidValue};
 use domain::html::PermittedHtml;
@@ -11,7 +13,7 @@ use super::{FakeInsertionMarkup, FakeKeptSnippets};
 /// [`Proposing`] with fakes.
 pub type FakeProposing = Proposing<FakeInsertionMarkup, FakeKeptSnippets>;
 
-/// What a server for visitors at `base` judges with, whose active theme has `rules` and no locations for menus, and which
+/// What a server for visitors at `base` judges with, whose active theme has `rules` and no places for menus and widgets, and which
 /// permits the HTML that every site does.
 ///
 /// # Errors
@@ -24,6 +26,7 @@ pub fn proposing(
     BaseAddress::parse(base).map(|base| Proposing {
         rules,
         locations: Locations::default(),
+        placed: BTreeSet::new(),
         base,
         html: PermittedHtml::built_in(),
         mode: Mode::Serving,

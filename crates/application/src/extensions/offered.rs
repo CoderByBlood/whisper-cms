@@ -1,10 +1,14 @@
 //! What a theme's manifest says about its templates (specs/032-default-theme
-//! contracts/configuration.md).
+//! contracts/configuration.md), and what a plugin's says about its widgets.
 
-use domain::extension::{ExtensionKind, ShownText, Templates};
+use std::collections::BTreeMap;
+
+use domain::configuration::InvalidValue;
+use domain::extension::{Capability, ExtensionKind, Requests, ShownText, Templates};
 use domain::menu::LocationName;
 use domain::template::TemplateName;
 use domain::theme::{Locations, Offer, OfferedFor, Offers};
+use domain::widget::{OfferedWidgets, WidgetName};
 
 use super::tables::Entries;
 use crate::configuration::walk::{Leaf, Walk, take};
@@ -58,6 +62,35 @@ const LOCATIONS: Entries = Entries {
            `description = \"In the header of every page\"`",
 };
 
+/// The settings of a place where a theme can show widgets, a `[templates.regions.<region>]` table of its
+/// manifest (specs/035-theme-regions-widgets contracts/configuration.md).
+pub const REGION_SCHEMA: &[Field] = LOCATION_SCHEMA;
+
+const REGIONS: Entries = Entries {
+    schema: REGION_SCHEMA,
+    code: ProblemCode::InvalidValue,
+    needs: "`description`",
+    help: "write the place as in `[templates.regions.sidebar]`, with \
+           `description = \"Beside the content of every page\"`",
+};
+
+/// The settings of a widget that a plugin offers, a `[widgets.<widget>]` table of its manifest
+/// (specs/035-theme-regions-widgets contracts/configuration.md).
+pub const WIDGET_SCHEMA: &[Field] = &[Field {
+    name: "description",
+    kind: FieldKind::String,
+    required: true,
+    default: None,
+    summary: "What owners get when they place it, on one line of at most 500 characters.",
+}];
+
+const WIDGETS: Entries = Entries {
+    schema: WIDGET_SCHEMA,
+    code: ProblemCode::InvalidValue,
+    needs: "`description`",
+    help: "write the widget as in `[widgets.offers]`, with `description = \"The offers of the week\"`",
+};
+
 /// What the manifest that `walk` reads says about templates, of an extension of `kind`, if that could be
 /// read. A plugin has none, and says nothing.
 pub(super) fn templates(
@@ -78,13 +111,18 @@ pub(super) fn templates(
     let hierarchy = take(hierarchy, &mut problems).unwrap_or_default();
     let offers = walk.leaf("templates.offers").map(offers);
     let offers = take(offers, &mut problems).unwrap_or_default();
-    let locations = walk.leaf("templates.locations").map(locations);
+    let locations = walk.leaf("templates.locations");
+    let locations = locations.map(|leaf| places(&LOCATIONS, leaf));
     let locations = take(locations, &mut problems).unwrap_or_default();
+    let regions = walk.leaf("templates.regions");
+    let regions = regions.map(|leaf| places(&REGIONS, leaf));
+    let regions = take(regions, &mut problems).unwrap_or_default();
     if problems.is_empty() {
         Ok(Templates {
             hierarchy,
             offers,
             locations,
+            regions,
         })
     } else {
         Err(problems)
@@ -114,18 +152,55 @@ fn offers(leaf: &Leaf<'_>) -> Result<Offers, Vec<Problem>> {
     leaf.check(Offers::new(found))
 }
 
-/// The locations in the table `leaf`.
-fn locations(leaf: &Leaf<'_>) -> Result<Locations, Vec<Problem>> {
-    let found = LOCATIONS.read(leaf, None, |setting, key, walk, problems| {
-        let name = LocationName::new(&key.name);
-        let name = LOCATIONS.name(leaf, setting, key, name, problems);
+/// The locations or regions in the table `leaf`, which `entries` describes.
+fn places(entries: &Entries, leaf: &Leaf<'_>) -> Result<Locations, Vec<Problem>> {
+    let found = described(entries, leaf, None, LocationName::new)?;
+    leaf.check(Locations::new(found))
+}
+
+/// The description of each entry of the table `leaf`, which `entries` describes and whose names `named` reads, of an
+/// extension of `kind` if only a plugin has the table.
+fn described<N: Ord>(
+    entries: &Entries,
+    leaf: &Leaf<'_>,
+    kind: Option<ExtensionKind>,
+    named: fn(&str) -> Result<N, InvalidValue>,
+) -> Result<BTreeMap<N, ShownText>, Vec<Problem>> {
+    entries.read(leaf, kind, |setting, key, walk, problems| {
+        let name = entries.name(leaf, setting, key, named(&key.name), problems);
         let text = walk.leaf("description").map(|leaf| {
             let text = leaf.string()?;
             leaf.check(ShownText::new(text, ShownText::DESCRIPTION))
         });
         name.zip(take(text, problems))
-    })?;
-    leaf.check(Locations::new(found))
+    })
+}
+
+/// The widgets that the manifest that `walk` reads offers, of an extension of `kind` that requests `requests`,
+/// if these could be read. Without the right to propose, it could give none of them.
+pub(super) fn widgets(
+    walk: &Walk<'_>,
+    kind: Option<ExtensionKind>,
+    requests: Option<&Requests>,
+    problems: &mut Vec<Problem>,
+) -> Option<OfferedWidgets> {
+    let leaf = walk.leaf("widgets")?;
+    let found = described(&WIDGETS, leaf, kind, WidgetName::new);
+    let found = found.and_then(|found| leaf.check(OfferedWidgets::new(found)));
+    let found = take(Some(found), problems)?;
+    let right = Capability::ProposeResponses;
+    let lacks = requests.is_some_and(|requests| !requests.contains_key(&right));
+    problems.extend((lacks && !found.all().is_empty()).then(|| {
+        let message = format!(
+            "the manifest offers widgets in `[widgets]`, which needs the capability `{right}`, and does not \
+             request it"
+        );
+        let help = format!(
+            "add this to extension.toml:\n\n[capabilities.{right}]\nneed = \"required\""
+        );
+        WIDGETS.problem(leaf, message, Some(help))
+    }));
+    Some(found)
 }
 
 /// What the list `leaf` names.

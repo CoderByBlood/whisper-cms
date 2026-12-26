@@ -108,6 +108,7 @@ kinds = ["posts"]
 | `front_page.posts` | string | no | — | The path of the page at whose address the latest posts are then. |
 | `menus` | table | no | — | The site's [menus](#menus), each a list of entries, `[[menus.<name>]]`. |
 | `menu_locations` | table of strings | no | — | The menu that each location of the theme shows, by its name. |
+| `regions` | table | no | — | The [widgets](#widgets) in each region of the theme, each a list of them, `[[regions.<region>]]`. |
 | `redirects` | array of tables | no | — | At most 10,000 [redirects](#redirects), each a `[[redirects]]` table. |
 | `html.attributes` | array of strings | no | — | At most 100 attributes that every element [content may hold](#html-in-content) may have, such as `class`. |
 | `html.elements` | table | no | — | At most 100 [elements](#html-in-content) that content may also hold, or that get more attributes, each with a list of at most 100 attributes. |
@@ -226,6 +227,15 @@ production = "main"
 # The menu that each location of the theme shows, by its name.
 # [menu_locations]
 # primary = "main"
+
+# The widgets in each region of the theme, each a list of them, `[[regions.<region>]]`.
+# [regions]
+# sidebar = [
+#   { widget = "search" },
+#   { widget = "recent-posts", count = 5 },
+#   { widget = "categories", title = "Topics", counts = true },
+#   { widget = "archives" },
+# ]
 
 # The site's own redirects, each a `[[redirects]]` table.
 # [[redirects]]
@@ -537,6 +547,43 @@ A menu can also be written with a table for each entry, `[[menus.main]]`, and `[
 has at most 32 menus, and a menu at most 500 entries on five levels. One menu can be at several locations, and a menu that is assigned to none is
 not shown. The theme says [which locations it has](extensions.md#the-manifest).
 
+## Widgets
+
+[Widgets](widgets.md) shows how to fill a sidebar, step by step. A theme declares regions, and a site says which widgets are in each, in
+their order:
+
+```toml
+[regions]
+sidebar = [
+  { widget = "search" },
+  { widget = "recent-posts", count = 5, dates = true },
+  { widget = "categories", title = "Topics", counts = true },
+  { widget = "acme/shop:offers" },
+]
+```
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `widget` | string | no | — | What it is: `recent-posts`, `categories`, `tag-cloud`, `search`, `archives`, `html`, `menu`, or `publisher/name:widget` for one of a plugin. Every widget needs it. |
+| `title` | string | no | — | What is above it, at most 200 characters; the usual title of its kind when not there, and none for `""`. |
+| `type` | string | no | `posts` | For `recent-posts`: `posts`, or a declared type whose items have dates. |
+| `term` | string | no | — | For `recent-posts`: only items with this term or one below it, such as `categories:boats/sail`. |
+| `count` | integer | no | — | How many it shows. For `recent-posts` 1 to 20, usually 5; for `tag-cloud` 1 to 100, usually 45; for `archives` 1 to 120, usually 12. |
+| `dates` | boolean | no | `false` | For `recent-posts`: whether each has its date. |
+| `taxonomy` | string | no | — | For `categories` one with levels, usually `categories`; for `tag-cloud` any, usually `tags`. |
+| `counts` | boolean | no | `false` | For `categories` and `archives`: whether each has the number of its items. |
+| `nested` | boolean | no | `true` | For `categories`: whether terms are below their parents; `false` shows one list. |
+| `by` | string | no | `month` | For `archives`: `month` or `year`. |
+| `html` | string | no | — | For `html`, which needs it: what it shows, at most 16 KiB, of what content of the site may have, and without `id`. |
+| `menu` | string | no | — | For `menu`, which needs it: the name of a menu of the site. |
+
+The usual titles are *Recent posts*, *Categories*, *Tags*, *Search*, and *Archives*, and for another type or taxonomy its name. `menu` and
+`html` have none, and a plugin gives its own.
+
+A region can also be written with a table for each widget, `[[regions.sidebar]]`. A site fills at most 16 regions, each with at most 32
+widgets, and may have the same widget twice. A widget shows only what visitors see, and one with nothing to show is left out. The theme
+says [which regions it has](extensions.md#the-manifest).
+
 ## Redirects
 
 A `[[redirects]]` table sends visitors of an old address to another one:
@@ -769,8 +816,10 @@ redirect leads from, so reports are safe to share. At most 50 problems are liste
 | `duplicate-redirect` | Two redirects lead from one address. |
 | `bad-redirect` | A redirect's `from` or `to` is an address it may not have. |
 | `unknown-page` | `[front_page]` names a page that is not there. |
-| `unknown-menu` | `[menu_locations]` names a menu that is not there. |
-| `unknown-term` | An entry of a menu leads to a term that is not there. |
+| `unknown-menu` | `[menu_locations]` or a widget names a menu that is not there. |
+| `unknown-term` | An entry of a menu or a widget names a term that is not there. |
+| `unknown-widget` | A widget is one of a plugin that is not installed, or that does not offer it. |
+| `widget-html` | The HTML of a widget has something that [content may not have](#html-in-content), or an `id`, or nothing. |
 | `unknown-item` | An entry of a menu leads to an item that is not there. |
 | `redirect-hides-content` | A redirect leads from the address of an item, a term archive, or a listing, which visitors see instead. |
 

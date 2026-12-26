@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use domain::configuration::InvalidValue;
 use domain::content::{
-    ContentId, ContentKind, ContentPath, ContentTypes, Taxonomies, TaxonomySlug, TermId, TermPath,
+    ContentId, ContentKind, ContentPath, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermId,
+    TermPath,
 };
 use domain::menu::{Entry, Label, LocationName, Menu, MenuAddress, MenuName, MenuTarget, Menus};
 
@@ -23,26 +24,20 @@ const TARGETS: [&str; 5] = ["front_page", "item", "term", "listing", "address"];
 
 /// What the entries of a menu are read with. Types and taxonomies are `None` when they have problems of
 /// their own, and what names one of them is then left alone.
-struct Known<'a> {
-    types: Option<&'a ContentTypes>,
-    taxonomies: Option<&'a Taxonomies>,
+pub(super) struct Known<'a> {
+    pub(super) types: Option<&'a ContentTypes>,
+    pub(super) taxonomies: Option<&'a Taxonomies>,
 }
 
 /// The menus that `walk` gives, whose problems go into `problems`. Whether the items and terms that
 /// they lead to are there is a question to the content.
-pub(super) fn site_menus(
-    walk: &Walk<'_>,
-    types: Option<&ContentTypes>,
-    taxonomies: Option<&Taxonomies>,
-    problems: &mut Vec<Problem>,
-) -> Menus {
-    let known = Known { types, taxonomies };
+pub(super) fn site_menus(walk: &Walk<'_>, known: &Known<'_>, problems: &mut Vec<Problem>) -> Menus {
     let menus = walk.leaf("menus").map(|leaf| {
         let entries = leaf.table()?;
         let mut problems = Vec::new();
         let menus = entries.iter().filter_map(|(key, node)| {
             let at = inside(leaf, format!("menus.{}", key.name), node);
-            let menu = menu(&at, &known, &mut problems);
+            let menu = menu(&at, known, &mut problems);
             let name = take(Some(named(&at, key, MenuName::new)), &mut problems);
             name.zip(menu)
         });
@@ -69,7 +64,7 @@ pub(super) fn site_menus(
 }
 
 /// The setting `name`, whose value is `node`, in the table of `leaf`.
-fn inside<'a>(leaf: &Leaf<'a>, name: String, node: &'a Node) -> Leaf<'a> {
+pub(super) fn inside<'a>(leaf: &Leaf<'a>, name: String, node: &'a Node) -> Leaf<'a> {
     Leaf {
         file: leaf.file,
         field: leaf.field,
@@ -80,7 +75,7 @@ fn inside<'a>(leaf: &Leaf<'a>, name: String, node: &'a Node) -> Leaf<'a> {
 }
 
 /// The name in `key`, which is that of the setting `at`.
-fn named<T>(
+pub(super) fn named<T>(
     at: &Leaf<'_>,
     key: &Key,
     read: fn(&str) -> Result<T, InvalidValue>,
@@ -105,19 +100,7 @@ fn assigned(
         let at = inside(leaf, format!("menu_locations.{}", key.name), node);
         let location = take(Some(named(&at, key, LocationName::new)), &mut problems);
         let menu = match &node.value {
-            Value::String(text) => at.check(MenuName::new(text)).and_then(|menu| {
-                if menus.contains(text) {
-                    Ok(menu)
-                } else {
-                    let close = suggestion(text, menus.iter().map(String::as_str));
-                    let help = close.map_or_else(
-                        || format!("write the menu as `[[menus.{menu}]]`, or remove the line"),
-                        |close| format!("did you mean `{close}`?"),
-                    );
-                    let problem = at.problem(&InvalidValue::UnknownMenu { menu });
-                    Err(vec![problem.help(Some(help))])
-                }
-            }),
+            Value::String(_) => menu_named(&at, menus),
             other => {
                 let message = format!(
                     "`{}` must be the name of a menu, but is {}",
@@ -141,6 +124,35 @@ fn assigned(
     } else {
         Err(problems)
     }
+}
+
+/// The menu that `leaf` names, which must be one of `menus`.
+pub(super) fn menu_named(leaf: &Leaf<'_>, menus: &[String]) -> Result<MenuName, Vec<Problem>> {
+    let text = leaf.string()?;
+    let menu = leaf.check(MenuName::new(text))?;
+    if menus.iter().any(|one| one == text) {
+        return Ok(menu);
+    }
+    let close = suggestion(text, menus.iter().map(String::as_str));
+    let help = close.map_or_else(
+        || format!("write the menu as `[[menus.{menu}]]`, or remove the line"),
+        |close| format!("did you mean `{close}`?"),
+    );
+    let problem = leaf.problem(&InvalidValue::UnknownMenu { menu });
+    Err(vec![problem.help(Some(help))])
+}
+
+/// The setting `name` of the table at `at`, which `walk` reads.
+pub(super) fn within<'a>(walk: &Walk<'a>, at: &Leaf<'a>, name: &str) -> Option<Leaf<'a>> {
+    let leaf = walk.leaf(name)?;
+    let setting = format!("{}.{name}", at.setting);
+    Some(Leaf {
+        setting,
+        file: at.file,
+        field: leaf.field,
+        node: leaf.node,
+        layer: leaf.layer,
+    })
 }
 
 /// The menu at `leaf`, if nothing is wrong with it.
@@ -218,17 +230,7 @@ fn entry(
     let before = problems.len();
     let own = walk.problems.iter();
     problems.extend(own.map(|one| nested(one, &at.setting, at.node.position, ENTRY_HELP)));
-    let leaf_of = |name: &str| {
-        let leaf = walk.leaf(name)?;
-        let whole = format!("{}.{name}", at.setting);
-        Some(Leaf {
-            setting: whole,
-            file: at.file,
-            field: leaf.field,
-            node: leaf.node,
-            layer: leaf.layer,
-        })
-    };
+    let leaf_of = |name: &str| within(&walk, at, name);
     let label = leaf_of("label").map(|leaf| {
         let text = leaf.string()?;
         leaf.check(Label::new(text))
@@ -305,7 +307,11 @@ fn item(leaf: &Leaf<'_>, known: &Known<'_>) -> Result<ContentId, Vec<Problem>> {
 
 /// The kind of the items in `folder`, which `leaf` names. A folder that may be that of a type with a
 /// problem gives no further one.
-fn kind_of(leaf: &Leaf<'_>, folder: &str, known: &Known<'_>) -> Result<ContentKind, Vec<Problem>> {
+pub(super) fn kind_of(
+    leaf: &Leaf<'_>,
+    folder: &str,
+    known: &Known<'_>,
+) -> Result<ContentKind, Vec<Problem>> {
     let types = known.types.ok_or_else(Vec::new)?;
     types.kind_of(folder).ok_or_else(|| {
         let folders: Vec<_> = types.kinds().collect();
@@ -315,22 +321,32 @@ fn kind_of(leaf: &Leaf<'_>, folder: &str, known: &Known<'_>) -> Result<ContentKi
 }
 
 /// The term that `leaf` names by its taxonomy and path.
-fn term(leaf: &Leaf<'_>, known: &Known<'_>) -> Result<TermId, Vec<Problem>> {
+pub(super) fn term(leaf: &Leaf<'_>, known: &Known<'_>) -> Result<TermId, Vec<Problem>> {
     let text = leaf.string()?;
     let parts = text.split_once(':');
-    let (taxonomy, path) = leaf.check(parts.ok_or(InvalidValue::Malformed {
+    let (name, path) = leaf.check(parts.ok_or(InvalidValue::Malformed {
         reason: "must be a taxonomy and the path of a term in it, such as `categories:boats/sail`",
     }))?;
     let path = leaf.check(TermPath::new(path))?;
+    let taxonomy = taxonomy(leaf, name, known)?;
+    Ok(TermId::new(taxonomy.slug().clone(), path))
+}
+
+/// The taxonomy called `name`, which `leaf` names. One that may have a problem of its own gives no further
+/// one.
+pub(super) fn taxonomy<'k>(
+    leaf: &Leaf<'_>,
+    name: &str,
+    known: &Known<'k>,
+) -> Result<&'k Taxonomy, Vec<Problem>> {
     let taxonomies = known.taxonomies.ok_or_else(Vec::new)?;
-    let slug = TaxonomySlug::new(taxonomy).ok();
-    let slug = slug.filter(|slug| taxonomies.get(slug).is_some());
-    let slug = slug.ok_or_else(|| {
+    let slug = TaxonomySlug::new(name).ok();
+    let found = slug.and_then(|slug| taxonomies.get(&slug));
+    found.ok_or_else(|| {
         let slugs = taxonomies.iter().map(|taxonomy| taxonomy.slug().as_str());
-        let close = suggestion(taxonomy, slugs);
-        vec![unknown(leaf, "taxonomy", taxonomy, close, "taxonomies")]
-    })?;
-    Ok(TermId::new(slug, path))
+        let close = suggestion(name, slugs);
+        vec![unknown(leaf, "taxonomy", name, close, "taxonomies")]
+    })
 }
 
 /// The problem of a `name` at `leaf` that no `what` of the site has; `close` is one like it, and `table`

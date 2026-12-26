@@ -24,16 +24,18 @@ use application::index::IndexStore;
 use application::menus::{Here, for_page};
 use application::places::CostlyPlaces;
 use application::proposals::{BeforePage, Made};
+use application::regions::for_page as on_page;
 use application::repository::{SiteRepositories, SiteRepository};
 use application::serving::{AboutSite, Answer, Answers, FoundItem, ServedSite};
 use application::themes::{BuiltInPages, Themes};
 use domain::address::RequestPath;
-use domain::content::{ContentId, ContentKind, ContentPath};
+use domain::content::{ContentId, ContentKind, ContentPath, TaxonomySlug};
 use domain::feed::FeedFormat;
 use domain::ingress::{RateLimit, TrustedProxies};
 use domain::menu::{Entry, LocationName, Menu, MenuName, MenuTarget, Menus};
 use domain::serving_way::LoopbackAddress;
 use domain::template::Value;
+use domain::widget::{Count, Heading, Kind, Periods, Regions, Widget};
 use jiff::Timestamp;
 use testkit::http::Connection;
 
@@ -120,6 +122,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
         at_most: None,
         site: Some(Which::Full),
         work: menus,
+    },
+    Benchmark {
+        name: "serving/regions",
+        rounds: 2_000,
+        tolerance: None,
+        at_most: None,
+        site: Some(Which::Full),
+        work: regions,
     },
     Benchmark {
         name: "serving/endpoint",
@@ -305,12 +315,71 @@ fn menus(folder: &Path, rounds: u32) -> Result<Duration, String> {
             page: &page,
             query: None,
         };
-        let menus = served.view(moment).menus().map_err(text)?;
-        let shown = for_page(&menus, &locations, Some(here)).value();
+        let prepared = served.view(moment).prepared().map_err(text)?;
+        let shown = for_page(&prepared.menus, &locations, Some(here)).value();
         let entries = shown.part("footer").and_then(|menu| menu.part("entries"));
         let marked = entries.and_then(|entries| entries.entries().nth(place));
         let current = marked.and_then(|entry| entry.part("current"));
         expect(current == Some(&Value::Bool(true)), marked)
+    })
+}
+
+/// Gives a region the longest lists of posts, terms, tags, and months, on pages that one of them leads to, kept from
+/// the first time (specs/035-theme-regions-widgets SC-006).
+fn regions(folder: &Path, rounds: u32) -> Result<Duration, String> {
+    let mut served = served(&Site::full(folder), folder)?;
+    let moment = MOMENT.parse().map_err(text)?;
+    let kinds = [
+        Kind::RecentPosts {
+            kind: ContentKind::Post,
+            term: None,
+            count: Count::new(20).map_err(text)?,
+            dates: true,
+        },
+        Kind::Categories {
+            taxonomy: TaxonomySlug::categories(),
+            counts: true,
+            nested: true,
+        },
+        Kind::TagCloud {
+            taxonomy: TaxonomySlug::tags(),
+            count: Count::new(100).map_err(text)?,
+        },
+        Kind::Archives {
+            by: Periods::Month,
+            count: Count::new(120).map_err(text)?,
+            counts: true,
+        },
+    ];
+    let widgets = kinds.into_iter().map(|kind| Widget {
+        heading: Heading::Usual,
+        kind,
+    });
+    let region = LocationName::new("sidebar").map_err(text)?;
+    let regions = [(region.clone(), widgets.collect())].into();
+    served.site = served
+        .site
+        .with_regions(Regions::new(regions).map_err(text)?);
+    timed(rounds, |_| {
+        let request = RequestPath::parse("/category/c1/", served.site.base_address());
+        let page = request.map_err(text)?.key();
+        let here = Here {
+            page: &page,
+            query: None,
+        };
+        let prepared = served.view(moment).prepared().map_err(text)?;
+        let shown = on_page(&prepared.regions, [&region], &[], Some(here)).value();
+        let widgets = shown
+            .part("sidebar")
+            .and_then(|region| region.part("widgets"));
+        let html = widgets
+            .and_then(|widgets| widgets.entries().nth(1))
+            .and_then(|widget| widget.part("html"))
+            .and_then(Value::written);
+        expect(
+            html.is_some_and(|html| html.contains("aria-current")),
+            &shown,
+        )
     })
 }
 
