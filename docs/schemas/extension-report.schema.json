@@ -592,6 +592,7 @@
         "grant",
         "templates",
         "routes",
+        "locations",
         "not_accepted",
         "not_accepted_in_feeds",
         "events",
@@ -731,6 +732,28 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "locations": {
+          "description": "Where the theme can show menus, by name (specs/034-navigation-menus). Empty for one that declares no location, and for a plugin.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "description"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "description": "What `[menu_locations]` of `site.toml` names.",
+                "type": "string"
+              },
+              "description": {
+                "description": "What it is for, in the words of its author.",
+                "type": "string"
+              }
+            }
           }
         },
         "not_accepted": {

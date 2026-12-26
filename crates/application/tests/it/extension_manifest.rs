@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use domain::extension::{
     Capability, EventName, ExtensionKind, HomePage, Need, Requests, Templates,
 };
+use domain::menu::LocationName;
 use domain::proposal::{AcceptanceRule, AcceptanceRules};
 use domain::template::{TemplateLanguage, TemplateName};
 use domain::theme::{OfferedFor, Routes};
@@ -531,7 +532,7 @@ fn a_theme_says_what_it_accepts() {
         let theme = Package::theme("acme/plain", "1.0.0");
         let end = "routes = [\"GET fallback\"]\n";
         let theme = theme
-            .manifest_with("\"^0.3\"", "\"^0.3.8\"")
+            .manifest_with("\"^0.3\"", "\"^0.3.11\"")
             .manifest_with(end, &format!("{end}{more}"));
         assert!(theme.text("extension.toml").contains(language));
         let checked = Shop::with(&signed(theme)).check(None, None).unwrap();
@@ -1069,7 +1070,7 @@ fn a_theme_has_no_services() {
 /// The manifest of a theme that ends with `more`, checked.
 fn theme_that_says(more: &str) -> Result<Templates, Vec<Problem>> {
     let package = Package::theme("acme/plain", "1.0.0")
-        .manifest_with("\"^0.3\"", "\"^0.3.9\"")
+        .manifest_with("\"^0.3\"", "\"^0.3.11\"")
         .with("templates/index.html", b"index")
         .with("templates/feed.xml", b"<rss/>")
         .routing(&["GET fallback", "GET feed"], &modules::theme())
@@ -1097,6 +1098,29 @@ fn what_a_theme_says_about_templates_is_read() {
     };
     assert_eq!((name.as_str(), offer.name().as_str()), ("post", "Wide"));
     assert_eq!(offer.kinds().collect::<Vec<_>>(), [OfferedFor::Page]);
+}
+
+#[test]
+fn a_theme_with_places_for_menus_needs_the_host_interface_that_has_them() {
+    let theme = |host: &str| {
+        let more = "[templates.locations.primary]\ndescription = \"Above\"\n";
+        let package = Package::theme("acme/plain", "1.0.0").stating(more);
+        let package = package.manifest_with("\"^0.3\"", &format!("\"{host}\""));
+        Shop::with(&signed(package)).check(None, None)
+    };
+    let read = theme("^0.3.11").unwrap().manifest().templates.clone();
+    let described = read.locations.all().get(&LocationName::primary()).unwrap();
+    assert_eq!(described.as_str(), "Above");
+    for host in ["^0.3", "^0.3.10"] {
+        let found = problems(theme(host));
+        let [problem] = found.as_slice() else {
+            panic!("{found:?}");
+        };
+        assert_eq!(problem.code, ProblemCode::IncompatibleHost);
+        let help = "write `host_interface = \"^0.3.11\"`";
+        assert_eq!(problem.help.as_deref(), Some(help));
+        assert!(problem.message.contains("locations"), "{}", problem.message);
+    }
 }
 
 #[test]
@@ -1153,6 +1177,26 @@ fn every_problem_of_what_is_said_about_templates_is_reported_where_it_is() {
         (0..51).map(|at| format!("[templates.offers.t{at}]\nname = \"W\"\nkinds = [\"page\"]\n"));
     let many = many.collect::<Vec<_>>().concat();
     assert_eq!(one(&many), is("templates.offers", value));
+    // Places for menus likewise (specs/034-navigation-menus contracts/configuration.md).
+    let side = |more: &str| one(&format!("[templates.locations.side]\n{more}"));
+    let place = |part: &str| format!("templates.locations.\"side\"{part}");
+    assert_eq!(side(""), is(&place(".description"), missing));
+    assert_eq!(side("description = 1\n"), is(&place(".description"), typed));
+    assert_eq!(
+        side("description = \"\"\n"),
+        is(&place(".description"), value)
+    );
+    let unknown = side("description = \"x\"\nname = \"x\"\n");
+    assert_eq!(unknown, is(&place(".name"), ProblemCode::UnknownSetting));
+    let odd = one("[templates.locations.side-bar]\ndescription = \"x\"\n");
+    assert_eq!(odd, is("templates.locations.\"side-bar\"", value));
+    assert_eq!(
+        one("[templates]\nlocations = 1\n"),
+        is("templates.locations", typed)
+    );
+    let many = (0..17).map(|at| format!("[templates.locations.l{at}]\ndescription = \"x\"\n"));
+    let many = many.collect::<Vec<_>>().concat();
+    assert_eq!(one(&many), is("templates.locations", value));
     // What is not there, or makes a feed, cannot be offered.
     for template in ["wide", "\"feed.xml\""] {
         let more = format!("[templates.offers.{template}]\nname = \"W\"\nkinds = [\"page\"]\n");

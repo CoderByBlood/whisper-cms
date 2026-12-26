@@ -1,0 +1,18 @@
+{#- The menu that the site shows at the end of every page, in the place of the links to the whole site. All of it
+    is open. #}
+{%- if menus.footer.entries %}
+<nav aria-labelledby="foot">
+<h2 id="foot" class="hidden">{% with word = "foot" %}{% include "parts/say" %}{% endwith %}</h2>
+<ul class="foot">
+{%- for entry in menus.footer.entries recursive %}
+<li>
+{%- if entry.address %}<a href="{{ entry.address }}"{% if entry.current %} aria-current="page"{% endif %}{% if entry.above_current %} class="on"{% endif %}>{{ entry.label }}</a>
+{%- else %}<span class="group{% if entry.above_current %} on{% endif %}">{{ entry.label }}</span>
+{%- endif %}
+{%- if entry.below %}
+<ul>{{ loop(entry.below) }}</ul>
+{%- endif %}</li>
+{%- endfor %}
+</ul>
+</nav>
+{%- endif -%}

@@ -96,12 +96,13 @@ fn refusal(extension: &ExtensionId, reason: ProposalRefusal, times: u64) -> Stri
     format!("{extension} refused:{}{more}", reason.as_str())
 }
 
-/// Which header `proposal` adds, or where it inserts, and never what.
+/// Which header `proposal` adds, or where it inserts or adds an entry, and never what.
 fn subject(proposal: &Proposal) -> String {
     match proposal {
         Proposal::Detour(_) => String::new(),
         Proposal::Header(header) => format!(" {}", header.name()),
         Proposal::Insertion(one) => format!(" {}", one.place().as_str()),
+        Proposal::Menu(one) => format!(" {}", one.location()),
     }
 }
 

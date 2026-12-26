@@ -21,6 +21,10 @@ const PUBLISHER: &str = "publisher.pub";
 const LIST: &str = "files.sha256";
 const SIGNATURE: &str = "files.sha256.sig";
 
+/// The version of the package. A child theme names those that it works with, such as `^0.1`, so this changes with
+/// what the package has, in the way of Semantic Versioning.
+const VERSION: &str = "0.1.1";
+
 /// The comment of a key that only stands in for the one of the project.
 const THROWAWAY: &str = "throwaway";
 
@@ -51,7 +55,10 @@ pub fn default_theme_command<R: ToolRunner>(
 ) -> Result<String, String> {
     match what {
         DefaultTheme::Build => cleared(root)
-            .map(|()| run_all(building(root), root, runner))
+            .map(|()| run_all(starting(root), root, runner))
+            .and_then(|ran| succeeded(&ran))
+            .and_then(|()| versioned(&root.join(PACKAGES).join(PROJECT).join("package.json")))
+            .map(|()| run_all(building(), root, runner))
             .and_then(|ran| built(root, &ran)),
         DefaultTheme::Check => known(root)
             .map(|()| run_all(checking(), root, runner))
@@ -76,10 +83,22 @@ fn removed(path: &Path) -> io::Result<()> {
     })
 }
 
-/// The commands that make the package in the project.
-fn building(root: &Path) -> Vec<Planned> {
+/// Gives the project of `manifest`, which has the version of a new one, that of the package.
+fn versioned(manifest: &Path) -> Result<(), String> {
+    fs::read_to_string(manifest)
+        .and_then(|text| {
+            let version = format!("\"version\": \"{VERSION}\"");
+            fs::write(
+                manifest,
+                text.replacen("\"version\": \"0.1.0\"", &version, 1),
+            )
+        })
+        .map_err(|error| format!("{}: {error}", manifest.display()))
+}
+
+/// The commands that make the project.
+fn starting(root: &Path) -> Vec<Planned> {
     let project = format!("{PACKAGES}/{PROJECT}");
-    let package = format!("{project}/package");
     let sdk = root.display().to_string();
     let npm = ["ci", "--no-audit", "--no-fund", "--prefix", PACKAGES];
     let new = [
@@ -94,12 +113,14 @@ fn building(root: &Path) -> Vec<Planned> {
         "--sdk",
         &sdk,
     ];
-    vec![
-        planned(NPM, &npm),
-        whisper(&new),
-        whisper(&["build", &project]),
-        whisper(&["seal", &package]),
-    ]
+    vec![planned(NPM, &npm), whisper(&new)]
+}
+
+/// The commands that make the package in the project.
+fn building() -> Vec<Planned> {
+    let project = format!("{PACKAGES}/{PROJECT}");
+    let package = format!("{project}/package");
+    vec![whisper(&["build", &project]), whisper(&["seal", &package])]
 }
 
 /// `whisper extension args`, as it is in the workspace.

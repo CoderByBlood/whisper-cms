@@ -62,8 +62,8 @@ use crate::serving::{
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
 use crate::themes::{
-    self, ActiveTheme, BuiltInPages, Chosen, Parts, ResolvedTheme, Shown, SitePage, Themes,
-    answer_watched, inherit,
+    self, ActiveTheme, BuiltInPages, Chosen, Parts, ResolvedTheme, Shown, SitePage, Suggested,
+    Themes, answer_watched, inherit,
 };
 use crate::visibility::Visitors;
 
@@ -549,7 +549,8 @@ where
         }
     };
     let feed = wanted.feed().is_some();
-    let detour = collected.detour(ports.proposing.rules.as_ref(), feed);
+    let before = collected.before(ports.proposing.rules.as_ref(), feed);
+    let detour = before.detour;
     if let Some(answer) = detour.as_ref().and_then(|one| detoured(one, feed)) {
         collected.settle(ports.proposing, path, &mut Made::Detour(None));
         return Ok(Some(StepResult {
@@ -561,7 +562,11 @@ where
         Some(Detour::Status(status)) => Some(status),
         _ => None,
     };
-    let watched = answer_watched(&themes, &view, &wanted, &facts(get), instead)?;
+    let suggested = Suggested {
+        instead,
+        entries: &before.entries,
+    };
+    let watched = answer_watched(&themes, &view, &wanted, &facts(get), suggested)?;
     let route = watched.route.map_or_default(ToString::to_string);
     let mut settle = |mut made: Made<'_>| collected.settle(ports.proposing, path, &mut made);
     let answer = match watched.shown {
@@ -922,7 +927,7 @@ where
         proposing,
         sources,
         inputs.path(),
-        made,
+        (made, 0),
         &extension.manifest.emits,
     );
     let origin = Origin::first(inputs.name().of_a_request());

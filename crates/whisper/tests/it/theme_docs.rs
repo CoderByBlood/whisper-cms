@@ -71,6 +71,7 @@ pub fn codes(cell: &'static str) -> impl Iterator<Item = &'static str> {
 fn follow(language: &str, folder: &Path) {
     fs::remove_file(folder.join("tests/pages.toml")).unwrap();
     fs::remove_file(folder.join("tests/front-page.toml")).unwrap();
+    fs::remove_file(folder.join("tests/menus.toml")).unwrap();
     if language == "rust" {
         fs::remove_file(folder.join("tests/pages.rs")).unwrap();
     }

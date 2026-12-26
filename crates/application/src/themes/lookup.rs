@@ -20,6 +20,7 @@ use crate::index::{
     Among, Around, Condition, ContentIndex, Direction, FieldQuery, IndexError, QueryError, Test,
 };
 use crate::markup::ContentMarkup;
+use crate::menus::PageMenus;
 use crate::search::{SearchError, SearchQuestion, search};
 use crate::serving::{AnswerError, Reader, RenderedItems, SiteView};
 use crate::telemetry::catalogue::THEME_LOOKUPS;
@@ -29,6 +30,8 @@ use crate::telemetry::{Label, Metrics};
 pub(super) struct Asking<'a, I, K, P, M> {
     view: &'a SiteView<'a, I, K, P, M>,
     assets: &'a AssetAddresses,
+    /// What the locations of the theme show, if it has any.
+    menus: Option<&'a PageMenus>,
     /// What each lookup gave, if anything.
     pub(super) lookups: Vec<Option<Value>>,
     /// The identities of the items in them, for a feed.
@@ -115,10 +118,12 @@ where
     pub(super) const fn new(
         view: &'a SiteView<'a, I, K, P, M>,
         assets: &'a AssetAddresses,
+        menus: Option<&'a PageMenus>,
     ) -> Self {
         Self {
             view,
             assets,
+            menus,
             lookups: Vec::new(),
             entries: Vec::new(),
             json: String::new(),
@@ -137,6 +142,10 @@ where
             Lookup::Items(items) => self.items(&items),
             Lookup::Around(address) => self.around(&address),
             Lookup::Listings => self.listings(),
+            Lookup::Menu(name) => {
+                let menus = self.menus.and_then(|menus| menus.entries(&name));
+                Ok(menus.cloned())
+            }
         }
     }
 

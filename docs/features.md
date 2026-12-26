@@ -417,7 +417,7 @@ configuration defaults. Everything else is inherited. Inheritance is resolved at
 
 ### 34. Navigation menus
 
-**Status:** Planned
+**Status:** Implemented — specs/034-navigation-menus/
 
 Define named menus in site configuration, with links to content, taxonomy archives, custom URLs,
 and nested items. Themes declare menu locations and render the assigned menus; the default theme

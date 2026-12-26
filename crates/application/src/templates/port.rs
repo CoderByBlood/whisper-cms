@@ -71,6 +71,21 @@ impl From<TemplateProblem> for Problem {
     }
 }
 
+/// Where a template reads a field of a value, by a name that it writes itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldRead {
+    /// The template.
+    pub template: TemplateName,
+    /// Whether it is the parent theme's own, as in [`TemplateSource::original`].
+    pub original: bool,
+    /// The name of the field.
+    pub field: String,
+    /// The line, from 1.
+    pub line: u32,
+    /// The column in characters, from 1.
+    pub column: u32,
+}
+
 /// Compiles and renders the templates of a theme. Implementations are pure: the same sources give
 /// the same templates or problems, and the same templates, name, context, and settings give the
 /// same bytes or failure, on every machine.
@@ -119,6 +134,12 @@ pub trait TemplateEngine {
 
     /// The names of the templates that others include or build on, in order.
     fn parts<'t>(&self, templates: &'t Self::Templates) -> impl Iterator<Item = &'t TemplateName>;
+
+    /// Each field of the context's `value` that a template reads by a name of its own, as in
+    /// `menus.primary`, in the order of the templates and of the places in them. What a template reads
+    /// by a name that it finds out, as in `menus[name]`, is not known. A template that gives a value of
+    /// that name itself reads none.
+    fn fields_read(&self, templates: &Self::Templates, value: &str) -> Vec<FieldRead>;
 }
 
 /// An engine that is lent.
@@ -155,5 +176,9 @@ impl<E: TemplateEngine> TemplateEngine for &E {
 
     fn parts<'t>(&self, templates: &'t Self::Templates) -> impl Iterator<Item = &'t TemplateName> {
         E::parts(self, templates)
+    }
+
+    fn fields_read(&self, templates: &Self::Templates, value: &str) -> Vec<FieldRead> {
+        E::fields_read(self, templates, value)
     }
 }

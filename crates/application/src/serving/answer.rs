@@ -23,9 +23,10 @@ use crate::feeds::{self, FeedError, FeedMarkup};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
 use crate::places::CostlyPlaces;
+use crate::proposals::BeforePage;
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
-use crate::themes::{self, ActiveTheme, Shown, Themes, Wanted};
+use crate::themes::{self, ActiveTheme, Shown, Suggested, Themes, Wanted};
 use crate::visibility::Visitors;
 
 /// The site a server answers from: all of one commit, so that each answer agrees with every other.
@@ -147,11 +148,12 @@ where
     fn answer(
         &self,
         finding: Finding,
-        detour: Option<&Detour>,
+        before: &BeforePage,
         asked: impl FnOnce() -> RequestFacts,
         moment: Timestamp,
     ) -> Result<Answer, AnswerError> {
         let base = self.site.base_address();
+        let detour = before.detour.as_ref();
         let page = |wanted: &Wanted<'_>, asked: &RequestFacts| {
             let instead = match detour {
                 Some(Detour::Redirect { to, permanent }) => return Ok(moved(to, *permanent)),
@@ -159,7 +161,11 @@ where
                 None => None,
             };
             let view = self.view(moment);
-            themes::answer(&self.themes, &view, wanted, asked, instead).map(Answer::from)
+            let suggested = Suggested {
+                instead,
+                entries: &before.entries,
+            };
+            themes::answer(&self.themes, &view, wanted, asked, suggested).map(Answer::from)
         };
         let feed = |wanted: &Wanted<'_>, asked: &RequestFacts| {
             let make = || feed_or_why(feeds::make(&self.themes, &self.view(moment), wanted, asked));

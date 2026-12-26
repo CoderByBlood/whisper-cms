@@ -32,3 +32,9 @@
 {%- for one in bodies %}
 <div>{{ one.body }}</div>
 {%- endfor %}
+{%- for one in primary recursive %}
+<p>{{ one.label }}, {{ one.address }}, {{ one.current }}, {{ one.above_current }}</p>{{ loop(one.below) }}
+{%- endfor %}
+{%- if primary %}
+<p>{{ menus.primary.entries == primary }}</p>
+{%- endif %}

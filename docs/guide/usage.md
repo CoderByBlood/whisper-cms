@@ -639,7 +639,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.10
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.11
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -1015,6 +1015,45 @@ target that it lists in `of`. A refusal is that of `whisper content list`.
 | 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
 | 78 | Invalid settings or `site.toml`. |
+
+### `whisper menu show [NAME] [--at MOMENT] [--format human|json]`
+
+Shows the site's [menus](configuration.md#menus), or only the menu `NAME`, as visitors see them at a moment,
+and tells why an entry is left out. `--at` and the instance are as for `whisper content list`.
+
+```text
+$ whisper menu show
+moment: 2026-12-27T09:00:00+00:00 [UTC]
+
+main (primary)
+  Sea & Salt       /
+  About            /about/
+    The team       /about/team/
+    - Our history  pages/history: left out, its date has not come; visitors see it from 2027-01-01T08:00:00Z on
+  Boats            /category/boats/
+```
+
+The locations that the menu is assigned to are in brackets, with a note for each that the theme does not have.
+A line with `-` is an entry that visitors do not see. Entries that plugins add are not shown, as they depend on
+the page.
+
+| Reason | Meaning |
+| ------ | ------- |
+| `missing` | The site has no such item or term. |
+| `draft`, `private` | The item has this status. |
+| `scheduled` | The date of the item has not come. |
+| `parent-hidden` | Visitors do not see a page above the item. |
+| `unlisted` | The type, or a tag that is defined nowhere, has nothing that visitors see; or the posts have no page of their own beside the front page. |
+| `below-left-out` | The entry above it in the menu is left out. |
+| `empty-heading` | It leads nowhere, and nothing below it is shown. |
+
+`--format json` prints `{"outcome":"listed","commit","moment","menus"}`, as the JSON Schema
+[`docs/schemas/menu-show.schema.json`](../schemas/menu-show.schema.json) describes. Refusals and exit statuses
+are those of `whisper content list`, and also:
+
+| Status | When |
+| ------ | ---- |
+| 1 | The site has no menu `NAME` (`unknown-menu`). |
 
 ### `whisper redirect list [--at MOMENT] [--format human|json]`
 

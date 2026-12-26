@@ -4,13 +4,14 @@ use application::proposals::{Mode, Proposing};
 use domain::configuration::{BaseAddress, InvalidValue};
 use domain::html::PermittedHtml;
 use domain::proposal::{AcceptanceRules, Proposal, ProposalRules};
+use domain::theme::Locations;
 
 use super::{FakeInsertionMarkup, FakeKeptSnippets};
 
 /// [`Proposing`] with fakes.
 pub type FakeProposing = Proposing<FakeInsertionMarkup, FakeKeptSnippets>;
 
-/// What a server for visitors at `base` judges with, whose active theme has `rules`, and which
+/// What a server for visitors at `base` judges with, whose active theme has `rules` and no locations for menus, and which
 /// permits the HTML that every site does.
 ///
 /// # Errors
@@ -22,6 +23,7 @@ pub fn proposing(
 ) -> Result<FakeProposing, InvalidValue> {
     BaseAddress::parse(base).map(|base| Proposing {
         rules,
+        locations: Locations::default(),
         base,
         html: PermittedHtml::built_in(),
         mode: Mode::Serving,

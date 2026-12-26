@@ -14,7 +14,7 @@ mod inherit;
 mod lookup;
 
 pub use active::{ActiveTheme, Themes};
-pub use answer::{Chosen, Shown, SitePage, Wanted, WithoutTheme, answer};
+pub use answer::{Chosen, Shown, SitePage, Suggested, Wanted, WithoutTheme, answer};
 pub(crate) use answer::{answer_watched, step_of};
 pub use author::{Part, Share, TakeError, listed, taken};
 pub use built_in::BuiltInPages;

@@ -90,6 +90,10 @@ pub enum ProblemCode {
     UnknownParent,
     /// A setting that names a page that is not there.
     UnknownPage,
+    /// A location with a menu that the site does not have.
+    UnknownMenu,
+    /// An entry of a menu that names an item that is not there.
+    UnknownItem,
     /// A page that is its own ancestor.
     PageCycle,
     /// A page more than ten levels deep.
@@ -364,6 +368,8 @@ impl ProblemCode {
             Self::UnknownAuthor => "unknown-author",
             Self::UnknownParent => "unknown-parent",
             Self::UnknownPage => "unknown-page",
+            Self::UnknownMenu => "unknown-menu",
+            Self::UnknownItem => "unknown-item",
             Self::PageCycle => "page-cycle",
             Self::PageTooDeep => "page-too-deep",
             Self::UnknownTerm => "unknown-term",

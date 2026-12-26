@@ -16,6 +16,8 @@ import {
   Link,
   Listing,
   ListingLink,
+  MenuEntry,
+  MenuState,
   Named,
   Period,
   PostsPage,
@@ -141,6 +143,17 @@ class Said {
   beside(name: string, item: Item | null): void {
     if (item == null) this.say(name, "null");
     else this.item(name, item);
+  }
+
+  menu(name: string, entries: MenuEntry[]): void {
+    for (let index = 0; index < entries.length; index++) {
+      const entry = entries[index];
+      this.say(name + ".label", entry.label);
+      this.optional(name + ".address", entry.address);
+      this.say(name + ".current", entry.current.toString());
+      this.say(name + ".above_current", entry.aboveCurrent.toString());
+      this.menu(name + ".below", entry.below);
+    }
   }
 
   listings(listings: ListingLink[]): void {
@@ -306,6 +319,23 @@ export function ask(request: Request): Answer {
     said.items("top", Items.of("page").below("/"));
     said.items("below", Items.of("page").below("/about/").perPage(1));
     said.items("below nothing", Items.of("page").below("/nothing/"));
+  } else if (what == "menus") {
+    for (let index = 0; index < request.menus.names.length; index++) {
+      const name = request.menus.names[index];
+      const state: MenuState = request.menus.values[index];
+      said.say("menus." + name + ".assigned", state.assigned.toString());
+      said.say("menus." + name + ".entries", state.entries.toString());
+    }
+    const primary = site.menu("primary");
+    const entries = new Values();
+    if (primary != null) {
+      said.menu("primary", primary);
+      for (let index = 0; index < primary.length; index++) entries.add(primary[index]);
+    }
+    answer.with("primary", entries);
+    const footer = site.menu("footer");
+    said.optional("footer", footer == null ? null : footer.length.toString());
+    said.say("no location", (site.menu("nowhere") == null && site.lastError == null).toString());
   } else if (what == "many") {
     for (let count = 0; count < 20; count++) site.items(Items.of("page"));
     site.items(Items.of("page"));

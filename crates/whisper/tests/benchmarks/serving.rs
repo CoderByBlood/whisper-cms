@@ -21,16 +21,19 @@ use application::extensions::{
     SentFacts, TraceHeaders,
 };
 use application::index::IndexStore;
+use application::menus::{Here, for_page};
 use application::places::CostlyPlaces;
-use application::proposals::Made;
+use application::proposals::{BeforePage, Made};
 use application::repository::{SiteRepositories, SiteRepository};
 use application::serving::{AboutSite, Answer, Answers, FoundItem, ServedSite};
 use application::themes::{BuiltInPages, Themes};
+use domain::address::RequestPath;
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::feed::FeedFormat;
 use domain::ingress::{RateLimit, TrustedProxies};
-use domain::proposal::Detour;
+use domain::menu::{Entry, LocationName, Menu, MenuName, MenuTarget, Menus};
 use domain::serving_way::LoopbackAddress;
+use domain::template::Value;
 use jiff::Timestamp;
 use testkit::http::Connection;
 
@@ -52,8 +55,8 @@ impl RequestPhases for NoExtensions {
     ) {
     }
 
-    fn proposing(&self, (): &mut ()) -> Option<Detour> {
-        None
+    fn proposing(&self, (): &mut ()) -> BeforePage {
+        BeforePage::default()
     }
 
     fn endpoints(&self) -> &Registered {
@@ -109,6 +112,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
         at_most: None,
         site: Some(Which::Full),
         work: feed,
+    },
+    Benchmark {
+        name: "serving/menus",
+        rounds: 2_000,
+        tolerance: None,
+        at_most: None,
+        site: Some(Which::Full),
+        work: menus,
     },
     Benchmark {
         name: "serving/endpoint",
@@ -196,7 +207,7 @@ fn warm(served: &Served, moment: Timestamp, count: u32) -> Result<(), String> {
         let path = unmoved(usize::try_from(place).map_err(text)?);
         let finding = served.find(&path, None, moment).map_err(text)?;
         let answer = served
-            .answer(finding, None, || asked(&path), moment)
+            .answer(finding, &BeforePage::default(), || asked(&path), moment)
             .map_err(text)?;
         expect(matches!(answer, Answer::BuiltIn(_)), (path, answer))
     })
@@ -240,7 +251,7 @@ fn answer(folder: &Path, rounds: u32) -> Result<Duration, String> {
         };
         let finding = served.find(&request, None, moment).map_err(text)?;
         let answer = served
-            .answer(finding, None, || asked(&request), moment)
+            .answer(finding, &BeforePage::default(), || asked(&request), moment)
             .map_err(text)?;
         expect(right(&answer), (request, &answer))
     })
@@ -258,10 +269,48 @@ fn feed(folder: &Path, rounds: u32) -> Result<Duration, String> {
         };
         let finding = served.find(path, None, moment).map_err(text)?;
         let answer = served
-            .answer(finding, None, || asked(path), moment)
+            .answer(finding, &BeforePage::default(), || asked(path), moment)
             .map_err(text)?;
         let right = matches!(&answer, Answer::Page(page) if page.html.contains("urn:uuid:"));
         expect(right, (path, answer))
+    })
+}
+
+/// Gives two locations a menu of a hundred entries on pages that one of them leads to, kept from the first
+/// time (specs/034-navigation-menus SC-007).
+fn menus(folder: &Path, rounds: u32) -> Result<Duration, String> {
+    let mut served = served(&Site::full(folder), folder)?;
+    let moment = MOMENT.parse().map_err(text)?;
+    let entries = (0..100).map(|place| {
+        let path = format!("{}/p{}", (MOVED + 2 * place) % 10, MOVED + 2 * place);
+        let path = ContentPath::new(&path).map_err(text)?;
+        let target = MenuTarget::Item(ContentId::new(ContentKind::Post, path));
+        Entry::new(None, Some(target), Vec::new()).map_err(text)
+    });
+    let menu = Menu::new(entries.collect::<Result<_, _>>()?).map_err(text)?;
+    let name = MenuName::new("main").map_err(text)?;
+    let locations = ["primary", "footer"].map(LocationName::new);
+    let locations = locations.into_iter().collect::<Result<Vec<_>, _>>();
+    let locations = locations.map_err(text)?;
+    let assigned = locations
+        .iter()
+        .map(|location| (location.clone(), name.clone()));
+    let menus = Menus::new([(name.clone(), menu)].into(), assigned.collect()).map_err(text)?;
+    served.site = served.site.with_menus(menus);
+    timed(rounds, |round| {
+        let place = usize::try_from(round % 100).map_err(text)?;
+        let request = RequestPath::parse(&unmoved(place), served.site.base_address());
+        let page = request.map_err(text)?.key();
+        let here = Here {
+            page: &page,
+            query: None,
+        };
+        let menus = served.view(moment).menus().map_err(text)?;
+        let shown = for_page(&menus, &locations, Some(here)).value();
+        let entries = shown.part("footer").and_then(|menu| menu.part("entries"));
+        let marked = entries.and_then(|entries| entries.entries().nth(place));
+        let current = marked.and_then(|entry| entry.part("current"));
+        expect(current == Some(&Value::Bool(true)), marked)
     })
 }
 

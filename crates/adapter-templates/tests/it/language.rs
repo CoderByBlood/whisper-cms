@@ -564,3 +564,133 @@ fn the_templates_that_others_include_or_build_on_are_known() {
         .collect();
     assert_eq!(parts, ["layout", "parts/deep", "parts/item"]);
 }
+
+/// specs/034-navigation-menus contracts/host-interface.md, *Recursive loops*.
+#[test]
+fn a_recursive_loop_calls_itself_only_alone_and_where_it_begins() {
+    let call = ProblemCode::TemplateUnknownTag;
+    let place = ProblemCode::TemplateUnsafePlace;
+    let branches = ProblemCode::TemplateBranches;
+    let syntax = ProblemCode::TemplateSyntax;
+    let tag = "{% for x in xs recursive %}";
+    let recursive = |inside: &str| format!("{tag}{inside}{{% endfor %}}");
+    let at = |code, column: usize| {
+        let column = u32::try_from(tag.len() + column).unwrap();
+        problems(&[(code, 1, column)])
+    };
+    let cases = [
+        // Not alone.
+        ("{{ loop(xs) ~ x }}", at(call, 8)),
+        ("{{ loop(xs)|upper }}", at(call, 8)),
+        ("{{ [loop(xs)] }}", at(call, 9)),
+        ("{% if loop(xs) %}{% endif %}", at(call, 11)),
+        ("{% set y = loop(xs) %}", at(call, 16)),
+        ("{{ loop(xs)(xs) }}", at(call, 12)),
+        ("{{ loop(loop(xs)) }}", at(call, 13)),
+        ("{{ loop() }}", at(syntax, 1)),
+        ("{{ loop(xs, xs) }}", at(syntax, 1)),
+        // Not directly in the loop.
+        ("{% for y in xs %}{{ loop(xs) }}{% endfor %}", at(call, 25)),
+        ("{% else %}{{ loop(xs) }}", at(call, 18)),
+        ("{% block b %}{{ loop(xs) }}{% endblock %}", at(call, 21)),
+        // Not where the loop begins.
+        ("<p title=\"{{ loop(xs) }}\"></p>", at(place, 11)),
+        ("<p {{ loop(xs) }}></p>", at(place, 4)),
+        ("<style>{{ loop(xs) }}</style>", at(place, 8)),
+        ("<!-- {{ loop(xs) }} -->", at(place, 6)),
+    ];
+    for (inside, expected) in cases {
+        assert_eq!(page(&recursive(inside)), expected, "{inside}");
+    }
+    let whole = [
+        ("{{ loop(xs) }}".to_owned(), problems(&[(call, 1, 8)])),
+        (
+            "{% for x in xs %}{{ loop(xs) }}{% endfor %}".to_owned(),
+            problems(&[(call, 1, 25)]),
+        ),
+        (recursive("<b"), problems(&[(branches, 1, 1)])),
+        (recursive("a{% else %}<b"), problems(&[(branches, 1, 1)])),
+        // The word is a value where one is missing.
+        (
+            "{% for x in recursive %}{% else %}none{% endfor %}".to_owned(),
+            Page("none".to_owned()),
+        ),
+        (
+            "{% for x in f.recursive %}{% else %}none{% endfor %}".to_owned(),
+            Page("none".to_owned()),
+        ),
+        (
+            "{% for x in xs if recursive %}{% else %}none{% endfor %}".to_owned(),
+            Page("none".to_owned()),
+        ),
+        (
+            "{% for x recursive %}{% endfor %}".to_owned(),
+            problems(&[(syntax, 1, 1)]),
+        ),
+        // Without a call, and with loops of its own, it is a loop as any other.
+        (
+            recursive("{{ x }}{% for y in xs %}{{ loop.index }}{% endfor %}"),
+            Page("ab12cd12".to_owned()),
+        ),
+        // What it is called with has to be a list.
+        (
+            recursive("{{ loop(7) }}"),
+            Stopped(RenderReason::WrongKind, "page".to_owned(), 1, 13),
+        ),
+    ];
+    for (text, expected) in whole {
+        assert_eq!(page(&text), expected, "{text}");
+    }
+}
+
+/// specs/034-navigation-menus research R7.
+#[test]
+fn the_fields_of_a_value_that_templates_read_are_told_where_they_are() {
+    let read = |text: &str| -> Vec<(String, u32, u32)> {
+        let name = TemplateName::new("page").unwrap();
+        let source = TemplateSource {
+            name: &name,
+            file: &PathBuf::from("page.html"),
+            text: text.as_bytes(),
+            original: false,
+        };
+        let compiled = Templates.compile(TemplateLanguage::Jinja, &[source], &[]);
+        let read = Templates
+            .fields_read(&compiled.unwrap(), "menus")
+            .into_iter();
+        read.map(|one| (one.field, one.line, one.column)).collect()
+    };
+    let one = |field: &str, column| vec![(field.to_owned(), 1, column)];
+    for (text, expected) in [
+        ("é{{ menus.a.entries }}", one("a", 5)),
+        ("{{ menus[\"a-b\"] }}", one("a-b", 4)),
+        ("{% for x in menus.a %}{% endfor %}", one("a", 13)),
+        ("{% with x = menus.a %}{% endwith %}", one("a", 13)),
+        ("{% set x = menus.a %}", one("a", 12)),
+        ("{% if menus.a %}{% endif %}", one("a", 7)),
+        (
+            "{% raw %}{{ menus.a }}{% endraw %}{# menus.a #}",
+            Vec::new(),
+        ),
+        (
+            "{{ menus }}{{ menus[x] }}{{ menus[0] }}{{ x.menus.a }}",
+            Vec::new(),
+        ),
+        (
+            "{{ menus[\"a\" ~ x] }}{{ menus[\"\\n\"] }}{{ \"menus.a\" }}",
+            Vec::new(),
+        ),
+        // What it gives itself is its own.
+        ("{% set menus = x %}{{ menus.a }}", Vec::new()),
+        (
+            "{% with y = 1, menus = x %}{{ menus.a }}{% endwith %}",
+            Vec::new(),
+        ),
+        (
+            "{% for k, menus in x|items %}{{ menus.a }}{% endfor %}",
+            Vec::new(),
+        ),
+    ] {
+        assert_eq!(read(text), expected, "{text}");
+    }
+}

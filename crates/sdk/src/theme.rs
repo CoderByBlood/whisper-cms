@@ -30,6 +30,7 @@
 mod answer;
 mod feed;
 mod found;
+mod menu;
 mod request;
 mod section;
 mod site;
@@ -43,6 +44,7 @@ pub use feed::{Feed, Feeds};
 pub use found::{
     Around, FieldValue, Found, Html, Item, Link, Listing, ListingLink, Period, PostsPage, Term,
 };
+pub use menu::{MenuEntry, MenuState};
 pub use request::{Request, SiteFacts};
 #[doc(hidden)]
 pub use section::{section, section_len};

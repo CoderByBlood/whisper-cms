@@ -536,6 +536,10 @@ fn a_theme_says_what_it_accepts() -> TestResult {
     ];
     assert_eq!(feeds.accepts, AcceptanceRules::default().with_feeds(said));
     assert_eq!(feeds.host.to_string(), "^0.3.8");
+    let menus =
+        compose(&[("menus", false)], &theme)?.map_err(|problems| format!("{problems:?}"))?;
+    assert!(!menus.accepts.accepts_entries());
+    assert_eq!(menus.host.to_string(), "^0.3.11");
     let all = compose(&[("scripts", true)], &theme)?.map_err(|problems| format!("{problems:?}"))?;
     assert_eq!(all.accepts, AcceptanceRules::default());
     assert_eq!(all.host.to_string(), "^0.3");
@@ -935,8 +939,25 @@ fn a_theme_says_what_it_does_with_templates() -> TestResult {
         "{}",
         manifest.to_toml()
     );
+    let places = json!({"locations": {
+        "side": {"description": "A \"side\" bar"},
+        "primary": {"description": "Above"},
+    }});
+    let manifest = said(places, &theme)?.map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(manifest.host.to_string(), "^0.3.11");
+    assert!(!manifest.templates.is_used());
+    let tables = "\n[templates.locations.primary]\ndescription = \"Above\"\n\
+                  \n[templates.locations.side]\ndescription = \"A \\\"side\\\" bar\"\n";
+    assert!(
+        manifest.to_toml().ends_with(tables),
+        "{}",
+        manifest.to_toml()
+    );
     // Nothing said needs nothing new.
-    for nothing in [json!({}), json!({"hierarchy": false, "offers": {}})] {
+    for nothing in [
+        json!({}),
+        json!({"hierarchy": false, "offers": {}, "locations": {}}),
+    ] {
         let manifest = said(nothing, &theme)?.map_err(|problems| format!("{problems:?}"))?;
         assert_eq!(manifest.templates, Templates::default());
         assert_eq!(manifest.host.to_string(), "^0.3");
@@ -953,25 +974,63 @@ fn a_theme_says_what_it_does_with_templates() -> TestResult {
     Ok(())
 }
 
+/// The problems of an AssemblyScript project that says `templates` about them.
+fn problems_of(templates: serde_json::Value) -> Vec<String> {
+    let raw = RawSettings {
+        templates: Some(templates),
+        ..raw()
+    };
+    let problems = ProjectSettings::new(Language::AssemblyScript, &raw).err();
+    let problems = told(&problems.unwrap_or_default());
+    let messages = problems.into_iter().map(|(setting, code, message)| {
+        assert_eq!((setting, code), (Setting::Templates, "invalid-value"));
+        message
+    });
+    // As the order of the settings depends on what reads them.
+    let mut messages: Vec<_> = messages.collect();
+    messages.sort();
+    messages
+}
+
+/// Where [`problems_of`] finds them.
+const OF: &str = "of `whispercms.templates`";
+
+#[test]
+fn every_problem_of_the_locations_of_a_project_is_told() {
+    let (problems, of) = (problems_of, OF);
+    let location = |json: serde_json::Value| problems(json!({"locations": {"side": json}}));
+    assert_eq!(
+        location(json!("x")),
+        [format!("`locations.side` {of} must be a table")]
+    );
+    assert_eq!(
+        location(json!({})),
+        [format!("`locations.side.description` {of} is required")]
+    );
+    assert_eq!(
+        location(json!({"description": 1, "name": "x"})),
+        [
+            format!("`locations.side.description` {of} must be text"),
+            format!("`locations.side.name` {of} is no setting of templates"),
+        ]
+    );
+    let named = problems(json!({"locations": {"side-bar": {"description": "x"}}}));
+    assert_eq!(named.len(), 1, "{named:?}");
+    let many = |count: usize| {
+        let all = (0..count).map(|at| (format!("l{at}"), json!({"description": "x"})));
+        problems(json!({"locations": all.collect::<serde_json::Map<_, _>>()}))
+    };
+    assert_eq!(many(16), Vec::<String>::new());
+    assert_eq!(
+        many(17),
+        [format!("`locations` {of} must have at most 16 entries")]
+    );
+}
+
 #[test]
 fn every_problem_of_what_is_said_about_templates_is_told() {
-    let problems = |templates: serde_json::Value| -> Vec<String> {
-        let raw = RawSettings {
-            templates: Some(templates),
-            ..raw()
-        };
-        let problems = ProjectSettings::new(Language::AssemblyScript, &raw).err();
-        let problems = told(&problems.unwrap_or_default());
-        let messages = problems.into_iter().map(|(setting, code, message)| {
-            assert_eq!((setting, code), (Setting::Templates, "invalid-value"));
-            message
-        });
-        // As the order of the settings depends on what reads them.
-        let mut messages: Vec<_> = messages.collect();
-        messages.sort();
-        messages
-    };
-    let of = "of `whispercms.templates`";
+    let problems = problems_of;
+    let of = OF;
     assert_eq!(
         problems(json!(true)),
         ["`whispercms.templates` must be a table"]

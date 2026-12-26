@@ -16,6 +16,8 @@ use crate::index::{
     ContentIndex, FieldQuery, IndexError, IndexedItem, IndexedTerm, Matches, QueryError, Search,
 };
 
+use crate::serving::Validity;
+
 mod list;
 mod redirects;
 mod render;
@@ -556,6 +558,18 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
                     ..term
                 })
             })
+        })
+    }
+
+    /// The item `id` as [`Self::item`] gives it, and the moments at which that is the same.
+    pub(crate) fn item_noting(
+        &self,
+        id: &ContentId,
+    ) -> Result<(Option<IndexedItem>, Validity), IndexError> {
+        self.index.get(id).map(|found| {
+            let visible_from = found.as_ref().map(|item| item.visible_from);
+            let validity = visible_from.map(|from| Validity::of(from, self.moment));
+            (self.visible(found), validity.unwrap_or_default())
         })
     }
 

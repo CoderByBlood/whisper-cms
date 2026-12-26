@@ -43,6 +43,7 @@ fn bus(a: &[&str], b: &[&str], rules: Option<AcceptanceRules>, mode: Mode) -> Bu
     let own = proposing("https://example.com/", rules).unwrap();
     let judging = Proposing {
         rules: own.rules,
+        locations: own.locations,
         base: own.base,
         html: own.html,
         mode,
@@ -66,9 +67,9 @@ fn visit(served: &Served, bus: &impl RequestPhases, path: &str) -> (Answer, Stri
     };
     let finding = served.find(path, None, now()).unwrap();
     let observed = bus.observe(finding.feed, || (asked(), None));
-    let (proposed, detour) = bus.propose(observed);
+    let (proposed, before) = bus.propose(observed);
     let make = || {
-        let answer = served.answer(finding, detour.as_ref(), asked, now());
+        let answer = served.answer(finding, &before, asked, now());
         answer.unwrap()
     };
     let (answered, mut answer) = bus.answer(proposed, make, |answer| match answer {
@@ -423,7 +424,7 @@ fn detour(bus: &Bus, feed: Option<FeedFormat>) -> Option<Detour> {
         query: None,
         headers: Vec::new(),
     };
-    bus.propose(bus.observe(feed, || (request, None))).1
+    bus.propose(bus.observe(feed, || (request, None))).1.detour
 }
 
 #[test]
@@ -433,4 +434,14 @@ fn a_detour_is_judged_by_what_the_request_is_for() {
     let bus = bus(&[r#"{"status":410}"#], &[], Some(rules), Mode::Serving);
     assert!(detour(&bus, Some(FeedFormat::Atom)).is_some());
     assert_eq!(detour(&bus, None), None);
+}
+
+/// specs/034-navigation-menus: a feed has no menus.
+#[test]
+fn an_entry_of_a_menu_is_not_for_a_feed() {
+    let entry = crate::proposal_events::entry("a", 0);
+    for path in ["/category/news/feed/", "/feed/"] {
+        let (_, told) = page(&site(), &accepting(&[&entry], &[]), path);
+        assert_eq!(told, "acme/a menu primary not-here", "{path}");
+    }
 }

@@ -21,9 +21,12 @@ fn show(request: &Request, site: &impl Site) -> Answer {
     // For the end of the page. A site that does not grant `read-content` has pages without these links.
     let listings = site.listings();
     let top = Items::of("page").below("/").per_page(MOST_AT_THE_TOP);
-    if listings.is_ok() && site.items(&top).is_ok() {
+    // A menu there takes their place, so that the pages need not be looked up.
+    let menu = request.menus.get("footer").is_some_and(|menu| menu.assigned);
+    if !menu && listings.is_ok() && site.items(&top).is_ok() {
         answer = answer.value("listings", "lookup.1").value("top", "lookup.2");
     }
+    let asked = if menu { 1 } else { 2 };
     let listings = listings.unwrap_or_default();
     let home = found.kind() == "home";
     if let Some(list) = found.clone().listing() {
@@ -43,7 +46,8 @@ fn show(request: &Request, site: &impl Site) -> Answer {
     }
     let front = found.front();
     if let Some(item) = found.item() {
-        return beside(answer, site, &item, &own_address(&item, front, &request.site.home))
+        let address = own_address(&item, front, &request.site.home);
+        return beside(answer, site, (&item, &address), asked)
             .with("heading", item.title)
             .value("item", "found.item");
     }
@@ -54,14 +58,16 @@ fn show(request: &Request, site: &impl Site) -> Answer {
         .with("gone", status == 410)
 }
 
-/// `answer` with what is around `item`, which has a date, or else with what is below it. It is at `address`.
-fn beside(answer: Answer, site: &impl Site, item: &Item, address: &str) -> Answer {
+/// `answer` with what is around the item, which has a date, or else with what is below it. It is at `address`, and
+/// the site was `asked` so many questions before.
+fn beside(answer: Answer, site: &impl Site, (item, address): (&Item, &str), asked: u8) -> Answer {
+    let lookup = |more: u8| format!("lookup.{}", asked + more);
     match site.around(address) {
-        Ok(Some(_)) => answer.value("around", "lookup.3"),
+        Ok(Some(_)) => answer.value("around", &lookup(1)),
         Ok(None) => {
             let below = Items::of(&item.type_name).below(address);
             match site.items(&below.per_page(MOST_BELOW)) {
-                Ok(_) => answer.value("below", "lookup.4"),
+                Ok(_) => answer.value("below", &lookup(2)),
                 Err(_) => answer,
             }
         }

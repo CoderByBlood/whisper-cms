@@ -25,7 +25,9 @@ use std::io;
 use std::path::PathBuf;
 
 use application::configuration::ProblemCode;
-use application::templates::{RenderSettings, TemplateEngine, TemplateProblem, TemplateSource};
+use application::templates::{
+    FieldRead, RenderSettings, TemplateEngine, TemplateProblem, TemplateSource,
+};
 use domain::template::{
     PARENT, RenderFailure, RenderReason, TemplateLanguage, TemplateLimits, TemplateName, Value,
 };
@@ -205,6 +207,27 @@ impl TemplateEngine for Templates {
 
     fn parts<'t>(&self, templates: &'t Compiled) -> impl Iterator<Item = &'t TemplateName> {
         templates.parts.iter()
+    }
+
+    fn fields_read(&self, templates: &Compiled, value: &str) -> Vec<FieldRead> {
+        let sources = templates.sources.values();
+        let reads = sources.flat_map(|source| {
+            // It was read before, when it was compiled.
+            let items = lex::lex(&source.text).unwrap_or_default();
+            let fields = parse::fields(&items, value).into_iter();
+            let reads = fields.map(|(at, field)| {
+                let (line, column) = position(&source.text, at);
+                FieldRead {
+                    template: source.name.clone(),
+                    original: source.original,
+                    field: field.to_owned(),
+                    line,
+                    column,
+                }
+            });
+            reads.collect::<Vec<_>>()
+        });
+        reads.collect()
     }
 }
 

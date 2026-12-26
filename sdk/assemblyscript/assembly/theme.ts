@@ -165,6 +165,8 @@ export class Request {
   site: SiteFacts = new SiteFacts();
   /** What was found: a kind of page, or `address` for an address of the theme's own. */
   found: string = "";
+  /** What each location that the theme declares has, by its name; nothing in a feed. */
+  menus: Named<MenuState> = new Named<MenuState>();
 
   /** The first value called `name` in the query, or `null`. */
   query(name: string): string | null {
@@ -213,6 +215,15 @@ export function readRequest(length: i32): Request | null {
     request.headers.origin = optional(headers, "origin");
     request.headers.referer = optional(headers, "referer");
     request.headers.userAgent = optional(headers, "user-agent");
+  }
+  const menus = inner(object, "menus");
+  if (menus != null) {
+    for (let index = 0; index < menus.names.length; index++) {
+      const state = new MenuState();
+      state.assigned = truth(menus.values[index], "assigned");
+      state.entries = number(menus.values[index], "entries");
+      request.menus.add(menus.names[index], state);
+    }
   }
   const site = inner(object, "site");
   if (site != null) {
@@ -695,6 +706,54 @@ export function listings(objects: Json[]): ListingLink[] {
     listings.push(listing);
   }
   return listings;
+}
+
+/** Whether a location of the theme has a menu, and how much is in it. */
+export class MenuState {
+  /** Whether the site assigned a menu to it. */
+  assigned: bool = false;
+  /** How many entries are at the top, those that plugins add included. */
+  entries: i32 = 0;
+}
+
+/** An entry of a menu, as `site.menu` gives it and as templates have it. */
+export class MenuEntry {
+  /** What visitors read. */
+  label: string = "";
+  /** Where it leads; `null` for a heading. */
+  address: string | null = null;
+  /** Whether it leads to the page that is shown. */
+  current: bool = false;
+  /** Whether an entry below it does. */
+  aboveCurrent: bool = false;
+  /** The entries below it. */
+  below: MenuEntry[] = [];
+
+  /** The entry as JSON. */
+  json(): string {
+    return new Fields()
+      .set("label", this.label)
+      .set("address", this.address)
+      .set("current", this.current)
+      .set("above_current", this.aboveCurrent)
+      .set("below", all<MenuEntry>(this.below))
+      .json();
+  }
+}
+
+/** The entries of a menu that `objects` are. */
+export function menuEntries(objects: Json[]): MenuEntry[] {
+  const entries: MenuEntry[] = [];
+  for (let index = 0; index < objects.length; index++) {
+    const entry = new MenuEntry();
+    entry.label = text(objects[index], "label");
+    entry.address = optional(objects[index], "address");
+    entry.current = truth(objects[index], "current");
+    entry.aboveCurrent = truth(objects[index], "above_current");
+    entry.below = menuEntries(list(objects[index], "below"));
+    entries.push(entry);
+  }
+  return entries;
 }
 
 /** The feed that is asked for. Every address in it is a whole one. */

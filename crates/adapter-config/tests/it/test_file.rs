@@ -733,6 +733,7 @@ proposals = [
     { header = ["x-robots-tag", "noindex"] },
     { redirect = "/new/", permanent = true },
     { insert = "body-end", script = "https://other.example/s.js?v=1", data = { site = "a" } },
+    { menu = "primary", at = "end", entry = { label = "Shop", address = "/shop/", below = [{ label = "Boats", address = "/shop/boats/" }] }, when = { path = "/blog/" } },
 ]
 refused = { source = 1, too-many = 2 }
 "#;
@@ -744,6 +745,7 @@ refused = { source = 1, too-many = 2 }
         r#"{"header":["x-robots-tag","noindex"]}"#,
         r#"{"redirect":"/new/","permanent":true}"#,
         r#"{"insert":"body-end","script":"https://other.example/s.js?v=1","data":{"site":"a"}}"#,
+        r#"{"menu":"primary","at":"end","entry":{"label":"Shop","address":"/shop/","below":[{"label":"Boats","address":"/shop/boats/"}]},"when":{"path":"/blog/"}}"#,
     ];
     let expect = &file.tests[0].steps[0].expect;
     assert_eq!(expect.proposals, Some(expected.map(proposal).into()));
@@ -796,7 +798,13 @@ fn a_proposal_that_a_server_refuses_is_refused_at_its_place() {
         // The query is no part of the path.
         (
             theme(&format!("proposals = [{{ {from}, redirect = \"/a/\" }}]")),
-            "8:14: this proposal would be refused as `address`: a redirect must lead to another address of the site, and an address in a feed begins with `/` or `https://`",
+            "8:14: this proposal would be refused as `address`: a redirect must lead to another address of the site, an address in a feed begins with `/` or `https://`, and one in a menu begins with `/`, `https://`, `http://`, `mailto:`, or `tel:`",
+        ),
+        (
+            theme(&format!(
+                "proposals = [{{ {from}, menu = \"primary\", at = \"end\", entry = {{ label = \"\", address = \"/\" }} }}]"
+            )),
+            "8:14: this proposal would be refused as `value`: one of its values is not permitted",
         ),
         (
             theme("proposals = [{ status = 410 }]"),
@@ -828,7 +836,7 @@ fn a_proposal_that_a_server_refuses_is_refused_at_its_place() {
                 "response.answering",
                 "expect.proposals = [{ status = 410 }]",
             ),
-            "6:21: this proposal would be refused as `too-late`: a status or a redirect is possible only before the page is made",
+            "6:21: this proposal would be refused as `too-late`: a status, a redirect, or an entry of a menu is possible only before the page is made",
         ),
         (
             plugin(

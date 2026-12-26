@@ -6,8 +6,9 @@ use std::cell::LazyCell;
 use domain::proposal::{
     AcceptanceRules, AddedHeader, Decision, Insertion, Joining, Place, Proposal, ProposalLimits,
 };
+use domain::theme::Locations;
 
-use super::{PagePlaces, Proposing};
+use super::{PagePlaces, Proposing, decide_entries};
 use crate::feeds::{Adding, FeedFault, FeedMarkup, FeedRules, FeedSource, Inserted, spliced};
 use crate::themes::SitePage;
 
@@ -24,8 +25,8 @@ pub struct Judgement {
     feed: Option<String>,
 }
 
-/// What becomes of `proposals` for `page`, which was asked for at `path`, when its theme has `rules`.
-/// They come in the order in which one goes before another. `places` finds the places of the page, and
+/// What becomes of `proposals` for `page`, which was asked for at `path`, when its theme has `rules`
+/// and `locations`. They come in the order in which one goes before another. `places` finds the places of the page, and
 /// is asked only if something is to be inserted.
 ///
 /// Pure: the same page, places, proposals, and rules give the same result. Another answer than the
@@ -36,7 +37,7 @@ pub fn judge<'a>(
     path: &str,
     places: impl FnOnce(&str) -> PagePlaces,
     proposals: impl IntoIterator<Item = &'a Proposal>,
-    rules: &AcceptanceRules,
+    (rules, locations): (&AcceptanceRules, &Locations),
 ) -> Judgement {
     let places = LazyCell::new(|| places(&page.html));
     let mut judgement = Judgement::default();
@@ -44,6 +45,13 @@ pub fn judge<'a>(
     let mut size = 0;
     for proposal in proposals {
         let decision = match proposal {
+            // The page was made with those that it has.
+            Proposal::Menu(one) => {
+                let theme = (rules, locations);
+                let decided = decide_entries([one], theme, page.kind.as_ref(), path);
+                judgement.decisions.extend(decided);
+                continue;
+            }
             Proposal::Insertion(one) if matches!(one.place(), Place::Feed(_)) => Decision::NotHere,
             _ if !rules.accepts(proposal, false) => Decision::Discarded,
             Proposal::Detour(_) => Decision::Conflict,
@@ -94,6 +102,7 @@ pub(super) fn judge_feed<X: FeedMarkup, K>(
         let accepted = rules.accepts(proposal, true);
         let decision = match proposal {
             Proposal::Insertion(one) if !matches!(one.place(), Place::Feed(_)) => Decision::NotHere,
+            Proposal::Menu(_) => Decision::NotHere,
             Proposal::Insertion(one) if accepted => {
                 wanted.push((number, one));
                 Decision::NoPlace

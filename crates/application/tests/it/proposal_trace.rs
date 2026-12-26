@@ -1,6 +1,8 @@
 //! What a developer is shown of a request in development mode (specs/026-plugin-response-proposals
 //! US6, contracts/http.md, *Development mode*).
 
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
 use application::extensions::{Invocation, RequestPhases, TraceHeaders};
 use application::proposals::{Made, Mode};
 use application::themes::{Chosen, SitePage};
@@ -19,14 +21,14 @@ const RECEIVED: [&str; 1] = ["request.received"];
 /// The page `html` of the theme's route `post`, as `bus` shows it to a visitor of `/a/`, with what was
 /// proposed instead of it, and the headers of the trace.
 pub fn visit(bus: &Bus, html: &str) -> (SitePage, Option<Detour>, TraceHeaders) {
-    let (proposed, detour) = bus.propose(bus.observe(None, || facts("/a/")));
+    let (proposed, before) = bus.propose(bus.observe(None, || facts("/a/")));
     let made = || SitePage {
         route: Some("GET post".to_owned()),
         ..site_page(html)
     };
     let (answered, mut page) = bus.answer(proposed, made, answer_facts);
     let (_, trace) = bus.apply(answered, Made::Page(&mut page));
-    (page, detour, trace)
+    (page, before.detour, trace)
 }
 
 /// The header `name` of `trace`, with the times of handlers, which differ, taken out.
@@ -255,4 +257,43 @@ fn a_call_that_was_refused_too_often_is_one_entry() {
     let told = header(&trace, "x-whisper-proposals").unwrap();
     let reason = ProposalRefusal::Malformed.as_str();
     assert_eq!(told, format!("acme/a refused:{reason} 20x"));
+}
+
+/// What a developer is told of an entry for a menu of a theme with `rules`, when `answer` came of the request.
+fn told_of_an_entry(rules: Option<&AcceptanceRules>, dry_run: bool, answer: Made<'_>) -> String {
+    let entry = crate::proposal_events::entry("SECRET", 0);
+    let sandbox = making(FakeSandbox::default(), "acme/a", &[&entry]);
+    let mode = Mode::Development { dry_run };
+    let bus = bus_with(&[("acme/a", &RECEIVED[..])], sandbox, rules.cloned(), mode);
+    let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")));
+    let (answered, _) = bus.answer(proposed, || site_page(PAGE), answer_facts);
+    let (_, trace) = bus.apply(answered, answer);
+    header(&trace, "x-whisper-proposals").unwrap()
+}
+
+/// specs/034-navigation-menus FR-038.
+#[test]
+fn an_entry_of_a_menu_is_told_with_its_location_and_what_became_of_it() {
+    let accepting = &AcceptanceRules::default();
+    let refusing = &AcceptanceRules::refusing([AcceptanceRule::Menus]);
+    let page = &mut site_page(PAGE);
+    for dry_run in [false, true] {
+        for (rules, answer, decision) in [
+            // The theme of these tests has no locations.
+            (Some(accepting), Made::Page(page), "no-place"),
+            (Some(accepting), Made::Detour(None), "conflict"),
+            (Some(accepting), Made::Detour(Some("GET post")), "conflict"),
+            (Some(refusing), Made::Detour(None), "discarded"),
+            (Some(refusing), Made::Detour(Some("GET post")), "discarded"),
+            (Some(accepting), Made::Endpoint, "no-theme"),
+            (None, Made::Detour(None), "no-theme"),
+        ] {
+            let expected = format!("acme/a menu primary {decision}");
+            assert_eq!(told_of_an_entry(rules, dry_run, answer), expected);
+        }
+        for (rules, decision) in [(Some(refusing), "discarded"), (None, "no-theme")] {
+            let told = told_of_an_entry(rules, dry_run, Made::Page(page));
+            assert_eq!(told, format!("acme/a menu primary {decision}"));
+        }
+    }
 }

@@ -1,4 +1,4 @@
-//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.10,
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.11,
 //! [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk), and [`theme`], with which
 //! a theme answers visitors' requests (specs/025-theme-runtime).
 //!
@@ -28,6 +28,7 @@ mod endpoint;
 mod events;
 pub mod feed;
 mod host;
+mod menu_item;
 mod plugin;
 mod plugin_event;
 mod proposal;
@@ -49,6 +50,7 @@ pub use events::{
     ResponseSent, SystemStarted, SystemStopping,
 };
 pub use host::{Host, Level, LogError, ReadError};
+pub use menu_item::{MenuInsert, MenuItem};
 pub use plugin_event::{EmitError, EmitRefusal, Emits, PluginEvent, PluginValue};
 pub use proposal::{
     BodyEntry, Entry, HeadEntry, Header, Html, Insert, Link, Meta, Proposal, Propose, ProposeError,
@@ -67,8 +69,8 @@ pub use service::{
 /// events or listens to other plugins `^0.3.3`, that of one with endpoints `^0.3.4`, that of one that calls
 /// services `^0.3.5`, that of one with settings `^0.3.6`, that of a theme with the route `search` `^0.3.7`,
 /// that of a theme with a route for feeds `^0.3.8`, and that of a theme that says something about its templates
-/// `^0.3.9`, which `whisper extension build` writes by itself.
-/// On a host of before feeds, nothing that a plugin adds to them is taken.
+/// `^0.3.9`, and about menus `^0.3.11`, which `whisper extension build` writes by itself.
+/// On a host of before feeds or menus, nothing that a plugin adds to them is taken.
 ///
 /// ```
 /// assert_eq!(whispercms::HOST_INTERFACE, "^0.3");

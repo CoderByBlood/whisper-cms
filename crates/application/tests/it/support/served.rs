@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use application::extensions::RequestFacts;
 use application::index::{IndexBuild, IndexStore, IndexedItem, IndexedTerm};
 use application::places::CostlyPlaces;
+use application::proposals::BeforePage;
 use application::serving::{AboutSite, Answer, AnswerError, Answers as _, ServedSite};
 use application::themes::{BuiltInPages, Themes};
 use domain::address::Permalinks;
@@ -155,5 +156,6 @@ pub fn ask(served: &Served, request: &str, moment: Timestamp) -> Result<Answer, 
         query: query.map(str::to_owned),
         headers: Vec::new(),
     };
-    served.answer(served.find(path, query, moment)?, None, asked, moment)
+    let finding = served.find(path, query, moment)?;
+    served.answer(finding, &BeforePage::default(), asked, moment)
 }

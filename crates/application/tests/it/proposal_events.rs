@@ -14,6 +14,7 @@ use application::serving::FoundItem;
 use application::themes::SitePage;
 use domain::content::ContentKind;
 use domain::extension::{Capability, Ending, HostCall, Need, PluginOrder};
+use domain::feed::FeedFormat;
 use domain::policy::Grants;
 use domain::proposal::{AcceptanceRules, Detour, ProposalRefusal};
 use domain::repository::CommitId;
@@ -130,11 +131,11 @@ pub fn answer_facts(page: &SitePage) -> AnswerFacts {
 
 /// The page that a visitor of `path` gets of `bus`, and what plugins proposed instead of it.
 pub fn visit(bus: &Bus, path: &str) -> (SitePage, Option<Detour>) {
-    let (proposed, detour) = bus.propose(bus.observe(None, || facts(path)));
+    let (proposed, before) = bus.propose(bus.observe(None, || facts(path)));
     let (answered, mut page) = bus.answer(proposed, || site_page(PAGE), answer_facts);
     let (_, trace) = bus.apply(answered, Made::Page(&mut page));
     assert_eq!(trace, []);
-    (page, detour)
+    (page, before.detour)
 }
 
 pub fn text(place: &str, text: &str) -> String {
@@ -272,8 +273,8 @@ fn without_an_active_theme_or_a_page_nothing_is_applied() {
         query: None,
         headers: Vec::new(),
     };
-    let (proposed, detour) = other.propose(other.observe(None, || (request, None)));
-    assert!(detour.is_some());
+    let (proposed, before) = other.propose(other.observe(None, || (request, None)));
+    assert!(before.detour.is_some());
     let facts = |(): &()| AnswerFacts {
         status: 200,
         headers: Vec::new(),
@@ -294,4 +295,97 @@ fn who_may_not_propose_changes_nothing() {
     assert_eq!(visit(&bus, "/a/"), (site_page(PAGE), None));
     let names: Vec<_> = bus.metrics().recorded();
     assert!(names.iter().all(|one| !one.name.contains("proposals")));
+}
+
+/// An entry with `label`, and one below it for each of `below`, for the end of `primary`.
+pub fn entry(label: &str, below: usize) -> String {
+    let below = vec![r#"{"label":"b","address":"/b/"}"#; below].join(",");
+    let entry = format!(r#"{{"label":"{label}","address":"/{label}/","below":[{below}]}}"#);
+    format!(r#"{{"menu":"primary","at":"end","entry":{entry}}}"#)
+}
+
+/// What `bus` has for the menus of a page before it is made: the labels of the entries.
+fn entries(bus: &Bus) -> Vec<String> {
+    let (_, before) = bus.propose(bus.observe(None, || facts("/a/")));
+    let entries = before.entries.iter();
+    entries.map(|one| one.entry().label.clone()).collect()
+}
+
+/// specs/034-navigation-menus FR-036: 20 entries, over all handlers of a plugin.
+#[test]
+fn a_plugin_adds_as_many_entries_as_it_may_with_all_its_handlers() {
+    let (many, few, one) = (entry("many", 14), entry("few", 3), entry("one", 0));
+    // A handler adds 15, then 4 more, and then one that is the last that fits.
+    let sandbox = making(FakeSandbox::default(), "acme/a", &[&many, &few, &one, &one]);
+    let sandbox = making(sandbox, "acme/b", &[&one]);
+    let plugins = [("acme/a", &ALL[..2]), ("acme/b", &ALL[..2])];
+    let bus = bus(&plugins, sandbox);
+    assert_eq!(entries(&bus), ["many", "few", "one", "one", "one"]);
+    let (ok, no) = (Ok(()), Err(ProposalRefusal::TooMany));
+    assert_eq!(
+        bus.sandbox().answers(),
+        [ok, ok, ok, no, ok, no, no, no, no, ok]
+    );
+    // The next page has as many again.
+    assert_eq!(entries(&bus).len(), 5);
+}
+
+#[test]
+fn entries_come_in_the_order_of_the_plugins_and_then_of_the_proposals() {
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|label| entry(label, 0));
+    let sandbox = making(FakeSandbox::default(), "acme/a", &[&a, &b]);
+    let sandbox = making(sandbox, "acme/b", &[&c, &d]);
+    let plugins = [("acme/b", &ALL[..1]), ("acme/a", &ALL[..1])];
+    assert_eq!(entries(&bus(&plugins, sandbox)), ["a", "b", "c", "d"]);
+}
+
+/// specs/034-navigation-menus FR-037.
+#[test]
+fn a_plugin_that_fails_adds_no_entry_and_takes_none_from_its_next_handler() {
+    let ending = Ending::Fault {
+        reason: "unreachable".to_owned(),
+    };
+    let (whole, one) = (entry("a", 19), entry("b", 0));
+    let sandbox = making(FakeSandbox::default(), "acme/a", &[&whole]);
+    let sandbox = making(sandbox, "acme/b", &[&one]);
+    let runs = [
+        Invocation::ended(ending),
+        Invocation::ended(Ending::Completed),
+    ];
+    let sandbox = sandbox.running(&module("acme/a"), runs);
+    let plugins = [("acme/a", &ALL[..2]), ("acme/b", &ALL[..1])];
+    let bus = bus(&plugins, sandbox);
+    assert_eq!(entries(&bus), ["a", "b"]);
+    assert_eq!(bus.sandbox().answers(), [Ok(()); 3]);
+}
+
+#[test]
+fn an_entry_after_the_page_was_made_is_too_late() {
+    let sandbox = making(FakeSandbox::default(), "acme/a", &[&entry("a", 0)]);
+    let bus = bus(&[("acme/a", &["response.answering"])], sandbox);
+    assert_eq!(visit(&bus, "/a/"), (site_page(PAGE), None));
+    assert_eq!(bus.sandbox().answers(), [Err(ProposalRefusal::TooLate)]);
+}
+
+#[test]
+fn no_page_is_made_with_entries_in_a_feed_a_dry_run_or_without_a_theme() {
+    let plugins: [(&str, &[&str]); 1] = [("acme/a", &["request.received"])];
+    let sandbox = || making(FakeSandbox::default(), "acme/a", &[&entry("a", 0)]);
+    let accepting = || Some(AcceptanceRules::default());
+    let dry = Mode::Development { dry_run: true };
+    for (rules, mode, feed, there) in [
+        (accepting(), Mode::Serving, None, 1),
+        (accepting(), Mode::Serving, Some(FeedFormat::Rss), 0),
+        (accepting(), dry, None, 0),
+        (None, Mode::Serving, None, 0),
+    ] {
+        let bus = bus_with(&plugins, sandbox(), rules, mode);
+        let (_, before) = bus.propose(bus.observe(feed, || facts("/a/")));
+        assert_eq!(before.entries.len(), there, "{mode:?} {feed:?}");
+        assert_eq!(
+            bus.sandbox().answers(),
+            [Ok(())],
+            "it was taken all the same"
+        );
+    }
 }

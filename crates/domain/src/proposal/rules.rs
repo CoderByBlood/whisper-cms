@@ -20,6 +20,8 @@ pub enum AcceptanceRule {
     Scripts,
     /// Everything at a place.
     Place(Place),
+    /// Entries of menus.
+    Menus,
 }
 
 impl AcceptanceRule {
@@ -34,6 +36,7 @@ impl AcceptanceRule {
         Self::Place(Place::HeadEnd),
         Self::Place(Place::BodyStart),
         Self::Place(Place::BodyEnd),
+        Self::Menus,
     ];
 
     /// Every rule for feeds, in the order of the documentation. The first four are also for pages.
@@ -65,6 +68,7 @@ impl AcceptanceRule {
             Self::Place(Place::Feed(FeedPlace::Entry)) => "entry",
             Self::Place(Place::Feed(FeedPlace::EntryTextStart)) => "entry_text_start",
             Self::Place(Place::Feed(FeedPlace::EntryTextEnd)) => "entry_text_end",
+            Self::Menus => "menus",
         }
     }
 
@@ -207,7 +211,14 @@ impl AcceptanceRules {
                 let no_script = script && refuses(AcceptanceRule::Scripts);
                 !(no_script || refuses(AcceptanceRule::Place(insertion.place())))
             }
+            Proposal::Menu(_) => self.accepts_entries(),
         }
+    }
+
+    /// Whether it accepts entries of menus.
+    #[must_use]
+    pub fn accepts_entries(&self) -> bool {
+        !self.refuses(AcceptanceRule::Menus, false)
     }
 
     /// Whether it accepts no script, wherever it is.
@@ -244,7 +255,7 @@ pub enum Decision {
     Discarded,
     /// The theme, or a plugin before it, said something else.
     Conflict,
-    /// The page does not have the place.
+    /// The page does not have the place, or the theme not the location.
     NoPlace,
     /// It is not for this page.
     NotHere,

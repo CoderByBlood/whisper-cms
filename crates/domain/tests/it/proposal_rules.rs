@@ -118,6 +118,12 @@ fn all() -> Vec<(Json, Vec<AcceptanceRule>, ProposalKind, &'static str)> {
             Kind::Script,
             "script body-end",
         ),
+        (
+            json!({"menu": "primary", "at": "end", "entry": {"label": "Shop", "address": "/shop/"}}),
+            vec![Rule::Menus],
+            Kind::Menu,
+            "menu primary",
+        ),
     ]
 }
 
@@ -153,7 +159,8 @@ fn each_rule_refuses_exactly_what_needs_it() {
             "head_start",
             "head_end",
             "body_start",
-            "body_end"
+            "body_end",
+            "menus"
         ]
     );
     for rule in AcceptanceRule::ALL {
@@ -236,7 +243,7 @@ fn each_rule_for_feeds_refuses_exactly_what_needs_it() {
             assert!(rules.accepts(&given, false), "{json} {rule:?}");
         }
     }
-    for key in ["scripts", "head_end", "a"] {
+    for key in ["scripts", "head_end", "menus", "a"] {
         assert_eq!(AcceptanceRule::of_feed_key(key), None);
     }
     assert_eq!(AcceptanceRule::of_key("entry"), None);
@@ -253,6 +260,26 @@ fn what_is_not_said_about_feeds_is_as_for_pages() {
     assert!(some.accepts(&gone, true) && !some.accepts(&gone, false));
     let all = AcceptanceRule::FEEDS.iter().map(|rule| (*rule, false));
     assert!(strict.with_feeds(all).never_anything());
+}
+
+#[test]
+fn a_child_can_say_otherwise_about_entries_of_menus() {
+    let said = |accepts| AcceptanceRules::saying([(AcceptanceRule::Menus, accepts)]);
+    let nothing = AcceptanceRules::default();
+    for (child, parent, accepts) in [
+        (&nothing, &nothing, true),
+        (&nothing, &said(false), false),
+        (&said(true), &said(false), true),
+        (&said(false), &said(true), false),
+    ] {
+        assert_eq!(
+            child.over(parent).accepts_entries(),
+            accepts,
+            "{child:?} {parent:?}"
+        );
+    }
+    // They are for pages alone, whatever is said about feeds.
+    assert_eq!(said(false).refused_in_feeds().count(), 0);
 }
 
 #[test]
@@ -297,7 +324,7 @@ fn names_are_those_of_the_contracts() {
     assert_eq!(
         kinds,
         BTreeSet::from([
-            "element", "header", "html", "link", "meta", "redirect", "script", "status"
+            "element", "header", "html", "link", "menu", "meta", "redirect", "script", "status"
         ])
     );
     let places: Vec<_> = Place::ALL.iter().map(|one| one.as_str()).collect();

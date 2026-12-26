@@ -20,3 +20,9 @@ optional = ["read-content"]
 
 [package.metadata.whispercms.templates]
 hierarchy = true
+
+[package.metadata.whispercms.templates.locations.primary]
+description = "The header"
+
+[package.metadata.whispercms.templates.locations.footer]
+description = "The end of every page"

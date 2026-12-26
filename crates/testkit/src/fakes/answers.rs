@@ -6,11 +6,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use application::extensions::RequestFacts;
 use application::index::IndexError;
+use application::proposals::BeforePage;
 use application::serving::{Answer, AnswerError, Answers, Finding, FoundItem, MediaFile, Place};
 use application::themes::SitePage;
 use domain::address::{Address, PageNumber, Paged, Target};
+use domain::configuration::BaseAddress;
 use domain::media::MediaType;
-use domain::proposal::Detour;
+use domain::proposal::{Detour, MenuProposal, Proposal, ProposalRules};
 use jiff::Timestamp;
 
 use super::site_files::file;
@@ -59,7 +61,8 @@ impl Gate {
 }
 
 /// Gives the answer set for each path, [`Answer::NotFound`] for any other, and remembers what it
-/// was asked. Where a page is set, a detour is followed: with a status, the page is `missing`.
+/// was asked. Where a page is set, a detour is followed: with a status, the page is `missing`. The labels of
+/// entries that plugins add to its menus are at its end.
 #[derive(Debug, Default)]
 pub struct FakeAnswers {
     scripts: BTreeMap<String, Scripted>,
@@ -187,6 +190,32 @@ pub fn site_page(html: &str) -> SitePage {
     }
 }
 
+/// What a plugin proposes for the end of the menu at `primary`: the entry `label`, which leads to the front page.
+///
+/// # Panics
+///
+/// If `label` cannot be one.
+#[must_use]
+#[expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test helpers: a failure fails the test"
+)]
+pub fn menu_entry(label: &str) -> MenuProposal {
+    let entry = serde_json::json!({ "label": label, "address": "/" });
+    let json = serde_json::json!({ "menu": "primary", "at": "end", "entry": entry });
+    let base = BaseAddress::parse("https://example.com/").unwrap();
+    let rules = ProposalRules {
+        base: &base,
+        path: "/",
+        made: false,
+    };
+    match Proposal::parse(json.to_string().as_bytes(), &rules, |_| None) {
+        Ok(Proposal::Menu(entry)) => entry,
+        other => panic!("{other:?}"),
+    }
+}
+
 impl Answers for FakeAnswers {
     type File = Cursor<Vec<u8>>;
 
@@ -217,7 +246,7 @@ impl Answers for FakeAnswers {
     fn answer(
         &self,
         _: Finding,
-        detour: Option<&Detour>,
+        before: &BeforePage,
         asked: impl FnOnce() -> RequestFacts,
         moment: Timestamp,
     ) -> Result<Answer, AnswerError> {
@@ -225,7 +254,7 @@ impl Answers for FakeAnswers {
         let script = self.scripts.get(&path);
         self.lock().push((path, query, moment));
         let page_there = matches!(script, Some(Scripted::Answer(Answer::Page(_))));
-        if let Some(detour) = detour.filter(|_| page_there) {
+        if let Some(detour) = before.detour.as_ref().filter(|_| page_there) {
             return Ok(match detour {
                 Detour::Redirect { to, permanent } => Answer::Detour {
                     location: to.as_str().to_owned(),
@@ -243,6 +272,14 @@ impl Answers for FakeAnswers {
         }
         match script {
             None | Some(Scripted::Fail) => Ok(Answer::NotFound),
+            Some(Scripted::Answer(Answer::Page(page))) => {
+                let labels = before.entries.iter().map(|one| one.entry().label.as_str());
+                let html = std::iter::once(page.html.as_str()).chain(labels).collect();
+                Ok(Answer::Page(SitePage {
+                    html,
+                    ..page.clone()
+                }))
+            }
             Some(Scripted::Answer(answer)) => Ok(answer.clone()),
             Some(Scripted::Panic) => {
                 std::panic::resume_unwind(Box::new("the fake was told to panic"))

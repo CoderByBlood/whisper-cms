@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use application::places::CostlyPlaces;
 use application::serving::{Answer, Answers as _, Place};
-use application::themes::{Shown, Wanted, answer};
+use application::themes::{Shown, Suggested, Wanted, answer};
 use domain::address::{PageNumber, Paged, Target};
 
 use crate::history::SITE;
@@ -99,7 +99,7 @@ fn a_search_page_without_a_search_has_nothing_but_its_kind() {
         &view,
         &Wanted::Page(Some(&target)),
         &asked,
-        None,
+        Suggested::default(),
     );
     assert!(matches!(shown, Ok(Shown::Page(_))), "{shown:?}");
     assert_eq!(called(&served).2, nothing);

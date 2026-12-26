@@ -12,6 +12,9 @@ use crate::site_repository::{ONE, Site, assert_status};
 /// The id of the default theme.
 pub const DEFAULT: &str = "whispercms/default";
 
+/// Its version, which `cargo xtask default-theme build` gives it.
+pub const VERSION: &str = "0.1.1";
+
 /// The names of the list of its files and of the signature, which [`files_of`] leaves out.
 const SIGNED: [&str; 2] = ["files.sha256", "files.sha256.sig"];
 

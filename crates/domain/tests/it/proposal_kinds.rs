@@ -153,6 +153,19 @@ fn a_status_or_redirect_is_too_late_when_the_page_is_made() {
     assert!(late(&json!({"insert": "body-end", "html": "<p>x</p>"})).is_ok());
 }
 
+/// The rules of an entry are in `proposal_menus`.
+#[test]
+fn an_entry_of_a_menu_is_too_late_too_unless_it_is_malformed() {
+    let base = "https://example.com/";
+    let entry = json!({"label": "Shop", "address": "/shop/"});
+    let shop = json!({"menu": "primary", "at": "end", "entry": entry});
+    let asked = |made, json: &Json| parse_at(base, "/", made, json);
+    assert!(matches!(asked(false, &shop), Ok(Proposal::Menu(_))));
+    assert_eq!(asked(true, &shop), Err(ProposalRefusal::TooLate));
+    let malformed = json!({"menu": "primary"});
+    assert_eq!(asked(true, &malformed), Err(ProposalRefusal::Malformed));
+}
+
 #[test]
 fn a_header_is_of_the_list_and_joins_as_documented() {
     let expected = [

@@ -14,8 +14,16 @@
     return chosen === mode ? [] : ["the button does not change the page to " + mode + " mode"];
   }
 
+  // Whether the built-in page in `frame`, which has no button, has the mode of the system, which is `mode` there.
+  function follow(frame, mode) {
+    const dark = frame.contentWindow.matchMedia("(prefers-color-scheme: dark)").matches;
+    return dark === (mode === "dark") ? [] : ["the browser does not show it in " + mode + " mode"];
+  }
+
   async function look(name, html, width, mode) {
+    const builtIn = name.startsWith("built-in ");
     const frame = document.createElement("iframe");
+    if (builtIn) frame.style.colorScheme = mode;
     frame.style.width = width + "px";
     frame.style.height = "800px";
     frame.style.border = "0";
@@ -25,7 +33,7 @@
       document.body.append(frame);
     });
     const page = frame.contentDocument;
-    const problems = name ? show(page, mode) : [];
+    const problems = builtIn ? follow(frame, mode) : name ? show(page, mode) : [];
     const within = frame.contentWindow.innerWidth;
     const needed = page.documentElement.scrollWidth;
     if (needed > within) problems.push("the page is " + needed + " pixels wide in a frame of " + within);

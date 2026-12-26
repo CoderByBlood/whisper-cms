@@ -6,14 +6,14 @@ use std::path::Path;
 use domain::extension::{ExtensionKind, Manifest, PackagePath, Templates};
 use domain::template::{TemplateLanguage, TemplateName};
 use domain::theme::{
-    AssetPath, Offers, Routes,
+    AssetPath, Locations, Offers, Routes,
     hierarchy::{Never, never},
 };
 
 use super::contents::{Contents, at};
 use super::{Notice, NoticeCode};
 use crate::configuration::{Problem, ProblemCode};
-use crate::templates::{TemplateEngine, TemplateSource};
+use crate::templates::{FieldRead, TemplateEngine, TemplateSource};
 
 /// What came of compiling the templates `T` of a theme.
 pub(super) struct Compiled<T> {
@@ -105,8 +105,11 @@ pub(super) fn compile_templates<E: TemplateEngine>(
             let parts: BTreeSet<_> = engine.parts(&compiled).collect();
             let named = named.iter().map(|(name, _, _)| name);
             let named = named.filter(|name| !parts.contains(name));
+            let mut notices = never_used(&theme.templates, named, folder);
+            let read = engine.fields_read(&compiled, MENUS);
+            notices.extend(undeclared(&theme.templates.locations, &read, folder));
             Compiled {
-                notices: never_used(&theme.templates, named, folder),
+                notices,
                 templates: Some(compiled),
                 problems,
             }
@@ -117,6 +120,38 @@ pub(super) fn compile_templates<E: TemplateEngine>(
             Compiled::nothing(problems)
         }
     }
+}
+
+/// The value in which templates find what the locations of their theme show.
+pub(crate) const MENUS: &str = "menus";
+
+/// What to know of the locations that the templates in `folder` read, as `read` says, and that are not among the
+/// `locations` of the theme: once for each in a template.
+pub(crate) fn undeclared<'r>(
+    locations: &Locations,
+    read: impl IntoIterator<Item = &'r FieldRead>,
+    folder: &Path,
+) -> Vec<Notice> {
+    let has = |name: &str| locations.all().keys().any(|one| one.as_str() == name);
+    let mut told = BTreeSet::new();
+    let read = read.into_iter().filter(|read| !has(&read.field));
+    let read = read.filter(|read| told.insert((&read.template, &read.field)));
+    let notices = read.map(|read| Notice {
+        code: NoticeCode::UndeclaredLocation,
+        file: at(folder, &read.template.file()),
+        message: format!(
+            "the template reads `{MENUS}.{name}` at {line}:{column}, and the theme declares no location `{name}`",
+            name = read.field,
+            line = read.line,
+            column = read.column,
+        ),
+        help: format!(
+            "declare it in `extension.toml` as `[templates.locations.{}]` with a description, or correct the \
+             name; if your code gives the page a value `{MENUS}`, nothing is wrong",
+            read.field
+        ),
+    });
+    notices.collect()
 }
 
 /// What to know of the templates `named` that no other includes, which a theme that has `said` that its

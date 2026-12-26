@@ -24,7 +24,7 @@ use testkit::fakes::{
     FakeCommit, FakeCompiled, FakeCredentials, FakeFrontMatter, FakeIndex, FakeIndexStore,
     FakeMarkup, FakeModuleReader, FakePolicyEngine, FakeSandbox, FakeSignatures, FakeTemplates,
 };
-use testkit::packages::{Package, modules};
+use testkit::packages::{Package, document, modules};
 
 use crate::signed::{Site, by, clone_path, key as signer, source};
 use crate::support::packages;
@@ -237,6 +237,9 @@ fn shown(step: &StartStep<'_, Vec<u8>, FakeCompiled>) -> String {
         }
         StartStep::Warning(StartWarning::SettingsNotInstalled(notice)) => {
             format!("{} {}", notice.file.display(), notice.code)
+        }
+        StartStep::Warning(StartWarning::MenusLeadNowhere(missing)) => {
+            format!("menus {missing:?}")
         }
         StartStep::Warning(StartWarning::Theme { theme, why }) => format!("{theme} {why:?}"),
         StartStep::Warning(StartWarning::RoutesHidden { theme, routes }) => {
@@ -713,4 +716,21 @@ fn a_route_that_content_hides_is_told_of() {
         told.last().map(String::as_str),
         Some("acme/plain hidden GET /about/")
     );
+}
+
+/// specs/034-navigation-menus FR-031: the site is served all the same, and the start says so once.
+#[test]
+fn entries_of_menus_that_lead_to_nothing_are_told_of() {
+    let instance = Instance::new();
+    let menus = "[menus]\nmain = [{front_page = true}, {item = \"pages/gone\"}]\n";
+    let settings = "schema = 1\n[site]\ntitle = \"The site\"\nbase_address = \"https://example.com/\"\n\
+                    [environments]\nproduction = \"main\"\n";
+    let site = document(&format!("{settings}{menus}"));
+    instance.site.files.register("title = 1\n", site);
+    let (started, told) = instance.start();
+    started.unwrap();
+    let missing = r#"menus [("menus.main[1].item", "pages/gone")]"#;
+    assert_eq!(told.last().map(String::as_str), Some(missing));
+    let menus = |one: &&String| one.starts_with("menus");
+    assert_eq!(told.iter().filter(menus).count(), 1);
 }

@@ -256,7 +256,7 @@ impl Played {
                 now,
             };
             let sources = extension.access.scripts();
-            let mut collector = Collector::new(proposing, sources, "", true, &manifest.emits);
+            let mut collector = Collector::new(proposing, sources, "", (true, 0), &manifest.emits);
             let (judged, ran, calls) =
                 self.handle(invoke, extension, &handled, &mut collector, |_| Ok(()));
             let (_, emitted) = collector.into_taken();

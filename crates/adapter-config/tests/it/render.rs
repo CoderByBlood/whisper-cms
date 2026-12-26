@@ -366,6 +366,31 @@ fn a_site_s_own_types_and_a_taxonomy_of_them_read_back_equal() {
     assert!(!text.contains("# [types.recipes]"), "{text}");
 }
 
+/// specs/034-navigation-menus contracts/configuration.md.
+#[test]
+fn menus_of_every_kind_are_written_and_read_back_equal() {
+    let toml = "schema = 1\n[site]\ntitle = \"A\"\nbase_address = \"https://a.example/\"\n[environments]\nproduction = \"main\"\n\
+                [menus]\nmain = [{ front_page = true }, { label = \"More \\\"x\\\"\", below = [{ item = \"pages/a/b\" }, { term = \"tags:c\" }] }, \
+                { listing = \"posts\" }, { address = \"mailto:a@b.example\", label = \"Mail\" }]\nempty = []\n\
+                [menu_locations]\nprimary = \"main\"\n";
+    let site = validate_site(&file("/s/site.toml", toml).unwrap()).unwrap();
+    let text = render_site_configuration(&site);
+    let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+    assert_eq!(read, site, "{text}");
+    assert!(!text.contains("# [menu"), "{text}");
+    // The example is right once it is no comment.
+    let starter = render_site_configuration(&self::site(None).unwrap());
+    let from = starter.find("# [menus]").unwrap();
+    let to = starter.find("# primary = \"main\"\n").unwrap() + "# primary = \"main\"\n".len();
+    let example = starter.get(from..to).unwrap();
+    let live: String = { example.lines() }
+        .filter(|line| !line.starts_with("# The menu"))
+        .flat_map(|line| [line.trim_start_matches("# "), "\n"])
+        .collect();
+    let read = validate_site(&file("/s/site.toml", &starter.replace(example, &live)).unwrap());
+    assert_eq!(read.unwrap().menus().all().len(), 1);
+}
+
 #[test]
 fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
     use adapter_config::DocumentFrontMatter;

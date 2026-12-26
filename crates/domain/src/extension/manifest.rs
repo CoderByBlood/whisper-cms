@@ -59,7 +59,7 @@ impl fmt::Display for ExtensionKind {
 
 /// A line of text from a package that is shown to people. It holds nothing that could control a
 /// terminal or change the direction in which a line is written.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ShownText(String);
 
 impl ShownText {

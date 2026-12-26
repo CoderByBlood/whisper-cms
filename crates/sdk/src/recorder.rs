@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::plugin_event::{Values, judge};
 use crate::service::RecordedCall;
-use crate::theme::{Around, Found, Item, Listing, ListingLink, Request, Site};
+use crate::theme::{Around, Found, Item, Listing, ListingLink, MenuEntry, Request, Site};
 use crate::{
     CallFailure, CallRefusal, EmitError, Event, Host, Level, Listed, Outcome, PluginEvent,
     Proposal, ProposeError, Service, ServiceAnswer, Setting, SettingError, SettingKey,
@@ -52,6 +52,8 @@ pub struct Recorder {
     around: BTreeMap<String, Around>,
     below: BTreeMap<String, Vec<Item>>,
     listings: Vec<ListingLink>,
+    /// What the locations of the theme have, by name.
+    menus: BTreeMap<String, Vec<MenuEntry>>,
     refusing: Option<i32>,
     /// What it says to lookups by words, if it refuses them.
     unsearched: Option<i32>,
@@ -163,6 +165,13 @@ impl Recorder {
     #[must_use]
     pub fn with_listings(mut self, listings: Vec<ListingLink>) -> Self {
         self.listings = listings;
+        self
+    }
+
+    /// The same host, whose theme has the location `name` with these entries.
+    #[must_use]
+    pub fn with_menu(mut self, name: &str, entries: Vec<MenuEntry>) -> Self {
+        self.menus.insert(name.to_owned(), entries);
         self
     }
 
@@ -452,6 +461,7 @@ struct Asked {
     items: Option<String>,
     around: Option<String>,
     listings: bool,
+    menu: Option<String>,
     below: Option<String>,
     words: Option<String>,
     page: Option<u32>,
@@ -499,6 +509,8 @@ impl Site for Recorder {
             serde_json::to_vec(&self.at.get(address))
         } else if let Some(address) = &asked.around {
             serde_json::to_vec(&self.around.get(address))
+        } else if let Some(name) = &asked.menu {
+            serde_json::to_vec(&self.menus.get(name))
         } else if asked.listings {
             serde_json::to_vec(&self.listings)
         } else {

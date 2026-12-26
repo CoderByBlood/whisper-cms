@@ -5,6 +5,7 @@
 mod header;
 mod insertion;
 mod kind;
+mod menu;
 mod refusal;
 mod rules;
 mod script;
@@ -12,6 +13,7 @@ mod script;
 pub use header::{AddedHeader, Joining};
 pub use insertion::{Condition, Inserted, Insertion, Place};
 pub use kind::{Detour, ErrorStatus, Proposal, ProposalKind, ProposalLimits, ProposalRules};
+pub use menu::{MenuEnd, MenuProposal};
 pub use refusal::ProposalRefusal;
 pub use rules::{AcceptanceRule, AcceptanceRules, Decision};
 pub use script::{Loading, ScriptSources};

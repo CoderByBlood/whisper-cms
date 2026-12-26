@@ -39,9 +39,9 @@ pub fn run(args: &ThemeNamesArgs, metrics: &impl Metrics) -> ExitStatus {
 }
 
 /// The theme of a site.
-struct Theme {
+pub(crate) struct Theme {
     /// What it says, together with its parent if it has one.
-    manifest: Manifest,
+    pub(crate) manifest: Manifest,
     templates: Option<Arc<Compiled>>,
     /// Its parent, and whose each template is.
     parent: Option<ResolvedTheme<()>>,
@@ -62,7 +62,11 @@ impl Theme {
 }
 
 /// The theme `id` in the site at `place`.
-fn theme_of(place: &Path, id: &ExtensionId, metrics: &impl Metrics) -> Result<Theme, Refusal> {
+pub(crate) fn theme_of(
+    place: &Path,
+    id: &ExtensionId,
+    metrics: &impl Metrics,
+) -> Result<Theme, Refusal> {
     let folder = place
         .join(EXTENSIONS_DIRECTORY)
         .join(id.publisher().as_str())

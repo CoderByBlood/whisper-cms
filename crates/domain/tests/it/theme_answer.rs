@@ -36,7 +36,7 @@ fn found() -> Value {
 fn context(context: &serde_json::Value, lookups: &[Value]) -> Result<Value, AnswerProblem> {
     let answer = parse(&json!({"template": "post", "context": context}))?;
     let lookups: Vec<Option<Value>> = lookups.iter().cloned().map(Some).collect();
-    answer.context(&found(), &lookups, &Value::text("the site"), None)
+    answer.context(&found(), &lookups, &Value::text("the site"), None, None)
 }
 
 #[test]
@@ -45,8 +45,21 @@ fn a_value_of_a_lookup_that_found_nothing_is_missing() {
         parse(&json!({"template": "post", "context": {"a": {"$value": "lookup.1.title"}}}));
     let given = answer
         .unwrap()
-        .context(&found(), &[None], &Value::text("x"), None);
+        .context(&found(), &[None], &Value::text("x"), None, None);
     assert_eq!(given, Ok(Value::fields([("site", Value::text("x"))])));
+}
+
+#[test]
+fn templates_have_the_menus_unless_the_handler_uses_the_name() {
+    let site = Value::text("the site");
+    let given = |context: serde_json::Value| {
+        let answer = parse(&json!({"template": "post", "context": context})).unwrap();
+        let menus = Some(Value::text("the menus"));
+        answer.context(&found(), &[], &site, None, menus).unwrap()
+    };
+    let named = |name| Value::fields([("site", site.clone()), ("menus", Value::text(name))]);
+    assert_eq!(given(json!({})), named("the menus"));
+    assert_eq!(given(json!({"menus": "mine"})), named("mine"));
 }
 
 #[test]
@@ -54,7 +67,9 @@ fn templates_have_the_settings_unless_the_handler_uses_the_name() {
     let (site, settings) = (Value::text("the site"), Value::text("the settings"));
     let given = |context: serde_json::Value, settings| {
         let answer = parse(&json!({"template": "post", "context": context})).unwrap();
-        answer.context(&found(), &[], &site, settings).unwrap()
+        answer
+            .context(&found(), &[], &site, settings, None)
+            .unwrap()
     };
     let named =
         |name: &str| Value::fields([("site", site.clone()), ("settings", Value::text(name))]);
@@ -132,6 +147,7 @@ fn a_redirect_has_an_address_of_the_site_and_is_for_now_unless_it_says_so() {
             &[],
             &Value::text("the site"),
             Some(&Value::text("x")),
+            Some(Value::text("y")),
         );
         assert_eq!(none, Ok(Value::fields([])));
     }

@@ -9,6 +9,7 @@ use application::themes::SitePage;
 use domain::configuration::BaseAddress;
 use domain::html::PermittedHtml;
 use domain::proposal::{AcceptanceRules, Decision, Proposal, ProposalRules};
+use domain::theme::Locations;
 use testkit::fakes::site_page;
 
 use crate::{Benchmark, expect, text, timed};
@@ -72,13 +73,13 @@ fn applied(rounds: u32, plugins: usize) -> Result<Duration, String> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(text)?;
     let proposals: Vec<_> = std::iter::repeat_n(both, plugins).flatten().collect();
-    let accepting = AcceptanceRules::default();
+    let (accepting, locations) = (AcceptanceRules::default(), Locations::default());
     let page = page();
     let whole = page.html.len() + plugins * html.len();
     timed(rounds, |_| {
         let mut page = page.clone();
         let places = |html: &str| Insertions.places(html);
-        let judgement = judge(&page, PATH, places, &proposals, &accepting);
+        let judgement = judge(&page, PATH, places, &proposals, (&accepting, &locations));
         let all = judgement.decisions.iter();
         let right = all.filter(|one| **one == Decision::Applied).count() == plugins * 2;
         judgement.apply(&mut page);

@@ -32,8 +32,8 @@ pub use ports::{
 pub use query::{
     Condition, Direction, FieldQuery, MAX_CONDITIONS, QueryError, Test, order, sort_bytes,
 };
-pub(crate) use rebuild::page_visibility;
 pub use rebuild::{RebuildError, Rebuilt, index_commit, index_files, rebuild_index};
+pub(crate) use rebuild::{page_visibility, visible_from};
 pub use searching::{Among, Matches, Search};
 pub use snapshot::{
     Archive, AtMoment, AuthorsAtMoment, Children, Filtered, IndexSnapshot, Queried,

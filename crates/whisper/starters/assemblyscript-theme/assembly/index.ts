@@ -5,7 +5,7 @@
 // without a change here. The theme never holds the HTML of a body: `value` names what the host puts in its
 // place. So `lookup.1` is what the first question to the site gave.
 
-import { Answer, Item, Items, Listing, ListingLink, Period, Request, site } from "@whispercms/sdk";
+import { Answer, Item, Items, Listing, ListingLink, MenuState, Period, Request, site } from "@whispercms/sdk";
 
 /** The language of the theme's own words, which are all in `templates/parts/words.html`. */
 const LANGUAGE = "en";
@@ -21,7 +21,9 @@ export function fallback(request: Request): Answer {
   // For the end of the page. A site that does not grant `read-content` has pages without these links.
   const listings = site.listings();
   const top = Items.of("page").below("/").perPage(MOST_AT_THE_TOP);
-  if (listings != null && site.items(top) != null) {
+  // A menu there takes their place, so that the pages need not be looked up.
+  const menu = request.menus.get("footer", new MenuState()).assigned;
+  if (!menu && listings != null && site.items(top) != null) {
     answer.value("listings", "lookup.1").value("top", "lookup.2");
   }
   const list = found.listing;
@@ -38,7 +40,7 @@ export function fallback(request: Request): Answer {
   }
   const item = found.item;
   if (item != null) {
-    beside(answer, item, ownAddress(item, found.front, request.site.home));
+    beside(answer, item, ownAddress(item, found.front, request.site.home), menu ? 1 : 2);
     return answer.with("heading", item.title).value("item", "found.item");
   }
   // Its status is 404, or what a plugin says, such as 410 for what is gone.
@@ -46,13 +48,16 @@ export function fallback(request: Request): Answer {
   return answer.with("heading", status.toString()).with("gone", status == 410);
 }
 
-/** Gives `answer` what is around `item`, which has a date, or else what is below it. It is at `address`. */
-function beside(answer: Answer, item: Item, address: string): void {
+/**
+ * Gives `answer` what is around `item`, which has a date, or else what is below it. It is at `address`, and the
+ * site was `asked` so many questions before.
+ */
+function beside(answer: Answer, item: Item, address: string, asked: i32): void {
   if (site.around(address) != null) {
-    answer.value("around", "lookup.3");
+    answer.value("around", "lookup." + (asked + 1).toString());
   } else if (site.lastError == null) {
     const below = Items.of(item.type).below(address).perPage(MOST_BELOW);
-    if (site.items(below) != null) answer.value("below", "lookup.4");
+    if (site.items(below) != null) answer.value("below", "lookup." + (asked + 2).toString());
   }
 }
 

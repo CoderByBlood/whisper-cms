@@ -280,3 +280,24 @@ fn a_template_of_a_feed_is_rendered_as_xml() {
     assert_eq!(render(&sandbox, &args, 0).0, expected);
     assert_eq!(report(&sandbox, &args, 0)["html"], expected);
 }
+
+/// A theme that declares locations gets `menus` as on a site that assigned none, unless the context has some
+/// (specs/034-navigation-menus contracts/whisper-cli.md).
+#[test]
+fn a_theme_with_locations_has_its_menus() {
+    let sandbox = Sandbox::new().unwrap();
+    let post = "{{ menus.primary.assigned }}{{ menus.primary.entries|length }}\
+                {% for one in menus.primary.entries %}{{ one.label }}{% endfor %}";
+    Package::theme("acme/plain", "1.0.0")
+        .manifest_with("host_interface = \"^0.3\"", "host_interface = \"^0.3.11\"")
+        .stating("[templates.locations.primary]\ndescription = \"The header\"\n")
+        .with("templates/post.html", post.as_bytes())
+        .write(&sandbox.work().join("theme"))
+        .unwrap();
+    let (output, _) = render(&sandbox, &["theme", "post"], 0);
+    assert_eq!(output, "False0");
+    let menus = r#"{"menus": {"primary": {"assigned": true, "entries": [{"label": "Home"}]}}}"#;
+    write(&sandbox, "context.json", menus);
+    let (output, _) = render(&sandbox, &["theme", "post", "--context", "context.json"], 0);
+    assert_eq!(output, "True1Home");
+}

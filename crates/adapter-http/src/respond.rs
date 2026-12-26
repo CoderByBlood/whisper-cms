@@ -454,10 +454,10 @@ where
     let item = || finding.as_ref().ok().and_then(|found| found.item.clone());
     let feed = finding.as_ref().ok().and_then(|found| found.feed);
     let observed = phases.observe(feed, || (asked(), item()));
-    let (proposed, detour) = phases.propose(observed);
+    let (proposed, before) = phases.propose(observed);
     let make = || {
         let made = finding
-            .and_then(|finding| answers.answer(finding, detour.as_ref(), asked, moment))
+            .and_then(|finding| answers.answer(finding, &before, asked, moment))
             .map_err(|error| error.to_string())
             .and_then(|answer| prepare(answers, &site.references, answer, wanted, sizes));
         made.unwrap_or_else(|reason| {

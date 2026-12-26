@@ -18,7 +18,7 @@ mod terms;
 mod validate;
 mod write;
 
-pub(crate) use addresses::{item_context, named_addresses, pages_of, reserved_words};
+pub(crate) use addresses::{Pages, item_context, named_addresses, pages_of, reserved_words};
 pub use check::{CONTENT_DIRECTORY, CheckedContent, check_content};
 pub(crate) use check::{SiteFile, site_file};
 pub use front_page::review_front_page;

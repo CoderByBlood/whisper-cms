@@ -106,6 +106,8 @@ kinds = ["posts"]
 | `feeds.text` | string | no | `"full"` | `full` or `summary`: what a [feed](#feeds) has of each item. |
 | `front_page.page` | string | no | — | The path of the [page at the home address](#the-front-page), such as `welcome` for `content/pages/welcome.md`. The latest posts are there without it. |
 | `front_page.posts` | string | no | — | The path of the page at whose address the latest posts are then. |
+| `menus` | table | no | — | The site's [menus](#menus), each a list of entries, `[[menus.<name>]]`. |
+| `menu_locations` | table of strings | no | — | The menu that each location of the theme shows, by its name. |
 | `redirects` | array of tables | no | — | At most 10,000 [redirects](#redirects), each a `[[redirects]]` table. |
 | `html.attributes` | array of strings | no | — | At most 100 attributes that every element [content may hold](#html-in-content) may have, such as `class`. |
 | `html.elements` | table | no | — | At most 100 [elements](#html-in-content) that content may also hold, or that get more attributes, each with a list of at most 100 attributes. |
@@ -212,6 +214,18 @@ production = "main"
 
 # The kinds whose items the search page does not show.
 # leave_out = []
+
+# The site's menus, each a list of entries, `[[menus.<name>]]`.
+# [menus]
+# main = [
+#   { front_page = true, label = "Home" },
+#   { item = "pages/about", below = [{ term = "categories:news" }] },
+#   { address = "https://example.com/", label = "Elsewhere" },
+# ]
+
+# The menu that each location of the theme shows, by its name.
+# [menu_locations]
+# primary = "main"
 
 # The site's own redirects, each a `[[redirects]]` table.
 # [[redirects]]
@@ -482,6 +496,47 @@ lists the posts, and visitors reach them by their categories, tags, authors, dat
 
 `whisper validate` reports a page that does not exist, and one that is named for both.
 
+## Menus
+
+[Menus](menus.md) shows how to make one, step by step. A site has menus of its own, and says where the theme shows them:
+
+```toml
+[menus]
+main = [
+  { front_page = true, label = "Home" },
+  { item = "pages/about", below = [
+    { item = "pages/about/team" },
+  ] },
+  { term = "categories:boats" },
+  { listing = "posts", label = "News" },
+  { address = "https://shop.example.com/", label = "Shop" },
+]
+legal = [{ item = "pages/privacy" }]
+
+[menu_locations]
+primary = "main"
+footer = "legal"
+```
+
+An entry leads to one target, or to none if it has a label and entries below it:
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `label` | string | no | — | What visitors read; the name of the target when none. |
+| `front_page` | boolean | no | — | `true` for the home address. |
+| `item` | string | no | — | An item, by its path below `content/` without `.md`, such as `pages/about`. |
+| `term` | string | no | — | The archive of a term, by its taxonomy and path, such as `categories:boats/sail`. |
+| `listing` | string | no | — | The listing of the `posts`, or of a declared type. |
+| `address` | string | no | — | A path on the site, or an `https:`, `http:`, `mailto:`, or `tel:` address; needs a `label`. |
+| `below` | array of tables | no | — | The entries below this one, to five levels in all. |
+
+An entry without a `label` has the title of the item, the name of the term or type, or the title of the site for the home address. A
+label has at most 200 characters. Because an entry names an item by its file, its address and title follow the item by themselves.
+
+A menu can also be written with a table for each entry, `[[menus.main]]`, and `[[menus.main.below]]` for those below the last one. A site
+has at most 32 menus, and a menu at most 500 entries on five levels. One menu can be at several locations, and a menu that is assigned to none is
+not shown. The theme says [which locations it has](extensions.md#the-manifest).
+
 ## Redirects
 
 A `[[redirects]]` table sends visitors of an old address to another one:
@@ -714,6 +769,9 @@ redirect leads from, so reports are safe to share. At most 50 problems are liste
 | `duplicate-redirect` | Two redirects lead from one address. |
 | `bad-redirect` | A redirect's `from` or `to` is an address it may not have. |
 | `unknown-page` | `[front_page]` names a page that is not there. |
+| `unknown-menu` | `[menu_locations]` names a menu that is not there. |
+| `unknown-term` | An entry of a menu leads to a term that is not there. |
+| `unknown-item` | An entry of a menu leads to an item that is not there. |
 | `redirect-hides-content` | A redirect leads from the address of an item, a term archive, or a listing, which visitors see instead. |
 
 The policy files in `policy/` are checked with the same rules, and have problem codes of their

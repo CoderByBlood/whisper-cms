@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use application::configuration::ProblemCode;
-use application::templates::{RenderSettings, TemplateEngine, TemplateProblem, TemplateSource};
+use application::templates::{
+    FieldRead, RenderSettings, TemplateEngine, TemplateProblem, TemplateSource,
+};
 use domain::template::{
     PARENT, RenderFailure, RenderReason, TemplateLanguage, TemplateName, Value,
 };
@@ -24,11 +26,13 @@ pub struct FakeTemplates {
     rendered: Arc<Mutex<Vec<(TemplateName, Value)>>>,
 }
 
-/// The templates that [`FakeTemplates`] compiled: what each renders as.
+/// The templates that [`FakeTemplates`] compiled: what each renders as, those that others include, and the
+/// text of each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FakeCompiled(
     BTreeMap<TemplateName, Result<String, RenderReason>>,
     BTreeSet<TemplateName>,
+    BTreeMap<TemplateName, String>,
 );
 
 impl FakeTemplates {
@@ -118,12 +122,11 @@ impl FakeTemplates {
             .filter(|(_, name)| !assets.contains(name))
             .map(|(at, _)| {
                 let before = text.get(..at).unwrap_or_default();
-                let line = before.matches('\n').count() + 1;
-                let column = before.rsplit('\n').next().map_or(0, str::len) + 1;
+                let (line, column) = place(before);
                 problem(
                     ProblemCode::TemplateAssetMissing,
-                    u32::try_from(line).unwrap_or(u32::MAX),
-                    u32::try_from(column).unwrap_or(u32::MAX),
+                    line,
+                    column,
                     "the theme has no such asset",
                 )
             });
@@ -133,6 +136,18 @@ impl FakeTemplates {
             .chain(set.map(|&(code, line, column)| problem(code, line, column, "a set problem")))
             .collect()
     }
+}
+
+/// The line and the column of what comes after `before`, from 1.
+fn place(before: &str) -> (u32, u32) {
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |line| line.chars().count())
+        + 1;
+    let number = |count| u32::try_from(count).unwrap_or(u32::MAX);
+    (number(line), number(column))
 }
 
 /// Before the name of an asset in a template, and after it.
@@ -189,7 +204,11 @@ impl TemplateEngine for FakeTemplates {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(compiled.keys().cloned().collect());
-        Ok(FakeCompiled(compiled, self.parts.clone()))
+        let texts = own.iter().map(|source| {
+            let text = String::from_utf8_lossy(source.text).into_owned();
+            (source.name.clone(), text)
+        });
+        Ok(FakeCompiled(compiled, self.parts.clone(), texts.collect()))
     }
 
     fn render(
@@ -235,5 +254,30 @@ impl TemplateEngine for FakeTemplates {
 
     fn parts<'t>(&self, templates: &'t FakeCompiled) -> impl Iterator<Item = &'t TemplateName> {
         templates.1.iter()
+    }
+
+    /// Finds only fields that are written with a point.
+    fn fields_read(&self, templates: &FakeCompiled, value: &str) -> Vec<FieldRead> {
+        let named = |character: char| character.is_alphanumeric() || character == '_';
+        let written = format!("{value}.");
+        let texts = templates.2.iter();
+        let reads = texts.flat_map(|(name, text)| {
+            let found = text.match_indices(&written).filter_map(|(at, _)| {
+                let before = text.get(..at).unwrap_or_default();
+                let after = text.get(at + written.len()..).unwrap_or_default();
+                let field = after.split(|character| !named(character)).next();
+                let (line, column) = place(before);
+                let alone = !before.ends_with(|character| named(character) || character == '.');
+                alone.then(|| FieldRead {
+                    template: name.clone(),
+                    original: false,
+                    field: field.unwrap_or_default().to_owned(),
+                    line,
+                    column,
+                })
+            });
+            found.collect::<Vec<_>>()
+        });
+        reads.collect()
     }
 }

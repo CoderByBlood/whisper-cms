@@ -115,8 +115,8 @@ Come and see them.
 
 ## What the pages have
 
-- **Every page**: the search and the feeds, unless the site turns them [off](configuration.md#search), the switch between light and dark, and, at the end,
-  links to each listing and to the first 20 pages that are below no other.
+- **Every page**: the [menus](menus.md) that you choose for the locations `primary`, in the header, and `footer`, at the end; the search and the feeds, unless the site turns them [off](configuration.md#search), the switch between light and dark, and, at the end,
+  links to each listing and to the first 20 pages that are below no other. A menu for `footer` takes the place of these links.
 - **A post**: its author, date, picture, categories, tags, and other terms, and the posts before and after it.
 - **A page**: the pages above it, and those directly below it, also with the template `landing`.
 - **A list**: its items, and links to its first, previous, next, and last page.

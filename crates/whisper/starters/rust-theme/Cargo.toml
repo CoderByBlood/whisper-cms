@@ -36,5 +36,10 @@ hierarchy = true
 name = "Landing page, without heading and details"
 kinds = ["page"]
 
+# Where the site's menus are shown: the owner assigns one to each, in `[menu_locations]` of `site.toml`.
+[package.metadata.whispercms.templates.locations]
+primary = { description = "In the header of every page" }
+footer = { description = "At the end of every page" }
+
 # A project of its own, even in the folder of another.
 [workspace]

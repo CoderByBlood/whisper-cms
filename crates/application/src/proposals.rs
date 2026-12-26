@@ -3,15 +3,18 @@
 
 mod apply;
 mod collect;
+mod menus;
 mod ports;
 mod trace;
 
 use domain::configuration::BaseAddress;
 use domain::html::PermittedHtml;
-use domain::proposal::AcceptanceRules;
+use domain::proposal::{AcceptanceRules, Detour, MenuProposal};
+use domain::theme::Locations;
 
 pub use apply::{Judgement, judge};
 pub(crate) use collect::{Collected, Collector};
+pub use menus::decide_entries;
 pub use ports::{InsertionMarkup, KeptSnippets, PagePlaces};
 pub(crate) use trace::RequestTrace;
 
@@ -23,6 +26,8 @@ use crate::themes::SitePage;
 pub struct Proposing<X, K> {
     /// What the active theme accepts; `None` without an active theme, and then nothing is applied.
     pub rules: Option<AcceptanceRules>,
+    /// Where the active theme shows menus.
+    pub locations: Locations,
     /// Where the site is.
     pub base: BaseAddress,
     /// The HTML that the site permits in content.
@@ -60,6 +65,15 @@ impl Mode {
     pub const fn applies(self) -> bool {
         !matches!(self, Self::Development { dry_run: true })
     }
+}
+
+/// What plugins proposed for a visitor before there is a page, in the order in which one goes before another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BeforePage {
+    /// What the visitor gets instead of the page.
+    pub detour: Option<Detour>,
+    /// The entries to add to the menus of the page. Which of them it gets, [`decide_entries`] says.
+    pub entries: Vec<MenuProposal>,
 }
 
 /// What was made for a visitor, as far as proposals matter to it.

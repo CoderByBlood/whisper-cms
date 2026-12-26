@@ -386,6 +386,10 @@ one that requests it as optional receives only the events of the system.
 | `hidden-front-page` | The site names a page for its [front page](configuration.md#the-front-page) that visitors do not see: it, or one above it, is a draft, private, or has a date in the future. | Publish it, or name another page. |
 | `template-never-used` | A theme leaves the choice of its templates to WhisperCMS, and the name of this one looks like one that WhisperCMS chooses, but is none, such as `categry-news` or `category-Boats`. | Rename it as the notice says. If your code names the template, nothing is wrong. |
 | `template-not-offered` | An item asks for a [template](content.md#fields-of-a-post) that the active theme does not offer, or not for items of its kind. It is shown without it. | Name one that the notice lists, or delete `template`. |
+| `hidden-menu-entry` | An entry of a [menu](configuration.md#menus) leads to what visitors do not see now, and is left out: a draft, something private, an item whose date has not come or that is below a hidden one, or a list with nothing in it. | Nothing, or publish it: the entry comes with it. |
+| `menu-not-shown` | A menu is assigned to no location that the site shows. | Assign it to one that the notice lists, or delete it. |
+| `undeclared-location` | A template reads `menus.<name>`, and the theme declares no location of that name. The message says where. | Declare it, or correct the name. If your code gives the page a value `menus` of its own, nothing is wrong. |
+| `location-not-in-theme` | A menu is assigned to a location that the active theme does not have. The built-in pages have only `primary`. | Assign it to one that the notice lists. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
 
 ## Settings
@@ -889,10 +893,11 @@ expect = { outcome = "completed", denied = { add-scripts = 1 } }
 | `html` | `Html::new(html)` | `propose.html(place, html)` | `{"insert":"body-end","html":"<p>Closed.</p>"}` | `propose-responses` |
 | `element` | `Element::ttl(60)`, … | `Element.ttl(60)`, … | `{"insert":"feed","element":"ttl","text":"60"}` | `propose-responses` |
 | `script` | `Script::new(address)` | `propose.script(place, script)` | `{"insert":"body-end","script":"https://stats.example/js/s.js"}` | `add-scripts` |
+| `menu` | `MenuItem::new(label, address).at_end(location)` | `propose.menu(Menu.end(location, item))` | `{"menu":"primary","at":"end","entry":{"label":"Shop","address":"/shop/"}}` | `propose-responses` |
 
 In Rust, `host.propose(…)` makes a proposal, and `host.add_script(…)` one of a script; `Insert::body_end(…)` and its siblings say where an
-entry, HTML, or a script goes. They can be made while handling `request.received`, `content.resolved`, and `response.answering`. If the
-handler then fails, none of its proposals counts.
+entry, HTML, or a script goes. They can be made while handling `request.received`, `content.resolved`, and `response.answering`, but for those
+that must come [before the page is made](#refused-proposals). If the handler then fails, none of its proposals counts.
 
 A **status** is one of these. The visitor gets the theme's page for what is not found with this status, and the theme is told nothing of
 what is there:
@@ -962,6 +967,78 @@ An insertion can have **conditions**, and is for every page without them. All th
 | --------- | ---- | -------------- | ------- |
 | the page is of one of these [kinds](themes.md#routes), at most 20 | `.on_kind("post")` | `new When().onKind("post")` | `"when":{"kinds":["post"]}` |
 | the visitor's path starts with this | `.below("/blog/")` | `new When().below("/blog/")` | `"when":{"path":"/blog/"}` |
+
+### Entries of menus
+
+A plugin can add entries to the [menus](configuration.md#menus) of a site, before or after those of the owner, at a
+[location of the theme](menus.md#show-menus-in-a-theme). In a [new project](#start-a-project), this takes the place of the starter's plugin and tests. In Rust,
+`src/lib.rs`:
+
+<!-- menus: rust src/lib.rs -->
+```rust
+//! Adds the shop to the menu at the top of every page.
+
+use whispercms::{Host, MenuItem, RequestReceived};
+
+fn on_request(_: &RequestReceived, host: &impl Host) {
+    let boats = MenuItem::new("Boats", "/shop/boats/");
+    let shop = MenuItem::new("Shop", "/shop/").below(boats);
+    if let Err(refused) = host.propose(shop.at_end("primary")) {
+        let _ = host.warning(&refused.to_string());
+    }
+}
+
+whispercms::plugin! {
+    request_received: on_request,
+}
+```
+
+In AssemblyScript, `assembly/index.ts`:
+
+<!-- menus: assemblyscript assembly/index.ts -->
+```ts
+// Adds the shop to the menu at the top of every page.
+import { Menu, MenuItem, Proposed, RequestReceived, log, propose } from "@whispercms/sdk";
+
+export function requestReceived(_: RequestReceived): void {
+  const shop = new MenuItem("Shop", "/shop/").below(new MenuItem("Boats", "/shop/boats/"));
+  if (propose.menu(Menu.end("primary", shop)) != Proposed.Taken) log.warning("the entry was refused");
+}
+```
+
+Its test, `tests/menus.toml`:
+
+<!-- menus: both tests/menus.toml -->
+```toml
+format = 1
+
+[[test]]
+name = "adds the shop"
+
+[[test.step]]
+send = "request.received"
+path = "/about/"
+[test.step.expect]
+proposals = [
+    { menu = "primary", at = "end", entry = { label = "Shop", address = "/shop/", below = [
+        { label = "Boats", address = "/shop/boats/" },
+    ] } },
+]
+```
+
+- An entry has a `label` of 1 to 200 characters, on one line, and an `address`: a path on the site, or an `https:`, `http:`, `mailto:`, or `tel:` address.
+  One made with `MenuItem::heading(label)` or `MenuItem.heading(label)` leads nowhere, and needs entries below it. There are five levels at most.
+- `.at_start(location)` and `Menu.start(location, item)` put it before the owner's entries. Those of several plugins come in the
+  [order of the plugins](#the-order-of-plugins).
+- It can have the same conditions as an insertion: `.on_kind("page")` and `.below_path("/shop/")` in Rust, and a `When` as the second argument of `propose.menu`.
+- A plugin can propose it only in `request.received` and `content.resolved`, before the page is made, and at most 20 entries for one page, those below
+  others included.
+- Entries only add. A plugin can neither change nor remove an entry, and is not told of the menus.
+- The entry of the page that the visitor sees is marked as the owner's are. Every theme that shows its menus shows these entries too, without doing anything for
+  them, unless it [refuses them](themes.md#what-plugins-propose). `applied` says that WhisperCMS gave the entry to the theme: whether the template shows
+  that location on this page is up to the theme.
+- WhisperCMS does not check that there is something at the address. On the [built-in pages](themes.md#the-built-in-pages) and in feeds there are no such entries.
+- A server older than host interface 0.3.11 refuses these proposals, and the plugin goes on.
 
 ### Additions to feeds
 
@@ -1115,6 +1192,7 @@ RSS, `link` is written as `atom:link`. `itunes:category` can have one more insid
 | All insertions of a handler | 128 KiB |
 | All insertions of a page | 128 KiB |
 | One proposal, as JSON | 128 KiB |
+| Entries of a plugin in the menus of one page | 20 |
 
 A proposal costs 100 units of [work](#budgets) and 1 more for each 32 bytes. HTML costs 10,000 more, and 100 for each byte.
 
@@ -1125,11 +1203,11 @@ A proposal that breaks a rule is refused at once, and the handler goes on. The S
 | Number | Reason | Meaning |
 | ------ | ------ | ------- |
 | 1 | `malformed` | It is not the JSON of a proposal. |
-| 2 | `too-many` | The handler made 16 already. |
+| 2 | `too-many` | The handler made 16 already, or the plugin would have more than 20 entries in the menus of the page. |
 | 3 | `too-large` | It is larger than a limit, alone or with the handler's others. |
-| 4 | `too-late` | It is a status or a redirect, and the page is made. |
+| 4 | `too-late` | It is a status, a redirect, or an entry of a menu, and the page is made. |
 | 5 | `status` | The status is not on the list. |
-| 6 | `address` | A redirect leads away from the site, or to the address that was asked for. |
+| 6 | `address` | A redirect leads away from the site, or to the address that was asked for, or an entry of a menu has an address that it may not have. |
 | 7 | `header` | The header is not on the list. |
 | 8 | `value` | A value is not valid, or would weaken the page. |
 | 9 | `place` | The entry does not belong at this place. |
@@ -1147,8 +1225,8 @@ A proposal that was taken gets a decision when the page is there:
 | -------- | ------- |
 | `applied` | The visitor gets it. |
 | `discarded` | The theme does not accept it. |
-| `conflict` | The page, or a proposal before it, has something else in its place. |
-| `no-place` | The page has no such place: a theme's page without `</body>` has no `body-end`. |
+| `conflict` | The page, or a proposal before it, has something else in its place, or the visitor is sent elsewhere. |
+| `no-place` | The page has no such place: a theme's page without `</body>` has no `body-end`, or the theme has no such location for a menu. |
 | `not-here` | Its condition does not hold for this page. |
 | `too-large` | The page has 128 KiB of insertions already. |
 | `no-theme` | No theme made this answer. |
@@ -2369,6 +2447,7 @@ homepage = "https://acme.example/gallery"
 | `template_language` | string | no | — | The language of its templates, `jinja`; themes with templates only. |
 | `templates.hierarchy` | boolean | no | false | Whether the theme leaves the choice of templates to WhisperCMS, by their names; themes only. |
 | `templates.offers` | table | no | — | The templates that authors can choose for an item, each a `[templates.offers.<template>]` table; themes only. |
+| `templates.locations` | table | no | — | The places where the theme can show a menu, each a `[templates.locations.<location>]` table; themes only. |
 | `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
 | `accepts.redirect` | boolean | no | true | Whether the theme accepts the redirects that plugins suggest. |
 | `accepts.headers` | boolean | no | true | Whether the theme accepts the headers that plugins add, but for content policies. |
@@ -2378,6 +2457,7 @@ homepage = "https://acme.example/gallery"
 | `accepts.head_end` | boolean | no | true | Whether the theme accepts what plugins insert at the end of the head. |
 | `accepts.body_start` | boolean | no | true | Whether the theme accepts what plugins insert at the start of the body. |
 | `accepts.body_end` | boolean | no | true | Whether the theme accepts what plugins insert at the end of the body. |
+| `accepts.menus` | boolean | no | true | Whether the theme accepts the entries that plugins add to its menus. |
 | `accepts.feeds.status` | boolean | no | — | Whether the theme accepts the statuses that plugins suggest for feeds; if it does not say so, as for pages. |
 | `accepts.feeds.redirect` | boolean | no | — | Whether the theme accepts the redirects that plugins suggest for feeds; if it does not say so, as for pages. |
 | `accepts.feeds.headers` | boolean | no | — | Whether the theme accepts the headers that plugins add to feeds, but for content policies; if it does not say so, as for pages. |
@@ -2432,10 +2512,17 @@ hierarchy = true
 [templates.offers.landing]
 name = "Landing page, without heading and details"
 kinds = ["page"]
+
+[templates.locations.primary]
+description = "In the header of every page"
 ```
 
 `name` is what authors see, at most 200 characters. `kinds` says what it is for: `post`, `page`, `item` for every declared type, or
 one type, as `item:recipes`. A theme offers at most 50, and a plugin has no such table.
+
+`[templates.locations.<location>]` declares a place where the theme can show a [menu of the site](configuration.md#menus). Its name is lowercase letters,
+digits, and `_`, starting with a letter, and `description` tells people where it is, in at most 500 characters. A theme declares at most 16, and needs
+`host_interface = "^0.3.11"`. [Menus](menus.md#show-menus-in-a-theme) says how templates show them.
 
 `[accepts]` says what a theme accepts of what plugins propose. It accepts everything that it does not mention. A plugin has no such table.
 
@@ -2464,7 +2551,7 @@ support it.
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.10` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.11` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -2477,7 +2564,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.10. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.11. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls

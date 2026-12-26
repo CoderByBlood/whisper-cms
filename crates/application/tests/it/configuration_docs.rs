@@ -2,8 +2,8 @@
 //! required flag, and default (research R12).
 
 use application::configuration::{
-    CORS_SCHEMA, FIELD_SCHEMA, Field, ProblemCode, REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA,
-    TAXONOMY_SCHEMA, TYPE_SCHEMA,
+    CORS_SCHEMA, FIELD_SCHEMA, Field, MENU_ENTRY_SCHEMA, ProblemCode, REDIRECT_SCHEMA,
+    SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA,
 };
 use domain::content::FieldType;
 
@@ -65,6 +65,18 @@ fn the_custom_taxonomy_table_matches_the_schema() {
 #[test]
 fn the_custom_type_table_matches_the_schema() {
     check("\n## Custom content types\n", TYPE_SCHEMA);
+}
+
+#[test]
+fn the_table_of_menu_entries_matches_the_schema() {
+    check("\n## Menus\n", MENU_ENTRY_SCHEMA);
+    for code in [
+        ProblemCode::UnknownMenu,
+        ProblemCode::UnknownItem,
+        ProblemCode::UnknownTerm,
+    ] {
+        assert!(DOCS.contains(&format!("| `{code}` |")), "{code}");
+    }
 }
 
 #[test]

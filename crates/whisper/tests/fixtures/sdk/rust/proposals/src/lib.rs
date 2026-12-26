@@ -3,7 +3,7 @@
 //! (specs/026-plugin-response-proposals SC-008).
 
 use whispercms::{
-    ContentResolved, Header, Host, Html, Insert, Link, Meta, ProposeError, Redirect,
+    ContentResolved, Header, Host, Html, Insert, Link, MenuItem, Meta, ProposeError, Redirect,
     RequestReceived, ResponseAnswering, Script, Status,
 };
 
@@ -33,8 +33,42 @@ fn on_request(request: &RequestReceived, host: &impl Host) {
             let redirect = Redirect::to("/about/").permanent();
             tell(host, "moved for good", host.propose(redirect));
         }
+        "/menu/" => menu(host),
         "/refused/" => refused(host),
         _ => {}
+    }
+}
+
+/// Entries for a menu, and those that are refused.
+fn menu(host: &impl Host) {
+    let boats = MenuItem::new("Boats", "/shop/boats/");
+    let more = MenuItem::heading("More").below(MenuItem::new("Mail", "mailto:shop@example.com"));
+    let shop = MenuItem::new("Shop & \"more\"", "/shop/")
+        .below(boats)
+        .below(more);
+    let cart = || MenuItem::new("Cart", "/shop/cart/");
+    let deep = (0..5).fold(cart(), |below, _| MenuItem::heading("a").below(below));
+    let many = (0..16).fold(cart(), |all, _| all.below(cart()));
+    let results = [
+        ("shop", host.propose(shop.at_start("primary"))),
+        (
+            "cart",
+            host.propose(
+                cart()
+                    .at_end("primary")
+                    .on_kind("home")
+                    .on_kind("not-found")
+                    .below_path("/menu/"),
+            ),
+        ),
+        ("bad address", host.propose(MenuItem::new("a", "javascript:a()").at_end("primary"))),
+        ("bad label", host.propose(MenuItem::new("", "/").at_end("primary"))),
+        ("bad heading", host.propose(MenuItem::heading("a").at_end("primary"))),
+        ("too deep", host.propose(deep.at_end("primary"))),
+        ("too many entries", host.propose(many.at_end("primary"))),
+    ];
+    for (name, result) in results {
+        tell(host, name, result);
     }
 }
 
@@ -125,6 +159,7 @@ fn on_answering(_: &ResponseAnswering, host: &impl Host) {
     );
     let results = [
         ("late", host.propose(Status::GONE)),
+        ("late entry", host.propose(MenuItem::new("a", "/").at_end("primary"))),
         ("posts", host.propose(posts)),
         ("below", host.propose(below)),
         ("deferred", host.add_script(Insert::body_end(plain))),

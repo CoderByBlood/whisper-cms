@@ -172,7 +172,8 @@ pub struct RawSettings {
     pub optional: Vec<String>,
     /// The addresses that its scripts come from.
     pub scripts: Vec<String>,
-    /// What a theme says about its templates: `hierarchy`, and `offers` with a table for each template.
+    /// What a theme says about its templates: `hierarchy`, `offers` with a table for each template, and
+    /// `locations` with one for each place of a menu.
     pub templates: Option<Json>,
     /// What a theme says that it accepts of what plugins propose, each by its key, such as `status` or
     /// `feeds.status`, with `None` for a value that is neither `true` nor `false`.
@@ -619,7 +620,12 @@ fn host_interface(
     let events = !built.emits.is_empty() || !built.listens.is_empty();
     let routes = || built.routes.iter().flat_map(Routes::all);
     let host = &built.host_interface;
-    if templates.is_used() {
+    let entries = accepts
+        .of_pages()
+        .any(|(rule, _)| rule == AcceptanceRule::Menus);
+    if entries || !templates.locations.all().is_empty() {
+        host.with_menus()
+    } else if templates.is_used() {
         host.with_templates()
     } else if says || routes().any(|route| route.target.is_feed()) {
         host.with_feeds()

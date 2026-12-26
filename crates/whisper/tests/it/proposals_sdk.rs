@@ -35,7 +35,7 @@ const BODY: &str = "<body class=\"</body>\"><p>Top</p><h1>About &lt;us&gt;</h1><
     </body></html>\n";
 
 /// What the plugin logs for an item, and for `/refused/`.
-const OF_AN_ITEM: [&str; 13] = [
+const OF_AN_ITEM: [&str; 14] = [
     "robots=0",
     "description=0",
     "title=0",
@@ -44,11 +44,22 @@ const OF_AN_ITEM: [&str; 13] = [
     "feed=0",
     "top=0",
     "late=4",
+    "late entry=4",
     "posts=0",
     "below=0",
     "deferred=0",
     "async=0",
     "module=0",
+];
+/// What it logs for `/menu/`: 4 entries and one more are taken, and 17 are then too many.
+const OF_A_MENU: [&str; 7] = [
+    "shop=0",
+    "cart=0",
+    "bad address=6",
+    "bad label=8",
+    "bad heading=8",
+    "too deep=8",
+    "too many entries=2",
 ];
 const REFUSED: [&str; 9] = [
     "status=5",
@@ -124,6 +135,7 @@ fn answered(server: &Serving, lines: usize) -> (Vec<Seen>, String) {
         "/moved/",
         "/moved-for-good/",
         "/refused/",
+        "/menu/",
     ];
     let answers = addresses.map(|address| {
         let reply = server.get(address);
@@ -165,11 +177,14 @@ fn proposes_everything(language: &str) {
         .chain(&["moved for good=0"])
         .chain(answering.clone())
         .chain(&REFUSED)
+        .chain(answering.clone())
+        .chain(&OF_A_MENU)
         .chain(answering)
         .copied()
         .collect();
     let (answers, said) = seen(language, expected.len());
-    let [about, first, gone, moved, for_good, refused] = <[Seen; 6]>::try_from(answers).unwrap();
+    let [about, first, gone, moved, for_good, refused, menu] =
+        <[Seen; 7]>::try_from(answers).unwrap();
     let noindex = Some("noindex".to_owned());
     assert_eq!(about, (200, noindex.clone(), None, format!("{HEAD}{BODY}")));
     assert_eq!((first.0, &first.1), (200, &noindex));
@@ -181,5 +196,7 @@ fn proposes_everything(language: &str) {
     assert_eq!((for_good.0, for_good.2), (301, to("/about/")));
     // Those that were taken before the limit count.
     assert_eq!((refused.0, refused.1.is_some()), (404, true));
+    // This theme has no locations; what each has on a page, `menu_plugins` shows.
+    assert_eq!(menu.0, 404);
     assert_eq!(said, expected);
 }

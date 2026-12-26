@@ -10,6 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::default_theme::{add_to, commit_files, folder, shown_by_default, test_site};
+use crate::menu_pages::{change, serve, site_with};
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site};
 
@@ -26,7 +27,7 @@ pub struct Element {
     pub name: String,
     attributes: BTreeMap<String, String>,
     text: String,
-    within: Vec<usize>,
+    pub within: Vec<usize>,
 }
 
 impl Element {
@@ -147,7 +148,9 @@ fn assert_named(address: &str, all: &[Element]) {
             assert!(ids.insert(id), "{address}: two elements are `{id}`");
         }
         let named = match one.name.as_str() {
-            "a" | "button" | "h1" | "h2" | "h3" | "h4" | "title" => !one.read().is_empty(),
+            "a" | "button" | "summary" | "h1" | "h2" | "h3" | "h4" | "title" => {
+                !one.read().is_empty()
+            }
             "img" => one.get("alt").is_some(),
             "input" => all
                 .iter()
@@ -283,9 +286,102 @@ fn every_page_can_be_used_without_seeing_it() {
             kept.push((format!("{name} {address}"), whole(&server, page)));
         }
     }
+    kept.extend(with_menus());
+    kept.extend(built_in_with_menus());
     if let Some(file) = std::env::var_os(PAGES) {
         fs::write(file, serde_json::to_vec(&kept).unwrap()).unwrap();
     }
+}
+
+/// Menus of three levels, for both locations.
+const MENUS: &str = "
+[menus]
+main = [
+  { front_page = true },
+  { item = \"pages/about\", below = [
+    { item = \"pages/team\" },
+    { label = \"On the water\", below = [{ term = \"categories:boats\" }, { listing = \"recipes\" }] },
+  ] },
+  { label = \"All of what a menu with rather many words in it could say\", below = [{ item = \"posts/first\" }] },
+  { address = \"https://example.org/\", label = \"Elsewhere\" },
+]
+
+[menu_locations]
+primary = \"main\"
+footer = \"main\"
+";
+
+/// specs/034-navigation-menus SC-006: a page of every kind with [`MENUS`], closed as it is sent and with all of
+/// it open. What opens a part is an element of HTML that keyboards reach and that works without scripts.
+fn with_menus() -> Vec<(String, String)> {
+    let site = site_with(&test_site(), MENUS);
+    let server = serve(&site);
+    let addresses = [
+        "/",
+        "/about/",
+        "/about/team/",
+        "/2026/12/17/first/",
+        "/category/boats/",
+        "/recipes/",
+        "/author/ana/",
+        "/2026/",
+        "/search/?q=one",
+        "/nothing/",
+    ];
+    let mut kept = Vec::new();
+    for address in addresses {
+        let page = server.get(address).text();
+        let all = elements(&page);
+        assert_named(address, &all);
+        assert_ordered(address, &all);
+        let count = |name: &str| all.iter().filter(|one| one.name == name).count();
+        assert_eq!([count("details"), count("summary")], [3, 3], "{address}");
+        let summaries = all.iter().filter(|one| one.name == "summary");
+        let summaries: Vec<_> = summaries.map(Element::read).collect();
+        assert_eq!(summaries.first().unwrap(), "Below About", "{address}");
+        for one in &all {
+            let around = one.within.last().and_then(|at| all.get(*at));
+            let within = around.map(|outer| outer.name.as_str());
+            assert!(one.name != "summary" || within == Some("details"));
+        }
+        let page = whole(&server, &page);
+        kept.push((
+            format!("menus open {address}"),
+            page.replace("<details>", "<details open>"),
+        ));
+        kept.push((format!("menus {address}"), page));
+    }
+    kept
+}
+
+/// The same on the built-in pages, which show the menu of the header as a list in lists.
+fn built_in_with_menus() -> Vec<(String, String)> {
+    let site = Site::new(ONE);
+    commit_files(&site, &test_site());
+    change(&site, |settings| format!("{settings}{MENUS}"));
+    let server = serve(&site);
+    let mut kept = Vec::new();
+    for address in [
+        "/",
+        "/about/team/",
+        "/recipes/",
+        "/search/?q=one",
+        "/nothing/",
+    ] {
+        let page = server.get(address).text();
+        let all = elements(&page);
+        let main = |one: &Element| one.name == "nav" && one.get("aria-label") == Some("Main");
+        let at = all.iter().position(main).unwrap();
+        let inside = |name: &str| {
+            let inside = all.iter().filter(|one| one.within.contains(&at));
+            inside.filter(|one| one.name == name).count()
+        };
+        assert_eq!([inside("ul"), inside("li")], [4, 9], "{address}");
+        let links = all.iter().filter(|one| one.name == "a");
+        assert!(links.map(Element::read).all(|name| !name.is_empty()));
+        kept.push((format!("built-in menus {address}"), page));
+    }
+    kept
 }
 
 /// FR-027: on a site in another language, the theme's own words say that they are English.

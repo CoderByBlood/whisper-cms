@@ -53,13 +53,69 @@ impl Asset<'_> {
     }
 }
 
-/// Every call of `asset` in `items` that is written as one may be.
-pub(crate) fn assets<'s>(items: &[Item<'s>]) -> Vec<Asset<'s>> {
-    let tokens = items.iter().filter_map(|item| match item {
+/// The tokens of each output and tag of `items`.
+fn inside<'i, 's>(items: &'i [Item<'s>]) -> impl Iterator<Item = &'i [Token<'s>]> {
+    items.iter().filter_map(|item| match item {
         Item::Output(delimited) | Item::Tag(delimited) => Some(delimited.tokens.as_slice()),
         Item::Text { .. } => None,
+    })
+}
+
+/// Each field of the context's `value` that `items` read by its name, with the offset of the value; none
+/// if they give a value of that name themselves.
+pub(crate) fn fields<'s>(items: &[Item<'s>], value: &str) -> Vec<(usize, &'s str)> {
+    if inside(items).any(|tokens| gives(tokens, value)) {
+        return Vec::new();
+    }
+    let places = inside(items).flat_map(|tokens| {
+        let before = std::iter::once(None).chain(tokens.iter().map(Some));
+        tokens
+            .iter()
+            .zip(before)
+            .zip(1..)
+            .map(|((token, before), next)| (token, before, tokens.get(next..).unwrap_or_default()))
     });
-    tokens
+    let read = places.filter_map(|(token, before, rest)| {
+        let own = before.is_some_and(|before| before.kind == Kind::Op("."));
+        let kinds = [0, 1, 2].map(|at| rest.get(at).map(|token| token.kind));
+        let field = match kinds {
+            [Some(Kind::Op(".")), Some(Kind::Name(field)), _] => Some(field),
+            [
+                Some(Kind::Op("[")),
+                Some(Kind::Text {
+                    text,
+                    escaped: false,
+                }),
+                Some(Kind::Op("]")),
+            ] => Some(text),
+            _ => None,
+        };
+        let field = field.filter(|_| token.kind == Kind::Name(value) && !own);
+        field.map(|field| (token.at, field))
+    });
+    read.collect()
+}
+
+/// Whether the tag with `tokens` gives a value the name `value`.
+fn gives(tokens: &[Token<'_>], value: &str) -> bool {
+    let mut kinds = tokens.iter().map(|token| token.kind);
+    let named = |kind| kind == Kind::Name(value);
+    match kinds.next() {
+        Some(Kind::Name("for")) => kinds
+            .take_while(|kind| *kind != Kind::Name("in"))
+            .any(named),
+        Some(Kind::Name("set")) => kinds.take_while(|kind| *kind != Kind::Op("=")).any(named),
+        Some(Kind::Name("with")) => {
+            let next = kinds.clone().skip(1);
+            { kinds.zip(next) }.any(|(kind, next)| named(kind) && next == Kind::Op("="))
+        }
+        _ => false,
+    }
+}
+
+/// Every call of `asset` in `items` that is written as one may be.
+pub(crate) fn assets<'s>(items: &[Item<'s>]) -> Vec<Asset<'s>> {
+    inside(items)
         .flat_map(|tokens| tokens.iter().enumerate().map(move |(at, _)| (tokens, at)))
         .filter_map(|(tokens, at)| asset(tokens, at))
         .collect()
@@ -110,15 +166,24 @@ fn asset<'s>(tokens: &[Token<'s>], at: usize) -> Option<Asset<'s>> {
 pub(crate) const SYNTAX: &str =
     "see how tags and outputs are written in the documentation of templates";
 
+/// A call that is an output of its own, whose result the engine writes unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Call {
+    /// `{{ super() }}`.
+    Super,
+    /// `{{ loop(…) }}` directly in a recursive loop.
+    Loop,
+}
+
 /// One part of a template.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Node<'s> {
     /// Text.
     Text { text: &'s str, at: usize },
-    /// An output; `exact_super` when it is `{{ super() }}`, which the engine writes unchanged.
+    /// An output, and what it calls when it is one of the calls that write what was escaped before.
     Output {
         delimited: Delimited<'s>,
-        exact_super: bool,
+        call: Option<Call>,
     },
     /// A condition: each branch, and whether one is `else`.
     If {
@@ -126,9 +191,10 @@ pub(crate) enum Node<'s> {
         branches: Vec<Vec<Node<'s>>>,
         otherwise: bool,
     },
-    /// A loop, and what is shown when it has no items.
+    /// A loop, whether it may call itself, and what is shown when it has no items.
     For {
         at: usize,
+        recursive: bool,
         body: Vec<Node<'s>>,
         otherwise: Option<Vec<Node<'s>>>,
     },
@@ -186,6 +252,8 @@ struct Frame<'s> {
     done: Vec<Vec<Node<'s>>>,
     current: Vec<Node<'s>>,
     otherwise: bool,
+    /// Whether it is a recursive loop.
+    recursive: bool,
 }
 
 impl<'s> Frame<'s> {
@@ -198,6 +266,7 @@ impl<'s> Frame<'s> {
             done: Vec::new(),
             current: Vec::new(),
             otherwise: false,
+            recursive: false,
         }
     }
 
@@ -219,6 +288,7 @@ impl<'s> Frame<'s> {
                 let otherwise = (branches.len() > 1).then(|| branches.pop().unwrap_or_default());
                 Node::For {
                     at,
+                    recursive: self.recursive,
                     body: branches.into_iter().next().unwrap_or_default(),
                     otherwise,
                 }
@@ -247,18 +317,17 @@ pub(crate) fn parse(items: Vec<Item<'_>>) -> (Vec<Node<'_>>, Vec<Found>) {
             Item::Text { .. } | Item::Output(_) if skipping => {}
             Item::Text { text, at } => push(&mut stack, Node::Text { text, at }),
             Item::Output(delimited) => {
-                let exact_super = is_super(&delimited.tokens);
-                if !exact_super {
-                    expression(&delimited.tokens, Use::Output, delimited.start, &mut found);
-                }
+                let tokens = delimited.tokens.as_slice();
+                let again = again(tokens).filter(|_| repeats(&stack));
+                let call = if is_super(tokens) {
+                    Some(Call::Super)
+                } else {
+                    let checked = again.unwrap_or(tokens);
+                    expression(checked, Use::Output, delimited.start, &mut found);
+                    again.map(|_| Call::Loop)
+                };
                 seen_tag = true;
-                push(
-                    &mut stack,
-                    Node::Output {
-                        delimited,
-                        exact_super,
-                    },
-                );
+                push(&mut stack, Node::Output { delimited, call });
             }
             Item::Tag(delimited) => {
                 let first = seen_tag;
@@ -296,6 +365,36 @@ fn unclosed(stack: &mut Vec<Frame<'_>>, depth: usize, found: &mut Vec<Found>) {
     if let Some(node) = closed {
         push(stack, node);
     }
+}
+
+/// What `loop(…)` is called with, if the tokens are that and nothing else.
+fn again<'t, 's>(tokens: &'t [Token<'s>]) -> Option<&'t [Token<'s>]> {
+    match tokens {
+        [
+            Token {
+                kind: Kind::Name("loop"),
+                ..
+            },
+            Token {
+                kind: Kind::Op("("),
+                ..
+            },
+            values @ ..,
+            Token {
+                kind: Kind::Op(")"),
+                ..
+            },
+        ] if top_level(tokens).count() == 1 => Some(values),
+        _ => None,
+    }
+}
+
+/// Whether what comes now in the `stack` is directly in a recursive loop: in no other loop or block inside
+/// it, and not in its `else`.
+fn repeats(stack: &[Frame<'_>]) -> bool {
+    let mut open = stack.iter().rev();
+    let nearest = open.find(|frame| ["for", "block"].contains(&frame.tag));
+    nearest.is_some_and(|frame| frame.recursive && !frame.otherwise)
 }
 
 /// Whether the tokens are `super()` and nothing else.
@@ -398,7 +497,7 @@ fn tag<'s>(
             let mut frame = Frame::new(name, at);
             match name {
                 "if" => expression(rest, Use::Condition, at, found),
-                "for" => for_tag(rest, at, found),
+                "for" => frame.recursive = for_tag(rest, at, found),
                 "with" => assignments(rest, at, found, true),
                 _ => frame.name = block_name(rest, at, found),
             }
@@ -565,8 +664,8 @@ fn block_name<'s>(tokens: &[Token<'s>], at: usize, found: &mut Vec<Found>) -> &'
     }
 }
 
-/// `{% for target in values if condition %}`.
-fn for_tag(tokens: &[Token<'_>], at: usize, found: &mut Vec<Found>) {
+/// `{% for target in values if condition recursive %}`, and whether it is recursive.
+fn for_tag(tokens: &[Token<'_>], at: usize, found: &mut Vec<Found>) -> bool {
     let split = top_level(tokens)
         .find(|&(_, token)| token.kind == Kind::Name("in"))
         .map(|(index, _)| index);
@@ -577,21 +676,22 @@ fn for_tag(tokens: &[Token<'_>], at: usize, found: &mut Vec<Found>) {
             "`{% for %}` is `{% for item in items %}`",
             "name the items after `in`",
         ));
-        return;
+        return false;
     };
     targets(tokens.get(..split).unwrap_or_default(), at, found);
     let rest = tokens.get(split + 1..).unwrap_or_default();
-    if let Some((_, token)) =
-        top_level(rest).find(|&(_, token)| token.kind == Kind::Name("recursive"))
-    {
-        found.push(Found::new(
-            ProblemCode::TemplateUnknownTag,
-            token.at,
-            "recursive loops are not offered",
-            "include a partial for each level instead",
-        ));
-        return;
-    }
+    // After a value, the word can be no value of that name.
+    let (rest, recursive) = match rest {
+        [
+            values @ ..,
+            before,
+            Token {
+                kind: Kind::Name("recursive"),
+                ..
+            },
+        ] if ends_value(Some(before.kind)) => (rest.get(..=values.len()).unwrap_or_default(), true),
+        _ => (rest, false),
+    };
     let condition = top_level(rest)
         .find(|&(_, token)| token.kind == Kind::Name("if"))
         .map(|(index, _)| index);
@@ -607,6 +707,7 @@ fn for_tag(tokens: &[Token<'_>], at: usize, found: &mut Vec<Found>) {
         }
         None => expression(rest, Use::Value, at, found),
     }
+    recursive
 }
 
 /// `name = value, …` of `with` (several, `separated`) and `set` (one, with targets).
@@ -922,9 +1023,14 @@ fn call(tokens: &[Token<'_>], index: usize, before: Option<Kind<'_>>) -> Rule {
             "`super()` is used alone, as `{{ super() }}`",
             "write `{{ super() }}` where the layout's content goes",
         ),
+        Some(Kind::Name("loop")) => unknown(
+            "`loop(…)` is used alone, directly in a loop that is `recursive`",
+            "write `{{ loop(item.below) }}` in `{% for item in items recursive %}`, and in no other loop or \
+             block inside it",
+        ),
         Some(Kind::Name(name)) if name.starts_with("__") => None,
         Some(Kind::Name(_)) => unknown(
-            "templates call only `asset(…)`, `range(…)`, `super()`, and `loop.cycle(…)`",
+            "templates call only `asset(…)`, `range(…)`, `super()`, `loop(…)`, and `loop.cycle(…)`",
             "use a filter, or give the template the value it needs",
         ),
         Some(Kind::Text { .. } | Kind::Number | Kind::Op(")" | "]" | "}")) => unknown(

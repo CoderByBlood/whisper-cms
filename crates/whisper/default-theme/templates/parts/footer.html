@@ -3,7 +3,7 @@
 {%- if site.description %}
 <p>{{ site.description }}</p>
 {%- endif %}
-{%- if listings or top.items %}
+{%- if not menus.footer.assigned and (listings or top.items) %}
 <nav aria-labelledby="site">
 <h2 id="site">{% with word = "site" %}{% include "parts/say" %}{% endwith %}</h2>
 <ul class="row">
@@ -18,5 +18,6 @@
 </ul>
 </nav>
 {%- endif %}
+{%- include "parts/footer-menu" %}
 <p><a href="{{ site.home }}">{{ site.title }}</a></p>
 </footer>

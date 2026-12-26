@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper menu show --format json",
+  "description": "The menus of a site as visitors see them at a moment, and why entries are left out, as `whisper menu show --format json` writes them (specs/034-navigation-menus contracts/whisper-cli.md). A refusal is written as every listing command writes one: `outcome` `refused`, with `reason` and `message`.",
+  "type": "object",
+  "required": ["outcome", "commit", "moment", "menus"],
+  "additionalProperties": false,
+  "properties": {
+    "outcome": { "const": "listed" },
+    "commit": {
+      "description": "The commit the content index was built from, which is the one checked out.",
+      "type": "string"
+    },
+    "moment": {
+      "description": "The moment the listing is for, in UTC.",
+      "type": "string"
+    },
+    "menus": {
+      "description": "The menus, by name.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/menu" }
+    }
+  },
+  "$defs": {
+    "menu": {
+      "type": "object",
+      "required": ["name", "locations", "entries"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "description": "The name in `site.toml`.", "type": "string" },
+        "locations": {
+          "description": "The locations that the menu is assigned to.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "there"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "there": {
+                "description": "Whether the theme has it, or the built-in pages of a site without a theme; `null` if the theme cannot be read.",
+                "type": ["boolean", "null"]
+              }
+            }
+          }
+        },
+        "entries": {
+          "description": "The entries, each before those below it.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/entry" }
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["place", "level", "label", "leads_to", "left_out"],
+      "additionalProperties": false,
+      "properties": {
+        "place": {
+          "description": "Where it is written in the menu, such as `[1].below[0]`.",
+          "type": "string"
+        },
+        "level": { "description": "1 at the top.", "type": "integer" },
+        "label": {
+          "description": "What visitors read, or would; `null` for one without a label that leads to what is not there.",
+          "type": ["string", "null"]
+        },
+        "leads_to": {
+          "description": "The address, or for an entry that is left out because of what it leads to, that as it is written; `null` for a heading.",
+          "type": ["string", "null"]
+        },
+        "left_out": {
+          "description": "Why visitors do not see it; `null` if they do.",
+          "type": ["object", "null"],
+          "required": ["reason", "from"],
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": ["missing", "draft", "private", "scheduled", "parent-hidden", "unlisted", "below-left-out", "empty-heading"]
+            },
+            "from": {
+              "description": "The moment from which visitors see what it leads to, in UTC; `null` if there is none.",
+              "type": ["string", "null"]
+            }
+          }
+        }
+      }
+    }
+  }
+}

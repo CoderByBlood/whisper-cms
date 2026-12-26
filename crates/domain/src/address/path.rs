@@ -158,6 +158,21 @@ impl AddressKey {
         }
     }
 
+    /// The key of the first page of a listing, of which this is that of another page: without `page/2`.
+    ///
+    /// ```
+    /// # use domain::address::Address;
+    /// let key = |segments: &[&str]| Address::new(segments).map(|address| address.key());
+    /// assert_eq!(key(&["news", "page", "2"])?.first_page(), key(&["news"])?);
+    /// assert_eq!(key(&["page", "2"])?.first_page(), key(&[])?);
+    /// # Ok::<(), domain::configuration::InvalidValue>(())
+    /// ```
+    #[must_use]
+    pub fn first_page(&self) -> Self {
+        let listing = self.0.rsplitn(3, '/').nth(2);
+        Self(listing.unwrap_or_default().to_owned())
+    }
+
     /// The keys of the address and of those above it, the nearest first and the home address left
     /// out, starting with the first of at most `most` segments.
     pub fn up(&self, most: usize) -> impl Iterator<Item = Self> {

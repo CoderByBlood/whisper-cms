@@ -1,0 +1,28 @@
+# The site that the tests of the menus show with the theme. It is never served.
+schema = 1
+
+[site]
+title = "Sea & Salt"
+base_address = "https://example.com/"
+time_zone = "UTC"
+language = "en"
+
+[environments]
+production = "main"
+
+[menus]
+main = [
+  { front_page = true, label = "Home" },
+  { item = "pages/about", below = [
+    { item = "pages/team" },
+    { label = "Third", below = [
+      { label = "Fourth", below = [{ address = "https://example.org/?a=1&b=2", label = "Fifth" }] },
+    ] },
+  ] },
+  { label = "Soon", below = [{ item = "pages/plans" }] },
+]
+foot = [{ label = "The site", below = [{ item = "pages/team", label = "Our team" }] }]
+
+[menu_locations]
+primary = "main"
+footer = "foot"

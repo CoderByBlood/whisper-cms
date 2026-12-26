@@ -56,11 +56,19 @@ pub enum NoticeCode {
     TemplateNeverUsed,
     /// An item asks for a template that the site's theme does not offer for it.
     TemplateNotOffered,
+    /// Visitors do not see what an entry of a menu leads to.
+    HiddenMenuEntry,
+    /// A menu is assigned to no location that is shown.
+    MenuNotShown,
+    /// A menu is assigned to a location that the site's theme does not have.
+    LocationNotInTheme,
+    /// A template of a theme reads a location that the theme does not declare.
+    UndeclaredLocation,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 22] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -79,6 +87,10 @@ impl NoticeCode {
         Self::HiddenFrontPage,
         Self::TemplateNeverUsed,
         Self::TemplateNotOffered,
+        Self::HiddenMenuEntry,
+        Self::MenuNotShown,
+        Self::LocationNotInTheme,
+        Self::UndeclaredLocation,
     ];
 
     /// The stable name in reports.
@@ -103,6 +115,10 @@ impl NoticeCode {
             Self::HiddenFrontPage => "hidden-front-page",
             Self::TemplateNeverUsed => "template-never-used",
             Self::TemplateNotOffered => "template-not-offered",
+            Self::HiddenMenuEntry => "hidden-menu-entry",
+            Self::MenuNotShown => "menu-not-shown",
+            Self::LocationNotInTheme => "location-not-in-theme",
+            Self::UndeclaredLocation => "undeclared-location",
         }
     }
 }

@@ -9,10 +9,11 @@ use domain::address::RequestPath;
 use domain::configuration::{BaseAddress, InvalidValue};
 use domain::content::ContentKind;
 use domain::extension::{Digest, FileList, PackagePath, ShownText};
+use domain::menu::LocationName;
 use domain::proposal::{AcceptanceRule, AcceptanceRules};
 use domain::template::TemplateName;
 use domain::theme::inheritance::{Merged, Origin, merge};
-use domain::theme::{Assets, Offer, OfferedFor, Offers};
+use domain::theme::{Assets, Locations, Offer, OfferedFor, Offers};
 use proptest::prelude::*;
 
 type Parts = BTreeMap<u8, u16>;
@@ -148,6 +149,41 @@ fn offers_are_those_of_both_and_at_most_fifty() {
         many(0, 30).over(&many(10, 51)),
         Err(InvalidValue::TooMany { max: 50 })
     );
+}
+
+/// specs/034-navigation-menus data-model.md, `theme::Locations`.
+#[test]
+fn locations_are_those_of_both_and_at_most_sixteen() {
+    let locations = |names: Vec<String>, text: &str| {
+        let text = ShownText::new(text, ShownText::DESCRIPTION).unwrap();
+        let all = names.into_iter();
+        let all = all.map(|name| (LocationName::new(&name).unwrap(), text.clone()));
+        Locations::new(all.collect())
+    };
+    let named = |names: &[&str], text| {
+        locations(names.iter().map(ToString::to_string).collect(), text).unwrap()
+    };
+    let parent = named(&["primary", "footer"], "Old");
+    let both = named(&["primary", "side"], "New").over(&parent).unwrap();
+    let told = both
+        .all()
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()));
+    let told: Vec<_> = told.collect();
+    assert_eq!(
+        told,
+        [("footer", "Old"), ("primary", "New"), ("side", "New")]
+    );
+    assert!(both.has(&LocationName::primary()));
+    assert!(!parent.has(&LocationName::new("side").unwrap()));
+    assert_eq!(Locations::default().over(&parent), Ok(parent.clone()));
+    let many =
+        |from: usize, to: usize| locations((from..to).map(|n| format!("l{n}")).collect(), "x");
+    let too_many = Err(InvalidValue::TooMany { max: 16 });
+    assert_eq!(many(0, 17), too_many);
+    // What both declare counts once.
+    assert!(many(0, 10).unwrap().over(&many(5, 16).unwrap()).is_ok());
+    assert_eq!(many(0, 10).unwrap().over(&many(5, 17).unwrap()), too_many);
 }
 
 #[test]

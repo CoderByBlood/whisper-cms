@@ -162,7 +162,7 @@ const TEMPLATES: [(ExtensionKind, Language, &str, &str); 22] = [
 ];
 
 /// The templates that a theme has in every language: each path and text.
-const THEME: [(&str, &str); 43] = [
+const THEME: [(&str, &str); 50] = [
     (
         "templates/layout.html",
         include_str!("../../starters/theme/templates/layout.html"),
@@ -238,6 +238,14 @@ const THEME: [(&str, &str); 43] = [
     (
         "templates/parts/missing.html",
         include_str!("../../starters/theme/templates/parts/missing.html"),
+    ),
+    (
+        "templates/parts/menu.html",
+        include_str!("../../starters/theme/templates/parts/menu.html"),
+    ),
+    (
+        "templates/parts/footer-menu.html",
+        include_str!("../../starters/theme/templates/parts/footer-menu.html"),
     ),
     (
         "templates/parts/footer.html",
@@ -334,6 +342,26 @@ const THEME: [(&str, &str); 43] = [
     (
         "tests/front-page/content/posts/newer.md",
         include_str!("../../starters/theme/tests/front-page/content/posts/newer.md"),
+    ),
+    (
+        "tests/menus.toml",
+        include_str!("../../starters/theme/tests/menus.toml"),
+    ),
+    (
+        "tests/menus/site.toml",
+        include_str!("../../starters/theme/tests/menus/site.toml"),
+    ),
+    (
+        "tests/menus/content/pages/about.md",
+        include_str!("../../starters/theme/tests/menus/content/pages/about.md"),
+    ),
+    (
+        "tests/menus/content/pages/team.md",
+        include_str!("../../starters/theme/tests/menus/content/pages/team.md"),
+    ),
+    (
+        "tests/menus/content/pages/plans.md",
+        include_str!("../../starters/theme/tests/menus/content/pages/plans.md"),
     ),
 ];
 

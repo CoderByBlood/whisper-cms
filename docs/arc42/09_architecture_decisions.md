@@ -150,6 +150,9 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-135 | A child theme and its parent become one theme when a server starts | Inheritance costs nothing while pages are served; a pair that does not fit is known before |
 | AD-136 | A child theme has no code | Owners change the look without a compiler; the parent's code keeps its own name and grants |
 | AD-137 | `parent:` names a parent's own template | A child adds to a template without copying it |
+| AD-138 | Menus belong to the site, locations to the theme | Menus outlive a change of the theme; hidden content never shows in one |
+| AD-139 | Menus are prepared once and marked for each page | A menu costs a page almost nothing |
+| AD-140 | Templates may loop recursively, at one place of the HTML | One loop shows every level, and escaping stays right |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -2467,3 +2470,49 @@ In `extends` and `include` of a child's templates, `parent:` before a name means
 
 **Consequences:**  
 - A parent that renames or deletes a template is noticed by its children at the check.
+
+## 9.139 AD-138 — Menus Belong to the Site, Locations to the Theme
+**Context:**  
+Owners want links in an order of their own on every page. What may be shown is known only to the host; how it looks is up to the theme.
+
+**Decision (2026-12-25):**  
+Menus are named lists in `site.toml`, and `[menu_locations]` assigns them. A theme declares locations with a description in its manifest, and its templates get `menus` with the entries of each. An entry names its target: an item by its file, a term, a listing, the front page, or an address. The host finds out label and address, and leaves out what visitors do not see, with everything below it. What leads to nothing is an error of `whisper validate`, but stops neither a server nor a new index. Plugins propose entries for the start or the end of a location, as other response proposals, before the page is made. Specification: `specs/034-navigation-menus/`, research R1, R2, R5, R7 to R9, R11.
+
+**Rationale:**  
+- A menu is versioned, signed, and checked like the rest of the site, and stays when the theme changes.  
+- Links stay right when an address changes, and no theme can show hidden content by mistake.  
+- Rejected: a file for each menu (one more kind of file for a few lines); HTML from the host (the look is the theme's); plugins that change the whole menu, as filters in WordPress do (nobody could say who removed an entry).
+
+**Consequences:**  
+- An entry can disappear without anybody noticing (R-42).  
+- A changed menu needs a restart (TD-63).
+
+## 9.140 AD-139 — Menus Are Prepared Once and Marked for Each Page
+**Context:**  
+A menu of 100 entries on every page would cost 100 lookups for each, and what visitors see changes with time, not only with commits.
+
+**Decision (2026-12-25):**  
+All assigned menus are prepared together, with labels, addresses, and ready values, and kept in `RenderedItems`, the store of one served commit. They hold until the next moment at which something that they could show appears. For a page, an index from address to entries finds those to mark; only they and those above them are made anew. Specification: `specs/034-navigation-menus/`, research R3, R4.
+
+**Rationale:**  
+- A page with 100 entries in both locations is answered as fast as one without.  
+- A scheduled page is in the menu at its moment, without a timer.  
+- Rejected: menus in the index (it would depend on the moment); menus with the facts about the site, which are made once (scheduled items would never appear).
+
+**Consequences:**  
+- A new commit has a new store, so nothing old has to be found and thrown away.
+
+## 9.141 AD-140 — Templates May Loop Recursively, at One Place of the HTML
+**Context:**  
+Entries have entries below them. The guard of templates refuses macros and includes in a circle, so a theme would need a loop for each level.
+
+**Decision (2026-12-25):**  
+`{% for … recursive %}` with `loop(…)` is permitted. The call must be a whole output, directly in its loop, where the HTML is at the same place as at the start of the loop. The fuel, the size of the page, and the depth of the engine stop a loop that never ends. Specification: `specs/034-navigation-menus/`, research R6.
+
+**Rationale:**  
+- The escaper of each output is chosen once and is right on every level.  
+- It is the syntax of Jinja, which authors know.  
+- Rejected: a flat list with levels (the template opens and closes lists by counting, which the guard cannot check).
+
+**Consequences:**  
+- An `if` or `else` of such a loop counts only for the outermost values; the guide says so.

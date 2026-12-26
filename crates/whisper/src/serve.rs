@@ -53,14 +53,14 @@ use domain::plugin_event::PluginEventName;
 use domain::policy::ExtensionId;
 use domain::repository::{BranchUpdate, IntegrityReport};
 use domain::serving_way::{CertificateSource, ServingWay, WayProblem};
-use domain::theme::Routes;
+use domain::theme::{Locations, Routes};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::certificate::{Keeper, KeptFor, NoCertificate};
 use crate::cli::{ReportFormat, ServeArgs};
 use crate::extension::endpoints::{json, lines};
-use crate::extension::{services, settings};
+use crate::extension::{locations, services, settings};
 use crate::instance::{current_directory, overrides, settings_location, variable};
 use crate::outbound::{self, Calling};
 use crate::proxy;
@@ -572,6 +572,7 @@ fn proposing(
 ) -> Proposing<Insertions, MemorySnippets> {
     Proposing {
         rules: theme.map(|theme| theme.accepts().clone()),
+        locations: theme.map_or_default(|theme| theme.templates_said().locations.clone()),
         base: site.base_address().clone(),
         html: site.html().clone(),
         mode,
@@ -855,6 +856,17 @@ fn warning_text(warning: &StartWarning) -> String {
             notice.file.display(),
             notice.message
         ),
+        StartWarning::MenusLeadNowhere(missing) => {
+            let missing: Vec<_> = missing
+                .iter()
+                .map(|(setting, to)| format!("`{setting}` (`{to}`)"))
+                .collect();
+            format!(
+                "warning: a menu leads to something that is not there: {}; it is shown without that, and \
+                 `whisper validate` tells more\n",
+                missing.join(", ")
+            )
+        }
         StartWarning::RoutesHidden { theme, routes } => {
             let routes: Vec<_> = routes.iter().map(|route| format!("`{route}`")).collect();
             format!(
@@ -924,6 +936,8 @@ struct ShownTheme<'a> {
     /// Its parent, if it has one, whose code runs.
     parent: Option<&'a (ExtensionId, ExtensionVersion)>,
     routes: &'a Routes,
+    /// Where it can show menus, those of the parent included.
+    locations: &'a Locations,
     /// How many assets there are, those of the parent included.
     assets: usize,
 }
@@ -941,6 +955,9 @@ fn shown<'a>(named: Option<&ExtensionId>, found: &'a Extensions) -> Option<Shown
         version: child.map_or(&code.manifest().version, |child| &child.child.1),
         parent: child.map(|child| &child.code),
         routes,
+        locations: child.map_or(&code.manifest().templates.locations, |child| {
+            &child.said.locations
+        }),
         assets: child.map_or_else(|| assets.count(), |child| child.assets.iter().count()),
     })
 }
@@ -953,10 +970,11 @@ fn theme_line(named: Option<&ExtensionId>, found: &Extensions) -> String {
                 format!(", with its parent {parent} {version}")
             });
             format!(
-                "theme       {named} {}{parent}; routes {}; assets {}\n",
+                "theme       {named} {}{parent}; routes {}; assets {}\n{}",
                 theme.version,
                 theme.routes.all().len(),
-                theme.assets
+                theme.assets,
+                locations::lines_of(theme.locations)
             )
         }
         (Some(named), None) => {
@@ -984,6 +1002,7 @@ fn theme_json(named: Option<&ExtensionId>, found: &Extensions) -> Value {
             json!({ "id": id.to_string(), "version": version.to_string() })
         }),
         "routes": routes.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "locations": shown.map_or_else(|| json!([]), |theme| locations::json_of(theme.locations)),
     })
 }
 

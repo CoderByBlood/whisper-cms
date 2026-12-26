@@ -28,6 +28,11 @@ img, video, svg { max-width: 100%; height: auto; }
 pre, table { display: block; max-width: 100%; overflow-x: auto; }
 blockquote { border-left: 4px solid var(--line); margin-left: 0; padding-left: 1rem; }
 nav a { display: inline-block; margin-right: 1.5rem; padding: 0.25rem 0; }
+{%- if menu %}
+header ul { margin: 0; padding-left: 1.25rem; }
+header nav > ul { padding: 0; list-style: none; }
+[aria-current] { font-weight: bold; }
+{%- endif %}
 </style>
 </head>
 <body>
@@ -35,6 +40,21 @@ nav a { display: inline-block; margin-right: 1.5rem; padding: 0.25rem 0; }
 {%- block header %}
 <p><a href="{{ site.home }}">{{ site.title }}</a></p>
 {%- endblock %}
+{%- if menu %}
+<nav aria-label="Main">
+<ul>
+{%- for entry in menu recursive %}
+<li>
+{%- if entry.address %}<a href="{{ entry.address }}"{% if entry.current %} aria-current="page"{% endif %}>{{ entry.label }}</a>
+{%- else %}{{ entry.label }}
+{%- endif %}
+{%- if entry.below %}
+<ul>{{ loop(entry.below) }}</ul>
+{%- endif %}</li>
+{%- endfor %}
+</ul>
+</nav>
+{%- endif %}
 {%- if site.search and found.kind in ["home", "search"] %}
 <form action="{{ site.search }}" role="search">
 <label for="search">Search this site</label>

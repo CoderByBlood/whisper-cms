@@ -47,6 +47,8 @@ fn rendered<E: TemplateEngine>(
 /// 9. Templates that name no others have no parts.
 /// 10. A parent's own template that no other names has no problem, and no name
 ///     (specs/033-child-themes research R4).
+/// 11. The fields of a value that templates read are told with their places, in order, and not those of
+///     others (specs/034-navigation-menus research R7).
 ///
 /// # Errors
 ///
@@ -97,16 +99,6 @@ fn rules<E: TemplateEngine>(
             .ok()
             .map(|templates| rendered(engine, templates, name, "<!-- -->"))
     };
-    let broken = [TemplateSource {
-        name: post,
-        file,
-        text: b"caf\xe9",
-        original: false,
-    }];
-    let encoding = engine
-        .compile(TemplateLanguage::Jinja, &broken, &[])
-        .err()
-        .unwrap_or_default();
     verdict(
         "TemplateEngine",
         [
@@ -136,10 +128,7 @@ fn rules<E: TemplateEngine>(
                 "4: a name that the theme does not have fails with `no-template`, at no place",
             ),
             (
-                encoding.len() == 1
-                    && encoding.iter().all(|problem| {
-                        problem.code == ProblemCode::TemplateEncoding && problem.file == file
-                    }),
+                encoding(engine, post, file),
                 "5: a template that is not UTF-8 is refused with `template-encoding` in its file",
             ),
             (
@@ -166,8 +155,28 @@ fn rules<E: TemplateEngine>(
                 original(engine, post, file),
                 "10: a parent's own template that no other names has no problem, and no name",
             ),
+            (
+                reads(engine, &[(post, file), (about, other)]),
+                "11: the fields of a value that templates read are told with their places",
+            ),
         ],
     )
+}
+
+/// Whether the template `name` in `file` is refused when it is not UTF-8.
+fn encoding<E: TemplateEngine>(engine: &E, name: &TemplateName, file: &Path) -> bool {
+    let broken = [TemplateSource {
+        name,
+        file,
+        text: b"caf\xe9",
+        original: false,
+    }];
+    let compiled = engine.compile(TemplateLanguage::Jinja, &broken, &[]);
+    let found = compiled.err().unwrap_or_default();
+    let found = found
+        .iter()
+        .map(|problem| (problem.code, problem.file.as_path()));
+    found.eq([(ProblemCode::TemplateEncoding, file)])
 }
 
 /// Whether the template `name` in `file` is compiled beside an original of the same name, with a mistake,
@@ -186,6 +195,37 @@ fn original<E: TemplateEngine>(engine: &E, name: &TemplateName, file: &Path) -> 
             && engine.names(&templates).eq([name])
             && engine.parts(&templates).next().is_none()
     })
+}
+
+/// Whether the fields of `menus` that the two templates `names`, the later one first, read are told.
+fn reads<E: TemplateEngine>(engine: &E, names: &[(&TemplateName, &Path); 2]) -> bool {
+    let texts: [&[u8]; 2] = [
+        b"<p>\n\xc3\xa9 {{ menus.side.entries }}{{ site.menus.no }}{{ menus.a_b }}",
+        b"{{ menu.no }}{{ menus.side }}",
+    ];
+    let sources = names
+        .iter()
+        .zip(texts)
+        .map(|((name, file), text)| TemplateSource {
+            name,
+            file,
+            text,
+            original: false,
+        });
+    let sources: Vec<_> = sources.collect();
+    let compiled = engine.compile(TemplateLanguage::Jinja, &sources, &[]);
+    let read = compiled.map(|templates| engine.fields_read(&templates, "menus"));
+    let read = read.unwrap_or_default();
+    let told = read.iter().map(|one| {
+        let place = (one.line, one.column);
+        (&one.template, one.original, one.field.as_str(), place)
+    });
+    let [(first, _), (second, _)] = names;
+    told.eq([
+        (*second, false, "side", (1, 17)),
+        (*first, false, "side", (2, 6)),
+        (*first, false, "a_b", (2, 49)),
+    ])
 }
 
 /// Whether the template `name` in `file` can show the address of an asset that its theme has, and is
@@ -381,6 +421,35 @@ const JINJA: &[(&str, Theme, Ending)] = &[
         Ok("[][][]"),
     ),
     (
+        "a recursive loop shows itself again for the values that it is called with",
+        &[(
+            "page",
+            "<ul>{% for x in tree recursive %}<li title=\"{{ x.name }}\">{{ x.name }}{% if x.below %}\
+             <ul>{{ loop(x.below) }}</ul>{% endif %}</li>{% endfor %}</ul>",
+        )],
+        Ok(
+            "<ul><li title=\"&lt;a&gt;\">&lt;a&gt;<ul><li title=\"b\">b<ul><li title=\"c\">c</li></ul></li>\
+             <li title=\"d\">d</li></ul></li><li title=\"e\">e</li></ul>",
+        ),
+    ),
+    (
+        "a recursive loop with `with` around the call, and a condition and an `else` for the first values only",
+        &[(
+            "page",
+            "{% for x in tree if x.name != \"d\" recursive %}{{ loop.index }}{{ x.name }}(\
+             {% with ys = x.below %}{{ loop(ys) }}{% endwith %}){% else %}-{% endfor %}",
+        )],
+        Ok("1&lt;a&gt;(1b(1c())2d())2e()"),
+    ),
+    (
+        "a recursive loop without an end fails with `wrong-kind`",
+        &[(
+            "page",
+            "{% for x in tags recursive %}{{ loop(tags) }}{% endfor %}",
+        )],
+        Err((RenderReason::WrongKind, "page", 1, 13)),
+    ),
+    (
         "a loop over a number fails with `wrong-kind` where it is",
         &[("page", "<p>\n  {% for x in n %}{{ x }}{% endfor %}</p>")],
         Err((RenderReason::WrongKind, "page", 2, 15)),
@@ -499,6 +568,16 @@ const JINJA: &[(&str, Theme, Ending)] = &[
     ),
 ];
 
+/// Values below values: `<a>` with `b`, which has `c`, and `d`; then `e`.
+fn tree() -> Value {
+    let node = |name: &str, below: Vec<Value>| {
+        Value::fields([("name", Value::text(name)), ("below", Value::list(below))])
+    };
+    let inner = node("b", vec![node("c", Vec::new())]);
+    let first = node("<a>", vec![inner, node("d", Vec::new())]);
+    Value::list([first, node("e", Vec::new())])
+}
+
 /// The context of every case of [`JINJA`].
 fn context() -> Value {
     let text = Value::text;
@@ -516,6 +595,7 @@ fn context() -> Value {
         ("yes", Value::Bool(true)),
         ("nothing", text("")),
         ("tags", Value::list([text("a"), text("b"), text("c")])),
+        ("tree", tree()),
         (
             "meta",
             Value::fields([("b", text("x")), ("a", Value::Integer(1))]),
@@ -731,7 +811,7 @@ const PROBLEMS: &[(&str, Theme, &[Spot])] = &[
             "page",
             "{{ x|safe }}{{ __x }}{{ x.__class__ }}{{ x|nope }}{% if x is nope %}{% endif %}\
              {{ x.upper() }}{{ lipsum() }}{{ x + 1 }}{{ x * 2 }}{{ x[1:2] }}{{ x|truncate(n=1) }}\
-             {{ a if b else c }}{{ a, b }}{% for x in y recursive %}{% endfor %}{{ }}{{ super() }}",
+             {{ a if b else c }}{{ a, b }}{% for x in y %}{{ loop(x) }}{% endfor %}{{ }}{{ super() }}",
         )],
         &[
             (ProblemCode::TemplateUnsafeOutput, "page", 1, 6),
@@ -748,9 +828,9 @@ const PROBLEMS: &[(&str, Theme, &[Spot])] = &[
             (ProblemCode::TemplateUnknownTag, "page", 1, 169),
             (ProblemCode::TemplateUnknownTag, "page", 1, 174),
             (ProblemCode::TemplateSyntax, "page", 1, 183),
-            (ProblemCode::TemplateUnknownTag, "page", 1, 207),
-            (ProblemCode::TemplateSyntax, "page", 1, 231),
-            (ProblemCode::TemplateUnsafePlace, "page", 1, 236),
+            (ProblemCode::TemplateUnknownTag, "page", 1, 216),
+            (ProblemCode::TemplateSyntax, "page", 1, 234),
+            (ProblemCode::TemplateUnsafePlace, "page", 1, 239),
         ],
     ),
     (

@@ -242,11 +242,42 @@ fn a_denied_lookup_is_told_to_both_languages() {
     }
 }
 
-/// The posts page, and the posts where they are then (specs/032-default-theme FR-015).
+/// What the code of a theme sees of the menus is what its templates have (specs/034-navigation-menus FR-021).
 #[test]
-fn both_languages_know_the_front_page_and_the_posts_page() {
+fn both_languages_know_what_their_locations_have() {
     let shop = Shop::new();
-    let folder = shop.work().join("with-a-front-page");
+    let menus = "\n[menus]\nmain = [{ item = \"pages/about\", below = [{ address = \"/ask/menus/\", label = \"A & \\\"b\\\"\" }] }, \
+                 { label = \"More\", below = [{ listing = \"posts\" }] }]\n[menu_locations]\nprimary = \"main\"\n";
+    let site = example_with(&shop, "with-menus", menus);
+    let told = "menus.footer.assigned=false\nmenus.footer.entries=0\n\
+                menus.primary.assigned=true\nmenus.primary.entries=2\n\
+                primary.label=About\nprimary.address=/about/\nprimary.current=false\nprimary.above_current=true\n\
+                primary.below.label=A &amp; &quot;b&quot;\nprimary.below.address=/ask/menus/\n\
+                primary.below.current=true\nprimary.below.above_current=false\n\
+                primary.label=More\nprimary.address=null\nprimary.current=false\nprimary.above_current=false\n\
+                primary.below.label=Posts\nprimary.below.address=/\n\
+                primary.below.current=false\nprimary.below.above_current=false\n\
+                footer=0\nno location=true\n";
+    let shown = "<p>About, /about/, False, True</p>\n<p>A &amp; &quot;b&quot;, /ask/menus/, True, False</p>";
+    let same = "<p>True</p>";
+    let quoted = |text: &str| serde_json::to_string(text).unwrap();
+    let text = format!(
+        "format = 1\nsite = {}\n\n[[test]]\nname = \"menus\"\nmoment = 2026-12-21T09:00:00Z\n\n\
+         [[test.step]]\nget = \"/ask/menus/\"\nexpect.page = [{}]\n",
+        quoted(&site.display().to_string()),
+        [told, shown, same].map(quoted).join(", ")
+    );
+    let project = tests_project(&shop, "menus", &[("menus.toml", &text)]);
+    for language in LANGUAGES {
+        let (package, _) = parity(&shop, language);
+        let args = [&arg(&project), "--package", &arg(&package)];
+        test_report(&shop, &args, 0);
+    }
+}
+
+/// The site of the fixtures in the folder `name`, with `more` in its settings.
+fn example_with(shop: &Shop, name: &str, more: &str) -> PathBuf {
+    let folder = shop.work().join(name);
     for (path, bytes) in files_of(&example()) {
         let path = folder.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -254,8 +285,16 @@ fn both_languages_know_the_front_page_and_the_posts_page() {
     }
     let site = folder.join("site.toml");
     let text = fs::read_to_string(&site).unwrap();
+    fs::write(&site, text + more).unwrap();
+    folder
+}
+
+/// The posts page, and the posts where they are then (specs/032-default-theme FR-015).
+#[test]
+fn both_languages_know_the_front_page_and_the_posts_page() {
+    let shop = Shop::new();
     let front = "\n[front_page]\npage = \"about\"\nposts = \"team\"\n";
-    fs::write(&site, text + front).unwrap();
+    let folder = example_with(&shop, "with-a-front-page", front);
     let text = format!(
         "format = 1\nsite = {}\n\n[[test]]\nname = \"front\"\nmoment = 2026-12-21T09:00:00Z\n\n\
          [[test.step]]\nget = \"/\"\n\

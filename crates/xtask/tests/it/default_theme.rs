@@ -16,11 +16,16 @@ use crate::temp::temp_workspace;
 const PACKAGE: &str =
     "crates/whisper/tests/fixtures/sdk/assemblyscript/target/default-theme/package";
 
-/// Writes `files` when the package is sealed, and fails the command that has `failing` in it.
+const MANIFEST: &str =
+    "crates/whisper/tests/fixtures/sdk/assemblyscript/target/default-theme/package.json";
+
+/// Writes the manifest of a new project, and `files` when the package is sealed, and fails the command that has `failing` in it.
 #[derive(Default)]
 struct Builder {
     files: Vec<(&'static str, &'static str)>,
     failing: Option<&'static str>,
+    /// Whether a new project has a manifest.
+    project: bool,
     ran: Mutex<Vec<String>>,
 }
 
@@ -28,6 +33,12 @@ impl ToolRunner for Builder {
     fn run(&self, program: &str, args: &[&str], dir: &Path) -> Result<ToolOutput, ToolError> {
         let line = format!("{program} {}", args.join(" "));
         self.ran.lock().unwrap().push(line.clone());
+        if args.contains(&"new") && self.project {
+            let manifest = "{\n  \"version\": \"0.1.0\",\n  \"sdk\": \"0.1.0\"\n}\n";
+            let path = dir.join(MANIFEST);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, manifest).unwrap();
+        }
         if args.contains(&"seal") {
             for (path, text) in &self.files {
                 let path = dir.join(PACKAGE).join(path);
@@ -51,6 +62,7 @@ fn made() -> Builder {
             ("templates/index.html", "<h1>a</h1>\n"),
             ("files.sha256", "list\n"),
         ],
+        project: true,
         ..Builder::default()
     }
 }
@@ -96,6 +108,12 @@ fn the_package_is_made_from_the_starter_and_waits_for_its_signature() {
     let order = [" ci ", " new ", " build ", " seal "].map(of);
     assert_eq!(order, [Some(0), Some(1), Some(2), Some(3)], "{ran:?}");
     assert!(ran[1].contains("--id whispercms/default --kind theme --language assemblyscript"));
+    let manifest = fs::read_to_string(root.join(MANIFEST)).unwrap();
+    // Only the version of the project is raised.
+    assert_eq!(
+        manifest,
+        "{\n  \"version\": \"0.1.1\",\n  \"sdk\": \"0.1.0\"\n}\n"
+    );
     assert_eq!(
         there(&root, "templates/index.html").unwrap(),
         "<h1>a</h1>\n"
@@ -135,6 +153,12 @@ fn what_cannot_be_made_leaves_the_package_as_it_was() {
     // Nothing is made.
     let said = default_theme_command(&root, DefaultTheme::Build, &Builder::default()).unwrap_err();
     assert!(said.contains("package"), "{said}");
+    let empty = Builder {
+        files: Vec::new(),
+        ..made()
+    };
+    let said = default_theme_command(&root, DefaultTheme::Build, &empty).unwrap_err();
+    assert!(said.contains("/package: "), "{said}");
     assert_eq!(there(&root, "files.sha256").unwrap(), "old\n");
     // What is in the way of the package cannot be removed.
     let root = temp_workspace("theme-file", &[(DEFAULT_THEME, b"a file")]).unwrap();
@@ -148,6 +172,14 @@ fn what_cannot_be_made_leaves_the_package_as_it_was() {
     .unwrap();
     let said = default_theme_command(&root, DefaultTheme::Build, &made()).unwrap_err();
     assert!(said.contains("default-theme"), "{said}");
+    let without = Builder {
+        project: false,
+        ..made()
+    };
+    let root = workspace("theme-no-project", &[("files.sha256", "old\n")]);
+    let said = default_theme_command(&root, DefaultTheme::Build, &without).unwrap_err();
+    assert!(said.contains("package.json: "), "{said}");
+    assert_eq!(there(&root, "files.sha256").unwrap(), "old\n");
 }
 
 #[test]

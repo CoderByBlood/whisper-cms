@@ -21,8 +21,9 @@ use crate::configuration::load::read_problems;
 use crate::configuration::walk::{Layer, Walk};
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode, SourceFile};
 use crate::extensions::{
-    CheckError, CheckedPackage, DEFAULTS, MANIFEST_SCHEMA, Notice, PARENT_ID, PARENT_VERSION,
-    PackageFiles, RefusedPackage, at, child_defaults, never_used, not_offered, unmatched,
+    CheckError, CheckedPackage, DEFAULTS, MANIFEST_SCHEMA, MENUS, Notice, PARENT_ID,
+    PARENT_VERSION, PackageFiles, RefusedPackage, at, child_defaults, never_used, not_offered,
+    undeclared, unmatched,
 };
 use crate::templates::{TemplateEngine, TemplateSource};
 
@@ -344,16 +345,7 @@ pub fn inherit<E: TemplateEngine>(
     let offers = &child.manifest.templates.offers;
     let has = |name: &TemplateName| all.get(name).is_some();
     problems.extend(not_offered(offers, has, &child.folder));
-    let offers = offers.over(&parent.manifest.templates.offers);
-    let offers = offers.unwrap_or_else(|error| {
-        problems.push(said.problem(
-            ProblemCode::InvalidValue,
-            "templates.offers",
-            format!("the offers of the theme and its parent together {error}"),
-            "offer fewer templates",
-        ));
-        offers_of(parent)
-    });
+    let templates_said = together(&said, parent, &mut problems);
     let assets = Assets::of(&child.files).over(&Assets::of(&parent.files));
     let templates = compile(engine, &said, parent, &all, &assets);
     let templates = templates.unwrap_or_else(|found| {
@@ -363,8 +355,6 @@ pub fn inherit<E: TemplateEngine>(
     if !problems.is_empty() {
         return Err(said.unfit(problems));
     }
-    let hierarchy = parent.manifest.templates.hierarchy;
-    let templates_said = Templates { hierarchy, offers };
     let theirs: BTreeSet<_> = parent.presentation().collect();
     let (overrides, adds) =
         { child.presentation().cloned() }.partition(|path| theirs.contains(path));
@@ -374,7 +364,19 @@ pub fn inherit<E: TemplateEngine>(
             let own = all.iter().filter(|(name, template, origin)| {
                 *origin == Origin::Child && !theirs.contains(template.path) && !used.contains(name)
             });
-            never_used(&templates_said, own.map(|(name, _, _)| name), &child.folder)
+            let mut notices =
+                never_used(&templates_said, own.map(|(name, _, _)| name), &child.folder);
+            // What the parent's own read, the check of the parent tells.
+            let read = engine.fields_read(templates, MENUS);
+            let childs = |name| {
+                all.get(name)
+                    .is_some_and(|(_, origin)| origin == Origin::Child)
+            };
+            let own = read
+                .iter()
+                .filter(|read| !read.original && childs(&read.template));
+            notices.extend(undeclared(&templates_said.locations, own, &child.folder));
+            notices
         }),
         child: named_version(&child.manifest),
         code: named_version(&parent.manifest),
@@ -390,8 +392,31 @@ pub fn inherit<E: TemplateEngine>(
     })
 }
 
-fn offers_of(theme: &Parts) -> domain::theme::Offers {
-    theme.manifest.templates.offers.clone()
+/// What the child and its `parent` say about templates together. When it is too much for one theme, that
+/// goes into `problems`, and it is what the parent says.
+fn together(said: &Said<'_>, parent: &Parts, problems: &mut Vec<Problem>) -> Templates {
+    let (own, theirs) = (&said.child.manifest.templates, &parent.manifest.templates);
+    let mut tell = |setting, what, error, help| {
+        let message = format!("the {what} of the theme and its parent together {error}");
+        problems.push(said.problem(ProblemCode::InvalidValue, setting, message, help));
+    };
+    let offers = own.offers.over(&theirs.offers).unwrap_or_else(|error| {
+        tell("templates.offers", "offers", error, "offer fewer templates");
+        theirs.offers.clone()
+    });
+    let locations = own
+        .locations
+        .over(&theirs.locations)
+        .unwrap_or_else(|error| {
+            let help = "declare fewer locations";
+            tell("templates.locations", "locations", error, help);
+            theirs.locations.clone()
+        });
+    Templates {
+        hierarchy: theirs.hierarchy,
+        offers,
+        locations,
+    }
 }
 
 fn named_version(manifest: &Manifest) -> (ExtensionId, ExtensionVersion) {

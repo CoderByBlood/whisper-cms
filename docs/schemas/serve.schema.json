@@ -60,7 +60,7 @@
         "theme": {
           "description": "How the site is shown: through its active theme, or on the built-in pages when it names none or the named one is not loaded (specs/025-theme-runtime contracts/whisper-cli.md).",
           "type": "object",
-          "required": ["state", "id", "version", "parent", "routes"],
+          "required": ["state", "id", "version", "parent", "routes", "locations"],
           "additionalProperties": false,
           "properties": {
             "state": { "enum": ["active", "none", "not-loaded"] },
@@ -76,7 +76,8 @@
                 "version": { "type": "string" }
               }
             },
-            "routes": { "description": "The routes of the active theme, in the order of its manifest, such as `GET post`.", "type": "array", "items": { "type": "string" } }
+            "routes": { "description": "The routes of the active theme, in the order of its manifest, such as `GET post`.", "type": "array", "items": { "type": "string" } },
+            "locations": { "description": "Where the theme can show menus, by name (specs/034-navigation-menus). Empty for one that declares no location, and without an active theme.", "type": "array", "items": { "type": "object", "required": ["name", "description"], "additionalProperties": false, "properties": { "name": { "description": "What `[menu_locations]` of `site.toml` names.", "type": "string" }, "description": { "description": "What it is for, in the words of its author.", "type": "string" } } } }
           }
         },
         "proxy": {

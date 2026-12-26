@@ -145,21 +145,11 @@ impl SiteConfiguration {
                 )
             })
         });
-        // Likewise the theme (specs/025-theme-runtime).
-        let theme = self
-            .theme()
-            .map(|id| ("site.theme".to_owned(), Some(id.to_string())));
-        // And the order of plugins (specs/026-plugin-response-proposals).
-        let names = self.plugin_order().names().iter();
-        let names: Vec<_> = names.map(ToString::to_string).collect();
-        let order =
-            (!names.is_empty()).then(|| ("site.plugin_order".to_owned(), Some(names.join(","))));
         let owned: Vec<(String, Option<String>)> = default_category
             .into_iter()
             .chain(self.search_lines())
             .chain(self.feed_lines())
-            .chain(theme)
-            .chain(order)
+            .chain(self.extension_lines())
             .chain(declared)
             .chain(types)
             .chain(fields_of)
@@ -172,6 +162,7 @@ impl SiteConfiguration {
                     .chain(self.html().additions())
                     .chain(self.rate_limit_line())
                     .chain(self.cors().lines())
+                    .chain(self.menus().lines())
                     .map(|(key, value)| (key, Some(value))),
             )
             .collect();
@@ -192,6 +183,19 @@ impl SiteConfiguration {
             },
         );
         Fingerprint(digest.finalize().into())
+    }
+
+    /// The lines of the theme (specs/025-theme-runtime) and of the order of plugins
+    /// (specs/026-plugin-response-proposals), only when they are set.
+    fn extension_lines(&self) -> impl Iterator<Item = (String, Option<String>)> {
+        let theme = self.theme().map(ToString::to_string);
+        let names = self.plugin_order().names().iter();
+        let names: Vec<_> = names.map(ToString::to_string).collect();
+        let order = (!names.is_empty()).then(|| names.join(","));
+        [("site.theme", theme), ("site.plugin_order", order)]
+            .into_iter()
+            .filter(|(_, value)| value.is_some())
+            .map(|(key, value)| (key.to_owned(), value))
     }
 
     /// The lines of the language and of what a search leaves out, only when they are set

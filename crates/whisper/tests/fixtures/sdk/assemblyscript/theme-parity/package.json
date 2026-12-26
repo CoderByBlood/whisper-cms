@@ -16,7 +16,15 @@
       "/ask/{what}/": "ask"
     },
     "templates": {
-      "hierarchy": true
+      "hierarchy": true,
+      "locations": {
+        "primary": {
+          "description": "The header"
+        },
+        "footer": {
+          "description": "The end of every page"
+        }
+      }
     },
     "optional": [
       "read-content"
