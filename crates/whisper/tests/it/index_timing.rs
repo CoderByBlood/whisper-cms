@@ -131,9 +131,9 @@ fn post(index: usize, classified: bool, size: usize) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// Turns automatic redirects off. The sites whose rebuilds are compared have one commit more in the
-/// second, and reading it would count as a cost of the taxonomies or fields it adds; what
-/// the history costs has a bound of its own (specs/015-redirects SC-003).
+/// Turns automatic redirects off, so that reading the history does not count as a cost of the
+/// taxonomies or fields that a site has more than the one it is compared with; what the history
+/// costs has a bound of its own (specs/015-redirects SC-003).
 const WITHOUT_HISTORY: &str = "\n[permalinks]\nautomatic_redirects = false\n";
 
 /// Commits the posts, classified or not; classified, with the declared `audience` and the term
@@ -179,19 +179,27 @@ fn rebuilt(site: &Site) -> serde_json::Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-/// Rebuilds the index of `site` once untimed, so that the system has read every file before, then
-/// three times, giving the last report and the seconds of the three, the quickest first. One
-/// rebuild varies by a tenth or more with what else the machine does, too much to compare two
-/// sites by.
-fn timed_rebuilds(site: &Site) -> (serde_json::Value, [f64; 3]) {
-    rebuilt(site);
-    let reports = [rebuilt(site), rebuilt(site), rebuilt(site)];
-    let mut seconds = reports
-        .each_ref()
-        .map(|report| report["seconds"].as_f64().unwrap());
-    seconds.sort_by(f64::total_cmp);
-    let [_, _, last] = reports;
-    (last, seconds)
+/// Rebuilds the indexes of the sites `without` and `with` once untimed, so that the system has read
+/// every file before, then each three times, giving the last report of `with` and the seconds of the
+/// three of each, the quickest first. One rebuild varies by a tenth or more with what else the machine
+/// does, too much to compare two sites by; and they take turns, as a machine that is slower for some
+/// seconds would otherwise count against one of them only.
+fn timed_in_turn(without: &Site, with: &Site) -> (serde_json::Value, [f64; 3], [f64; 3]) {
+    rebuilt(without);
+    rebuilt(with);
+    let mut report = serde_json::Value::Null;
+    let mut seconds = [[0.0; 3]; 2];
+    for round in 0..3 {
+        for (site, seconds) in [without, with].into_iter().zip(&mut seconds) {
+            report = rebuilt(site);
+            seconds[round] = report["seconds"].as_f64().unwrap();
+        }
+    }
+    let [without, with] = seconds.map(|mut seconds| {
+        seconds.sort_by(f64::total_cmp);
+        seconds
+    });
+    (report, without, with)
 }
 
 fn term(taxonomy: &str, path: &str) -> TermId {
@@ -201,13 +209,13 @@ fn term(taxonomy: &str, path: &str) -> TermId {
     )
 }
 
-/// Classifying the posts adds at most a fifth to the rebuild, and the first page of an archive or
+/// Classifying the posts of `plain` adds at most a fifth to the rebuild, and the first page of an archive or
 /// of a filter is as quick as a lookup.
-fn taxonomies_are_quick(site: &Site, bound: Duration) {
-    let (_, without) = timed_rebuilds(site);
-    commit(site, true);
+fn taxonomies_are_quick(plain: &Site, bound: Duration) {
+    let site = Site::new(ONE);
+    commit(&site, true);
     assert_status(&site.pull(&[]), 0);
-    let (report, with) = timed_rebuilds(site);
+    let (report, without, with) = timed_in_turn(plain, &site);
     assert_eq!(report["terms"].as_u64(), Some(500));
     assert!(
         with[0] <= without[0] * LONGER,
@@ -507,13 +515,13 @@ fn custom_types_are_quick(site: &Site, bound: Duration) {
 #[test]
 fn ten_thousand_items_of_custom_types_are_rebuilt_and_queried_within_the_bounds() {
     let _measuring = measuring();
-    let site = Site::new(ONE);
-    commit_typed(&site, false);
-    assert_status(&site.pull(&[]), 0);
-    let (_, without) = timed_rebuilds(&site);
-    commit_typed(&site, true);
-    assert_status(&site.pull(&[]), 0);
-    let (report, with) = timed_rebuilds(&site);
+    let [plain, site] = [false, true].map(|fields| {
+        let site = Site::new(ONE);
+        commit_typed(&site, fields);
+        assert_status(&site.pull(&[]), 0);
+        site
+    });
+    let (report, without, with) = timed_in_turn(&plain, &site);
     assert_eq!(report["posts"].as_u64(), Some(2_500));
     assert!(
         with[0] <= without[0] * LONGER_WITH_FIELDS,
