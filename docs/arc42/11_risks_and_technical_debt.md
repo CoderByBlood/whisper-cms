@@ -129,6 +129,7 @@ This section outlines:
 | **TD-66** | **No Signed Addresses** | A provider is a declaration, which cannot compute a signature (AD-150). | Services that want a signature in each address, or addresses that run out, cannot be used. | Let the host sign, with a key of the secrets store, by a form that the declaration names. |
 | **TD-67** | **Pictures in a Text Are Offered for the Whole Window** | The host does not know how wide a theme shows a text, so pictures in it have `srcset` without `sizes`. | On a large screen a browser may load more than a narrow column needs, but never more than the picture itself. | Let a theme declare the width of its text. |
 | **TD-68** | **One New Post Asks Every Filter About Every Entry Again** | Each change writes the whole sitemap (AD-153), which keeps the result the same after a restart. | With 100,000 items and a slow filter, a change takes minutes to be in the sitemap. Pages do not wait. | Keep the answers of a filter by item. |
+| **TD-69** | **A Git Remote Over SSH Has No Time Limit** | The program `ssh` makes the connection, and WhisperCMS gives it no limit. XIII.3 of the constitution asks for one since version 6.0.0. | A remote that accepts a connection and then says nothing holds up `whisper pull`, or the start of a server, until someone ends it. | Pass `ssh` a limit for connecting and for silence. |
 
 ## 11.4 Strategic Risks
 **Summary:** Broader systemic or organizational risks.

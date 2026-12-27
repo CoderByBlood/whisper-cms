@@ -238,9 +238,11 @@ profiling runs before releases; plans carry zero-cost evidence for new abstracti
    reflection, `eval`, or arbitrary template evaluation.
 8. A sandbox fault or exhausted budget MUST end only that invocation; the extension is logged and
    quarantined and the core keeps serving.
-9. Every privileged action, by a system, admin, or extension identity, MUST be authorized by the
-   declarative policy engine before it runs, and every commit and model interaction MUST be
-   attributable to an identity.
+9. Every privileged action on a site, by a system, admin, or extension identity, MUST be authorized
+   by the declarative policy engine before it takes effect on a server, and every commit and model
+   interaction MUST be attributable to an identity. A command that changes only the user's own
+   machine or working copy is not a privileged action; what it produces reaches a server only in a
+   signed commit that the policy authorizes.
 10. Extension packages MUST be signed by their publisher. The signature MUST be verified on install
     and on every load, and an unsigned or mismatched package MUST NOT be loaded.
 
@@ -323,8 +325,10 @@ messages.
 2. Code MUST emit tracing spans correlated across ingress, event, extension, and persistence
    layers, plus structured logs and metrics for latency, event processing, sandbox invocations,
    agent tasks, and model usage.
-3. External calls (Git remotes, model endpoints) MUST use circuit breaking; transient I/O errors
-   SHOULD use deterministic retry with backoff. Shutdown on interrupt MUST be graceful.
+3. External calls that a running server makes repeatedly (Git remotes, model endpoints, services
+   of plugins) MUST use circuit breaking. A call made once for a command or a start MUST have a
+   time limit instead. Transient I/O errors SHOULD use deterministic retry with backoff. Shutdown
+   on interrupt MUST be graceful.
 4. The ingress controller MUST validate every external request before it reaches routes.
 
 **Rationale:** Claims of safety and speed are only as good as their verification.
@@ -360,10 +364,12 @@ undefined behavior.
    (`#[expect(lint, reason = "...")]`).
 2. Domain and application logic MUST be pure functions: the same inputs give the same outputs,
    with no I/O and no hidden state. Side effects live only in adapters behind ports (functional
-   core, imperative shell).
+   core, imperative shell). Reading a monotonic clock to measure a duration or to limit a wait is
+   allowed. Whatever depends on the date or time of day MUST be given the moment as an input.
 3. Data MUST be immutable by default; mutation is confined to local scope. Shared mutable state
    and interior mutability MUST NOT appear in `domain` or `application`, and need a stated reason
-   elsewhere.
+   elsewhere. A value that is filled at most once and never changes afterwards, such as a
+   `OnceLock`, is not shared mutable state.
 4. Types MUST make illegal states unrepresentable: newtypes for identifiers and validated values,
    enums for alternatives, and parsing into validated types at the boundaries ("parse, don't
    validate").
@@ -379,8 +385,9 @@ undefined behavior.
 **Rationale:** Pure, strongly typed code is easy to reason about locally, to test through its
 contracts, and to keep deterministic (Principle XI).
 
-**Enforcement:** The workspace lint table denies every construct that rules 1, 5, and 7 forbid;
-reviews check purity and type design.
+**Enforcement:** The workspace lint table denies every construct that rules 1, 5, and 7 forbid; the
+`source-rules` guardrail refuses locks, cells, and atomics in `domain` and `application`; reviews
+check purity and type design.
 
 ### XVI. Tests Verify Contracts, Not Implementations
 
@@ -582,4 +589,4 @@ open critical risk has been mitigated to Medium or below.
   clarifications and wording.
 - Compliance is reviewed at every pull request and in a quarterly architectural risk audit.
 
-**Version**: 5.0.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-24
+**Version**: 6.0.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-27

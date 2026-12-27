@@ -344,7 +344,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 **Summary:** Error handling follows the “fail-fast, isolate, recover” principle.
 
 - **Typed errors** ensure contextual error propagation.
-- **Circuit breaking** prevents cascading failures from external calls such as Git remotes and model endpoints.
+- **Circuit breaking** prevents cascading failures from external calls that a running server makes repeatedly: today services of plugins, and from features 39 and 68 on Git remotes and model endpoints. A call made once for a command or a start has a time limit instead.
 - **Tracing** captures spans for structured logging and observability.
 - **Recovery:** Failed extension execution, including agent tasks, is contained and logged; core continues processing safely.
 - **Verification:** Configuration, content parsing, and persistence operations validated before commit.

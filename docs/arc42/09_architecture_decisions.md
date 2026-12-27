@@ -2856,6 +2856,8 @@ XV.3 of the constitution forbids shared mutable state in `domain` and `applicati
 
 `adapter-sandbox` implements them as `Locked` and `FairPlaces`, and `testkit` has a fake and a conformance suite for each. The guardrail `source-rules` refuses locks, condition variables, cells, atomics, `static mut`, and `thread_local!` in `src/` of `domain` and `application`. What is filled once and is the same from then on, such as a `OnceLock`, is allowed, as nobody can see it change.
 
+Constitution 6.0.0 says the same: XV.3 allows what is filled once, and its enforcement names the check.
+
 **Rationale:**  
 - The rules for calls, breakers, and warnings can be read and tested as functions from a state to the next.  
 - A generic port costs nothing when the server runs; `dyn` would have been avoidable, which II.3 forbids.  
