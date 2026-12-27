@@ -46,6 +46,13 @@ pub struct SiteFilters<'a, B, W, R> {
     pub rest: R,
 }
 
+/// How to rest after each call of a handler that decides about the sitemap, on a computer with so many
+/// `processors`: with a single one, `sleep` for as long as the call took, so that visitors get at least half of it.
+pub fn resting(processors: usize, sleep: impl Fn(Duration)) -> impl Fn(Duration) {
+    let times = u32::from(processors == 1);
+    move |took| sleep(took * times)
+}
+
 impl<B: Filtering, W: SitemapContent, R: Fn(Duration)> SitemapFilters for SiteFilters<'_, B, W, R> {
     fn asked(&self, event: EventName) -> Vec<ExtensionId> {
         self.calls.filters(event)

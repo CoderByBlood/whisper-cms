@@ -114,7 +114,5 @@ fn a_theme_cannot_have_the_address_of_robots_txt() {
             .text()
             .starts_with("User-agent: *\n")
     );
-    let log = server.log();
-    let warning = "visitors do not get to `GET /robots.txt/` of the theme";
-    assert!(log.contains(warning), "{log}");
+    server.log_with(&["visitors do not get to `GET /robots.txt/` of the theme"]);
 }

@@ -4,11 +4,10 @@
 use std::num::NonZero;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
 use adapter_index::SiteSitemap;
 use adapter_telemetry::OtelMetrics;
-use application::discovery::{KeptSitemap, SiteFilters};
+use application::discovery::{KeptSitemap, SiteFilters, resting};
 use application::serving::ReadApart;
 use domain::configuration::Fingerprint;
 use jiff::Timestamp;
@@ -36,21 +35,15 @@ pub fn keep(
             served: site.as_ref(),
             index,
         };
+        let processors = thread::available_parallelism().map_or(1, NonZero::get);
         let filters = SiteFilters {
             calls: events.as_ref(),
             site: &content,
-            rest: rest(thread::available_parallelism().map_or(1, NonZero::get)),
+            rest: resting(processors, thread::sleep),
         };
         let mut kept = KeptSitemap::new((index, &site.site), filters, kept, metrics);
         loop {
             thread::sleep(kept.keep(Timestamp::now()));
         }
     });
-}
-
-/// How to rest after each call of a handler that decides about the sitemap, on a computer with so many
-/// `processors`: with a single one for as long as it took, so that visitors get at least half of it.
-fn rest(processors: usize) -> impl Fn(Duration) {
-    let times = u32::from(processors == 1);
-    move |took| thread::sleep(took * times)
 }

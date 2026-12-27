@@ -105,7 +105,9 @@ Each of the eight readers of the index's records kept 2 unpacked blocks, so reco
 
 About 1.5 MB of what the feature added is code, and 2 MB is memory that threads keep. The limit is unchanged. Three tests were wrong on other computers: one expected `/` in a path on Windows, one wrote to a file that it had open, and in one a plugin ran out of time before it ran out of work.
 
-The benchmark `extensions/check` now does a quarter less work (7,981,700 to 6,028,547 instructions a round), too little in 6 rounds for the 40,000,000 that a measurement needs. The user approved 8 rounds on 2026-12-27; its limits are unchanged.
+The benchmark `extensions/check` now does a quarter less work on ARM (7,981,700 to 6,028,547 instructions a round), too little there in 6 rounds for the 40,000,000 that a measurement needs. The user approved 8 rounds on 2026-12-27; its limits are unchanged. CI, on x86, would have had enough in 6 (11,743,449 a round), which was not known then.
+
+The second run found three more things. Five tests read the log of a server while it was still being collected; they wait for the line now. And `templates/by-hand`, the page written in Rust that templates are compared with, cost 5.7 % more on x86 with each crate compiled as one unit. It made three texts for each link and showed two; it makes two now. Its limit is unchanged, and the bound of four times on `templates/render` is stricter by that. On Windows, where tests have to kill a server and so lose its coverage, two places ran only in a server: the rest after a call that decides about the sitemap, now in `application` as `resting`, and the rules for crawlers of the loaded extensions. Both have contract tests that need no server.
 
 ## Not done: the checks by a person (T092)
 

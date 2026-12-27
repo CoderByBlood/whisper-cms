@@ -19,7 +19,7 @@ pub use due::{Due, Sources, due, pauses};
 pub(crate) use entries::Pass;
 pub(crate) use filter::decide;
 pub use filter::{Decided, SitemapFilters};
-pub use filters::{SiteFilters, SitemapContent};
+pub use filters::{SiteFilters, SitemapContent, resting};
 pub use keep::KeptSitemap;
 pub use ports::{Made, SitemapStore, SitemapWriting, Stored, StoredFile};
 pub use review::{review_declared, review_robots};

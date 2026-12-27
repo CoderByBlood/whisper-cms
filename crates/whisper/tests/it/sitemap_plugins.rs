@@ -171,11 +171,7 @@ fn a_theme_adds_its_own_pages() {
         // A theme that needs what the site does not grant is not shown, and decides nothing.
         let (all, _, server) = of("\"log\"");
         assert_eq!(all, expected(&[], &[]), "{language}");
-        let log = server.log();
-        assert!(
-            log.contains("requires the capability `guide-crawlers`"),
-            "{log}"
-        );
+        let log = server.log_with(&["requires the capability `guide-crawlers`"]);
         assert!(!log.contains("decided"), "{log}");
     }
 }

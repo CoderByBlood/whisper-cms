@@ -266,10 +266,11 @@ fn without_the_grant_nothing_shows_that_the_plugin_is_installed() {
             }
         }
     }
-    let told = servers
-        .each_ref()
-        .map(|server| crate::events::by_whom(&server.log()));
-    assert_eq!(told[0], told[1]);
+    // The log is read beside this, so the last lines of one may come after those of the other.
+    let [with, without] = &servers;
+    let told = |log: &str| crate::events::by_whom(log);
+    let log = with.log_when(|log| told(log) == told(&without.log()));
+    assert_eq!(told(&log), told(&without.log()));
 }
 
 /// Scenario 4 and SC-006: whatever else a site has, what is below `/_whisper/` is the server's.

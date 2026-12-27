@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::content::Asked;
-use application::discovery::{SiteFilters, SitemapContent as _, SitemapFilters};
+use application::discovery::{SiteFilters, SitemapContent as _, SitemapFilters, resting};
 use application::extensions::{
     EventBus, Filtering as _, Invocation, Keys, LoadPorts, LoadedExtensions, LookupRefusal,
     NoReading, Reading as _, Registered, Unanswered, endpoint_table, load_installed,
@@ -662,4 +662,14 @@ fn a_site_asks_its_extensions_and_rests_after_each_call() {
     assert_eq!(rested.get(), 1);
     let found = filters.find("/shop/", now()).unwrap();
     assert_eq!(found, Ok("https://example.com/shop/".to_owned()));
+}
+
+#[test]
+fn only_a_single_processor_rests_for_as_long_as_a_call_took() {
+    let took = Duration::from_millis(3);
+    for (processors, expected) in [(1, took), (2, Duration::ZERO), (16, Duration::ZERO)] {
+        let slept = Cell::new(None);
+        resting(processors, |time| slept.set(Some(time)))(took);
+        assert_eq!(slept.get(), Some(expected), "{processors}");
+    }
 }
