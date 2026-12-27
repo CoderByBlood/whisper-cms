@@ -40,6 +40,7 @@ mod resolution;
 mod sandbox_conformance;
 mod secrets_conformance;
 mod services_conformance;
+mod shared_conformance;
 mod signatures_conformance;
 mod site_files_conformance;
 mod sitemap_conformance;

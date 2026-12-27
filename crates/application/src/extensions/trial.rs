@@ -43,7 +43,7 @@ use domain::theme::{Assets, Lookup, PageKind, RouteMethod};
 use jiff::Timestamp;
 pub use names::{Addressed, page_names};
 use request::{Asking, Refused};
-use services::{Handled, Played};
+use services::{Handled, Played, Script};
 
 use super::build::incompatible;
 use super::check::{module_problems, parse_manifest};
@@ -62,7 +62,7 @@ use crate::configuration::{ConfigurationFiles, Invalid, ReadError};
 use crate::content::{Asked, ShownItems, look_up_for_plugin};
 use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
-use crate::places::{CostlyPlaces, Turn};
+use crate::places::{Alone, Places, Turn};
 use crate::proposals::{Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing};
 use crate::serving::{
     AboutSite, AnswerError, Reader, RenderedItems, Searching, SiteView, without_content,
@@ -154,7 +154,7 @@ where
         asked: &mut Asked,
     ) -> Result<String, LookupRefusal> {
         // One handler after the other: no search ever waits.
-        let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+        let places = Alone;
         let about = AboutSite::default();
         let view = self
             .site
@@ -221,11 +221,11 @@ impl<E, I, K, P> TrialSite<'_, E, I, K, P> {
     }
 
     /// It, as a visitor sees it at `moment`, with everything counted in `metrics` and searches at `turn`.
-    const fn view<'a, M>(
+    const fn view<'a, M, Q: Places>(
         &'a self,
         about: &'a AboutSite,
-        (metrics, turn, moment): (&'a M, Turn<'a>, Timestamp),
-    ) -> SiteView<'a, I, K, P, M> {
+        (metrics, turn, moment): (&'a M, Turn<'a, Q>, Timestamp),
+    ) -> SiteView<'a, I, K, P, M, Q> {
         SiteView {
             index: self.index,
             site: self.site,
@@ -604,8 +604,8 @@ where
 }
 
 /// What a visitor who asks with `query` finds, if `resolution` is the search page.
-fn searched<I: ContentIndex, K: RenderedItems, P: ContentMarkup, M: Metrics>(
-    view: &SiteView<'_, I, K, P, M>,
+fn searched<I: ContentIndex, K: RenderedItems, P: ContentMarkup, M: Metrics, Q: Places>(
+    view: &SiteView<'_, I, K, P, M, Q>,
     resolution: &Resolution,
     query: Option<&str>,
 ) -> Result<Option<Searching>, IndexError> {
@@ -701,7 +701,7 @@ where
         began: run.began,
     };
     // One request after the other: no search ever waits.
-    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    let places = Alone;
     let about = AboutSite::default();
     let view = site.view(&about, (ports.metrics, places.turn(), moment));
     let searched = searched(&view, &resolution, query)?;
@@ -1145,7 +1145,7 @@ fn send<S, T, M, X, N>(
     proposing: &Proposing<X, N>,
     extension: &Invocable<'_, S::Module>,
     (call, inputs, now): (&Call, &Inputs, Duration),
-    (reading, mut played): (&impl Reading, Played),
+    (reading, mut played): (&impl Reading, Played<T::Shared<Script>>),
 ) -> StepResult
 where
     S: Sandbox,

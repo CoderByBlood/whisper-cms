@@ -18,7 +18,7 @@ use adapter_index::{SiteIndex, SiteSitemap};
 use adapter_markup::{Insertions, Markdown};
 use adapter_outbound::OutboundServices;
 use adapter_policy::CedarEngine;
-use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
+use adapter_sandbox::{FairPlaces, MemoryStates, PreparedModule, WasmSandbox};
 use adapter_secrets::{AnyKeySource, FileSecretsStore};
 use adapter_signing::SshSignatures;
 use adapter_telemetry::OtelMetrics;
@@ -127,6 +127,7 @@ pub type Site = ServedSite<
     MemoryStates,
     Templates,
     SiteSitemap,
+    FairPlaces,
 >;
 
 /// `whisper serve`.
@@ -139,6 +140,12 @@ pub fn run(args: &ServeArgs, metrics: &OtelMetrics) -> ExitStatus {
         Ok(status)
     });
     status
+}
+
+/// The places for searches and feeds on this machine.
+fn places() -> FairPlaces {
+    let processors = available_parallelism().unwrap_or(NonZero::<usize>::MIN);
+    FairPlaces::new(CostlyPlaces::new(processors))
 }
 
 /// The lock that only one server of a site directory has. The system frees it when the process ends,
@@ -408,7 +415,7 @@ fn prepare(
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: metrics.clone(),
-        places: CostlyPlaces::new(available_parallelism().unwrap_or(NonZero::<usize>::MIN)),
+        places: places(),
         themes,
         discovery,
     };

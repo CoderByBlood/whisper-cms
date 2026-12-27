@@ -5,11 +5,11 @@
 
 use std::time::{Duration, Instant};
 
-use application::extensions::outbound::{Origin, Outbound, ServiceKeys, service_table};
+use application::extensions::outbound::{Origin, ServiceKeys, service_table};
 use application::extensions::{Call, Invocation, Occurrence};
 use domain::extension::Ending;
 use domain::service::{CallFailure, ServiceCall};
-use testkit::fakes::{FakeSandbox, FakeServiceCaller};
+use testkit::fakes::{FakeOutbound, FakeSandbox, FakeServiceCaller};
 
 use crate::endpoints::{call as ask, replied};
 use crate::support::packages::{extension, module};
@@ -47,7 +47,7 @@ fn with_services(
 ) -> Bus {
     let bus = bus(plugins, sandbox);
     let table = service_table(bus.extensions());
-    let outbound = Outbound::new(&table, &ServiceKeys::default());
+    let outbound = FakeOutbound::new(&table, &ServiceKeys::default());
     bus.with_services(Some((outcomes, services.clone(), outbound)))
 }
 
@@ -153,7 +153,7 @@ fn an_endpoint_hands_over_calls() {
     let bus = bus(&[shop], FakeSandbox::default());
     let bus = crate::endpoints::serving(bus, endpoints);
     let table = service_table(bus.extensions());
-    let outbound = Outbound::new(&table, &ServiceKeys::default());
+    let outbound = FakeOutbound::new(&table, &ServiceKeys::default());
     let bus = bus.with_services(Some((FakeSandbox::default(), services.clone(), outbound)));
     let _ = ask(&bus);
     work(&bus, Instant::now());
@@ -326,7 +326,7 @@ fn the_outcome_of_an_unknown_plugin_is_dropped() {
         ..shop(&[])
     };
     let table = service_table(&telling::load(&[other]));
-    let outbound = Outbound::new(&table, &ServiceKeys::default());
+    let outbound = FakeOutbound::new(&table, &ServiceKeys::default());
     let call = ServiceCall::parse(HEAD, Vec::new()).unwrap();
     let id = extension("acme/other");
     let first = Origin::first(false);

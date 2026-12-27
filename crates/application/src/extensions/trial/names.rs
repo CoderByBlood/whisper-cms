@@ -1,8 +1,6 @@
 //! Which templates an address of a site could be shown with, for the author of its theme
 //! (specs/032-default-theme FR-020, contracts/whisper-cli.md).
 
-use std::time::Duration;
-
 use domain::address::{RequestPath, Resolution};
 use domain::extension::Manifest;
 use domain::template::TemplateName;
@@ -13,7 +11,7 @@ use jiff::Timestamp;
 use super::{TrialSite, searched};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
-use crate::places::CostlyPlaces;
+use crate::places::{Alone, Places as _};
 use crate::proposals::InsertionMarkup;
 use crate::serving::{AboutSite, AnswerError, RenderedItems, Searching, without_content};
 use crate::telemetry::Metrics;
@@ -60,7 +58,7 @@ where
         .split_once('?')
         .map_or((address, None), |(path, query)| (path, Some(query)));
     let base = site.site.base_address();
-    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    let places = Alone;
     let about = AboutSite::default();
     let view = site.view(&about, (metrics, places.turn(), moment));
     let shown = |wanted: &Wanted<'_>| {

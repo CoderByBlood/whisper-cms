@@ -2,9 +2,7 @@
 //! (specs/038-sitemaps-discovery contracts/sdk.md, *Test files*). An address that it adds may be a page of its own
 //! routes or one of its own endpoints, as nothing else is there.
 
-use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use domain::content::ContentId;
 use domain::discovery::{Answered, NotAdded};
@@ -20,15 +18,16 @@ use super::super::{
     Call, ExtensionStates, Invocable, Invocation, InvokePorts, Judged, LookupRefusal, Reading,
     Sandbox, Unanswered,
 };
-use super::services::{Handled, Played, add};
+use super::services::{Handled, Played, Script, add};
 use super::{Running, TrialPorts, TrialSite, failed, request, result, unread};
 use crate::content::{Asked, ShownItems, look_up_for_plugin};
 use crate::discovery::{Pass, SitemapFilters, addable, decide};
 use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
-use crate::places::CostlyPlaces;
+use crate::places::{Alone, Places as _};
 use crate::proposals::{Collector, InsertionMarkup, KeptSnippets};
 use crate::serving::{AboutSite, RenderedItems};
+use crate::shared::Shared;
 use crate::telemetry::Metrics;
 use crate::visibility::Visitors;
 
@@ -50,7 +49,7 @@ where
 {
     fn look_up(&self, lookup: &[u8], _: bool, asked: &mut Asked) -> Result<String, LookupRefusal> {
         // One handler after the other: no search ever waits.
-        let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+        let places = Alone;
         let about = AboutSite::default();
         let now = (self.metrics, places.turn(), self.moment);
         let view = self.site.view(&about, now);
@@ -59,14 +58,14 @@ where
 }
 
 /// The one extension, which is asked.
-struct One<'a, S: Sandbox, T, M, X, N, E, I, K, P> {
+struct One<'a, S: Sandbox, T: ExtensionStates, M, X, N, E, I, K, P> {
     ports: &'a TrialPorts<'a, S, T, M, X, N>,
     extension: Invocable<'a, S::Module>,
     site: &'a TrialSite<'a, E, I, K, P>,
     run: &'a Running<'a, T>,
     endpoints: EndpointTable,
     /// What came of all questions so far.
-    found: RefCell<StepResult>,
+    found: T::Shared<StepResult>,
 }
 
 impl<S, T, M, X, N, E, I, K, P> SitemapFilters for One<'_, S, T, M, X, N, E, I, K, P>
@@ -121,7 +120,7 @@ where
         let (proposing, sources) = (self.ports.proposing, access.scripts());
         let mut collector = Collector::new(proposing, sources, "", (true, 0), manifest);
         // Nobody may call a service then.
-        let mut played = Played::new(manifest, access, self.run.trial, &[]);
+        let mut played = Played::<T::Shared<Script>>::new(manifest, access, self.run.trial, &[]);
         let judge = |ran: &Invocation| decision(event.name(), ran, items.len());
         let extension = &self.extension;
         let (judged, ran, _) = played.handle(&invoke, extension, &handled, &mut collector, judge);
@@ -134,7 +133,7 @@ where
         // It is asked about fewer then.
         let fewer = |why: &Unanswered| why.too_much && items.len() > 1;
         if !answer.as_ref().is_err_and(fewer) {
-            add(&mut self.found.borrow_mut(), result(ran.as_ref()));
+            self.found.change(|found| add(found, result(ran.as_ref())));
         }
         answer
     }
@@ -171,7 +170,7 @@ where
         site,
         run,
         endpoints,
-        found: RefCell::new(StepResult::not_run(Outcome::Completed)),
+        found: StepResult::not_run(Outcome::Completed).into(),
     };
     let events = [EventName::SitemapEntries, EventName::SitemapAdditions];
     if events.iter().all(|event| one.asked(*event).is_empty()) {
@@ -180,7 +179,7 @@ where
     match changes(site, &one, moment) {
         Ok(changes) => StepResult {
             sitemap: Some(changes),
-            ..one.found.into_inner()
+            ..one.found.change(|found| found.clone())
         },
         Err(error) => failed(&unread(&error)),
     }

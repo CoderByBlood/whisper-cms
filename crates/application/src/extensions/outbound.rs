@@ -11,7 +11,7 @@ mod room;
 mod waited;
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use domain::extension::Capability;
@@ -28,6 +28,7 @@ use room::Shares;
 pub use waited::Waited;
 
 use super::LoadedExtensions;
+use crate::shared::Shared;
 
 /// The services that plugins may call: of each plugin with `call-services` those that it declares, and
 /// those of them that it is granted.
@@ -304,9 +305,9 @@ struct Caller {
 /// A plugin, and the service that one of its calls is for.
 type Whose<'a> = (&'a Caller, &'a Target);
 
-/// What changes while the server runs.
+/// What changes about the calls while the server runs. A [`Shared`] keeps it for an [`Outbound`].
 #[derive(Debug)]
-struct State {
+pub struct Calls {
     /// One for each caller, in the same order.
     queues: Vec<Queue>,
     /// Whose turn it is.
@@ -325,7 +326,7 @@ struct State {
 /// Leave for an attempt, with its key.
 type Leave = (Option<Arc<ServiceKey>>, Attempt);
 
-impl State {
+impl Calls {
     /// The number of the next attempt.
     const fn next_id(&mut self) -> AttemptId {
         self.attempts += 1;
@@ -381,17 +382,15 @@ fn span_of(plugin: &ExtensionId, call: &ServiceCall) -> tracing::Span {
     )
 }
 
-/// All calls to services. It is changed under one lock, which is never held during a call or a
-/// handler.
+/// All calls to services. `L` keeps what changes about them, and is never held during a call or a handler.
 #[derive(Debug)]
-pub struct Outbound {
+pub struct Outbound<L> {
     callers: Vec<Caller>,
     shares: Shares,
-    state: Mutex<State>,
-    bell: Condvar,
+    state: L,
 }
 
-impl Outbound {
+impl<L: Shared<Calls>> Outbound<L> {
     /// The calls to the services of `table`, with these `keys`.
     #[must_use]
     pub fn new(table: &ServiceTable, keys: &ServiceKeys) -> Self {
@@ -416,7 +415,7 @@ impl Outbound {
         Self {
             shares: Shares::among(callers.len()),
             callers,
-            state: Mutex::new(State {
+            state: L::from(Calls {
                 queues,
                 next: 0,
                 under_way: BTreeMap::new(),
@@ -427,21 +426,15 @@ impl Outbound {
                 news: false,
                 stopped: false,
             }),
-            bell: Condvar::new(),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// Changes the state, and wakes who rests.
-    fn tell(&self, change: impl FnOnce(&mut State)) {
-        let mut state = self.lock();
-        change(&mut state);
-        state.news = true;
-        drop(state);
-        self.bell.notify_all();
+    fn tell(&self, change: impl FnOnce(&mut Calls)) {
+        self.state.tell(|state| {
+            change(state);
+            state.news = true;
+        });
     }
 
     /// Takes room for `call` of `plugin` with this `origin`, at `now`. The handler that wants it
@@ -457,19 +450,19 @@ impl Outbound {
         handed: usize,
         call: ServiceCall,
         now: Instant,
-    ) -> Result<Reserved<'_>, CallRefusal> {
+    ) -> Result<Reserved<'_, L>, CallRefusal> {
         let (at, target) = self.target(plugin, &call)?;
         if origin.chain > Origin::CHAIN {
             return Err(CallRefusal::Chain);
         }
-        let mut state = self.lock();
-        let stopped = state.stopped;
-        let queue = state.queues.get_mut(at).filter(|_| !stopped);
-        let queue = queue.ok_or(CallRefusal::Room)?;
-        queue
-            .room
-            .reserve(&self.shares, queue.waiting.len(), handed, call.held(), now)?;
-        drop(state);
+        self.state.change(|state| {
+            let stopped = state.stopped;
+            let queue = state.queues.get_mut(at).filter(|_| !stopped);
+            let queue = queue.ok_or(CallRefusal::Room)?;
+            let waiting = queue.waiting.len();
+            let room = &mut queue.room;
+            room.reserve(&self.shares, waiting, handed, call.held(), now)
+        })?;
         Ok(Reserved {
             outbound: self,
             at,
@@ -505,7 +498,11 @@ impl Outbound {
 
     /// What is to be done at `now`. Attempts come before handlers, as those take a while.
     pub fn due(&self, now: Instant) -> Due {
-        let mut state = self.lock();
+        self.state.change(|state| self.next(state, now))
+    }
+
+    /// The same, by the present `state`.
+    fn next(&self, state: &mut Calls, now: Instant) -> Due {
         if let Some(turned) = state.turned.pop_front() {
             return Due::Turned(turned);
         }
@@ -513,9 +510,9 @@ impl Outbound {
         let count = self.callers.len();
         for step in 0..count {
             let at = (state.next + step) % count;
-            while let Some((waiting, whose)) = self.take(&mut state, at, now) {
+            while let Some((waiting, whose)) = self.take(state, at, now) {
                 state.next = at + 1;
-                if let Some(ready) = Self::begin(&mut state, at, waiting, whose, now) {
+                if let Some(ready) = Self::begin(state, at, waiting, whose, now) {
                     return Due::Attempt(ready);
                 }
             }
@@ -528,7 +525,7 @@ impl Outbound {
     }
 
     /// The next call of the caller `at` that is to be made at `now`, if there is one and room for it.
-    fn take(&self, state: &mut State, at: usize, now: Instant) -> Option<(Waiting, Whose<'_>)> {
+    fn take(&self, state: &mut Calls, at: usize, now: Instant) -> Option<(Waiting, Whose<'_>)> {
         let queue = state.queues.get_mut(at);
         let waiting = queue.and_then(|queue| queue.take(&self.shares, now));
         let known = waiting.zip(self.callers.get(at));
@@ -541,7 +538,7 @@ impl Outbound {
     /// Begins an attempt of what was `waiting`, or ends the call if none can be made: without its key,
     /// or while its service is paused.
     fn begin(
-        state: &mut State,
+        state: &mut Calls,
         at: usize,
         waiting: Waiting,
         (caller, target): Whose<'_>,
@@ -612,31 +609,20 @@ impl Outbound {
     /// Gives back the room of a call whose plugin was told, or cannot be.
     pub fn gone(&self, ended: Ended) {
         let Ended { caller, call, .. } = ended;
-        let mut state = self.lock();
-        let queue = state.queues.get_mut(caller);
-        let _ = queue.map(|queue| queue.room.gone(call.held()));
+        self.state.change(|state| {
+            let queue = state.queues.get_mut(caller);
+            let _ = queue.map(|queue| queue.room.gone(call.held()));
+        });
     }
 
     /// Waits until `until`, or until something happens. Gives whether there may be anything to do ever
     /// again, which is not so after a stop.
     pub fn rest(&self, until: Option<Instant>) -> bool {
-        let mut state = self.lock();
-        while !state.news && !state.stopped {
-            let left = until.map(|until| until.saturating_duration_since(Instant::now()));
-            state = match left {
-                Some(Duration::ZERO) => break,
-                Some(left) => {
-                    let waited = self.bell.wait_timeout(state, left);
-                    waited.unwrap_or_else(PoisonError::into_inner).0
-                }
-                None => {
-                    let waited = self.bell.wait(state);
-                    waited.unwrap_or_else(PoisonError::into_inner)
-                }
-            };
-        }
-        state.news = false;
-        !state.stopped
+        let news = self.state.wait(until, |state| {
+            let news = std::mem::take(&mut state.news);
+            (news || state.stopped).then_some(!state.stopped)
+        });
+        news.unwrap_or(true)
     }
 
     /// Stops: nothing is done from now on, and no call is taken. Gives how many calls of each plugin
@@ -664,11 +650,12 @@ impl Outbound {
     /// How much is on its way.
     #[must_use]
     pub fn load(&self) -> OutboundLoad {
-        let state = self.lock();
-        let queues = state.queues.iter();
-        queues.fold(OutboundLoad::default(), |all, queue| OutboundLoad {
-            waiting: all.waiting + queue.waiting.len(),
-            held: all.held + queue.room.held(),
+        self.state.change(|state| {
+            let queues = state.queues.iter();
+            queues.fold(OutboundLoad::default(), |all, queue| OutboundLoad {
+                waiting: all.waiting + queue.waiting.len(),
+                held: all.held + queue.room.held(),
+            })
         })
     }
 }
@@ -677,8 +664,8 @@ impl Outbound {
 /// is [committed](Self::commit).
 #[derive(Debug)]
 #[must_use]
-pub struct Reserved<'a> {
-    outbound: &'a Outbound,
+pub struct Reserved<'a, L: Shared<Calls>> {
+    outbound: &'a Outbound<L>,
     at: usize,
     number: usize,
     origin: Origin,
@@ -686,7 +673,7 @@ pub struct Reserved<'a> {
     call: Option<ServiceCall>,
 }
 
-impl Reserved<'_> {
+impl<L: Shared<Calls>> Reserved<'_, L> {
     /// Hands the call over, as its handler came to its end. The present span caused it.
     pub fn commit(mut self) {
         let caller = self.outbound.callers.get(self.at);
@@ -714,19 +701,20 @@ impl Reserved<'_> {
     }
 }
 
-impl Reserved<'_> {
+impl<L: Shared<Calls>> Reserved<'_, L> {
     /// The call, which nobody makes. Its room stays taken.
     pub(in crate::extensions) fn into_call(mut self) -> Option<ServiceCall> {
         self.call.take()
     }
 }
 
-impl Drop for Reserved<'_> {
+impl<L: Shared<Calls>> Drop for Reserved<'_, L> {
     fn drop(&mut self) {
-        if let Some(call) = &self.call
-            && let Some(queue) = self.outbound.lock().queues.get_mut(self.at)
-        {
-            queue.room.release(call.held());
+        if let Some(call) = &self.call {
+            self.outbound.state.change(|state| {
+                let queue = state.queues.get_mut(self.at);
+                let _ = queue.map(|queue| queue.room.release(call.held()));
+            });
         }
     }
 }

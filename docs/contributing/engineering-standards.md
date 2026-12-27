@@ -255,13 +255,15 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   generation of `gix` and `proptest`; `hashbrown` 0.14, under `gix`'s temporary-file registry;
   `windows-link` 0.100, under `rustls-platform-verifier`'s Android path; `base64` 0.22, under
   `instant-acme`; `synstructure` 0.13, under `x509-parser`; `untrusted` 0.7, under `aws-lc-rs`; and `itertools` 0.14
-  and `windows-sys` 0.59, under `tantivy`.
+  and `windows-sys` 0.59, under `tantivy`; `hashbrown` 0.15 and `foldhash` 0.1, under the parser
+  generator that builds `cedar-policy`; and `unicode-width` 0.1, under its `miette`.
 - **Crate placement:** the `dependency-graph` guardrail fails if `domain` or `application`
   depends, directly or transitively, through normal or build dependencies, on an I/O,
   async-runtime, framework, storage-engine, Git, WebAssembly-runtime, or telemetry-backend crate,
   and names the path. The list is `crates/xtask/banned-core-crates.toml`; its
   `telemetry-backend` category holds `tracing-subscriber`, `opentelemetry_sdk`,
-  `opentelemetry-otlp`, and `tracing-opentelemetry`, which only `adapter-telemetry` uses; its
+  `opentelemetry-otlp`, and `tracing-opentelemetry`, which only `adapter-telemetry` uses, but for
+  `tracing-subscriber`, with which `testkit` and tests also read what was logged; its
   `policy-engine` category holds `cedar-policy`, which only `adapter-policy` uses; its `markup`
   category holds the Markdown and HTML libraries, which only `adapter-markup` uses; its
   `model-client` category holds clients and engines for AI models.
@@ -283,10 +285,10 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   configuration fingerprint); `domain` also uses `serde_json`, for the JSON that themes and the host
   exchange (specs/025-theme-runtime); `application` uses `strsim` for "did you mean" suggestions. Only
   `adapter-config` parses TOML (`toml`), and only `adapter-git` uses Git (`gix`, default features
-  off, with `sha1`, `index`, `fsck`, `credentials`, and the blocking network client over
+  off, with `sha1`, `parallel`, `index`, `credentials`, and the blocking network client over
   `reqwest` with rustls, `aws-lc-rs`, and the platform's trust store), so the file format and the
   Git library stay replaceable. `adapter-git` also uses `reqwest` directly, to trust one extra root
-  certificate. `testkit`'s HTTPS Git server uses `tiny_http`, `rustls`, and `rcgen` (default
+  certificate. `testkit`'s HTTPS Git server uses `rustls` and `rcgen` (default
   features off, with `aws_lc_rs` and `pem`), and runs Git's own `git http-backend`. The rules for the
   files themselves are in [configuration.md](../guide/configuration.md).
 - **Policy:** only `adapter-policy` uses Cedar (`cedar-policy`, default features off, so its
@@ -296,9 +298,10 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 - **Signatures:** only `adapter-signing` verifies signatures, of commits and of extension packages (`ssh-key`, with only the key types
   that are accepted), so RSA code is not in the tree (TD-19); `domain` uses `base64ct` to read public
   keys, and `testkit` uses `ssh-key` to sign fixture commits.
-- **Extension packages:** only `adapter-wasm` reads WebAssembly, with `wasmparser` (default features off, with `std`,
+- **Extension packages:** only `adapter-wasm` checks WebAssembly, with `wasmparser` (default features off, with `std`,
   `validate`, `features`, and `simd`, so that it can name the vector instructions that it refuses), which checks modules
-  and cannot run them; it is banned from the core. What bounds
+  and cannot run them; it is banned from the core. `adapter-toolchain` also uses it, only to read the exports and the SDK's
+  section of a module it has built. What bounds
   the work and memory of a check is counted before it is done, never timed, so every platform refuses the same
   packages (AD-076): keep it so when `wasmparser` is updated, and run the timing tests of `extension_timing`.
   `domain` reads versions with `semver`.
@@ -387,6 +390,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 | Mutation testing | `cargo-mutants`, weekly on `main`; surviving mutants are filed as defects | XVII |
 | Accessibility of the default theme | `cargo xtask check` (`accessibility`): `axe-core` in a pinned Chromium, on macOS and Linux; and without a browser, on every platform, the test module `accessibility` of `whisper` | — |
 | Undefined behavior | Miri on allowlisted `unsafe` crates, through `cargo xtask check` (`miri`) | XIV.5 |
+| No shared mutable state in the core: no locks, cells, atomics, `static mut`, or `thread_local!`; values that are filled once are allowed | `cargo xtask check` (`source-rules`), parsing `src/` of `domain` and `application` | XV.3 |
 | No target-specific `cfg` in the core | `cargo xtask check` (`source-rules`), parsing `domain` and `application` | XVIII.3 |
 
 ## Continuous integration (AD-039, AD-042)

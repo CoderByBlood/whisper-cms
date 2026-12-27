@@ -4,12 +4,13 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use crate::fakes::FakePlaces;
 use application::extensions::RequestFacts;
 use application::feeds::{self, FeedMarkup, FeedRules, Given};
 use application::index::{
     ContentIndex as _, IndexBuild, IndexStore as _, IndexedItem, IndexedTerm,
 };
-use application::places::CostlyPlaces;
+use application::places::Places as _;
 use application::serving::{AboutSite, Reader, SiteView};
 use application::templates::TemplateEngine;
 use application::themes::{BuiltInPages, Shown, Themes, Wanted};
@@ -313,7 +314,7 @@ impl FeedSite {
             Some(Ok(Resolution::Found { target: found, .. })) if found.target == target => {}
             _ => return Ok(None),
         }
-        let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+        let places = FakePlaces::one();
         let view = SiteView {
             index: &index,
             site: &self.settings,

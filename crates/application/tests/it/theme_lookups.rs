@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use application::extensions::LookupRefusal;
 use application::index::Among;
-use application::places::CostlyPlaces;
+use application::places::Places as _;
 use application::search::{SearchError, SearchQuestion, search};
 use application::serving::{Answer, AnswerError};
 use application::visibility::Visitors;
@@ -20,6 +20,7 @@ use domain::policy::IdentityName;
 use domain::search::{SearchTerms, Typed};
 use domain::theme::LookupProblem;
 use jiff::{SignedDuration, Timestamp};
+use testkit::fakes::FakePlaces;
 use testkit::fakes::{FakeMetrics, FakeRenderedItems};
 
 use crate::history::{SITE, published};
@@ -639,7 +640,7 @@ fn a_site_without_a_search_and_a_busy_one_say_so() {
 fn a_hurried_search_waits_only_a_moment() {
     let mut busy = recipes();
     busy.index.gates = Some([Barrier::new(2), Barrier::new(2)]);
-    let places = CostlyPlaces::with(1, 1, Duration::from_mins(5));
+    let places = FakePlaces::new(1, 1, Duration::from_mins(5));
     let terms = SearchTerms::read(&Typed::new("hi"), None);
     let run = |hurried| {
         let question = SearchQuestion {

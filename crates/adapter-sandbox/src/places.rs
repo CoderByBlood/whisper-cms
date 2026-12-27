@@ -3,20 +3,22 @@
 use std::time::{Duration, Instant};
 
 use application::extensions::outbound::HandlerPlace;
-use application::places::{CostlyPlaces, Place};
+use application::places::{CostlyPlaces, Place, Places as _};
 use domain::extension::Ending;
+
+use crate::fair::FairPlaces;
 
 /// A number of places, each for one invocation. Who waits gets one in the order of coming: nobody is overtaken
 /// again and again until its time is over.
 #[derive(Debug)]
-pub struct Places(CostlyPlaces);
+pub struct Places(FairPlaces);
 
 /// The place of an invocation, which it can be without for a while.
 #[derive(Debug)]
 pub struct Held<'a> {
     places: &'a Places,
     /// `None` only while it waits, and after no place was free again in time.
-    place: Option<Place<'a>>,
+    place: Option<Place<'a, FairPlaces>>,
 }
 
 impl HandlerPlace for Held<'_> {
@@ -31,7 +33,11 @@ impl HandlerPlace for Held<'_> {
 impl Places {
     /// `count` free places.
     pub fn new(count: usize) -> Self {
-        Self(CostlyPlaces::with(count, usize::MAX, Duration::MAX))
+        Self(FairPlaces::new(CostlyPlaces {
+            running: count,
+            waiting: usize::MAX,
+            patience: Duration::MAX,
+        }))
     }
 
     /// A place for an invocation, for which this waits until `deadline` at most.
@@ -52,7 +58,7 @@ impl Places {
     }
 
     /// A free place, for which this waits until `deadline` at most.
-    fn take(&self, deadline: Instant) -> Option<Place<'_>> {
+    fn take(&self, deadline: Instant) -> Option<Place<'_, FairPlaces>> {
         self.0
             .take(deadline.saturating_duration_since(Instant::now()))
     }

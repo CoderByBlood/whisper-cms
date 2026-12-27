@@ -2,12 +2,11 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use application::discovery::ServedDiscovery;
 use application::extensions::RequestFacts;
 use application::index::{IndexBuild, IndexStore, IndexedItem, IndexedTerm};
-use application::places::CostlyPlaces;
 use application::proposals::BeforePage;
 use application::serving::{AboutSite, Answer, AnswerError, Answers as _, ServedSite};
 use application::themes::{BuiltInPages, Themes};
@@ -17,6 +16,7 @@ use domain::content::{ContentId, ContentItem, ContentKind, ContentPath};
 use domain::redirect::StoredRedirect;
 use jiff::Timestamp;
 use testkit::content::{GeneratedPost, sample_indexed_items};
+use testkit::fakes::FakePlaces;
 use testkit::fakes::{
     FakeExtensionStates, FakeIndex, FakeIndexStore, FakeMarkup, FakeMetrics, FakeRenderedItems,
     FakeSandbox, FakeSiteFiles, FakeTemplates,
@@ -39,6 +39,7 @@ pub type Served = ServedSite<
     FakeExtensionStates,
     FakeTemplates,
     FakeIndexStore,
+    FakePlaces,
 >;
 
 /// The built-in pages, which say what they are.
@@ -71,7 +72,7 @@ pub fn serve(store: &FakeIndexStore, settings: SiteConfiguration) -> Served {
         rendered: FakeRenderedItems::new(1 << 20),
         markup: FakeMarkup,
         metrics: Box::leak(Box::default()),
-        places: CostlyPlaces::with(1, 0, Duration::ZERO),
+        places: FakePlaces::one(),
         themes: Themes {
             sandbox: FakeSandbox::default(),
             states: FakeExtensionStates::default(),

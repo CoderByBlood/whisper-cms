@@ -2,6 +2,7 @@
 //! (specs/021-extension-sandbox-host/contracts/library-api.md).
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::time::Duration;
 
 use domain::endpoint::EndpointAnswerLimits;
@@ -16,6 +17,7 @@ use domain::service::CallRefusal;
 use domain::theme::LookupProblem;
 
 use super::outbound::HandlerPlace;
+use crate::shared::Shared;
 
 /// Why a module cannot be run.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -635,6 +637,9 @@ impl<S: Sandbox> Sandbox for &S {
 
 /// Remembers the state of each extension while the server runs, and no longer.
 pub trait ExtensionStates: Send + Sync {
+    /// What keeps something else that several threads change, for as long.
+    type Shared<V: Send + fmt::Debug + 'static>: Shared<V>;
+
     /// Applies `change` to the state of `extension`, and gives what it gives. No other change of
     /// this extension's state comes between. An extension that was never changed has
     /// [`ExtensionState::default`].
@@ -649,6 +654,8 @@ pub trait ExtensionStates: Send + Sync {
 
 /// States that are lent.
 impl<S: ExtensionStates> ExtensionStates for &S {
+    type Shared<V: Send + fmt::Debug + 'static> = S::Shared<V>;
+
     fn update<T>(
         &self,
         extension: &ExtensionId,

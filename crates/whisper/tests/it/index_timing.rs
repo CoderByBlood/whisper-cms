@@ -22,9 +22,10 @@ use std::time::{Duration, Instant};
 use adapter_cache::MemoryItems;
 use adapter_config::TomlFiles;
 use adapter_index::SiteIndex;
+use adapter_sandbox::FairPlaces;
 use application::configuration::load_site;
 use application::index::{Condition, ContentIndex, Direction, FieldQuery, IndexStore, Test};
-use application::places::CostlyPlaces;
+use application::places::{CostlyPlaces, Places as _};
 use application::serving::{AboutSite, Reader, SiteView};
 use application::visibility::Visitors;
 use domain::configuration::SiteConfiguration;
@@ -35,6 +36,13 @@ use domain::content::{
 use testkit::fakes::FakeMetrics;
 
 use site_repository::{ONE, Site, assert_status, site_toml};
+
+/// A place that nobody waits for.
+const ONE_PLACE: CostlyPlaces = CostlyPlaces {
+    running: 1,
+    waiting: 0,
+    patience: Duration::ZERO,
+};
 
 /// Held by each test of this module while it measures, so that the tests, which the harness runs
 /// on parallel threads, never time one another's work.
@@ -987,7 +995,7 @@ fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
 /// Different posts, each asked for once after everything has appeared: their HTML comes from the
 /// index, and takes a fraction of `rendering` one (specs/030-site-search research R17).
 fn stored_html_is_quick(index: &impl ContentIndex, site: &SiteConfiguration, rendering: Duration) {
-    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    let places = FairPlaces::new(ONE_PLACE);
     let view = SiteView {
         index,
         site,

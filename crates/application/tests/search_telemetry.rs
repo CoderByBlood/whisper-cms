@@ -5,15 +5,15 @@
 use std::sync::Barrier;
 use std::sync::atomic::Ordering;
 use std::thread;
-use std::time::Duration;
 
 use application::index::Among;
-use application::places::CostlyPlaces;
+use application::places::Places as _;
 use application::search::{SearchError, SearchQuestion, search};
 use application::visibility::Visitors;
 use domain::address::PageNumber;
 use domain::content::ContentKind;
 use domain::search::{SearchTerms, Typed};
+use testkit::fakes::FakePlaces;
 use testkit::telemetry::{Captured, capture};
 
 #[expect(dead_code, reason = "this test uses only part of the sites")]
@@ -95,7 +95,7 @@ fn check(captured: &Captured, words: &str, results: Option<&str>, outcome: &str)
 #[test]
 fn a_search_for_which_there_is_no_place_is_busy() {
     let mut served = boats();
-    served.places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    served.places = FakePlaces::one();
     served.index.gates = Some([Barrier::new(2), Barrier::new(2)]);
     let [entered, leave] = served.index.gates.as_ref().unwrap();
     thread::scope(|scope| {

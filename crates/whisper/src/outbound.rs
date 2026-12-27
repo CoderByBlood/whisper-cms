@@ -6,13 +6,13 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use adapter_outbound::OutboundServices;
-use adapter_sandbox::WasmSandbox;
+use adapter_sandbox::{Locked, WasmSandbox};
 use adapter_secrets::{AnyKeySource, FileSecretsStore};
 use adapter_telemetry::OtelMetrics;
 use application::configuration::OutboundProxy;
 use application::extensions::SecretProblem;
 use application::extensions::outbound::{
-    KeyWarning, Outbound, ServiceKeys, ServiceTable, take_keys,
+    Calls, KeyWarning, Outbound, ServiceKeys, ServiceTable, take_keys,
 };
 use application::secrets::{TrustedReader, read_secret};
 use domain::configuration::EnvironmentName;
@@ -20,7 +20,7 @@ use domain::configuration::EnvironmentName;
 use crate::serve::{Bus, warn};
 
 /// What the event bus needs so that plugins can call services.
-type Needed = (WasmSandbox, OutboundServices, Outbound);
+type Needed = (WasmSandbox, OutboundServices, Outbound<Locked<Calls>>);
 
 /// The keys of `environment` for the services of `table`, and what the event bus needs so that plugins
 /// can call them, through `proxy` if there is one; nothing if there are none. Warns of what is not there: such calls fail.

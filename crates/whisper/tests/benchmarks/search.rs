@@ -4,8 +4,9 @@
 use std::path::Path;
 use std::time::Duration;
 
+use adapter_sandbox::FairPlaces;
 use application::index::{Among, ContentIndex as _, IndexStore};
-use application::places::CostlyPlaces;
+use application::places::{CostlyPlaces, Places as _};
 use application::search::{SearchQuestion, search};
 use application::visibility::Visitors;
 use domain::address::PageNumber;
@@ -15,6 +16,13 @@ use domain::search::{SearchTerms, Typed};
 use crate::ingestion::rebuild;
 use crate::sites::{ITEMS, MOMENT, SPECIAL, Site, Which};
 use crate::{Benchmark, Discarded, expect, text, timed};
+
+/// A place that nobody waits for.
+const ONE: CostlyPlaces = CostlyPlaces {
+    running: 1,
+    waiting: 0,
+    patience: Duration::ZERO,
+};
 
 pub const BENCHMARKS: &[Benchmark] = &[
     Benchmark {
@@ -51,7 +59,7 @@ fn words(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let index = Site::searched(folder).index().open().map_err(text)?;
     let visitors = Visitors::new(&index, MOMENT.parse().map_err(text)?);
     let language = index.build().language.clone();
-    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    let places = FairPlaces::new(ONE);
     timed(rounds, |round| {
         let at = usize::try_from(round).map_err(text)?;
         let (typed, total) = *searches

@@ -6,7 +6,7 @@ use domain::template::Value;
 use crate::extensions::{ExtensionStates, RequestFacts, Sandbox};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
-use crate::places::{CostlyPlaces, Place};
+use crate::places::{CostlyPlaces, Place, Places};
 use crate::proposals::InsertionMarkup;
 use crate::serving::{AnswerError, RenderedItems, SiteView};
 use crate::telemetry::Metrics;
@@ -33,13 +33,14 @@ pub enum FeedError {
 /// # Errors
 ///
 /// [`FeedError`].
-pub fn make<S, T, E, I, K, P, M>(
+pub fn make<S, T, E, I, K, P, M, Q>(
     themes: &Themes<S, T, E>,
-    site: &SiteView<'_, I, K, P, M>,
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'_>,
     asked: &RequestFacts,
 ) -> Result<Shown, FeedError>
 where
+    Q: Places,
     S: Sandbox,
     T: ExtensionStates,
     E: TemplateEngine,

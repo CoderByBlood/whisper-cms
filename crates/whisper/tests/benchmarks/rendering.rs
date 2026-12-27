@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use adapter_cache::MemoryItems;
 use adapter_markup::Markdown;
+use adapter_sandbox::FairPlaces;
 use application::content::SiteRules;
 use application::index::{ContentIndex, IndexStore};
 use application::markup::{ContentMarkup, Excess, MarkupReport, MarkupRules, Rendered, Source};
-use application::places::CostlyPlaces;
+use application::places::{CostlyPlaces, Places as _};
 use application::serving::{AboutSite, Reader, SiteView};
 use application::visibility::Visitors;
 use domain::content::{ContentId, ContentKind, ContentPath};
@@ -24,6 +25,13 @@ use testkit::components::of_plugins;
 
 use crate::sites::{MOMENT, Site, Which};
 use crate::{Benchmark, Discarded, expect, text, timed};
+
+/// A place that nobody waits for.
+const ONE: CostlyPlaces = CostlyPlaces {
+    running: 1,
+    waiting: 0,
+    patience: Duration::ZERO,
+};
 
 pub const BENCHMARKS: &[Benchmark] = &[
     Benchmark {
@@ -186,7 +194,7 @@ fn library() -> Result<Library, String> {
 fn stored(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let site = Site::plain(folder);
     let configuration = site.configuration()?;
-    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    let places = FairPlaces::new(ONE);
     let view = SiteView {
         index: &site.index().open().map_err(text)?,
         site: &configuration,

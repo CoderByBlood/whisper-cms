@@ -6,7 +6,7 @@ mod time;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use domain::extension::{
@@ -30,7 +30,7 @@ use super::handing::{Around, Handing};
 use super::invoke::{milliseconds, tell_not_called, tell_too_little};
 use super::matching::{Unfit, settle};
 use super::outbound::{
-    Due, Ended, HandlerPlace, NoPlace, NoServices, Origin, Outbound, ServiceCaller, Turned,
+    Calls, Due, Ended, HandlerPlace, NoPlace, NoServices, Origin, Outbound, ServiceCaller, Turned,
 };
 use super::reading::{NoReading, Reading, Reads};
 use super::waits::{Reach, Waits};
@@ -44,6 +44,7 @@ use crate::proposals::{
     BeforePage, Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing, RequestTrace,
 };
 use crate::serving::{AnswerError, FoundItem};
+use crate::shared::Shared;
 use crate::telemetry::catalogue::{
     EVENTS_EMITTED, EXTENSION_DELAYS, EXTENSION_DISPATCH_DURATION, EXTENSION_HANDLED, PROPOSALS,
     SERVICE_CALLS, SERVICE_DURATION, SERVICE_HELD, SERVICE_REPEATS, SERVICE_WAITING,
@@ -532,14 +533,17 @@ struct Calling<'a> {
     ended: Option<(&'a Ended, &'a str)>,
 }
 
+/// The calls to services that `T` keeps.
+type OutboundOf<T> = Outbound<<T as ExtensionStates>::Shared<Calls>>;
+
 /// How the services of others are called, and where plugins are told what came of it.
 #[derive(Debug)]
-struct Services<S, V> {
+struct Services<S, V, L> {
     /// Runs the handlers of outcomes, and those of the events that they emit, so that they take no place
     /// of any other handler.
     sandbox: S,
     caller: V,
-    outbound: Arc<Outbound>,
+    outbound: Arc<Outbound<L>>,
 }
 
 /// How what was `judged` is counted and told.
@@ -566,7 +570,7 @@ fn pairs(headers: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
 /// the bus keeps with its extension for as long as it runs; `X` and `K` are what [`Proposing`] needs, and
 /// `V` calls the services of others.
 #[derive(Debug)]
-pub struct EventBus<S: Sandbox, T, M, X, K, C = (), V = NoServices> {
+pub struct EventBus<S: Sandbox, T: ExtensionStates, M, X, K, C = (), V = NoServices> {
     sandbox: S,
     /// Runs the handlers of endpoints, so that these and those of events never wait for each other.
     serving: Option<S>,
@@ -582,13 +586,13 @@ pub struct EventBus<S: Sandbox, T, M, X, K, C = (), V = NoServices> {
     shares: [(u64, Duration); 2],
     began: Instant,
     /// What the log said about all of them together.
-    voice: Mutex<Voice>,
+    voice: T::Shared<Voice>,
     /// The served commit, which the system events carry.
     commit: CommitId,
     proposing: Proposing<X, K>,
     /// Whether a handler of a request may propose anything.
     proposes: bool,
-    services: Option<Services<S, V>>,
+    services: Option<Services<S, V, T::Shared<Calls>>>,
 }
 
 impl<S, T, M, X, K, C> EventBus<S, T, M, X, K, C>
@@ -628,7 +632,7 @@ where
             extensions,
             subscriptions,
             began: Instant::now(),
-            voice: Mutex::default(),
+            voice: Voice::default().into(),
             commit,
             proposing,
             services: None,
@@ -640,7 +644,7 @@ where
     #[must_use]
     pub fn with_services<V: ServiceCaller>(
         self,
-        services: Option<(S, V, Outbound)>,
+        services: Option<(S, V, OutboundOf<T>)>,
     ) -> EventBus<S, T, M, X, K, C, V> {
         EventBus {
             sandbox: self.sandbox,
@@ -1082,10 +1086,11 @@ where
             return;
         }
         self.metrics.add(&EXTENSION_DELAYS, 1, &[]);
-        let mut voice = self.voice.lock().unwrap_or_else(PoisonError::into_inner);
-        let (next, say) = voice.warn(Warning::Delayed, self.began.elapsed());
-        *voice = next;
-        drop(voice);
+        let say = self.voice.change(|voice| {
+            let (next, say) = voice.warn(Warning::Delayed, self.began.elapsed());
+            *voice = next;
+            say
+        });
         if say {
             tracing::warn!(
                 milliseconds = milliseconds(time.handlers.clock),

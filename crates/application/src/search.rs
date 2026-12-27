@@ -4,7 +4,7 @@
 //! People search for names and illnesses: nothing here records what is searched for.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use domain::address::{Address, PageNumber};
 use domain::configuration::SiteConfiguration;
@@ -18,7 +18,7 @@ use tracing::field::Empty;
 use crate::content::SiteRules;
 use crate::extensions::{Notice, NoticeCode};
 use crate::index::{Among, ContentIndex, IndexBuild, IndexError, IndexStore, IndexedItem, Search};
-use crate::places::{CostlyPlaces, Turn};
+use crate::places::{Alone, CostlyPlaces, Places, Turn};
 use crate::telemetry::catalogue::{SEARCH_DURATION, SEARCHES};
 use crate::telemetry::{Label, Metrics};
 use crate::visibility::{ListError, Visitors, same_site};
@@ -108,10 +108,10 @@ pub enum SearchError {
 /// # Errors
 ///
 /// [`SearchError`].
-pub fn search<I: ContentIndex>(
+pub fn search<I: ContentIndex, Q: Places>(
     visitors: &Visitors<'_, I>,
     question: &SearchQuestion<'_>,
-    turn: Turn<'_>,
+    turn: Turn<'_, Q>,
     metrics: &impl Metrics,
 ) -> Result<SearchPage, SearchError> {
     if visitors.index().build().permalinks.search.is_none() {
@@ -274,7 +274,7 @@ pub fn search_site<S: IndexStore>(
         hurried: false,
     };
     // Nobody else searches here.
-    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    let places = Alone;
     let found = search(&visitors, &asked, places.turn(), metrics).map_err(|error| match error {
         SearchError::Index(error) => error.into(),
         other => SiteSearchError::Search(other),

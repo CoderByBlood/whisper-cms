@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use application::places::CostlyPlaces;
+use application::places::Places as _;
 use application::serving::{Answer, AnswerError};
 use application::themes::{BuiltInPages, SitePage};
 use domain::configuration::{FeedEntries, FeedSettings, FeedText};
@@ -18,6 +18,7 @@ use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::feed::{FeedFormat, FeedLimits, FeedOf, Identity, xml_length};
 use domain::template::{RenderReason, TemplateName, Value};
 use domain::theme::PageKind;
+use testkit::fakes::FakePlaces;
 use testkit::fakes::FakeTemplates;
 
 use crate::history::SITE;
@@ -365,7 +366,7 @@ fn a_feed_waits_for_one_of_the_places_of_searches() {
     let files = [("content/posts/a.md", post("A", 2, "", "x\n"))];
     let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
     let mut served = site(&files);
-    served.places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    served.places = FakePlaces::one();
     let held = served.places.take(Duration::ZERO).unwrap();
     let retry = Duration::from_secs(1);
     for path in ["/feed/", "/feed/atom/"] {

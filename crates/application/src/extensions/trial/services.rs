@@ -3,7 +3,6 @@
 //! repeats and no queue, which are a server's.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use domain::extension::trial::{MadeCall, MadeUpAnswer, MadeUpSecret, StepResult, Trial};
@@ -19,8 +18,8 @@ use domain::service::{
 use super::super::handing::{Around, Handing};
 use super::super::invoke::invoke_judged;
 use super::super::outbound::{
-    HandlerPlace, NoPlace, Origin, Outbound, Ready, ServiceCaller, ServiceKeys, ServiceTable,
-    take_keys,
+    Calls, HandlerPlace, NoPlace, Origin, Outbound, Ready, ServiceCaller, ServiceKeys,
+    ServiceTable, take_keys,
 };
 use super::super::reading::{NoReading, Reading, Reads};
 use super::super::waits::{Reach, Waits};
@@ -32,6 +31,7 @@ use super::result;
 use crate::content::Asked;
 use crate::proposals::{Collector, InsertionMarkup, KeptSnippets, Proposing};
 use crate::secrets::SecretsError;
+use crate::shared::Shared;
 use crate::telemetry::Metrics;
 
 /// All services that `manifest` declares, each granted as far as it needs.
@@ -42,24 +42,20 @@ pub(super) fn grants(manifest: &Manifest) -> ServiceGrants {
 }
 
 /// What each service does with the next calls.
-type Script = BTreeMap<ServiceHost, VecDeque<Result<ServiceAnswer, CallFailure>>>;
+pub(super) type Script = BTreeMap<ServiceHost, VecDeque<Result<ServiceAnswer, CallFailure>>>;
 
 /// Answers as a test says.
 #[derive(Debug)]
-struct Scripted(Mutex<Script>);
+struct Scripted<L>(L);
 
-impl Scripted {
+impl<L: Shared<Script>> Scripted<L> {
     fn new(answers: &[MadeUpAnswer]) -> Self {
         let mut script = Script::new();
         for answer in answers {
             let all = script.entry(answer.host.clone()).or_default();
             all.push_back(answer.gives.clone());
         }
-        Self(Mutex::new(script))
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Script> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        Self(script.into())
     }
 
     /// What comes of the next call of `service`, which got `key`. Without an answer in the test, nobody is
@@ -69,8 +65,8 @@ impl Scripted {
         service: &ServiceHost,
         key: Option<&ServiceKey>,
     ) -> Result<ServiceAnswer, CallFailure> {
-        let script = self.lock();
-        let next = script.get(service).and_then(VecDeque::front).cloned();
+        let next = |script: &mut Script| script.get(service).and_then(VecDeque::front).cloned();
+        let next = self.0.change(next);
         let answer = next.unwrap_or(Err(CallFailure::NoConnection))?;
         if key.is_some_and(|key| key.is_in(&answer)) {
             Err(CallFailure::GaveKey)
@@ -81,13 +77,13 @@ impl Scripted {
 
     /// Goes on to the next answer of `service`, as a call of it ended.
     fn done(&self, service: &ServiceHost) {
-        if let Some(all) = self.lock().get_mut(service) {
-            all.pop_front();
-        }
+        self.0.change(|script| {
+            let _ = script.get_mut(service).and_then(VecDeque::pop_front);
+        });
     }
 }
 
-impl ServiceCaller for Scripted {
+impl<L: Shared<Script>> ServiceCaller for Scripted<L> {
     fn call(
         &self,
         ready: Ready,
@@ -112,14 +108,14 @@ pub(super) struct Handled<'a, R> {
 }
 
 /// The services during one step of a test, and the calls that the plugin made.
-pub(super) struct Played {
+pub(super) struct Played<L> {
     table: ServiceTable,
     keys: ServiceKeys,
-    script: Scripted,
+    script: Scripted<L>,
     made: Vec<MadeCall>,
 }
 
-impl Played {
+impl<L: Shared<Script>> Played<L> {
     /// The services that a plugin with `manifest` may call with `access`, which answer as `answers` say.
     /// `trial` has the secrets.
     pub(super) fn new(
@@ -166,7 +162,7 @@ impl Played {
         N: KeptSnippets,
     {
         // A new one each time, as what a plugin did before is not held against it in a test.
-        let outbound = Outbound::new(&self.table, &self.keys);
+        let outbound = Outbound::<T::Shared<Calls>>::new(&self.table, &self.keys);
         let id = extension.manifest.id();
         let mut calls = Handing::new(Some(&outbound), id, handled.origin);
         let reach = Reach {
@@ -193,7 +189,7 @@ impl Played {
             taken: None,
             made: &mut self.made,
         };
-        let judge = |ran: &Invocation, watched: &Watched<'_, '_, '_, '_, _, _>| {
+        let judge = |ran: &Invocation, watched: &Watched<'_, '_, '_, '_, _, _, _, _>| {
             let unread = watched.around.reads.asked().failed();
             unread.map_or_else(|| judge(ran), |error| Err(super::unread(error)))
         };
@@ -318,15 +314,21 @@ pub(super) fn add(found: &mut StepResult, later: StepResult) {
 }
 
 /// What is around a handler, which takes note of each call that it waited for.
-struct Watched<'w, 'a, 'b, 'p, W, R> {
-    around: Around<'a, 'b, 'p, W, Scripted, NoPlace, R>,
-    script: &'w Scripted,
+struct Watched<'w, 'a, 'b, 'p, W, R, L, Z: Shared<Calls>> {
+    around: Around<'a, 'b, 'p, W, Scripted<L>, NoPlace, R, Z>,
+    script: &'w Scripted<L>,
     /// The call that it waits for.
     taken: Option<ServiceCall>,
     made: &'w mut Vec<MadeCall>,
 }
 
-impl<W: Surroundings, R: Reading> Surroundings for Watched<'_, '_, '_, '_, W, R> {
+impl<W, R, L, Z> Surroundings for Watched<'_, '_, '_, '_, W, R, L, Z>
+where
+    W: Surroundings,
+    R: Reading,
+    L: Shared<Script>,
+    Z: Shared<Calls>,
+{
     fn clock(&self) -> Duration {
         self.around.clock()
     }

@@ -15,6 +15,7 @@ use crate::discovery::{SitemapContent, SitemapStore, addable};
 use crate::extensions::{LookupRefusal, Reading, Sandbox};
 use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
+use crate::places::Places;
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
 use crate::themes::ActiveTheme;
@@ -38,9 +39,10 @@ struct EntriesReading<'a, T, I> {
     moment: Timestamp,
 }
 
-impl<I, F, K, P, M, S, T, E, D> Reading
-    for EntriesReading<'_, ServedSite<I, F, K, P, M, S, T, E, D>, I>
+impl<I, F, K, P, M, S, T, E, D, Q> Reading
+    for EntriesReading<'_, ServedSite<I, F, K, P, M, S, T, E, D, Q>, I>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,
@@ -71,9 +73,10 @@ where
     }
 }
 
-impl<I, F, K, P, M, S, T, E, D> SitemapContent
-    for ReadApart<'_, ServedSite<I, F, K, P, M, S, T, E, D>, I>
+impl<I, F, K, P, M, S, T, E, D, Q> SitemapContent
+    for ReadApart<'_, ServedSite<I, F, K, P, M, S, T, E, D, Q>, I>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,

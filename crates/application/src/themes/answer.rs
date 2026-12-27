@@ -30,6 +30,7 @@ use crate::feeds::{FeedSource, Found, Handed, checked};
 use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
 use crate::menus::{Here, PageMenus, for_page};
+use crate::places::Places;
 use crate::proposals::{InsertionMarkup, Made, decide_entries, decide_widgets};
 use crate::regions::{self, PageRegions};
 use crate::serving::{AnswerError, Reader, RenderedItems, Searched, SiteView};
@@ -245,14 +246,15 @@ enum Without {
 /// # Errors
 ///
 /// [`AnswerError`] when the site itself cannot be read.
-pub fn answer<S, T, E, I, K, P, M>(
+pub fn answer<S, T, E, I, K, P, M, Q>(
     themes: &Themes<S, T, E>,
-    site: &SiteView<'_, I, K, P, M>,
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'_>,
     asked: &RequestFacts,
     suggested: Suggested<'_>,
 ) -> Result<Shown, AnswerError>
 where
+    Q: Places,
     S: Sandbox,
     T: ExtensionStates,
     E: TemplateEngine,
@@ -265,14 +267,15 @@ where
 }
 
 /// As [`answer`], and also how it came about.
-pub(crate) fn answer_watched<'a, S, T, E, I, K, P, M>(
+pub(crate) fn answer_watched<'a, S, T, E, I, K, P, M, Q>(
     themes: &'a Themes<S, T, E>,
-    site: &SiteView<'_, I, K, P, M>,
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'a>,
     asked: &RequestFacts,
     suggested: Suggested<'_>,
 ) -> Result<Watched<'a>, AnswerError>
 where
+    Q: Places,
     S: Sandbox,
     T: ExtensionStates,
     E: TemplateEngine,
@@ -443,13 +446,14 @@ impl PagePlaces {
 /// What the locations and regions of `theme` show to those who asked for `wanted`, a page of `kind`, with
 /// `asked`, and with which entries and widgets that plugins have `suggested`, and what the page tells search
 /// engines, with what was `found`. Nothing in a feed.
-fn page_places<L, C, I, K, P, M>(
+fn page_places<L, C, I, K, P, M, Q>(
     (theme, suggested): (Option<&ActiveTheme<L, C>>, Suggested<'_>),
-    site: &SiteView<'_, I, K, P, M>,
+    site: &SiteView<'_, I, K, P, M, Q>,
     (wanted, kind, found): (&Wanted<'_>, Option<&PageKind>, &Value),
     asked: &RequestFacts,
 ) -> Result<PagePlaces, AnswerError>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
@@ -509,12 +513,13 @@ fn at<'a>(page: Option<&'a AddressKey>, asked: &'a RequestFacts) -> Option<Here<
 }
 
 /// What the page for `wanted` tells search engines, with what was `found`; `None` in a feed.
-fn discovery<I, K, P, M>(
-    site: &SiteView<'_, I, K, P, M>,
+fn discovery<I, K, P, M, Q>(
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'_>,
     found: &Value,
 ) -> Result<Option<Value>, IndexError>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,
@@ -529,13 +534,14 @@ where
 }
 
 /// What a built-in page for `wanted` gets beside what was `found`.
-fn beside<I, K, P, M>(
-    site: &SiteView<'_, I, K, P, M>,
+fn beside<I, K, P, M, Q>(
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'_>,
     asked: &RequestFacts,
     found: &Value,
 ) -> Result<Beside, AnswerError>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
@@ -550,12 +556,13 @@ where
 }
 
 /// The entries of the menu in the header of a built-in page, if the site assigned one to `primary`. None in a feed.
-fn main_menu<I, K, P, M>(
-    site: &SiteView<'_, I, K, P, M>,
+fn main_menu<I, K, P, M, Q>(
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'_>,
     asked: &RequestFacts,
 ) -> Result<Option<Value>, AnswerError>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
@@ -608,13 +615,14 @@ fn route<'a, L, C>(
 }
 
 /// The value of what was found, with what only themes show if it is `for_theme`.
-fn found<I, K, P, M>(
-    site: &SiteView<'_, I, K, P, M>,
+fn found<I, K, P, M, Q>(
+    site: &SiteView<'_, I, K, P, M, Q>,
     kind: Option<&PageKind>,
     wanted: &Wanted<'_>,
     for_theme: bool,
 ) -> Result<Found, AnswerError>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
@@ -638,11 +646,12 @@ where
 }
 
 /// The step of `wanted` in the template hierarchy; `None` for a feed, and for an address of a theme's own.
-pub(crate) fn step_of<I, K, P, M>(
-    site: &SiteView<'_, I, K, P, M>,
+pub(crate) fn step_of<I, K, P, M, Q>(
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'_>,
 ) -> Result<Option<Step>, AnswerError>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
@@ -652,9 +661,9 @@ where
 }
 
 /// What one page is made from.
-struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M> {
+struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M, Q: Places> {
     themes: &'a Themes<S, T, E>,
-    site: &'a SiteView<'a, I, K, P, M>,
+    site: &'a SiteView<'a, I, K, P, M, Q>,
     /// The value of the site.
     about: Value,
     /// The value of what was found.
@@ -671,8 +680,9 @@ struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M> {
     span: &'a tracing::Span,
 }
 
-impl<S, T, E, I, K, P, M> Page<'_, S, T, E, I, K, P, M>
+impl<S, T, E, I, K, P, M, Q> Page<'_, S, T, E, I, K, P, M, Q>
 where
+    Q: Places,
     S: Sandbox,
     T: ExtensionStates,
     E: TemplateEngine,
@@ -774,7 +784,7 @@ where
         &self,
         theme: &ActiveTheme<S::Module, E::Templates>,
         result: &Invocation,
-        asking: &OfTheme<'_, I, K, P, M>,
+        asking: &OfTheme<'_, I, K, P, M, Q>,
         (route, kind): (String, Option<PageKind>),
     ) -> Result<(Shown, Of), String> {
         let says = |problem: AnswerProblem| problem.to_string();
@@ -910,7 +920,7 @@ where
     fn sendable(
         &self,
         made: String,
-        asking: &OfTheme<'_, I, K, P, M>,
+        asking: &OfTheme<'_, I, K, P, M, Q>,
     ) -> Result<(String, Option<Box<FeedSource>>), String> {
         let Some(feed) = &self.feed else {
             return Ok((made, None));

@@ -6,6 +6,7 @@ mod limits;
 mod quarantine;
 mod random;
 mod settings;
+mod shared;
 mod states;
 mod support;
 mod waiting;

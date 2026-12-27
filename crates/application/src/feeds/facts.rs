@@ -8,6 +8,7 @@ use domain::template::{CleanedHtml, Value};
 
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
+use crate::places::Places;
 use crate::serving::{AnswerError, RenderedItems, SiteView};
 use crate::telemetry::Metrics;
 use domain::theme::PageKind;
@@ -56,8 +57,9 @@ impl From<Value> for Found {
     }
 }
 
-impl<I, K, P, M> SiteView<'_, I, K, P, M>
+impl<I, K, P, M, Q> SiteView<'_, I, K, P, M, Q>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,

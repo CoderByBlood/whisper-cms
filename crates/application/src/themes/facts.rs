@@ -21,6 +21,7 @@ use crate::configuration::redirects::site_path;
 use crate::feeds::Found;
 use crate::index::{ContentIndex, IndexError, IndexedItem, IndexedTerm};
 use crate::markup::ContentMarkup;
+use crate::places::Places;
 use crate::serving::{AnswerError, Reader, RenderedItems, SEARCH_FIELD, Searched, SiteView};
 use crate::telemetry::Metrics;
 
@@ -95,8 +96,9 @@ impl Listed {
     }
 }
 
-impl<I, K, P, M> SiteView<'_, I, K, P, M>
+impl<I, K, P, M, Q> SiteView<'_, I, K, P, M, Q>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,

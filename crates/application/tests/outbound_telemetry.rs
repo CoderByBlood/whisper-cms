@@ -4,9 +4,9 @@
 
 use std::time::{Duration, Instant};
 
-use application::extensions::outbound::{Outbound, ServiceKeys, service_table};
+use application::extensions::outbound::{ServiceKeys, service_table};
 use domain::service::{CallFailure, ServiceAnswer};
-use testkit::fakes::{FakeSandbox, FakeServiceCaller};
+use testkit::fakes::{FakeOutbound, FakeSandbox, FakeServiceCaller};
 use testkit::telemetry::{Captured, capture};
 
 #[path = "it/support/mod.rs"]
@@ -33,7 +33,7 @@ fn telemetry(calls: &[&[u8]], services: FakeServiceCaller, requests: u64) -> Cap
     let sandbox = FakeSandbox::default().calling(&module("acme/shop"), &calls);
     let bus = bus(&[SHOP], sandbox);
     let table = service_table(bus.extensions());
-    let outbound = Outbound::new(&table, &ServiceKeys::default());
+    let outbound = FakeOutbound::new(&table, &ServiceKeys::default());
     let bus = bus.with_services(Some((FakeSandbox::default(), services, outbound)));
     let ((), mut captured) = capture(|_| {
         for second in 0..requests {

@@ -7,12 +7,14 @@ use domain::template::Value;
 use crate::configuration::redirects::site_path;
 use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
+use crate::places::Places;
 use crate::serving::{RenderedItems, SiteView};
 use crate::telemetry::Metrics;
 use crate::themes::Wanted;
 
-impl<I, K, P, M> SiteView<'_, I, K, P, M>
+impl<I, K, P, M, Q> SiteView<'_, I, K, P, M, Q>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,

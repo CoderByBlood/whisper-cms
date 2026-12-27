@@ -13,6 +13,7 @@ use adapter_git::{CommitFiles, GixRepositories};
 use adapter_http::{IngressRules, Limits, Listening, Server};
 use adapter_index::{SiteIndex, SiteSitemap};
 use adapter_markup::Markdown;
+use adapter_sandbox::FairPlaces;
 use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_templates::Templates;
 use application::discovery::{ServedDiscovery, write};
@@ -45,6 +46,13 @@ use testkit::http::Connection;
 use crate::extensions::{MESSAGE, WEBHOOK, webhook_phases};
 use crate::sites::{ITEMS, MOMENT, MOVED, Site, Which};
 use crate::{Benchmark, Discarded, expect, text, timed};
+
+/// A place that nobody waits for.
+const ONE: CostlyPlaces = CostlyPlaces {
+    running: 1,
+    waiting: 0,
+    patience: Duration::ZERO,
+};
 
 /// The phases of requests of a site without extensions.
 #[derive(Default)]
@@ -168,6 +176,7 @@ pub type Served = ServedSite<
     MemoryStates,
     Templates,
     SiteSitemap,
+    FairPlaces,
 >;
 
 /// The most memory for rendered content: the same as `RENDERED_BYTES` of `src/serve.rs`, which a
@@ -217,7 +226,7 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: &Discarded,
-        places: CostlyPlaces::with(1, 0, Duration::ZERO),
+        places: FairPlaces::new(ONE),
         themes: Themes {
             sandbox: WasmSandbox::default(),
             states: MemoryStates::default(),

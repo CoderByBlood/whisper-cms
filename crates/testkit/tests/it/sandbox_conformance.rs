@@ -4,6 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use application::extensions::{
     Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, NoSurroundings,
@@ -19,7 +20,7 @@ use testkit::conformance::{
     answering, calling, configured, deciding, emitting, extension_states, proposing, sandbox,
     surroundings,
 };
-use testkit::fakes::{FakeExtensionStates, FakeSandbox, FakeSurroundings};
+use testkit::fakes::{FakeExtensionStates, FakeSandbox, FakeShared, FakeSurroundings};
 
 /// A fake that knows the samples of the suite.
 fn fake() -> FakeSandbox {
@@ -342,6 +343,8 @@ fn the_fake_states_conform() {
 struct Forgetful;
 
 impl ExtensionStates for Forgetful {
+    type Shared<V: Send + fmt::Debug + 'static> = FakeShared<V>;
+
     fn update<T>(
         &self,
         _: &ExtensionId,

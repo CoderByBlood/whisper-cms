@@ -23,6 +23,7 @@ use crate::index::{
 };
 use crate::markup::ContentMarkup;
 use crate::menus::PageMenus;
+use crate::places::Places;
 use crate::search::{SearchError, SearchQuestion, search};
 use crate::serving::{AnswerError, Reader, RenderedItems, SiteView};
 use crate::telemetry::catalogue::EXTENSION_LOOKUPS;
@@ -131,21 +132,22 @@ impl<'a> ShownItems<'a> {
 
 /// What answers the lookups of one call, all at the same moment.
 #[derive(Debug)]
-pub(crate) struct Asking<'a, I, K, P, M> {
-    view: &'a SiteView<'a, I, K, P, M>,
+pub(crate) struct Asking<'a, I, K, P, M, Q: Places> {
+    view: &'a SiteView<'a, I, K, P, M, Q>,
     asker: Asker<'a>,
     shown: ShownItems<'a>,
 }
 
 /// The answer to `lookup` of a plugin, or of a filter if it is about entries, as JSON, where the items `shown` are, and of
 /// a call that has `asked` so far, which counts it.
-pub(crate) fn look_up_for_plugin<I, K, P, M>(
-    view: &SiteView<'_, I, K, P, M>,
+pub(crate) fn look_up_for_plugin<I, K, P, M, Q>(
+    view: &SiteView<'_, I, K, P, M, Q>,
     shown: ShownItems<'_>,
     lookup: &[u8],
     asked: &mut Asked,
 ) -> Result<String, LookupRefusal>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,
@@ -190,8 +192,9 @@ const FIELDS: Stop = Stop::Refused(LookupRefusal::Bad(LookupProblem::Field {
                test that the field can have",
 }));
 
-impl<'a, I, K, P, M> Asking<'a, I, K, P, M>
+impl<'a, I, K, P, M, Q> Asking<'a, I, K, P, M, Q>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,
@@ -199,7 +202,7 @@ where
 {
     /// For `asker`, where the items `shown` are.
     pub(crate) const fn new(
-        view: &'a SiteView<'a, I, K, P, M>,
+        view: &'a SiteView<'a, I, K, P, M, Q>,
         asker: Asker<'a>,
         shown: ShownItems<'a>,
     ) -> Self {
@@ -252,14 +255,15 @@ pub(crate) struct Found {
 }
 
 /// One lookup.
-struct Looking<'a, 'b, I, K, P, M> {
-    asking: &'b Asking<'a, I, K, P, M>,
+struct Looking<'a, 'b, I, K, P, M, Q: Places> {
+    asking: &'b Asking<'a, I, K, P, M, Q>,
     asked: &'b mut Asked,
     identities: Vec<Identity>,
 }
 
-impl<'a, I, K, P, M> Looking<'a, '_, I, K, P, M>
+impl<'a, I, K, P, M, Q> Looking<'a, '_, I, K, P, M, Q>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,
@@ -301,7 +305,7 @@ where
     }
 
     /// The site.
-    const fn view(&self) -> &'a SiteView<'a, I, K, P, M> {
+    const fn view(&self) -> &'a SiteView<'a, I, K, P, M, Q> {
         self.asking.view
     }
 

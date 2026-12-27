@@ -8,12 +8,13 @@ use crate::content::{Asked, Asking};
 use crate::extensions::{LookupRefusal, Surroundings};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
+use crate::places::Places;
 use crate::serving::RenderedItems;
 use crate::telemetry::Metrics;
 
 /// Answers the lookups of one call of a handler, and keeps what they gave for its template.
-pub(super) struct OfTheme<'a, I, K, P, M> {
-    asking: Asking<'a, I, K, P, M>,
+pub(super) struct OfTheme<'a, I, K, P, M, Q: Places> {
+    asking: Asking<'a, I, K, P, M, Q>,
     assets: &'a AssetAddresses,
     pub(super) asked: Asked,
     /// What each lookup gave, if anything.
@@ -24,9 +25,9 @@ pub(super) struct OfTheme<'a, I, K, P, M> {
     json: String,
 }
 
-impl<'a, I, K, P, M> OfTheme<'a, I, K, P, M> {
+impl<'a, I, K, P, M, Q: Places> OfTheme<'a, I, K, P, M, Q> {
     /// Nothing was asked yet.
-    pub(super) fn new(asking: Asking<'a, I, K, P, M>, assets: &'a AssetAddresses) -> Self {
+    pub(super) fn new(asking: Asking<'a, I, K, P, M, Q>, assets: &'a AssetAddresses) -> Self {
         Self {
             asking,
             assets,
@@ -38,8 +39,9 @@ impl<'a, I, K, P, M> OfTheme<'a, I, K, P, M> {
     }
 }
 
-impl<I, K, P, M> Surroundings for OfTheme<'_, I, K, P, M>
+impl<I, K, P, M, Q> Surroundings for OfTheme<'_, I, K, P, M, Q>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,

@@ -17,7 +17,7 @@ use super::super::{
     Call, ExtensionStates, Invocable, Invocation, InvokePorts, Judged, Reading, RequestFacts,
     Sandbox,
 };
-use super::services::{Handled, Played};
+use super::services::{Handled, Played, Script};
 use super::{joined, result};
 use crate::proposals::{Collector, InsertionMarkup, KeptSnippets, Proposing};
 use crate::telemetry::Metrics;
@@ -90,7 +90,7 @@ pub(super) fn ask<S, T, M, X, N>(
     proposing: &Proposing<X, N>,
     extension: &Invocable<'_, S::Module>,
     asking: &Asking<'_>,
-    given: (&impl Reading, Played),
+    given: (&impl Reading, Played<T::Shared<Script>>),
 ) -> StepResult
 where
     S: Sandbox,
@@ -197,7 +197,7 @@ fn answered<S, T, M, X, N>(
     proposing: &Proposing<X, N>,
     extension: &Invocable<'_, S::Module>,
     (found, asked, method, now): (&Found<'_>, EndpointAsked, &str, Duration),
-    (reading, mut played): (&impl Reading, Played),
+    (reading, mut played): (&impl Reading, Played<T::Shared<Script>>),
 ) -> StepResult
 where
     S: Sandbox,

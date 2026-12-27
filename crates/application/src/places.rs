@@ -1,61 +1,81 @@
-//! Places for requests that cost much, which searches and feeds share
+//! Places for what costs much, such as searches and feeds, which share them
 //! (specs/031-feeds research R15).
 
-use std::collections::VecDeque;
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-/// How many searches and feeds are made at the same time, and how many wait for a place, so that costly
-/// ones leave processors for everything else.
-#[derive(Debug)]
-pub struct CostlyPlaces {
-    /// How many may run.
-    running: usize,
-    /// How many may wait.
-    waiting: usize,
-    /// How long one waits.
-    patience: Duration,
-    now: Mutex<Queue>,
+/// A number of places, each for one thing that costs much, so that such things leave processors for everything
+/// else. Who comes while none is free waits for one.
+pub trait Places: Send + Sync {
+    /// Takes a place, for which this waits at most `patience`, and no longer than these places allow. Gives
+    /// whether there was one: there is none when too many wait already, or it takes too long. Who came first
+    /// gets the first place that is given back. Blocks.
+    ///
+    /// Whoever got one calls [`Self::leave`] once.
+    fn enter(&self, patience: Duration) -> bool;
+
+    /// Gives a place back.
+    fn leave(&self);
+
+    /// A place, as [`Self::enter`] gives it, which is given back when it is dropped.
+    #[must_use]
+    fn take(&self, patience: Duration) -> Option<Place<'_, Self>>
+    where
+        Self: Sized,
+    {
+        self.enter(patience).then(|| Place(self))
+    }
+
+    /// The turn of something that has no place yet.
+    fn turn(&self) -> Turn<'_, Self>
+    where
+        Self: Sized,
+    {
+        Turn::Wait(self)
+    }
 }
 
-/// Who has a place now, and who waits for one.
-#[derive(Debug, Default)]
-struct Queue {
-    /// How many places are taken.
-    running: usize,
-    /// Those who wait, the first to come first. A freed place is theirs in this order, and stays taken
-    /// in between: if whoever comes at that moment got it, some would be overtaken again and again.
-    waiting: VecDeque<Arc<Condvar>>,
-}
-
-/// A place for one search or feed, free again when this is dropped.
+/// A place, free again when this is dropped.
 #[derive(Debug)]
-pub struct Place<'a>(&'a CostlyPlaces);
+pub struct Place<'a, Q: Places>(&'a Q);
 
-impl Place<'_> {
+impl<Q: Places> Place<'_, Q> {
     /// The turn of whatever is done with this place: it has come already.
     #[must_use]
-    pub const fn turn(&self) -> Turn<'_> {
+    pub const fn turn(&self) -> Turn<'_, Q> {
         Turn::Come(self)
     }
 }
 
-/// When something costly may run.
-#[derive(Clone, Copy, Debug)]
-pub enum Turn<'a> {
-    /// Once there is one of these places for it.
-    Wait(&'a CostlyPlaces),
-    /// Now: it is part of what has this place. A second place would keep others waiting, and two that
-    /// each hold one and wait for another would wait for each other.
-    Come(&'a Place<'a>),
+impl<Q: Places> Drop for Place<'_, Q> {
+    fn drop(&mut self) {
+        self.0.leave();
+    }
 }
 
-impl<'a> Turn<'a> {
+/// When something costly may run.
+#[derive(Debug)]
+pub enum Turn<'a, Q: Places> {
+    /// Once there is one of these places for it.
+    Wait(&'a Q),
+    /// Now: it is part of what has this place. A second place would keep others waiting, and two that
+    /// each hold one and wait for another would wait for each other.
+    Come(&'a Place<'a, Q>),
+}
+
+impl<Q: Places> Clone for Turn<'_, Q> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Q: Places> Copy for Turn<'_, Q> {}
+
+impl<'a, Q: Places> Turn<'a, Q> {
     /// Waits for the turn, at most `patience`: the place that was taken for it, if it needed one.
     /// `None` when the turn did not come. Blocks.
     #[must_use]
-    pub fn take(self, patience: Duration) -> Option<Option<Place<'a>>> {
+    pub fn take(self, patience: Duration) -> Option<Option<Place<'a, Q>>> {
         match self {
             Self::Wait(places) => places.take(patience).map(Some),
             Self::Come(_) => Some(None),
@@ -63,14 +83,15 @@ impl<'a> Turn<'a> {
     }
 }
 
-impl Drop for Place<'_> {
-    fn drop(&mut self) {
-        let mut now = self.0.lock();
-        match now.waiting.pop_front() {
-            Some(first) => first.notify_one(),
-            None => now.running -= 1,
-        }
-    }
+/// How many places a server has for searches and feeds, and who waits for one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CostlyPlaces {
+    /// How many may run.
+    pub running: usize,
+    /// How many may wait.
+    pub waiting: usize,
+    /// How long one waits.
+    pub patience: Duration,
 }
 
 impl CostlyPlaces {
@@ -88,59 +109,30 @@ impl CostlyPlaces {
     /// Places for half of `processors`, at least one and at most [`Self::RUNNING`].
     #[must_use]
     pub fn new(processors: NonZeroUsize) -> Self {
-        let running = (processors.get() / 2).clamp(1, Self::RUNNING);
-        Self::with(running, Self::WAITING, Self::PATIENCE)
-    }
-
-    /// Places for `running` at a time, while `waiting` others wait as long as `patience`.
-    #[must_use]
-    pub fn with(running: usize, waiting: usize, patience: Duration) -> Self {
         Self {
-            running,
-            waiting,
-            patience,
-            now: Mutex::default(),
+            running: (processors.get() / 2).clamp(1, Self::RUNNING),
+            waiting: Self::WAITING,
+            patience: Self::PATIENCE,
         }
     }
+}
 
-    /// How many run, and how many wait.
-    #[must_use]
-    pub fn busy(&self) -> (usize, usize) {
-        let now = self.lock();
-        (now.running, now.waiting.len())
+/// The places of a command, which does one thing after the other: there is always one.
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use application::places::{Alone, Places};
+///
+/// assert!(Alone.take(Duration::ZERO).is_some());
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Alone;
+
+impl Places for Alone {
+    fn enter(&self, _: Duration) -> bool {
+        true
     }
 
-    fn lock(&self) -> MutexGuard<'_, Queue> {
-        self.now.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The turn of something that has no place yet.
-    #[must_use]
-    pub const fn turn(&self) -> Turn<'_> {
-        Turn::Wait(self)
-    }
-
-    /// A place, once there is one; `None` when too many wait, or it takes longer than `patience` or
-    /// what these places allow. Blocks.
-    #[must_use]
-    pub fn take(&self, patience: Duration) -> Option<Place<'_>> {
-        let patience = patience.min(self.patience);
-        let mut now = self.lock();
-        if now.running < self.running {
-            now.running += 1;
-            return Some(Place(self));
-        }
-        if now.waiting.len() >= self.waiting {
-            return None;
-        }
-        let turn = Arc::new(Condvar::new());
-        now.waiting.push_back(Arc::clone(&turn));
-        let waits = |now: &mut Queue| now.waiting.iter().any(|one| Arc::ptr_eq(one, &turn));
-        let waited = turn.wait_timeout_while(now, patience, waits);
-        now = waited.unwrap_or_else(PoisonError::into_inner).0;
-        let before = now.waiting.len();
-        now.waiting.retain(|one| !Arc::ptr_eq(one, &turn));
-        // Who is no longer among those who wait was given a place.
-        (now.waiting.len() == before).then(|| Place(self))
-    }
+    fn leave(&self) {}
 }

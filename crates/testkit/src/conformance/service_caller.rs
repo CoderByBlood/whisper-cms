@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use application::extensions::outbound::{
-    Due, Origin, Outbound, Ready, Reserved, ServiceCaller, ServiceKeys, ServiceTable,
+    Due, Origin, Ready, Reserved, ServiceCaller, ServiceKeys, ServiceTable,
 };
 use domain::policy::ExtensionId;
 use domain::service::{
@@ -12,6 +12,7 @@ use domain::service::{
 };
 
 use super::verdict;
+use crate::fakes::FakeOutbound;
 
 /// The services that the suite calls.
 #[derive(Clone, Debug)]
@@ -44,7 +45,7 @@ pub fn ready(
     let grants = ServiceGrants::new(vec![grant.clone()]).ok();
     let ((plugin, services), (grants, call)) = plugin.zip(services).zip(grants.zip(call))?;
     let table = ServiceTable::new([(plugin.clone(), services, grants)]);
-    let outbound = Outbound::new(&table, &keys(&table));
+    let outbound = FakeOutbound::new(&table, &keys(&table));
     let now = Instant::now();
     let reserved = outbound.reserve(&plugin, Origin::first(false), 0, call, now);
     let _ = reserved.map(Reserved::commit);

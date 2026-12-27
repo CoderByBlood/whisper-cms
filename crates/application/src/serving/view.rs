@@ -20,7 +20,7 @@ use crate::content::SiteRules;
 use crate::index::{Among, ContentIndex, IndexError, IndexedItem};
 use crate::markup::ContentMarkup;
 use crate::menus;
-use crate::places::Turn;
+use crate::places::{Places, Turn};
 use crate::proposals::InsertionMarkup;
 use crate::regions;
 use crate::search::{SearchError, SearchPage, SearchQuestion, search, searched_kinds};
@@ -66,7 +66,7 @@ impl AboutSite {
 
 /// What visitors see of a site at one moment, with what helps to show it.
 #[derive(Debug)]
-pub struct SiteView<'a, I, K, P, M> {
+pub struct SiteView<'a, I, K, P, M, Q: Places> {
     /// The index of the commit.
     pub index: &'a I,
     /// The configuration of the commit.
@@ -84,7 +84,7 @@ pub struct SiteView<'a, I, K, P, M> {
     /// Where everything is counted.
     pub metrics: &'a M,
     /// When its searches may run.
-    pub turn: Turn<'a>,
+    pub turn: Turn<'a, Q>,
     /// The moment.
     pub moment: Timestamp,
     /// Where it is read.
@@ -120,8 +120,9 @@ pub enum Searching {
     Busy,
 }
 
-impl<I, K, P, M> SiteView<'_, I, K, P, M>
+impl<I, K, P, M, Q> SiteView<'_, I, K, P, M, Q>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,

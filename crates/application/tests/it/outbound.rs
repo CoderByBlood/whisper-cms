@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use application::extensions::SecretProblem;
 use application::extensions::outbound::{
-    AttemptId, Due, Ended, Origin, Outbound, OutboundLoad, Ready, Reserved, ServiceKeys,
-    ServiceTable, take_keys,
+    AttemptId, Calls, Due, Ended, Origin, OutboundLoad, Ready, Reserved, ServiceKeys, ServiceTable,
+    take_keys,
 };
 use application::secrets::SecretsError;
 use domain::policy::ExtensionId;
@@ -20,6 +20,7 @@ use domain::service::{
     CallFailure, CallRefusal, Service, ServiceAnswer, ServiceCall, ServiceGrant, ServiceGrants,
     ServiceHost, Services, Turn, WrittenKey, WrittenService, WrittenUser,
 };
+use testkit::fakes::{FakeOutbound, FakeShared};
 
 use crate::support::packages::extension;
 
@@ -58,10 +59,10 @@ fn plugin(
 }
 
 /// So many plugins, `acme/p00` and so on, that may each call [`MAIL`] and [`PAY`].
-fn plugins(count: usize) -> Outbound {
+fn plugins(count: usize) -> FakeOutbound {
     let both = [(MAIL, None), (PAY, None)];
     let plugins = (0..count).map(|at| plugin(&format!("acme/p{at:02}"), &both, &[MAIL, PAY]));
-    Outbound::new(&ServiceTable::new(plugins), &ServiceKeys::default())
+    FakeOutbound::new(&ServiceTable::new(plugins), &ServiceKeys::default())
 }
 
 fn call_with(service: &str, more: &str, message: Vec<u8>) -> ServiceCall {
@@ -76,19 +77,19 @@ fn call(note: &str) -> ServiceCall {
 }
 
 fn reserve<'a>(
-    outbound: &'a Outbound,
+    outbound: &'a FakeOutbound,
     id: &str,
     call: ServiceCall,
     now: Instant,
-) -> Result<Reserved<'a>, CallRefusal> {
+) -> Result<Reserved<'a, FakeShared<Calls>>, CallRefusal> {
     outbound.reserve(&extension(id), FIRST, 0, call, now)
 }
 
-fn hand_over(outbound: &Outbound, id: &str, call: ServiceCall, now: Instant) {
+fn hand_over(outbound: &FakeOutbound, id: &str, call: ServiceCall, now: Instant) {
     reserve(outbound, id, call, now).unwrap().commit();
 }
 
-fn refused(result: Result<Reserved<'_>, CallRefusal>) -> Option<CallRefusal> {
+fn refused(result: Result<Reserved<'_, FakeShared<Calls>>, CallRefusal>) -> Option<CallRefusal> {
     result.err()
 }
 
@@ -96,7 +97,7 @@ fn answer(status: u16) -> ServiceAnswer {
     ServiceAnswer::new(status, Vec::new(), b"thanks".to_vec()).unwrap()
 }
 
-fn next_attempt(outbound: &Outbound, now: Instant) -> Option<Ready> {
+fn next_attempt(outbound: &FakeOutbound, now: Instant) -> Option<Ready> {
     match outbound.due(now) {
         Due::Attempt(ready) => Some(ready),
         _ => None,
@@ -104,15 +105,15 @@ fn next_attempt(outbound: &Outbound, now: Instant) -> Option<Ready> {
 }
 
 /// The attempts that are to be made at `now`.
-fn attempts(outbound: &Outbound, now: Instant) -> Vec<Ready> {
+fn attempts(outbound: &FakeOutbound, now: Instant) -> Vec<Ready> {
     std::iter::from_fn(|| next_attempt(outbound, now)).collect()
 }
 
-fn attempt(outbound: &Outbound, now: Instant) -> Ready {
+fn attempt(outbound: &FakeOutbound, now: Instant) -> Ready {
     next_attempt(outbound, now).unwrap()
 }
 
-fn ended(outbound: &Outbound, now: Instant) -> Ended {
+fn ended(outbound: &FakeOutbound, now: Instant) -> Ended {
     match outbound.due(now) {
         Due::Ended(ended) => Some(ended),
         _ => None,
@@ -121,7 +122,7 @@ fn ended(outbound: &Outbound, now: Instant) -> Ended {
 }
 
 /// Until when nothing is due.
-fn nothing(outbound: &Outbound, now: Instant) -> Option<Instant> {
+fn nothing(outbound: &FakeOutbound, now: Instant) -> Option<Instant> {
     match outbound.due(now) {
         Due::Nothing(until) => Some(until),
         _ => None,
@@ -206,7 +207,7 @@ fn only_a_declared_and_granted_service_is_called_and_nobody_sets_the_header_of_i
     ]);
     assert_eq!(table.plugins().count(), 1);
     assert!(!table.is_empty());
-    let outbound = Outbound::new(&table, &ServiceKeys::default());
+    let outbound = FakeOutbound::new(&table, &ServiceKeys::default());
     let now = Instant::now();
     let to = |id: &str, service, headers: &str| {
         let call = call_with(service, headers, Vec::new());
@@ -228,7 +229,7 @@ fn only_a_declared_and_granted_service_is_called_and_nobody_sets_the_header_of_i
 fn a_plugin_is_told_the_number_that_its_service_has_in_the_manifest() {
     let declared = [("a.example", None), (MAIL, None), (PAY, None)];
     let table = ServiceTable::new([plugin("acme/shop", &declared, &[PAY])]);
-    let outbound = Outbound::new(&table, &ServiceKeys::default());
+    let outbound = FakeOutbound::new(&table, &ServiceKeys::default());
     let now = Instant::now();
     hand_over(&outbound, "acme/shop", call_with(PAY, "", Vec::new()), now);
     let ready = attempt(&outbound, now);
@@ -333,7 +334,7 @@ fn only_so_many_calls_wait_and_a_handler_hands_over_sixteen() {
 }
 
 /// Answers every call of the only plugin at `now` with success, and tells it.
-fn answer_all(outbound: &Outbound, now: Instant) {
+fn answer_all(outbound: &FakeOutbound, now: Instant) {
     loop {
         match outbound.due(now) {
             Due::Attempt(ready) => outbound.ended(ready.id(), Ok(answer(200)), now),
@@ -370,7 +371,7 @@ fn a_plugin_makes_120_calls_in_a_minute() {
 }
 
 /// Ends the only attempt at `now` with `result`.
-fn fail(outbound: &Outbound, now: Instant, result: Result<ServiceAnswer, CallFailure>) {
+fn fail(outbound: &FakeOutbound, now: Instant, result: Result<ServiceAnswer, CallFailure>) {
     let ready = attempt(outbound, now);
     outbound.ended(ready.id(), result, now);
 }
@@ -436,7 +437,7 @@ fn a_call_that_cannot_be_repeated_is_tried_again_only_if_it_did_not_arrive() {
 }
 
 /// Hands over so many calls that cannot be repeated, lets each fail, and gives what that changed.
-fn break_down(outbound: &Outbound, count: usize, now: Instant) -> Vec<Turn> {
+fn break_down(outbound: &FakeOutbound, count: usize, now: Instant) -> Vec<Turn> {
     let mut turns = Vec::new();
     for _ in 0..count {
         hand_over(outbound, "acme/p00", call_with(MAIL, "", Vec::new()), now);
@@ -452,7 +453,7 @@ fn break_down(outbound: &Outbound, count: usize, now: Instant) -> Vec<Turn> {
     turns
 }
 
-fn turn(outbound: &Outbound, now: Instant) -> Turn {
+fn turn(outbound: &FakeOutbound, now: Instant) -> Turn {
     let turned = match outbound.due(now) {
         Due::Turned(turned) => Some(turned),
         _ => None,
@@ -568,7 +569,7 @@ fn who_rests_is_woken_by_calls_and_answers_and_at_the_moment_it_named() {
 fn taking(
     table: &ServiceTable,
     read: impl Fn(&str) -> Result<SecretValue, SecretsError>,
-) -> (Outbound, Vec<(String, String, bool)>, Vec<String>) {
+) -> (FakeOutbound, Vec<(String, String, bool)>, Vec<String>) {
     let asked = RefCell::new(Vec::new());
     let (keys, warnings) = take_keys(table, |name: &SecretName| {
         asked.borrow_mut().push(name.to_string());
@@ -579,7 +580,11 @@ fn taking(
         (one.service.to_string(), one.secret.to_string(), unfit)
     });
     let warnings = warnings.collect();
-    (Outbound::new(table, &keys), warnings, asked.into_inner())
+    (
+        FakeOutbound::new(table, &keys),
+        warnings,
+        asked.into_inner(),
+    )
 }
 
 #[test]

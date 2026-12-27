@@ -29,7 +29,7 @@ use crate::extensions::{ExtensionStates, LookupRefusal, Reading, RequestFacts, S
 use crate::feeds::{self, FeedError};
 use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
-use crate::places::CostlyPlaces;
+use crate::places::Places;
 use crate::proposals::{BeforePage, InsertionMarkup};
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
@@ -39,7 +39,7 @@ use crate::visibility::Visitors;
 /// The site a server answers from: all of one commit, so that each answer agrees with every other.
 /// `F` gives its files, `K` keeps rendered content, `P` reads the bodies of its items, and
 /// `S`, `T`, and `E` are what [`Themes`] needs. `D` keeps its sitemap.
-pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D> {
+pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D, Q> {
     /// The index of the commit.
     pub index: I,
     /// The configuration of the commit.
@@ -59,19 +59,19 @@ pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D> {
     /// Where renderings are counted.
     pub metrics: M,
     /// The places for searches.
-    pub places: CostlyPlaces,
+    pub places: Q,
     /// What shows it.
     pub themes: Themes<S, T, E>,
     /// What crawlers get.
     pub discovery: ServedDiscovery<D>,
 }
 
-impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D: SitemapStore>
-    ServedSite<I, F, K, P, M, S, T, E, D>
+impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D: SitemapStore, Q: Places>
+    ServedSite<I, F, K, P, M, S, T, E, D, Q>
 {
     /// What visitors see at `moment`.
     #[must_use]
-    pub fn view(&self, moment: Timestamp) -> SiteView<'_, I, K, P, M> {
+    pub fn view(&self, moment: Timestamp) -> SiteView<'_, I, K, P, M, Q> {
         SiteView {
             index: &self.index,
             site: &self.site,
@@ -90,8 +90,9 @@ impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D: SitemapStore>
     }
 }
 
-impl<I, F, K, P, M, S, T, E, D> Answers for ServedSite<I, F, K, P, M, S, T, E, D>
+impl<I, F, K, P, M, S, T, E, D, Q> Answers for ServedSite<I, F, K, P, M, S, T, E, D, Q>
 where
+    Q: Places + 'static,
     I: ContentIndex + Send + Sync + 'static,
     F: SiteFiles + 'static,
     K: RenderedItems + 'static,
@@ -308,8 +309,10 @@ struct SiteReading<'a, T> {
     moment: Timestamp,
 }
 
-impl<I, F, K, P, M, S, T, E, D> Reading for SiteReading<'_, ServedSite<I, F, K, P, M, S, T, E, D>>
+impl<I, F, K, P, M, S, T, E, D, Q> Reading
+    for SiteReading<'_, ServedSite<I, F, K, P, M, S, T, E, D, Q>>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,
@@ -362,8 +365,8 @@ const AGAIN: Duration = Duration::from_secs(1);
 /// The field of the form of a WordPress theme that holds what is searched for, at the home address.
 const WORDPRESS_FIELD: &str = "s";
 
-impl<I: ContentIndex, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D: SitemapStore>
-    ServedSite<I, F, K, P, M, S, T, E, D>
+impl<I: ContentIndex, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D: SitemapStore, Q: Places>
+    ServedSite<I, F, K, P, M, S, T, E, D, Q>
 {
     /// What a crawler gets who asks for `file` at `moment`; `None`: there is no such file.
     fn for_crawlers(
