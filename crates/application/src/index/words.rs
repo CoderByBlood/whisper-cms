@@ -3,8 +3,10 @@
 use std::collections::BTreeSet;
 
 use domain::content::{
-    ContentItem, ContentType, ContentTypes, Excerpt, FieldValue, TermId, TermPath, TermSet,
+    ContentItem, ContentTitle, ContentType, ContentTypes, Excerpt, FieldValue, TermId, TermPath,
+    TermSet,
 };
+use domain::media::MediaText;
 use domain::search::{ItemWords, Place, Vocabulary};
 
 /// What the words of an item are read from, besides the item.
@@ -15,7 +17,7 @@ pub(super) struct Texts<'a> {
 
 impl Texts<'_> {
     /// The words of `item`, whose body has the text `body`: of its title, of its excerpt and the
-    /// names of its terms and of those above them, and of its body and searchable fields.
+    /// names of its terms and of those above them, and of its body, the texts of its media, and searchable fields.
     pub(super) fn words(
         &self,
         vocabulary: &mut Vocabulary,
@@ -44,11 +46,22 @@ impl Texts<'_> {
             .filter(|field| field.options().searchable)
             .filter_map(|field| values.as_ref().and_then(|values| values.get(field.name())))
             .flat_map(FieldValue::words);
+        let pictures = { details.featured_image.iter() }.chain(details.gallery.media());
+        let pictures = pictures.flat_map(|picture| {
+            let caption = picture.caption().map(MediaText::as_str);
+            [picture.alt().text(), caption].into_iter().flatten()
+        });
+        let files = details.attachments.media().iter().flat_map(|file| {
+            let name = file.name().map(ContentTitle::as_str);
+            let caption = file.caption().map(MediaText::as_str);
+            [name, caption].into_iter().flatten()
+        });
         vocabulary.item(
             [(Place::Title, details.title.as_str())]
                 .into_iter()
                 .chain(summary.map(|text| (Place::Summary, text)))
                 .chain([(Place::Text, body)])
+                .chain(pictures.chain(files).map(|text| (Place::Text, text)))
                 .chain(fields.map(|text| (Place::Text, text))),
         )
     }

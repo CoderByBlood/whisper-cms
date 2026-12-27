@@ -340,7 +340,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 14) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 15) in 0.2 s
 ```
 
 When [components](components.md) or patterns in the content cannot be shown, it adds how many, and `whisper validate` finds them.
@@ -362,7 +362,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":14,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":15,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -641,7 +641,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.13
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.14
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -727,7 +727,7 @@ there is none, the refusal's reason is `parent-not-found`, and the status is 66.
 | 75 | Another install is running. |
 | 78 | The site's settings or policy are invalid. |
 
-### `whisper extension new <FOLDER> --id PUBLISHER/NAME --language rust|assemblyscript [--kind plugin|theme] [--sdk SOURCE] [--format human|json]`
+### `whisper extension new <FOLDER> --id PUBLISHER/NAME --language rust|assemblyscript [--kind plugin|theme] [--media] [--sdk SOURCE] [--format human|json]`
 
 ### `whisper extension new <FOLDER> --id PUBLISHER/NAME --parent PARENT [--site REPOSITORY] [--format human|json]`
 
@@ -761,6 +761,8 @@ holds a checkout of WhisperCMS, or `git:<tag-or-commit>` of its repository. With
 tag of this version of `whisper`, such as `git:v0.1.0`. Cargo or npm fetches the SDK when the project is first
 built. All of the project is written, or nothing: when a file cannot be written, nothing of it is left.
 
+With `--media`, the plugin [provides media](media.md#write-a-provider) instead of logging requests.
+
 With `--parent` instead of `--language`, it is the project of a [child theme](child-themes.md), which has no code: a manifest, a test with a small site, a `README.md`, and a `.gitignore`. `PARENT` is a theme's package
 folder, or its name if it is installed or is the default theme.
 
@@ -770,7 +772,7 @@ refusal's `reason` is `invalid-value`, `not-empty`, `cannot-write`, `parent-not-
 | Status | Meaning |
 | ------ | ------- |
 | 0 | Written. |
-| 2 | Bad options: an identity that is not `publisher/name`, an unknown language, or `git:` without a tag or commit. |
+| 2 | Bad options: an identity that is not `publisher/name`, an unknown language, `git:` without a tag or commit, or `--media` for a theme. |
 | 73 | The folder is not empty, or the project cannot be written. Nothing is written. |
 
 ### `whisper extension build [PROJECT] [--out FOLDER] [--parent FOLDER] [--site REPOSITORY] [--format human|json]`
@@ -1135,6 +1137,26 @@ With `NAME`, it shows only that component, and each place where it is used. That
 | ------ | ------------------------ |
 | 0 | Listed, also when there is none. |
 | 1 | No plugin has the component `NAME`, and no content uses it (`unknown-component`); the nearest name is suggested. |
+| 2 | Bad options. |
+| 78 | Invalid settings, `site.toml`, policy, or content. |
+
+### `whisper library list [--site REPOSITORY] [--format human|json]`
+
+Lists the [libraries](media.md#media-with-a-service) that `site.toml` names, each with its plugin, the hosts that visitors load its media from, or why it cannot be used, and how many items use it.
+It reads the files of the working copy, needs no index and no network, asks no service, and changes nothing. It finds the instance as `whisper validate` does.
+
+```text
+$ whisper library list
+photos    acme/photocloud, from regatta.photocloud.example; used in 2 items
+podcasts  acme/sound cannot be used: the policy does not grant it `serve-media`; used in 1 item
+```
+
+`--format json` prints `{"outcome":"listed","sources"}`, with each place where content uses one, as the JSON Schema
+[`docs/schemas/library-list.schema.json`](../schemas/library-list.schema.json) describes.
+
+| Status | `whisper library list` |
+| ------ | ---------------------- |
+| 0 | Listed, also when there is none, or one cannot be used. |
 | 2 | Bad options. |
 | 78 | Invalid settings, `site.toml`, policy, or content. |
 

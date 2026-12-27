@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use domain::configuration::{BaseAddress, EnvironmentName, Environments, SchemaVersion};
 use domain::content::Written;
 use domain::extension::EXTENSIONS_DIRECTORY;
+use domain::media::Library;
 use domain::policy::ExtensionId;
 use domain::setting::{
     FileValues, Refusal, SETTINGS_DIRECTORY, SettingDeclarations, SettingProblem, SettingsPlace,
@@ -15,7 +16,7 @@ use domain::setting::{
 use super::super::contents::{at, why_unreadable};
 use super::super::installed::{NOT_OURS, strays};
 use super::super::{Notice, NoticeCode, PackageFiles};
-use super::refused;
+use super::{SettingMedium, refused};
 use crate::configuration::load::read_problems;
 use crate::configuration::walk::{Layer, Walk, suggestion};
 use crate::configuration::{
@@ -61,6 +62,8 @@ pub struct SiteSettings<'a> {
     pub theme: Option<&'a ExtensionId>,
     /// The address of the site, with which paths on it begin.
     pub base: &'a BaseAddress,
+    /// Its sources of media, to which settings can lead.
+    pub library: &'a Library,
 }
 
 /// The files below the folder `settings` of a site.
@@ -96,6 +99,8 @@ pub(super) struct Given {
     pub(super) there: bool,
     /// Whether it has `[settings]`.
     pub(super) table: bool,
+    /// The media that it names.
+    pub(super) media: Vec<SettingMedium>,
 }
 
 impl SettingsFiles {
@@ -245,6 +250,7 @@ impl SettingsFiles {
                 let refused = found.iter().map(|one| one.setting.clone()).collect();
                 problems.extend(found.iter().map(|one| told(path, given, one, declared)));
                 Given {
+                    media: SettingMedium::all(path, given, &values),
                     values,
                     problems,
                     refused,

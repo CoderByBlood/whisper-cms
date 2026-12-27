@@ -1,7 +1,6 @@
 //! `whisper redirect list`: every redirect of the site, and where it leads at a moment
 //! (specs/015-redirects/contracts/whisper-cli.md).
 
-use application::content::SiteRules;
 use application::telemetry::Metrics;
 use application::visibility::{ListedRedirect, RedirectReport, list_redirects};
 use domain::configuration::BaseAddress;
@@ -18,15 +17,10 @@ pub fn run(args: &ContentListArgs, metrics: &impl Metrics) -> ExitStatus {
         args.at.as_deref(),
         args.format,
         metrics,
-        |store, commit, (site, components), moment| {
-            list_redirects(
-                store,
-                commit,
-                SiteRules::of(site).with_components(components),
-                moment,
-            )
-            .map(|report| (report, site.base_address().clone()))
-            .map_err(Refusal::from)
+        |store, commit, (site, rules), moment| {
+            list_redirects(store, commit, rules, moment)
+                .map(|report| (report, site.base_address().clone()))
+                .map_err(Refusal::from)
         },
         |(report, base), _| human(report, base),
         |(report, base)| report_json(report, base),

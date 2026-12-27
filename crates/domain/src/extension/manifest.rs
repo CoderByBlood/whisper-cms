@@ -12,6 +12,7 @@ use super::{
 use crate::component::{Component, OfferedComponents};
 use crate::configuration::{InvalidValue, text};
 use crate::endpoint::{Endpoint, EndpointMethod, EndpointName, Endpoints, MessageLimit};
+use crate::media::MediaProvider;
 use crate::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, PluginSubscription,
 };
@@ -215,6 +216,8 @@ pub struct Manifest {
     pub widgets: OfferedWidgets,
     /// The components that it gives authors; plugins only (specs/036-content-components).
     pub components: OfferedComponents,
+    /// How it makes the addresses of media with a service; plugins only (specs/037-media-references).
+    pub media: Option<MediaProvider>,
     /// What it accepts of what plugins propose; only that of a theme matters.
     pub accepts: AcceptanceRules,
 }
@@ -255,6 +258,7 @@ impl Manifest {
             templates: Templates::default(),
             widgets: OfferedWidgets::default(),
             components: OfferedComponents::default(),
+            media: None,
             accepts: AcceptanceRules::default(),
         })
     }
@@ -305,46 +309,7 @@ impl Manifest {
     /// ```
     #[must_use]
     pub fn to_toml(&self) -> String {
-        let texts = [
-            ("name", &self.name),
-            ("description", &self.description),
-            ("license", &self.license),
-        ];
-        let events: Vec<String> = self
-            .events
-            .iter()
-            .map(|event| quoted(event.as_str()))
-            .collect();
-        let routes = self.routes.as_ref().map(|routes| {
-            let routes = routes.all().iter().map(|route| quoted(&route.to_string()));
-            format!("[{}]", routes.collect::<Vec<_>>().join(", "))
-        });
-        let lines = [
-            ("id", Some(quoted(&self.id.to_string()))),
-            ("version", Some(quoted(&self.version.to_string()))),
-            ("kind", Some(quoted(self.kind.as_str()))),
-            ("host_interface", Some(quoted(&self.host.to_string()))),
-        ]
-        .into_iter()
-        .chain(texts.map(|(key, text)| (key, text.as_ref().map(|text| quoted(text.as_str())))))
-        .chain([
-            (
-                "homepage",
-                self.homepage.as_ref().map(|page| quoted(page.as_str())),
-            ),
-            (
-                "events",
-                (!events.is_empty()).then(|| format!("[{}]", events.join(", "))),
-            ),
-            ("routes", routes),
-            (
-                "template_language",
-                self.template_language
-                    .map(|language| quoted(language.as_str())),
-            ),
-        ]);
-        let settings =
-            lines.filter_map(|(key, value)| value.map(|value| format!("{key} = {value}\n")));
+        let settings = self.at_the_top();
         let tables = self.capabilities.iter().map(|(capability, need)| {
             let from: Vec<_> = self.scripts.iter().map(quoted).collect();
             let from = (*capability == Capability::AddScripts && !from.is_empty())
@@ -384,6 +349,7 @@ impl Manifest {
             format!("\n[widgets.{name}]\ndescription = {text}\n")
         });
         let components = self.components.all().iter().map(Component::to_toml);
+        let media = self.media.as_ref().map(MediaProvider::to_toml);
         let mut pages = self.accepts.of_pages().peekable();
         let accepts = pages.peek().map(|_| "\n[accepts]\n".to_owned());
         let pages = pages.map(|(rule, accepts)| format!("{} = {accepts}\n", rule.key()));
@@ -391,7 +357,7 @@ impl Manifest {
         let feeds = said.peek().map(|_| "\n[accepts.feeds]\n".to_owned());
         let said = said.map(|(rule, accepts)| format!("{} = {accepts}\n", rule.key()));
         std::iter::once(format!("schema = {MANIFEST_SCHEMA}\n"))
-            .chain(settings)
+            .chain([settings])
             .chain(parent)
             .chain(tables)
             .chain(emits)
@@ -402,8 +368,54 @@ impl Manifest {
             .chain(std::iter::once(self.templates.to_toml()))
             .chain(widgets)
             .chain(components)
+            .chain(media)
             .chain(accepts.into_iter().chain(pages))
             .chain(feeds.into_iter().chain(said))
+            .collect()
+    }
+
+    /// The settings that stand above every table, but for the schema version.
+    fn at_the_top(&self) -> String {
+        let texts = [
+            ("name", &self.name),
+            ("description", &self.description),
+            ("license", &self.license),
+        ];
+        let events: Vec<String> = self
+            .events
+            .iter()
+            .map(|event| quoted(event.as_str()))
+            .collect();
+        let routes = self.routes.as_ref().map(|routes| {
+            let routes = routes.all().iter().map(|route| quoted(&route.to_string()));
+            format!("[{}]", routes.collect::<Vec<_>>().join(", "))
+        });
+        let lines = [
+            ("id", Some(quoted(&self.id.to_string()))),
+            ("version", Some(quoted(&self.version.to_string()))),
+            ("kind", Some(quoted(self.kind.as_str()))),
+            ("host_interface", Some(quoted(&self.host.to_string()))),
+        ]
+        .into_iter()
+        .chain(texts.map(|(key, text)| (key, text.as_ref().map(|text| quoted(text.as_str())))))
+        .chain([
+            (
+                "homepage",
+                self.homepage.as_ref().map(|page| quoted(page.as_str())),
+            ),
+            (
+                "events",
+                (!events.is_empty()).then(|| format!("[{}]", events.join(", "))),
+            ),
+            ("routes", routes),
+            (
+                "template_language",
+                self.template_language
+                    .map(|language| quoted(language.as_str())),
+            ),
+        ]);
+        lines
+            .filter_map(|(key, value)| value.map(|value| format!("{key} = {value}\n")))
             .collect()
     }
 }

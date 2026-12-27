@@ -13,6 +13,18 @@
 {%- endfor %}
 <p>{{ item.fields.servings }}, {{ item.fields.price }}, {{ item.fields.vegetarian }}, {{ item.fields.goes_with.title }}{% for one in item.fields.steps %}, {{ one }}{% endfor %}</p>
 <div>{{ item.body }}</div>
+{%- if item.picture %}
+<p>{{ item.picture|picture(sizes="50vw") }}</p>
+{%- endif %}
+{%- if item.gallery %}
+<p>{% for one in item.gallery %}{{ one|picture }}, {{ one.caption }}, {% endfor %}</p>
+{%- endif %}
+{%- if item.attachments %}
+<p>{% for one in item.attachments %}{{ one.name }}, {{ one.size|file_size }}, {% endfor %}</p>
+{%- endif %}
+{%- if item.media.signs %}
+<p>{{ item.media.photo|picture }}{% for one in item.media.signs %}, {{ one|picture }}{% endfor %}</p>
+{%- endif %}
 {%- endif %}
 {%- if list %}
 <h1>{{ list.page }} of {{ list.pages }}, {{ list.total }}, {{ list.first }}, {{ list.previous }}, {{ list.next }}, {{ list.last }}, {{ list.type }}, {{ list.term.name }}, {{ list.author }}, {{ list.date.year }}-{{ list.date.month }}-{{ list.date.day }}</h1>

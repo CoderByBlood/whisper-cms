@@ -10,6 +10,7 @@ use application::policy::load_policy;
 use application::telemetry::Metrics;
 use application::themes::Parts;
 use domain::extension::PackagePath;
+use domain::media::Library;
 use domain::setting::{FileValues, SETTINGS_DIRECTORY};
 use serde_json::json;
 
@@ -80,7 +81,7 @@ pub fn run(args: &ExtensionValidateArgs, metrics: &impl Metrics) -> Result<Done,
         .map(|(one, _)| one.base_address().origin());
     let settings = configuration.map(|(one, site)| {
         let folder = site.join(SETTINGS_DIRECTORY);
-        let of = settings_of(&one, &folder);
+        let of = settings_of(&one, &folder, Library::NONE);
         let found = SettingsFiles::find(&PackageFolder, &of);
         check_settings(
             (&PackageFolder, &TomlFiles),

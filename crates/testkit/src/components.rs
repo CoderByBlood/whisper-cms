@@ -93,7 +93,7 @@ pub fn shop() -> OfferedComponents {
             "picture",
             vec![
                 plain("file", SettingType::Media, true),
-                plain("alt", SettingType::Text, false),
+                plain("alt", SettingType::Text, true),
             ],
             (false, false),
             "<figure><img src=\"{{ file }}\" alt=\"{{ alt }}\"></figure>",

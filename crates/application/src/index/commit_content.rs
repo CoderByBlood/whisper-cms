@@ -6,7 +6,7 @@ use domain::repository::{CommitId, EntryKind as TreeKind, RepositoryPath};
 
 use crate::configuration::ReadError;
 use crate::content::{ContentEntry, ContentFiles, EntryKind};
-use crate::repository::{SiteRepository, TreeReadError};
+use crate::repository::{Beginning, SiteRepository, TreeReadError};
 
 /// [`ContentFiles`] over the tree of one commit of a repository: paths are relative to the top of
 /// the repository, so the content folder is `content`. Files, executable or not, are files;
@@ -133,5 +133,13 @@ impl<R: SiteRepository> ContentFiles for CommitContent<'_, R> {
 
     fn read(&self, path: &Path, limit: u64) -> Result<Vec<u8>, ReadError> {
         self.read_noting(path, limit, |_| ())
+    }
+
+    fn beginning(&self, path: &Path, most: usize) -> Result<Beginning, ReadError> {
+        let path = tree_path(path).ok_or(ReadError::NotFound);
+        path.and_then(|path| {
+            let beginning = self.repository.beginning(&self.commit, &path, most);
+            beginning.map_err(read_error)
+        })
     }
 }

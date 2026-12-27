@@ -42,7 +42,8 @@ use crate::dispatch::Failed;
 pub use answer::Answer;
 pub use feed::{Feed, Feeds};
 pub use found::{
-    Around, FieldValue, Found, Html, Item, Link, Listing, ListingLink, Period, PostsPage, Term,
+    Around, FieldValue, Found, Html, Item, Link, Listing, ListingLink, Media, Medium, Period,
+    PostsPage, Term, Variant,
 };
 pub use menu::{MenuEntry, MenuState};
 pub use request::{Request, SiteFacts};

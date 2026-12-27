@@ -5,9 +5,12 @@ use application::extensions::RequestFacts;
 use application::proposals::BeforePage;
 use application::serving::Answers as _;
 
-use crate::history::published;
+use domain::extension::ShownText;
+use domain::media::{Library, MediaProvider, ProviderValues, Widths, WrittenVariants};
+
+use crate::history::{SITE, published};
 use crate::served::{BLOG, Served, ask};
-use crate::themed::{asking, called, found, now, post, site, site_at};
+use crate::themed::{asking, called, found, now, post, site, site_at, site_with};
 
 /// A site shown through a theme that answers everything.
 fn shown(files: &[(&str, &str)]) -> Served {
@@ -19,11 +22,12 @@ const TERMS: &str = "[[terms]]\npath = \"guides\"\nname = \"Guides\"\ndescriptio
 
 #[test]
 fn a_post_has_all_its_fields() {
-    let fields = "updated = 2026-01-05T00:00:00Z\nexcerpt = \"Short.\"\nfeatured_image = \"2026/a b.jpg\"\n\
+    let fields = "updated = 2026-01-05T00:00:00Z\nexcerpt = \"Short.\"\nfeatured_image = { file = \"2026/a b.jpg\", alt = \"A bowl\" }\n\
                   sticky = true\ncategories = [\"guides/rust\"]\ntags = [\"new\"]";
     let served = shown(&[
         ("content/taxonomies/categories.toml", TERMS),
         ("content/posts/hello.md", &post("Hello", 2, fields, "Hi\n")),
+        ("media/2026/a b.jpg", "picture"),
     ]);
     assert_eq!(
         found(&served, "/2026/01/02/hello/"),
@@ -31,6 +35,8 @@ fn a_post_has_all_its_fields() {
             r#"{"item":{"address":"/2026/01/02/hello/","author":"ana","author_address":"/author/ana/","#,
             r#""body":{"$value":"found.item.body"},"date":"2026-01-02T00:00:00Z","#,
             r#""excerpt":"Short.","fields":{},"image":"/media/2026/a%20b.jpg","kind":"post","#,
+            r#""picture":{"address":"/media/2026/a%20b.jpg","alt":"A bowl","decorative":false,"#,
+            r#""name":"a b.jpg","size":7,"type":"image/jpeg"},"#,
             r#""slug":"hello","sticky":true,"terms":{"categories":[{"address":"#,
             r#""/category/guides/rust/","name":"Rust","path":"guides/rust","slug":"rust"}],"#,
             r#""tags":[{"address":"/tag/new/","name":"new","path":"new","slug":"new"}]},"#,
@@ -53,7 +59,16 @@ fn a_page_has_its_parent_and_no_field_that_is_not_set() {
         team.contains(r#""parent":{"address":"/about/","title":"T"}"#),
         "{team}"
     );
-    for unset in ["date", "updated", "image", "sticky"] {
+    for unset in [
+        "date",
+        "updated",
+        "image",
+        "sticky",
+        "picture",
+        "gallery",
+        "attachments",
+        "media",
+    ] {
         assert!(!team.contains(&format!("\"{unset}\"")), "{unset}: {team}");
     }
     assert!(!found(&served, "/about/").contains("parent"));
@@ -101,23 +116,34 @@ fn the_page_of_a_dated_item_knows_where_its_author_s_items_are() {
 fn an_item_of_a_declared_type_has_its_custom_fields_with_defaults() {
     let best = "\n[fields]\nservings = 4\nrating = 4\nvegan = true\nseason = 2026-03-01T00:00:00Z\n\
                 subtitle = \"Hot\"\ningredients = [\"lime\", \"rice\"]\nnotes = \"Long\"\n\
-                source = \"https://example.org/soup\"\nphoto = \"soup.jpg\"\n\
+                source = \"https://example.org/soup\"\nphoto = { file = \"soup.jpg\", alt = \"Soup\" }\nmore = [\"a.mp3\", \"b.pdf\"]\n\
                 related = [\"recipes/curry\", \"recipes/secret\"]\nbest = \"recipes/secret\"";
     let hidden = post("Secret", 3, "", "No\n").replace("published", "draft");
     let served = shown(&[
         ("content/recipes/soup.md", &post("Soup", 2, best, "Hi\n")),
         ("content/recipes/curry.md", &post("Curry", 3, "", "Hi\n")),
         ("content/recipes/secret.md", &hidden),
+        ("media/soup.jpg", "picture"),
+        ("media/a.mp3", "sound"),
+        ("media/b.pdf", "text"),
     ]);
     let soup = found(&served, "/recipes/soup/");
     let fields = concat!(
-        r#""fields":{"cuisine":"thai","ingredients":["lime","rice"],"notes":"Long","#,
+        r#""fields":{"cuisine":"thai","ingredients":["lime","rice"],"#,
+        r#""more":["/media/a.mp3","/media/b.pdf"],"notes":"Long","#,
         r#""photo":"/media/soup.jpg","rating":4.0,"#,
         r#""related":[{"address":"/recipes/curry/","title":"Curry"}],"#,
         r#""season":"2026-03-01T00:00:00Z","servings":4,"source":"https://example.org/soup","#,
         r#""subtitle":"Hot","vegan":true}"#
     );
     assert!(soup.contains(fields), "{soup}");
+    let media = concat!(
+        r#""media":{"more":[{"address":"/media/a.mp3","name":"a.mp3","size":5,"type":"audio/mpeg"},"#,
+        r#"{"address":"/media/b.pdf","name":"b.pdf","size":4,"type":"application/pdf"}],"#,
+        r#""photo":{"address":"/media/soup.jpg","alt":"Soup","decorative":false,"name":"soup.jpg","#,
+        r#""size":7,"type":"image/jpeg"}}"#
+    );
+    assert!(soup.contains(media), "{soup}");
     assert!(soup.contains(r#""kind":"item""#) && soup.contains(r#""type":"recipes""#));
     assert!(!soup.contains("ecret"), "{soup}");
     assert_eq!(
@@ -131,13 +157,84 @@ fn an_item_of_a_declared_type_has_its_custom_fields_with_defaults() {
 
 #[test]
 fn an_image_elsewhere_keeps_its_address() {
-    let image = "featured_image = \"https://example.org/a.jpg\"";
+    let image = "featured_image = { file = \"https://example.org/a.jpg\", alt = \"A\" }";
     let served = shown(&[("content/posts/a.md", &post("A", 2, image, "Hi\n"))]);
     let text = found(&served, "/2026/01/02/a/");
     assert!(
         text.contains(r#""image":"https://example.org/a.jpg""#),
         "{text}"
     );
+}
+
+#[test]
+fn media_have_all_that_is_known_of_them() {
+    let fields = "featured_image = { file = \"line.svg\", decorative = true }\n\
+                  gallery = [{ file = \"big.png\", alt = \"Big\", caption = \"At dawn\" }, \
+                  { file = \"https://example.org/a\", alt = \"A\", width = 30, height = 20 }]\n\
+                  attachments = [{ file = \"route.pdf\", name = \"The route\" }, { file = \"data.xyz\" }]";
+    let big = testkit::conformance::picture_reader::png(400, 300);
+    let big = String::from_utf8_lossy(&big).into_owned();
+    let served = shown(&[
+        ("content/posts/a.md", &post("A", 2, fields, "Hi\n")),
+        ("content/posts/b.md", &post("B", 1, "", "Hi\n")),
+        ("media/line.svg", "<svg/>"),
+        ("media/big.png", &big),
+        ("media/route.pdf", "%PDF"),
+        ("media/data.xyz", "x"),
+    ]);
+    let text = found(&served, "/2026/01/02/a/");
+    for part in [
+        concat!(
+            r#""picture":{"address":"/media/line.svg","alt":"","decorative":true,"#,
+            r#""name":"line.svg","size":6,"type":"image/svg+xml"}"#
+        ),
+        r#""gallery":[{"address":"/media/big.png","alt":"Big","caption":"At dawn","decorative":false,"#,
+        concat!(
+            r#"{"address":"https://example.org/a","alt":"A","decorative":false,"height":20,"#,
+            r#""name":"a","width":30}]"#
+        ),
+        concat!(
+            r#""attachments":[{"address":"/media/route.pdf","name":"The route","size":4,"#,
+            r#""type":"application/pdf"},{"address":"/media/data.xyz","name":"data.xyz","size":1}]"#
+        ),
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    // A listing shows the picture of each item, and nothing of its gallery and attachments.
+    let home = found(&served, "/");
+    assert_eq!(home.matches("\"picture\":").count(), 1, "{home}");
+    for only_on_its_page in ["gallery", "attachments", "big.png", "route"] {
+        assert!(!home.contains(only_on_its_page), "{home}");
+    }
+}
+
+#[test]
+fn a_picture_of_a_library_has_its_variants() {
+    let field = "featured_image = { file = \"library:photos/2026/a b.jpg\", alt = \"A bowl\" }";
+    let source = "[library.photos]\nplugin = \"acme/photocloud\"\n";
+    let post = post("A", 2, field, "Hi\n");
+    let mut served = site_with(SITE, source, &[("content/posts/a.md", &post)]);
+    let site = served.site.library();
+    let (name, source) = site.iter().next().unwrap();
+    let variants = WrittenVariants {
+        widths: Widths::new(&[320, 640]).unwrap(),
+        address: "https://a.example/{width}/{name}",
+        local: None,
+    };
+    let about = ShownText::new("x", ShownText::DESCRIPTION).unwrap();
+    let provider = MediaProvider::new(
+        about,
+        ProviderValues::default(),
+        "https://a.example/{name}",
+        Some(variants),
+    );
+    served.library = Library::granted(name.clone(), source, &provider.unwrap()).unwrap();
+    let text = found(&asking(served, &[]), "/2026/01/02/a/");
+    let variants = concat!(
+        r#""variants":[{"address":"https://a.example/320/2026/a%20b.jpg","width":320},"#,
+        r#"{"address":"https://a.example/640/2026/a%20b.jpg","width":640}]"#
+    );
+    assert!(text.contains(variants), "{text}");
 }
 
 #[test]

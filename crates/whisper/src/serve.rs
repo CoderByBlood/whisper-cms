@@ -65,6 +65,7 @@ use crate::component;
 use crate::extension::endpoints::{json, lines};
 use crate::extension::{places, services, settings};
 use crate::instance::{current_directory, overrides, settings_location, variable};
+use crate::library;
 use crate::outbound::{self, Calling};
 use crate::proxy;
 use crate::rebuild_index::{items, rebuild_status, refuse_invalid};
@@ -313,6 +314,7 @@ fn prepare(
         site,
         state,
         mut extensions,
+        library,
         ..
     } = start(
         &StartPorts {
@@ -374,6 +376,7 @@ fn prepare(
         index,
         site,
         components: std::mem::take(&mut extensions.components),
+        library,
         about: AboutSite::default(),
         files,
         rendered: MemoryItems::new(RENDERED_BYTES),
@@ -884,6 +887,7 @@ fn warning_text(warning: &StartWarning) -> String {
         StartWarning::ComponentsNotShown(uses) => {
             format!("warning: {}", component::not_shown(*uses))
         }
+        StartWarning::LibraryNotUsable(one) => format!("warning: {}", library::not_usable(one)),
         StartWarning::WidgetsNotShown(unshown) => unshown_text(unshown),
         StartWarning::RoutesHidden { theme, routes } => {
             let routes: Vec<_> = routes.iter().map(|route| format!("`{route}`")).collect();
@@ -1062,12 +1066,13 @@ fn extensions_line(found: &Extensions) -> Option<String> {
         ([], []) => None,
         ([], _) => Some("extensions  none\n".to_owned()),
         _ => Some(format!(
-            "extensions  {}\n{}{}{}{}",
+            "extensions  {}\n{}{}{}{}{}",
             loaded.join(", "),
             handlers_line(found),
             plugin_events_line(found),
             places::widgets_of(found.loaded.iter().map(|one| one.package.manifest())),
             component::lines_of(found.loaded.iter().map(|one| one.package.manifest())),
+            library::provided_by(found.loaded.iter().map(|one| one.package.manifest())),
         )),
     }
 }
@@ -1145,6 +1150,7 @@ fn extensions_json(
                 "events": registered(found, extension.id()),
                 "widgets": places::json_of(manifest.widgets.all()),
                 "components": component::json_of(manifest),
+                "media": library::json_of(manifest),
             })
         })
         .collect();

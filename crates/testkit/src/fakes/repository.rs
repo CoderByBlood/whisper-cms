@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use application::repository::{
-    BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials, SiteRepositories,
-    SiteRepository, TreeReadError,
+    Beginning, BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials,
+    SiteRepositories, SiteRepository, TreeReadError,
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::policy::SigningKey;
@@ -1054,6 +1054,16 @@ impl SiteRepository for FakeRepository {
             }
             (Some(kind), _) => Err(TreeReadError::NotAFile(kind)),
         }
+    }
+
+    fn beginning(
+        &self,
+        commit: &CommitId,
+        path: &RepositoryPath,
+        most: usize,
+    ) -> Result<Beginning, TreeReadError> {
+        let bytes = self.read(commit, path, u64::MAX)?;
+        Ok(Beginning::of(bytes, most))
     }
 
     fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {

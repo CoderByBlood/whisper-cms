@@ -141,6 +141,14 @@ pub enum ProblemCode {
     UnknownLink,
     /// A link or image whose address leads nowhere, or where content may not lead.
     BadLink,
+    /// A picture has neither a text nor the statement that it is decorative (specs/037-media-references).
+    MissingAlt,
+    /// A file in `media/` that is not there, or that visitors do not get.
+    UnknownMedia,
+    /// A source of media that `site.toml` does not name.
+    UnknownLibrary,
+    /// A medium of a sort that its place does not take.
+    WrongMedia,
     /// HTML in content that the site does not permit.
     HtmlNotPermitted,
     /// Content that would take too long to render, or a module that would take too long to check.
@@ -272,6 +280,8 @@ pub enum ProblemCode {
     PluginTemplates,
     /// A mistake in the plain form of a component (specs/036-content-components).
     ComponentForm,
+    /// A mistake in an address of a plugin that provides media (specs/037-media-references).
+    MediaAddress,
     /// A tag of a plugin that has no such component (specs/036-content-components).
     UnknownComponent,
     /// A tag that two plugins of the site have.
@@ -418,6 +428,10 @@ impl ProblemCode {
             Self::RedirectHidesContent => "redirect-hides-content",
             Self::UnknownLink => "unknown-link",
             Self::BadLink => "bad-link",
+            Self::MissingAlt => "missing-alt",
+            Self::UnknownMedia => "unknown-media",
+            Self::UnknownLibrary => "unknown-library",
+            Self::WrongMedia => "wrong-media",
             Self::HtmlNotPermitted => "html-not-permitted",
             Self::TooComplex => "too-complex",
             Self::DuplicateKey => "duplicate-key",
@@ -483,6 +497,7 @@ impl ProblemCode {
             Self::PluginRoutes => "plugin-routes",
             Self::PluginTemplates => "plugin-templates",
             Self::ComponentForm => "component-form",
+            Self::MediaAddress => "media-address",
             Self::UnknownComponent => "unknown-component",
             Self::ComponentTaken => "component-taken",
             Self::UnknownValue => "unknown-value",

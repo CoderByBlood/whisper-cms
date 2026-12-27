@@ -87,6 +87,9 @@ impl SettingType {
         match self {
             Self::Color => "a colour such as `#1a2b3c`",
             Self::Address => "an `https://` address or a path on the site",
+            Self::Media => {
+                "a path in `media/`, a medium such as `library:photos/logo.svg`, or an `https://` address"
+            }
             other => other.field_type().expected(),
         }
     }

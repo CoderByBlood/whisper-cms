@@ -9,7 +9,9 @@ use application::configuration::{Problem, ProblemCode};
 use application::content::{Formats, SiteRules, check_content, review_templates};
 use application::extensions::{LoadPorts, Notice, NoticeCode, check_installed, load_installed};
 use application::index::CommitContent;
-use application::themes::{NotShown, check_addresses, check_order, check_site, never_accepted};
+use application::themes::{
+    NotShown, check_addresses, check_order, check_site, media_not_shown, never_accepted,
+};
 use domain::extension::{Capability, ModuleShape, Need, PluginOrder};
 use domain::policy::Grants;
 use domain::proposal::{AcceptanceRule, ScriptSources};
@@ -27,7 +29,12 @@ fn shop(packages: &[(&str, Package)]) -> Shop {
     let files = packages.iter();
     let mut shop = Shop::new(
         files.fold(FakePackageFiles::default(), |files, (id, package)| {
-            let package = signed(package.clone().with("module.wasm", &module(id)));
+            // A child theme has no code of its own.
+            let package = match *id {
+                "acme/own" => package.clone(),
+                _ => package.clone().with("module.wasm", &module(id)),
+            };
+            let package = signed(package);
             package.add_to(files, &Path::new(TOP).join(id))
         }),
     );
@@ -491,4 +498,135 @@ fn an_item_that_asks_for_a_template_which_is_not_offered_is_worth_a_notice() {
     assert!(none.contains("offers none"), "{none}");
     let wide = help(&offer("wide", "\"post\""));
     assert!(wide.contains("one of these: `wide`"), "{wide}");
+}
+
+/// What is told of the galleries and attachments of a site with the files `items`, whose theme `theme` is one of
+/// `packages`: the file and the message of each notice.
+fn told_of_lists(
+    items: &[(&str, &str)],
+    packages: &[(&str, Package)],
+    theme: Option<&str>,
+) -> Vec<(String, String)> {
+    let texts: Vec<_> = { items.iter() }
+        .map(|(path, fields)| (format!("content/{path}.md"), published(fields, "a")))
+        .collect();
+    let mut all = vec![
+        ("site.toml", SITE),
+        ("media/a.png", "x"),
+        ("media/b.pdf", "x"),
+    ];
+    all.extend(
+        texts
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str())),
+    );
+    let history = History::of(&[&all]);
+    let site = settings(SITE);
+    let formats = Formats {
+        front_matter: &history.front_matter,
+        markup: &FakeMarkup,
+    };
+    let content = check_content(
+        &CommitContent::new(&history.cloned(), history.commits().pop().unwrap()),
+        formats,
+        &FakeMetrics::default(),
+        Path::new(""),
+        SiteRules::of(&site),
+        None,
+    );
+    assert_eq!(content.invalid, None);
+    let shop = shop(packages);
+    let trusted = granting(&["acme/plain"]);
+    let installed = check_installed(&shop.ports(), Path::new(TOP), Some(&trusted));
+    assert_eq!(installed.refused.len(), 0, "{:?}", installed.refused);
+    let theme = theme.map(extension);
+    let notices = media_not_shown(Path::new("/site"), theme.as_ref(), &installed, &content);
+    let told = notices.into_iter().map(|notice| {
+        assert_eq!(notice.code, NoticeCode::MediaNotShown);
+        assert_eq!(notice.code.as_str(), "media-not-shown");
+        assert!(notice.help.contains("docs/guide/templates.md"));
+        let file = notice.file.strip_prefix(TOP).unwrap().to_string_lossy();
+        (file.replace('\\', "/"), notice.message)
+    });
+    told.collect()
+}
+
+/// specs/037-media-references US3, scenario 3.
+#[test]
+fn a_theme_that_shows_no_gallery_and_no_attachments_is_told_of_once_for_each() {
+    let gallery = "gallery = [{ file = \"a.png\", alt = \"A\" }]";
+    let files = "attachments = [\"b.pdf\"]";
+    let both = format!("{gallery}\n{files}");
+    let items = [
+        ("pages/a", gallery),
+        ("pages/b", both.as_str()),
+        ("pages/c", gallery),
+        ("pages/plain", ""),
+    ];
+    let theme = |text: &str| {
+        let theme = Package::theme("acme/plain", "1.0.0");
+        (
+            "acme/plain",
+            theme.with("templates/index.html", text.as_bytes()),
+        )
+    };
+    let plain = Some("acme/plain");
+    let file = "acme/plain/extension.toml".to_owned();
+    let gallery_told = "`content/pages/a.md` and 2 other items have a gallery, and no template of the theme `acme/plain` \
+        names `gallery`, so visitors do not see it";
+    let files_told = "`content/pages/b.md` has attachments, and no template of the theme `acme/plain` names \
+        `attachments`, so visitors do not see it";
+    let told = told_of_lists(&items, &[theme("a")], plain);
+    let expected = [gallery_told, files_told].map(|told| (file.clone(), told.to_owned()));
+    assert_eq!(told, expected);
+    let two = told_of_lists(items.get(..2).unwrap(), &[theme("attachments")], plain);
+    let [(_, two)] = <[_; 1]>::try_from(two).unwrap();
+    assert!(
+        two.starts_with("`content/pages/a.md` and one other item have a gallery"),
+        "{two}"
+    );
+
+    let none: [(String, String); 0] = [];
+    // A theme that names both; one without templates, which answers with its code; none; and one that is not there.
+    let named = [theme("{{ item.gallery }}{{ item.attachments }}")];
+    assert_eq!(told_of_lists(&items, &named, plain), none);
+    let code = Package::theme("acme/plain", "1.0.0").without("templates/post.html");
+    let code = [("acme/plain", code)];
+    assert_eq!(told_of_lists(&items, &code, plain), none);
+    assert_eq!(told_of_lists(&items, &[theme("a")], None), none);
+    assert_eq!(
+        told_of_lists(&items, &[theme("a")], Some("acme/gone")),
+        none
+    );
+    // A site without either.
+    assert_eq!(
+        told_of_lists(&[("pages/plain", "")], &[theme("a")], plain),
+        none
+    );
+}
+
+/// A child theme shows what its own templates or those of its parent show.
+#[test]
+fn a_child_theme_is_told_of_what_neither_it_nor_its_parent_shows() {
+    let items = [(
+        "pages/a",
+        "gallery = [{ file = \"a.png\", alt = \"A\" }]\nattachments = [\"b.pdf\"]",
+    )];
+    let told = |child: &str, parent: &str| -> Vec<String> {
+        let parent = Package::theme("acme/plain", "1.0.0")
+            .with("templates/index.html", b"index")
+            .with("templates/page.html", parent.as_bytes());
+        let child = Package::child("acme/own", "1.0.0", ("acme/plain", "^1"))
+            .with("templates/single.html", child.as_bytes());
+        let packages = [("acme/plain", parent), ("acme/own", child)];
+        let told = told_of_lists(&items, &packages, Some("acme/own"));
+        let told = told.into_iter().map(|(file, message)| {
+            assert_eq!(file, "acme/own/extension.toml");
+            message.rsplit('`').nth(1).unwrap().to_owned()
+        });
+        told.collect()
+    };
+    assert_eq!(told("a", "b"), ["gallery", "attachments"]);
+    assert_eq!(told("item.gallery", "b"), ["attachments"]);
+    assert_eq!(told("item.gallery", "item.attachments"), [""; 0]);
 }

@@ -206,6 +206,7 @@ pub struct CheckedPackage {
     size: u64,
     sizes: BTreeMap<PackagePath, u64>,
     notices: Vec<Notice>,
+    never_named: Vec<&'static str>,
 }
 
 impl CheckedPackage {
@@ -254,6 +255,13 @@ impl CheckedPackage {
     #[must_use]
     pub fn notices(&self) -> &[Notice] {
         &self.notices
+    }
+
+    /// The lists of media of an item, `gallery` and `attachments`, that none of its templates names; none of them
+    /// without templates, as nobody can see what its code reads.
+    #[must_use]
+    pub fn never_named(&self) -> &[&'static str] {
+        &self.never_named
     }
 
     /// Whether `other` is the same package, with the same signature.
@@ -402,6 +410,7 @@ pub(super) struct Prepared<T> {
     /// The compiled templates of a theme that has them.
     pub(super) templates: Option<T>,
     notices: Vec<Notice>,
+    never_named: Vec<&'static str>,
     module_path: std::path::PathBuf,
     wanted: Wanted,
     problems: Vec<Problem>,
@@ -451,6 +460,7 @@ impl<T> Prepared<T> {
             size: self.size,
             sizes: self.sizes,
             notices: self.notices,
+            never_named: self.never_named,
         })
     }
 }
@@ -570,6 +580,7 @@ where
         module: contents.take_module(),
         templates: compiled.templates,
         notices: compiled.notices,
+        never_named: compiled.never_named,
         module_path: at(folder, PackagePath::MODULE),
         wanted,
         problems,
@@ -750,13 +761,23 @@ fn too_early(
         "has components, which came with host interface 0.3.13",
         HostRequirement::with_components,
     );
-    let needs = has
-        .then_some(components)
+    let provides = { manifest.into_iter() }.any(|manifest| manifest.media.is_some());
+    let media: (_, fn(&HostRequirement) -> HostRequirement) = (
+        "provides media, which came with host interface 0.3.14",
+        HostRequirement::with_media,
+    );
+    let needs = provides
+        .then_some(media)
+        .or(has.then_some(components))
         .or((regions || offers).then_some(widgets))
         .or(places.then_some(menus));
     let needs = needs.or(child.then_some(parent));
     let needs = needs.or(chooses.then_some(templates)).or(feeds);
-    let what = if offers || has { "plugin" } else { "theme" };
+    let what = if offers || has || provides {
+        "plugin"
+    } else {
+        "theme"
+    };
     let early = host.zip(needs);
     let early = early.and_then(|((range, position), (why, since))| {
         let needed = Some(since(range)).filter(|needed| needed != range)?;

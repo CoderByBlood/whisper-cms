@@ -10,10 +10,12 @@ use adapter_markup::Markdown;
 use application::markup::{
     ContentMarkup, LinkAnswer, MarkupReport, MarkupRules, Rendered, Source, UseFault, Used,
 };
-use domain::component::Components;
+use domain::component::{Component, Components, OfferedComponents};
 use domain::configuration::TimeZoneName;
 use domain::content::PatternName;
 use domain::html::{AddressUse, PermittedHtml};
+use domain::media::{PictureSize, Shown};
+use domain::policy::ExtensionId;
 use testkit::components::of_plugins;
 
 use crate::tree::{self, Part};
@@ -350,6 +352,55 @@ fn addresses_lead_where_the_site_says() {
         self::html(day),
         "<time datetime=\"2026-12-26T18:00:00Z\">26 December 2026</time>\n"
     );
+}
+
+/// specs/037-media-references FR-027: only what an author names is looked up, not a picture of the plugin's own.
+#[test]
+fn a_picture_of_the_form_itself_stays_as_it_is() {
+    /// Knows the size of every picture.
+    struct Sized;
+    impl Source for Sized {
+        fn address(&mut self, _: Option<&PatternName>, to: &str, _: AddressUse) -> LinkAnswer {
+            LinkAnswer::Leads(to.to_owned())
+        }
+        fn pattern(&mut self, _: &PatternName) -> Option<String> {
+            None
+        }
+        fn picture(&mut self, _: Option<&PatternName>, written: &str) -> Option<Shown> {
+            Some(Shown {
+                address: written.to_owned(),
+                pixels: PictureSize::new(8, 6),
+                variants: Vec::new(),
+            })
+        }
+    }
+    let shop = testkit::components::shop();
+    let picture = { shop.all().iter() }
+        .find(|one| one.name().as_str() == "picture")
+        .unwrap();
+    let form =
+        "<p><img src=\"/_theme/frame.png\" alt=\"\"><img src=\"{{ file }}\" alt=\"{{ alt }}\"></p>";
+    let framed = Component::new(
+        picture.name().clone(),
+        picture.description().clone(),
+        picture.values().to_vec(),
+        (false, false),
+        form,
+    );
+    let id = ExtensionId::parse("acme/shop").unwrap();
+    let offered = OfferedComponents::new(vec![framed.unwrap()]).unwrap();
+    let components = Components::new([(id, offered)]);
+    let (html, zone) = (PermittedHtml::built_in(), TimeZoneName::utc());
+    let rules = MarkupRules {
+        html: &html,
+        components: Some((&components, &zone)),
+    };
+    let body = "<acme-shop-picture file=\"/a.png\" alt=\"A\" />\n";
+    let shown = Markdown.render(body, rules, Sized).unwrap();
+    assert_eq!(shown.problems, []);
+    let expected = "<img src=\"/_theme/frame.png\" alt=\"\"><img src=\"/a.png\" alt=\"A\" width=\"8\" height=\"6\">";
+    let html = shown.content.html;
+    assert!(html.contains(expected), "{html}");
 }
 
 #[test]
@@ -848,7 +899,7 @@ fn an_inspection_tells_every_use() {
 #[test]
 fn rendering_the_result_again_changes_nothing() {
     let body = "# A\n\n<acme-shop-notice>\n\n<acme-shop-facts time=\"5\" />\n\nPress <acme-shop-key>K</acme-shop-key>\n\n\
-                </acme-shop-notice>\n\n<acme-shop-picture file=\"/a.png\" />\n";
+                </acme-shop-notice>\n\n<acme-shop-picture file=\"/a.png\" alt=\"A\" />\n";
     let once = html(body);
     // Empty lines between blocks show nothing.
     let lines = |html: &str| -> Vec<String> {

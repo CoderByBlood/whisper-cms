@@ -168,6 +168,7 @@ workspace {
         admin -> CLI "Sets up and maintains server instances" "Command line"
         author -> AdminClient "Creates and edits content" "Local UI"
         visitor -> IngressController "Requests pages and assets" "HTTPS"
+        visitor -> ExternalServices "Loads media from, on the hosts that the policy grants" "HTTPS" "Optional"
         extensionAuthor -> ExtensionSDK "Writes plugin handlers with" "Rust or AssemblyScript"
         extensionAuthor -> CLI "Starts, builds, and tests plugins" "whisper extension new, build, test"
         ExtensionSDK -> CLI "Runs whisper extension build and test for Rust tests (whispercms-test)" "Process"

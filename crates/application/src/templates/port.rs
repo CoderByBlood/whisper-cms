@@ -140,6 +140,10 @@ pub trait TemplateEngine {
     /// by a name that it finds out, as in `menus[name]`, is not known. A template that gives a value of
     /// that name itself reads none.
     fn fields_read(&self, templates: &Self::Templates, value: &str) -> Vec<FieldRead>;
+
+    /// Those of `words` that no template has in an output or a tag, as a name or as a whole text, in their order:
+    /// what the templates surely never read, whatever the value is called in which it is.
+    fn never_named<'w>(&self, templates: &Self::Templates, words: &[&'w str]) -> Vec<&'w str>;
 }
 
 /// An engine that is lent.
@@ -180,5 +184,9 @@ impl<E: TemplateEngine> TemplateEngine for &E {
 
     fn fields_read(&self, templates: &Self::Templates, value: &str) -> Vec<FieldRead> {
         E::fields_read(self, templates, value)
+    }
+
+    fn never_named<'w>(&self, templates: &Self::Templates, words: &[&'w str]) -> Vec<&'w str> {
+        E::never_named(self, templates, words)
     }
 }

@@ -321,7 +321,7 @@ fn listed(checked: &Checked, at: &str, only: Option<&str>) -> Result<Vec<ListedM
     list_menus(
         index,
         commit,
-        (&checked.site, domain::component::Components::NONE),
+        (&checked.site, SiteRules::of(&checked.site)),
         moment(at),
         only,
     )
@@ -425,7 +425,7 @@ fn a_menu_or_an_index_that_is_not_there_is_refused() {
     let empty = list_menus(
         &FakeIndexStore::default(),
         commit,
-        (site, domain::component::Components::NONE),
+        (site, SiteRules::of(site)),
         moment(NOW),
         None,
     );
@@ -435,7 +435,7 @@ fn a_menu_or_an_index_that_is_not_there_is_refused() {
     let other = list_menus(
         &checked.index,
         &other,
-        (site, domain::component::Components::NONE),
+        (site, SiteRules::of(site)),
         moment(NOW),
         None,
     );
@@ -461,7 +461,7 @@ fn a_read_that_fails_fails_the_list_and_the_search_for_missing_targets() {
         list_menus(
             &store(left),
             commit,
-            (site, domain::component::Components::NONE),
+            (site, SiteRules::of(site)),
             moment(NOW),
             None,
         )

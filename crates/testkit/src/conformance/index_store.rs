@@ -64,6 +64,8 @@ pub(super) fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]
         redirects: crate::content::default_redirects().digest(crate::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
@@ -752,7 +754,7 @@ pub(super) fn queries_of(declared: &ContentType, items: &[IndexedItem]) -> Vec<F
     let of_kind: Vec<Fields> = items
         .iter()
         .filter(|item| item.item.kind() == declared.kind())
-        .map(|item| declared.complete(&item.item.details().fields))
+        .map(|item| declared.complete(&item.item.details().fields).into_owned())
         .collect();
     // Nothing meets a condition on a field that is not declared.
     let undeclared = FieldName::new("undeclared").ok().map(|name| {

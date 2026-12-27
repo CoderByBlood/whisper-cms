@@ -4,7 +4,6 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use domain::component::Components;
 use domain::configuration::SiteConfiguration;
 use domain::content::TermId;
 use domain::extension::{Capability, EXTENSIONS_DIRECTORY};
@@ -243,7 +242,7 @@ pub enum RegionError {
 pub fn list_regions<S: IndexStore>(
     store: &S,
     checked_out: &CommitId,
-    (site, components): (&SiteConfiguration, &Components),
+    (site, rules): (&SiteConfiguration, SiteRules<'_>),
     plugins: Plugins<'_>,
     markup: &impl InsertionMarkup,
     (moment, only): (Timestamp, Option<&str>),
@@ -270,11 +269,7 @@ pub fn list_regions<S: IndexStore>(
         names = vec![region];
     }
     let index = store.open().map_err(ListError::from)?;
-    same_site(
-        index.build(),
-        checked_out,
-        SiteRules::of(site).with_components(components),
-    )?;
+    same_site(index.build(), checked_out, rules)?;
     let visitors = Visitors::new(&index, moment);
     let mut preparing = Preparing::new(&visitors, site, markup);
     let mut regions = Vec::new();

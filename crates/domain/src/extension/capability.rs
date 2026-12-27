@@ -25,6 +25,9 @@ pub enum Capability {
     ReadSettings,
     /// To answer at addresses of its own, for plugins (specs/027-plugin-endpoints research R2).
     ServeEndpoints,
+    /// To let visitors load media from hosts that the grant names, for plugins (specs/037-media-references
+    /// research R6).
+    ServeMedia,
     /// To let its endpoints wait for services, for plugins. It takes [`Self::CallServices`] too.
     WaitForServices,
 }
@@ -41,6 +44,7 @@ impl Capability {
         Self::ReadContent,
         Self::ReadSettings,
         Self::ServeEndpoints,
+        Self::ServeMedia,
         Self::WaitForServices,
     ];
 
@@ -56,6 +60,7 @@ impl Capability {
             Self::AddScripts => "add-scripts",
             Self::EmitEvents => "emit-events",
             Self::ServeEndpoints => "serve-endpoints",
+            Self::ServeMedia => "serve-media",
             Self::CallServices => "call-services",
             Self::WaitForServices => "wait-for-services",
         }
@@ -75,12 +80,13 @@ impl Capability {
     }
 
     /// The module that an extension imports this part of the host interface from, if it is one.
-    /// `observe-requests` is none: it decides which events an extension receives.
+    /// `observe-requests` is none: it decides which events an extension receives. Neither is `serve-media`, for
+    /// which no code runs.
     #[must_use]
     pub const fn import_module(self) -> Option<&'static str> {
         match self {
             Self::Log => Some("whispercms:log"),
-            Self::ObserveRequests => None,
+            Self::ObserveRequests | Self::ServeMedia => None,
             Self::ReadContent => Some("whispercms:content"),
             Self::ReadSettings => Some("whispercms:settings"),
             Self::ProposeResponses => Some("whispercms:response"),
@@ -118,6 +124,10 @@ impl Capability {
             }
             Self::ServeEndpoints => {
                 "answer at addresses of its own, to which anybody on the internet can send messages"
+            }
+            Self::ServeMedia => {
+                "let visitors load media from the hosts in the grant; each host sees the network \
+                 addresses of your visitors"
             }
             Self::CallServices => {
                 "send what it knows to the services named in the grant, and get their answers"

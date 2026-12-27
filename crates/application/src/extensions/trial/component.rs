@@ -4,11 +4,12 @@
 use std::path::Path;
 
 use domain::component::Components;
-use domain::configuration::TimeZoneName;
+use domain::configuration::{BaseAddress, TimeZoneName};
 use domain::content::{LinkTarget, PatternName};
 use domain::extension::Manifest;
 use domain::extension::trial::{ComponentUse, Difference};
 use domain::html::{AddressUse, PermittedHtml};
+use domain::media::{Library, Shown};
 
 use crate::components::told;
 use crate::markup::{ContentMarkup, LinkAnswer, MarkupRules, Source};
@@ -16,10 +17,13 @@ use crate::markup::{ContentMarkup, LinkAnswer, MarkupRules, Source};
 /// The file that the Markdown of a test is taken to be in.
 const FILE: &str = "content/posts/test.md";
 
-/// The addresses of a site that has every file.
-struct MadeUp;
+/// Where the site of a test is.
+const BASE: &str = "https://example.com/";
 
-impl Source for MadeUp {
+/// The addresses of a site that has every file, and this library.
+struct MadeUp<'a>(&'a Library);
+
+impl Source for MadeUp<'_> {
     fn address(&mut self, _: Option<&PatternName>, written: &str, used: AddressUse) -> LinkAnswer {
         match LinkTarget::in_file(FILE, written, used) {
             Err(error) => LinkAnswer::Refused(error.to_string()),
@@ -29,8 +33,35 @@ impl Source for MadeUp {
                 LinkAnswer::Leads(format!("/{name}/{suffix}"))
             }
             Ok(LinkTarget::Media { path, suffix }) => LinkAnswer::Leads(format!("/{path}{suffix}")),
+            Ok(LinkTarget::Library {
+                source,
+                name,
+                suffix,
+            }) => { self.0.medium(&source, &name, None) }.map_or(LinkAnswer::Nowhere, |shown| {
+                LinkAnswer::Leads(shown.address + &suffix)
+            }),
             Ok(_) => LinkAnswer::Leads(written.to_owned()),
         }
+    }
+
+    fn picture(&mut self, _: Option<&PatternName>, written: &str) -> Option<Shown> {
+        let (shown, suffix) = match LinkTarget::in_file(FILE, written, AddressUse::Load) {
+            Ok(LinkTarget::Media { path, suffix }) => {
+                let base = BaseAddress::parse(BASE).ok();
+                let shown = base.map(|base| self.0.local(format!("/{path}"), None, &base));
+                (shown, suffix)
+            }
+            Ok(LinkTarget::Library {
+                source,
+                name,
+                suffix,
+            }) => (self.0.medium(&source, &name, None), suffix),
+            _ => return None,
+        };
+        shown.map(|shown| Shown {
+            address: shown.address + &suffix,
+            ..shown
+        })
     }
 
     fn pattern(&mut self, _: &PatternName) -> Option<String> {
@@ -51,7 +82,8 @@ pub(super) fn compared(
         html: &html,
         components: Some((&components, &zone)),
     };
-    match markup.render(&test.body, rules, MadeUp) {
+    let library = test.library.as_ref().unwrap_or(Library::NONE);
+    match markup.render(&test.body, rules, MadeUp(library)) {
         Ok(rendered) => {
             let problems = rendered.problems.into_iter().map(|problem| {
                 let problem = told((Path::new(FILE), 0), problem, &components, &<_>::default());

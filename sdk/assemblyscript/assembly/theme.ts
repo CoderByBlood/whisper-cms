@@ -451,6 +451,106 @@ export class FieldValue {
   }
 }
 
+/** A form of a picture with another width, as a service offers it. */
+export class Variant {
+  /** Where visitors get it. */
+  address: string = "";
+  /** Its width in pixels. */
+  width: i32 = 0;
+
+  /** The variant as JSON. */
+  json(): string {
+    return new Fields().set("address", this.address).set("width", this.width).json();
+  }
+}
+
+/**
+ * A picture, a sound, a video, or another file that an item has: one of the site, of a service, or of any
+ * address. In a template, the filter `picture` makes the whole `<img>` of it.
+ */
+export class Medium {
+  /** Where visitors get it; `null` while the service that has it cannot be used. */
+  address: string | null = null;
+  /**
+   * What a picture shows, for those who do not see it; empty if it is decorative, and `null` for what is no
+   * picture.
+   */
+  alt: string | null = null;
+  /** Whether a picture only decorates. */
+  decorative: bool = false;
+  /** What stands below it. */
+  caption: string | null = null;
+  /** Its name for people; that of its file if the author gave none. */
+  name: string = "";
+  /** What it is, such as `image/jpeg`. */
+  type: string | null = null;
+  /** Its size in bytes: only for a file of the site, and otherwise -1. */
+  size: i64 = -1;
+  /** The width of a picture in pixels; 0 if it is not known. */
+  width: i32 = 0;
+  /** Its height in pixels; 0 if it is not known. */
+  height: i32 = 0;
+  /** The same picture in other widths, the narrowest first. */
+  variants: Variant[] = [];
+
+  /** The medium as JSON. */
+  json(): string {
+    const medium = new Fields().set("address", this.address).set("alt", this.alt);
+    if (this.alt != null) medium.set("decorative", this.decorative);
+    medium.set("caption", this.caption).set("name", this.name).set("type", this.type);
+    if (this.size >= 0) medium.set("size", this.size);
+    if (this.width > 0) medium.set("width", this.width);
+    if (this.height > 0) medium.set("height", this.height);
+    if (this.variants.length > 0) medium.set("variants", all<Variant>(this.variants));
+    return medium.json();
+  }
+}
+
+/** The medium that `object` is. */
+function medium(object: Json): Medium {
+  const medium = new Medium();
+  medium.address = optional(object, "address");
+  medium.alt = optional(object, "alt");
+  medium.decorative = truth(object, "decorative");
+  medium.caption = optional(object, "caption");
+  medium.name = text(object, "name");
+  medium.type = optional(object, "type");
+  const size = object.get("size");
+  if (size != null && size.kind == Kind.Number && size.whole) medium.size = <i64>size.integer;
+  medium.width = number(object, "width");
+  medium.height = number(object, "height");
+  const variants = list(object, "variants");
+  for (let index = 0; index < variants.length; index++) {
+    const variant = new Variant();
+    variant.address = text(variants[index], "address");
+    variant.width = number(variants[index], "width");
+    medium.variants.push(variant);
+  }
+  return medium;
+}
+
+/** The media that `objects` are. */
+function media(objects: Json[]): Medium[] {
+  const media: Medium[] = [];
+  for (let index = 0; index < objects.length; index++) media.push(medium(objects[index]));
+  return media;
+}
+
+/** What a field of the type `media` has. */
+export class Media {
+  constructor(
+    /** Each of them: one, if the field is no list. */
+    public all: Medium[],
+    /** Whether the field is a list. */
+    public list: bool,
+  ) {}
+
+  /** The media as JSON. */
+  json(): string {
+    return this.list ? all<Medium>(this.all).json() : this.all[0].json();
+  }
+}
+
 /** A published item: a post, a page, or an item of a type that the site declares. */
 export class Item {
   /** `post`, `page`, or `item`. */
@@ -477,6 +577,14 @@ export class Item {
   sticky: bool = false;
   /** The address of its image. */
   image: string | null = null;
+  /** Its image, with its text and all that is known of it. */
+  picture: Medium | null = null;
+  /** Its gallery, which has pictures: only the item of its own page has it. */
+  gallery: Medium[] = [];
+  /** Its attachments: only the item of its own page has them. */
+  attachments: Medium[] = [];
+  /** Those of its fields that are media, with all that is known of them. */
+  media: Named<Media> = new Named<Media>();
   /** The page above it. */
   parent: Link | null = null;
   /** All pages above it, the highest first: only the item of its own page has them. */
@@ -509,6 +617,15 @@ export class Item {
       fields.set(this.fields.names[index], this.fields.values[index]);
     }
     const item = new Fields().set("kind", this.kind);
+    if (this.gallery.length > 0) item.set("gallery", all<Medium>(this.gallery));
+    if (this.attachments.length > 0) item.set("attachments", all<Medium>(this.attachments));
+    if (this.media.names.length > 0) {
+      const media = new Fields();
+      for (let index = 0; index < this.media.names.length; index++) {
+        media.set(this.media.names[index], this.media.values[index]);
+      }
+      item.set("media", media);
+    }
     if (this.date != null) item.set("sticky", this.sticky);
     return item
       .set("type", this.type)
@@ -521,6 +638,7 @@ export class Item {
       .set("author_address", this.authorAddress)
       .set("excerpt", this.excerpt)
       .set("image", this.image)
+      .set("picture", this.picture)
       .set("parent", this.parent)
       .set("parents", all<Link>(this.parents))
       .set("terms", terms)
@@ -547,6 +665,18 @@ export function item(object: Json): Item {
   item.excerpt = optional(object, "excerpt");
   item.sticky = truth(object, "sticky");
   item.image = optional(object, "image");
+  const picture = inner(object, "picture");
+  if (picture != null) item.picture = medium(picture);
+  item.gallery = media(list(object, "gallery"));
+  item.attachments = media(list(object, "attachments"));
+  const named = inner(object, "media");
+  if (named != null) {
+    for (let index = 0; index < named.names.length; index++) {
+      const value = named.values[index];
+      const isList = value.kind == Kind.Array;
+      item.media.add(named.names[index], new Media(isList ? media(value.items) : [medium(value)], isList));
+    }
+  }
   const parent = inner(object, "parent");
   if (parent != null) item.parent = link(parent);
   const parents = list(object, "parents");

@@ -124,7 +124,7 @@ impl FieldType {
             Self::Boolean => "`true` or `false`",
             Self::Date => "a date and time in UTC",
             Self::Address => "an `https://` address",
-            Self::Media => "a media path or an `https://` address",
+            Self::Media => "a medium: its file, or a table with `file`",
             Self::Reference => "the path of an item, such as `recipes/2026/soup`",
         }
     }

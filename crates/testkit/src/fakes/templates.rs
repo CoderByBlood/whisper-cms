@@ -280,4 +280,12 @@ impl TemplateEngine for FakeTemplates {
         });
         reads.collect()
     }
+
+    /// Looks for the words anywhere in the texts.
+    fn never_named<'w>(&self, templates: &FakeCompiled, words: &[&'w str]) -> Vec<&'w str> {
+        let is_named = |word: &str| templates.2.iter().any(|(_, text)| text.contains(word));
+        { words.iter().copied() }
+            .filter(|word| !is_named(word))
+            .collect()
+    }
 }

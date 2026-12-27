@@ -98,13 +98,14 @@ fn tell(args: &ThemeNamesArgs, metrics: &impl Metrics) -> Result<Done, Refusal> 
         .map_err(|invalid| Refusal::invalid_files("invalid-site", invalid, SITE))?;
     let theme = { site.theme() }.map(|id| theme_of(&place, id, metrics));
     let theme = theme.transpose()?;
-    let components = component::of_folder(&place, metrics);
-    let (_folder, index) = indexed(&place, (&site, &components), SITE, metrics)?;
+    let offered = component::of_folder((&place, &site), metrics);
+    let (_folder, index) = indexed(&place, offered.rules(&site), SITE, metrics)?;
     let trial = TrialSite {
         engine: &Templates,
         index: &index,
         site: &site,
-        components: &components,
+        components: &offered.components,
+        library: &offered.library,
         rendered: &MemoryItems::new(RENDERED_BYTES),
         markup: &Markdown,
         built_in: &crate::serve::PAGES,

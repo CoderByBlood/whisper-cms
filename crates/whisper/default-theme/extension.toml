@@ -1,6 +1,6 @@
 schema = 1
 id = "whispercms/default"
-version = "0.1.2"
+version = "0.1.3"
 kind = "theme"
 host_interface = "^0.3.12"
 name = "Default"

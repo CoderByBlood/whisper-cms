@@ -29,7 +29,7 @@ whisper extension new hello --id acme/hello --language rust
 
 This writes the folder `hello` with a plugin that logs the path of each request and gives authors the
 [component](components.md) `notice`, a test file for each, a `README.md` with the next commands, and a `.gitignore`; for Rust,
-also a test in Rust. Use
+also a test in Rust. With `--media` it is a plugin that [provides media](media.md#write-a-provider) instead. Use
 `--language assemblyscript` for AssemblyScript. The publisher's name, `acme`, is yours: it is the one
 that sites trust ([Use an extension](#use-an-extension)).
 
@@ -133,6 +133,7 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 | `templates` | `package.metadata.whispercms.templates` | `whispercms.templates` |
 | `widgets` | `package.metadata.whispercms.widgets` | `whispercms.widgets` |
 | `components` | `package.metadata.whispercms.components` | `whispercms.components` |
+| `media` | `package.metadata.whispercms.media` | `whispercms.media` |
 | `accepts` | `package.metadata.whispercms.accepts` | `whispercms.accepts` |
 
 What a site can choose, the extension's own [`settings`](#settings) in the manifest, come from `setting!` and from `plugin!` or `theme!` in Rust, and
@@ -146,7 +147,7 @@ A theme's [routes](themes.md#routes) come from `theme!` in Rust. In AssemblyScri
 
 The manifest subscribes to the events that the module handles, and requests what the module uses: `log`
 for the log, `observe-requests` when it handles the events of requests, `emit-events` when it emits
-[events of its own](#events-of-plugins), `serve-endpoints` when it has [endpoints](#endpoints), `read-settings` when it has [settings](#settings), and `call-services` and `wait-for-services` when it
+[events of its own](#events-of-plugins), `serve-endpoints` when it has [endpoints](#endpoints), `read-settings` when it has [settings](#settings), `serve-media` when it [provides media](#media-with-a-service), and `call-services` and `wait-for-services` when it
 [calls services](#calling-services). Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. A plugin that only listens to other plugins requests
 `observe-requests` as optional. `optional` may also name an event of another plugin. `host_interface` is
@@ -215,6 +216,7 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `scripts` | array of texts | what the manifest wants | The addresses that the site lets [scripts](#proposals) come from. |
 | `settings` | table | none | Values for the [settings](#settings) that the extension declares, as a settings file has them below `[settings]`. Before the first `[[test]]`, a table `[settings]` has values for all tests of the file, and a value of the test takes the place of that. |
 | `component` | text | none | Markdown with the plugin's [components](components.md#offer-components-in-a-plugin), as an author writes it. Such a test has no `start` and no steps, only `expect.html` and `expect.problems`. |
+| `library` | table of texts | none | The values that a site gives a plugin which [provides media](media.md#write-a-provider), for a test with `component`: the text can then show `library:test/…`. |
 | `refused_settings` | array of texts | none | The places that the check of the settings must refuse, such as `"rates[2].country"`, and no others. Such a test has no `start` and no steps. |
 | `moment` | date and time in UTC | none | The moment of every call, without quotes, such as `2026-12-23T10:00:00Z`; required in a test with a `call`. |
 | `secrets` | table of texts | none | [Secrets](#prove-who-sent-a-message) made up for the test, each by what the plugin calls it. No report shows them. |
@@ -349,6 +351,7 @@ a capability only if both say so, and there is no grant for every extension.
 | `read-content` | read all published content of the site |
 | `read-settings` | read the settings that you give this extension in its folder below `settings/` |
 | `serve-endpoints` | answer at addresses of its own, to which anybody on the internet can send messages |
+| `serve-media` | let visitors load media from the hosts in the grant; each host sees the network addresses of your visitors |
 | `wait-for-services` | let callers of its endpoints wait up to 3 seconds for these services |
 
 ```toml
@@ -402,6 +405,11 @@ one that requests it as optional receives only the events of the system.
 | `inside-not-formatted` | The text inside a component is shown as it is written. | Leave an empty line after the tag, and one before its end. |
 | `unused-pattern` | Nothing shows a pattern. | Use it, or delete its file. |
 | `component-form-not-used` | A template of the theme shows a [component](components.md#show-a-component-in-a-theme) that the site does not have. The message says where. | Correct the name, install the plugin that has it, or leave the template for sites that do. |
+| `alt-is-file-name` | The text of a picture in content is the name of its file. The message says where. | Write what the picture [shows](content.md#pictures-need-a-text). |
+| `link-without-name` | A link in content has nothing in it but a decorative picture, so somebody who hears the page does not learn where it leads. | Write where it leads as the text of the picture, or as words beside it. |
+| `library-not-usable` | A [library](configuration.md#libraries) of the site cannot be used: its plugin is missing, refused, provides no media, or is not granted what it needs, or a value is missing. The message says why, and which items use it. | Do what the notice says. Until then pictures are shown as their texts. |
+| `library-not-used` | Nothing uses a library. | Reference a medium of it, or delete it from `site.toml`. |
+| `media-not-shown` | Items have a gallery or attachments, and no template of the site's theme names them. A theme without templates gets no such notice, as WhisperCMS cannot see what its code reads. | Show `item.gallery` or `item.attachments` in a template, choose another theme, or put the media into the text. |
 | `undeclared-region` | A template reads `regions.<name>`, and the theme declares no region of that name. The message says where. | Declare it, or correct the name. If your code gives the page a value `regions` of its own, nothing is wrong. |
 | `location-not-in-theme` | A menu is assigned to a location that the active theme does not have. The built-in pages have only `primary`. | Assign it to one that the notice lists. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
@@ -553,7 +561,7 @@ default = 4.5
 | `choice` | one of `values` | the text |
 | `color` | `"#rgb"`, `"#rgba"`, `"#rrggbb"`, or `"#rrggbbaa"` | the text, with 6 or 8 small digits |
 | `address` | an `https` address without a user name or password, or a path on the site that begins with one `/` | the text; a path with the base path of the site |
-| `media` | a file in `media/`, such as `"2026/logo.svg"`, or an `https` address | the address of the picture |
+| `media` | a file in `media/`, such as `"2026/logo.svg"`, a medium of a [library](configuration.md#libraries), such as `"library:photos/logo.svg"`, or an `https` address | the address of the medium; an empty text if its library cannot be used |
 
 ### Read settings
 
@@ -1180,6 +1188,23 @@ Each value has:
   [settings](#settings), and not `inside`.
 - A plugin has at most 32 components with 32 values each, and asks for host interface `^0.3.13`.
 - In a project, `form` may also be a list of lines, as JSON has no text of several lines.
+
+### Media with a service
+
+A plugin can make the media that somebody keeps with a service usable in content. It says how their addresses look, and WhisperCMS makes each address
+from that: no code runs. [Media](media.md#write-a-provider) shows how a project declares it. In the manifest it is the table `[media]`:
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `description` | string | yes | — | What it provides, for owners, on one line of at most 500 characters. |
+| `address` | string | yes | — | The address of a medium, with `{name}` for its name. |
+| `variants.widths` | array of integers | no | — | The widths in pixels that it has pictures in: 1 to 10 whole numbers from 16 to 8192, rising. Needed with `variants.address`. |
+| `variants.address` | string | no | — | The address of a picture in one of these widths, with `{name}` and `{width}`. Needed with `variants.widths`. |
+| `local.address` | string | no | — | The address of a picture of the site in one of these widths, with `{address}` for its whole address, and `{width}`. Needs `variants`. |
+| `values` | table | no | — | What a site has to say, such as the name of its account, each a `[media.values.<value>]` table with a `description`; at most 10. Addresses have it as `{<value>}`. |
+
+Such a plugin requests `serve-media`, and asks for host interface `^0.3.14`. The site names it for a
+[library](configuration.md#libraries), and its policy grants the hosts.
 
 ### Additions to feeds
 
@@ -2592,6 +2617,7 @@ homepage = "https://acme.example/gallery"
 | `templates.regions` | table | no | — | The places where the theme can show widgets, each a `[templates.regions.<region>]` table; themes only. |
 | `widgets` | table | no | — | The widgets that it offers to owners, each a `[widgets.<widget>]` table; plugins only. |
 | `components` | table | no | — | The [components](components.md) that it gives authors, each a `[components.<component>]` table; plugins only. |
+| `media` | table | no | — | How it makes the addresses of [media with a service](media.md), with the settings below; plugins only. |
 | `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
 | `accepts.redirect` | boolean | no | true | Whether the theme accepts the redirects that plugins suggest. |
 | `accepts.headers` | boolean | no | true | Whether the theme accepts the headers that plugins add, but for content policies. |
@@ -2684,6 +2710,8 @@ digits, and `_`, starting with a letter, and `description` tells people where it
 `[services."<host>"]` declares a service of others that a plugin calls. A plugin with any requests `call-services`, and with one that has `wait = true` also
 `wait-for-services`. A theme has none.
 
+`[media]` says how a plugin makes the addresses of [media with a service](#media-with-a-service). A plugin with it requests `serve-media`, and a theme has none.
+
 `[settings.<name>]` declares a [setting](#settings) that a site can give a value. A plugin or a theme with any requests `read-settings`.
 
 `[parent]` makes a theme a [child](child-themes.md) of another. It has no `module.wasm`, and of the settings above that say what code does it can have none: no `routes`, no `events`, no
@@ -2704,7 +2732,7 @@ support it.
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.13` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.14` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -2717,7 +2745,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.13. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.14. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -3131,6 +3159,7 @@ A package is refused with every problem that can be found, each with its file an
 | `routes-without-handler` | A theme's module does not export `whispercms_route`. | Export it. |
 | `not-for-kind` | The module uses or exports what only another kind of extension may. | Build it without that, or change `kind`. |
 | `service` | A service in `[services]` has a bad host, description, or key, one is there twice, there are too many, a theme has the table, or `call-services` or `wait-for-services` is requested and no such service is declared. | Correct the service at the place that is shown. |
+| `media-address` | An address in `[media]` is not `https://`, lacks or has a part in braces that it must or cannot have, or has a user, a port, or a part after `#`. | Correct the address at the place that is shown ([media](media.md#write-a-provider)). |
 | `services-without-handler` | The manifest declares services, and the module does not export `whispercms_outcome`. | Export it, or delete `[services]`. |
 | `handler-without-services` | The module exports `whispercms_outcome`, and the manifest declares no service. | Declare them in `[services]`, or delete the export. |
 | `endpoints-without-handler` | The manifest declares endpoints, and the module does not export `whispercms_endpoint`. | Export it, or delete `[endpoints]`. |

@@ -67,6 +67,7 @@ fn site_of(
                 .iter()
                 .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
         )
+        .chain(testkit::content::SAMPLE_MEDIA.map(|path| (path, testkit::content::MEDIUM)))
         .collect();
     let repositories = testkit::fakes::FakeRepositories::default();
     let source = RepositorySource::Local(PathBuf::from("/source"));
@@ -134,6 +135,7 @@ fn rebuilt_with(
                 html: testkit::content::default_html(),
                 language: None,
                 components: domain::component::Components::NONE,
+                library: &testkit::content::sample_library(),
             },
             None,
         )
@@ -253,6 +255,8 @@ fn a_listing_runs_in_its_span_with_counts_and_no_content() {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
@@ -316,6 +320,8 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
@@ -341,6 +347,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 html: testkit::content::default_html(),
                 language: None,
                 components: domain::component::Components::NONE,
+                library: domain::media::Library::NONE,
             },
             moment,
         )
@@ -376,6 +383,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 html: testkit::content::default_html(),
                 language: None,
                 components: domain::component::Components::NONE,
+                library: domain::media::Library::NONE,
             },
             moment,
         )
@@ -405,6 +413,7 @@ fn rules(zone: &TimeZoneName) -> application::content::SiteRules<'_> {
         html: testkit::content::default_html(),
         language: None,
         components: domain::component::Components::NONE,
+        library: domain::media::Library::NONE,
     }
 }
 
@@ -426,6 +435,8 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
@@ -447,6 +458,7 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
                     html: testkit::content::default_html(),
                     language: None,
                     components: domain::component::Components::NONE,
+                    library: domain::media::Library::NONE,
                 },
             )
         })
@@ -570,6 +582,8 @@ fn a_resolution_records_its_outcome_and_target_and_never_the_address() {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),

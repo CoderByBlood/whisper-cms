@@ -136,10 +136,11 @@ pub fn shown(theme: Option<&str>, packages: &[(&str, &Package)]) -> Site {
         .iter()
         .map(|(id, package)| {
             let services = services(package);
-            // These need hosts, and only plugins with services can have any.
+            // These need hosts, and only plugins with services can have any; none here provides media.
             let all = Capability::ALL.iter().filter(|one| match one {
                 Capability::CallServices => !services.is_empty(),
                 Capability::WaitForServices => services.contains("wait = true"),
+                Capability::ServeMedia => false,
                 _ => true,
             });
             let all: Vec<_> = all.map(|one| format!("\"{one}\"")).collect();

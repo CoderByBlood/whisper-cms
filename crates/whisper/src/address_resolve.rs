@@ -1,7 +1,6 @@
 //! `whisper address resolve`: what an address names for visitors at a moment
 //! (specs/014-permalinks-url-resolution/contracts/whisper-cli.md).
 
-use application::content::SiteRules;
 use application::telemetry::Metrics;
 use application::visibility::{AddressReport, resolve_address};
 use domain::address::{Paged, Resolution, Target};
@@ -36,16 +35,10 @@ pub fn run(args: &AddressResolveArgs, metrics: &impl Metrics) -> ExitStatus {
         args.at.as_deref(),
         args.format,
         metrics,
-        |store, commit, (site, components), moment| {
-            resolve_address(
-                store,
-                commit,
-                SiteRules::of(site).with_components(components),
-                &args.address,
-                moment,
-            )
-            .map(|report| (report, site.base_address().clone()))
-            .map_err(Refusal::from)
+        |store, commit, (site, rules), moment| {
+            resolve_address(store, commit, rules, &args.address, moment)
+                .map(|report| (report, site.base_address().clone()))
+                .map_err(Refusal::from)
         },
         |(report, base), _| human(report, base),
         |(report, base)| json(report, base),

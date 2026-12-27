@@ -30,7 +30,6 @@ use application::extensions::{
 use application::index::{IndexError, IndexStore, RebuildError, index_files};
 use application::proposals::{InsertionMarkup as _, Mode, Proposing};
 use application::telemetry::Metrics;
-use domain::component::Components;
 use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::extension::trial::{Answered, Difference, MadeCall, Replied, Sent, TestFile};
 use domain::html::PermittedHtml;
@@ -221,13 +220,14 @@ fn run_file<M: Metrics>(
     let (site, _) = load_site(&TomlFiles, metrics, &place)
         .map_err(|invalid| Refusal::invalid_files("invalid-site", invalid, TESTED))?;
     // The folder of the index is removed when the tests are over.
-    let components = component::of_folder(&place, metrics);
-    let (_folder, index) = indexed(&place, (&site, &components), TESTED, metrics)?;
+    let offered = component::of_folder((&place, &site), metrics);
+    let (_folder, index) = indexed(&place, offered.rules(&site), TESTED, metrics)?;
     let trial = TrialSite {
         engine: &Templates,
         index: &index,
         site: &site,
-        components: &components,
+        components: &offered.components,
+        library: &offered.library,
         rendered: &MemoryItems::new(RENDERED_BYTES),
         markup: &Markdown,
         built_in: &crate::serve::PAGES,
@@ -256,11 +256,12 @@ fn run_file<M: Metrics>(
 /// What the files that have problems belong to.
 const TESTED: &str = "the site of the tests";
 
-/// An index of the content of `site`, which has `components`, whose folder is `place`, in a folder of its own that is removed with the value.
+/// An index of the content of the site in the folder `place`, made with `rules`, in a folder of its own that is
+/// removed with the value.
 /// `subject` says which site it is when its content has problems.
 pub fn indexed(
     place: &Path,
-    (site, components): (&SiteConfiguration, &Components),
+    rules: SiteRules<'_>,
     subject: &'static str,
     metrics: &impl Metrics,
 ) -> Result<(TempDir, <SiteIndex as IndexStore>::Index), Refusal> {
@@ -270,7 +271,6 @@ pub fn indexed(
     };
     let commit = CommitId::from_bytes([0; 20]);
     let source = (&ContentDirectory, place);
-    let rules = SiteRules::of(site).with_components(components);
     tempfile::tempdir()
         .map_err(|error| {
             RebuildError::Index(IndexError::Unwritable {

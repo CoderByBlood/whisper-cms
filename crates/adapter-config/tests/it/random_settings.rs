@@ -30,6 +30,7 @@ pub fn read(first: u64, count: u64) -> u64 {
         serving: Some(&name),
         theme: None,
         base: &BaseAddress::parse("https://example.org/blog/").unwrap(),
+        library: domain::media::Library::NONE,
     };
     let path = site.folder.join("acme/shop/settings.toml");
     let mut given = 0;

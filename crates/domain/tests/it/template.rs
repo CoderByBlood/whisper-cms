@@ -187,6 +187,8 @@ fn the_filters_and_tests_are_those_of_the_research() {
             "number",
             "urlencode",
             "css",
+            "picture",
+            "file_size",
             "escape",
             "e"
         ]

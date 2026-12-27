@@ -41,5 +41,6 @@ fn fifty_visitors_are_shown_a_sidebar_in_fifty_milliseconds() {
         assert!(links >= 73, "{address}: {links}");
     }
     let slow = fifty_visitors(|visitor| over(Connection::open(server.address).unwrap(), visitor));
+    println!("95 % within {slow:?}");
     assert!(slow < Duration::from_millis(50) * SLACK, "{slow:?}");
 }

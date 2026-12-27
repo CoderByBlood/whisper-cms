@@ -16,6 +16,8 @@ import {
   Link,
   Listing,
   ListingLink,
+  Media,
+  Medium,
   MenuEntry,
   MenuState,
   Named,
@@ -25,6 +27,7 @@ import {
   SiteFacts,
   Term,
   Values,
+  Variant,
   log,
   site,
 } from "@whispercms/sdk";
@@ -75,6 +78,22 @@ class Said {
     }
   }
 
+  medium(name: string, medium: Medium): void {
+    this.optional(name + ".address", medium.address);
+    this.optional(name + ".alt", medium.alt);
+    this.say(name + ".decorative", medium.decorative.toString());
+    this.optional(name + ".caption", medium.caption);
+    this.say(name + ".name", medium.name);
+    this.optional(name + ".type", medium.type);
+    this.say(name + ".size", medium.size < 0 ? "null" : medium.size.toString());
+    this.say(name + ".width", medium.width.toString());
+    this.say(name + ".height", medium.height.toString());
+    for (let index = 0; index < medium.variants.length; index++) {
+      const variant: Variant = medium.variants[index];
+      this.say(name + ".variants." + variant.width.toString(), variant.address);
+    }
+  }
+
   item(name: string, item: Item): void {
     this.say(name + ".kind", item.kind);
     this.say(name + ".type", item.type);
@@ -88,6 +107,19 @@ class Said {
     this.optional(name + ".excerpt", item.excerpt);
     this.say(name + ".sticky", item.sticky.toString());
     this.optional(name + ".image", item.image);
+    const picture = item.picture;
+    if (picture != null) this.medium(name + ".picture", picture);
+    for (let index = 0; index < item.gallery.length; index++) {
+      this.medium(name + ".gallery", item.gallery[index]);
+    }
+    for (let index = 0; index < item.attachments.length; index++) {
+      this.medium(name + ".attachments", item.attachments[index]);
+    }
+    const media: Named<Media> = item.media;
+    for (let index = 0; index < media.names.length; index++) {
+      const all = media.values[index].all;
+      for (let at = 0; at < all.length; at++) this.medium(name + ".media." + media.names[index], all[at]);
+    }
     this.link(name + ".parent", item.parent);
     for (let index = 0; index < item.parents.length; index++) {
       this.link(name + ".parents", item.parents[index]);

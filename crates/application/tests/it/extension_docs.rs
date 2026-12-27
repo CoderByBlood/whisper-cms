@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use application::configuration::{Field, ProblemCode};
 use application::extensions::{
-    COMPONENT_SCHEMA, MANIFEST_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS, SETTING_SCHEMA,
-    SETTINGS_FILE_SCHEMA, VALUE_SCHEMA, WIDGET_SCHEMA,
+    COMPONENT_SCHEMA, MANIFEST_SCHEMA, MEDIA_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS,
+    SETTING_SCHEMA, SETTINGS_FILE_SCHEMA, VALUE_SCHEMA, WIDGET_SCHEMA,
 };
 use domain::extension::project::{Language, Setting};
 use domain::extension::{
@@ -68,6 +68,13 @@ fn the_tables_of_a_component_are_what_is_read() {
     assert_eq!(values[2..], documented(VALUE_SCHEMA));
 }
 
+/// specs/037-media-references.
+#[test]
+fn the_table_of_a_provider_is_what_is_read() {
+    let declared = rows("\n### Media with a service\n");
+    assert_eq!(declared, documented(MEDIA_SCHEMA));
+}
+
 /// specs/029-extension-configuration FR-024.
 #[test]
 fn the_tables_of_settings_are_those_that_are_read() {
@@ -122,7 +129,7 @@ fn the_limits_are_those_that_are_applied() {
 }
 
 /// Why a package, a project, or what a site says of extensions is refused.
-const REASONS: [ProblemCode; 92] = [
+const REASONS: [ProblemCode; 93] = [
     ProblemCode::TooManyFiles,
     ProblemCode::IsLink,
     ProblemCode::UnexpectedFile,
@@ -198,6 +205,7 @@ const REASONS: [ProblemCode; 92] = [
     ProblemCode::Endpoint,
     ProblemCode::EndpointsWithoutHandler,
     ProblemCode::HandlerWithoutEndpoints,
+    ProblemCode::MediaAddress,
     ProblemCode::Service,
     ProblemCode::ServicesWithoutHandler,
     ProblemCode::HandlerWithoutServices,

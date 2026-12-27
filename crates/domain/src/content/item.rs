@@ -1,12 +1,12 @@
 //! Dated and hierarchical items, as posts and pages, and what they share.
 
 use crate::configuration::InvalidValue;
+use crate::media::{Attachments, Gallery, Medium};
 use crate::policy::{IdentityId, IdentityName, ItemKind, Status};
 use crate::template::TemplateName;
 
 use super::{
-    Assignments, ContentId, ContentKind, ContentPath, ContentTitle, Dates, Excerpt, FeaturedImage,
-    Fields, Slug,
+    Assignments, ContentId, ContentKind, ContentPath, ContentTitle, Dates, Excerpt, Fields, Slug,
 };
 
 /// Whether an item is public, and from when (specs/011-publishing-states data-model.md).
@@ -100,7 +100,11 @@ pub struct Details {
     /// A short summary.
     pub excerpt: Option<Excerpt>,
     /// Its featured image.
-    pub featured_image: Option<FeaturedImage>,
+    pub featured_image: Option<Medium>,
+    /// Its pictures.
+    pub gallery: Gallery,
+    /// What it offers for download.
+    pub attachments: Attachments,
     /// The template of the theme that it is to be shown with, if the theme offers it.
     pub template: Option<TemplateName>,
     /// The terms it lists, by taxonomy, as written.

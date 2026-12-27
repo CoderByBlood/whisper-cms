@@ -44,7 +44,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-029 | Visitor personal data outside Git | Erasure without rewriting history |
 | AD-030 | Server-side commit signer verification | Roles that direct pushes cannot bypass |
 | AD-031 | Signed extension packages | Tamper-evident extension supply chain |
-| AD-032 | Media through extensions | A small core with pluggable media services |
+| AD-032 | Media with services through extensions | A small core with pluggable media services; files in the repository need none |
 | AD-033 | One primary instance per site | Consistent authoritative stores; background work runs once |
 | AD-034 | Pinned stable toolchain | Reproducible builds and CI results |
 | AD-035 | Shared test kit crate | One conformance suite per port, reusable by every implementation |
@@ -161,6 +161,10 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-146 | A mistake in a component costs only the component | No word of an author is lost to visitors |
 | AD-147 | The index has the plain form, and a page the theme's | Components cost a page almost nothing, and a theme can change alone |
 | AD-148 | Patterns are files without an address | One change reaches every post that shows a pattern |
+| AD-149 | Content names media with a service by a name that the site chooses | Content outlives a change of the service |
+| AD-150 | A media provider is a declaration, and visitors load from the service | No call, no budget, and no copy |
+| AD-151 | A picture without a text makes content invalid | Everybody learns what a picture shows |
+| AD-152 | The size of a picture is read from its beginning and kept in the index | Texts do not jump, and pages cost nothing more |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -716,15 +720,18 @@ Extension packages are **signed by their publisher**. The signature is verified 
 Media storage, delivery, and transformation vary widely, and many external services already provide them. Large binary files also fit poorly into a Git repository.
 
 **Decision:**  
-Media storage, delivery, and transformation — including image derivatives — are provided by **extensions**, typically backed by external media services. The core provides **typed media references** in content and the **extension points for media providers**.
+Files in the site's `media/` folder are stored in its repository and delivered by the server, without an extension. Media that are kept with an external service are stored, delivered, and transformed by **that service**, which an extension connects. The core provides **typed media references** in content, their checks, and the **extension point for media providers**.
+
+**Corrected (2026-12-26):**  
+This decision said that all storage and delivery of media are done by extensions. The server has delivered `media/` since AD-064, and stays able to do so without a plugin. An extension does not store or deliver either: it says where the service has a medium (AD-150). Specification: `specs/037-media-references/`.
 
 **Rationale:**  
-- Keeps the core small and the site repository free of large binaries.  
+- Keeps the core small, and lets a site keep large binaries out of its repository.  
 - Lets site owners choose the media service that fits them.  
 
 **Consequences:**  
-- A site that needs media needs a media provider extension.  
-- Media providers reach external services only through the capability-gated outbound network service.
+- A small site needs no media provider. One with many or large files can use a service.  
+- Providing media needs no access to the network (AD-150). A plugin that does more with a service calls it through the capability-gated outbound network service.
 
 ## 9.34 AD-033 — One Primary Instance per Site Owns the Authoritative Stores
 **Context:**  
@@ -1208,7 +1215,7 @@ A link to an item is the relative path of its file. `LinkTarget::of`, a pure rul
 **Consequences:**  
 - Moving a file breaks links to it, and `whisper validate` names each one.  
 - A rendered item depends on the moment; keeping and reusing it is part of feature 18.  
-- Whether a file in `media/` exists is not checked until media is part of the core's features.
+- Whether a file in `media/` exists is checked since AD-151.
 
 ## 9.63 AD-062 — Sites May Permit More HTML above a Fixed Floor
 **Context:**  
@@ -1970,7 +1977,7 @@ The web server reads the message on the asynchronous side, within 30 seconds, th
 - Rejected: streaming the message into the module (a place for as long as the caller likes, and work before the proof is checked); reading on a blocking thread (100 slow callers would take them all).
 
 **Consequences:**  
-- An endpoint cannot receive files over 1 MiB; media come with a feature of their own.  
+- An endpoint cannot receive files over 1 MiB; media are added to the repository, or with the tools of their service (AD-150).  
 - When endpoints are busy, callers get 503 with `Retry-After`, sooner than pages would.
 
 ## 9.108 AD-107 — WhisperCMS Checks Who Sent a Message
@@ -2646,3 +2653,70 @@ A pattern is a Markdown file in `content/patterns/`, without front matter, shown
 
 **Consequences:**  
 - `patterns` cannot be the name of a content type. The change of a pattern makes the index anew.
+
+## 9.150 AD-149 — Content Names Media With a Service by a Name That the Site Chooses
+**Context:**  
+Content that holds the addresses of a service has to be changed in every file when the service or the account changes. WordPress stores whole addresses in its posts, and moving a site needs a search and replace in the database.
+
+**Decision (2026-12-26):**  
+Content writes `library:photos/2026/start.jpg`. The site names each library in `site.toml`, with the plugin that knows its addresses and the values that this plugin asks for, such as an account. A file in `media/` is written as before, by its path. Specification: `specs/037-media-references/`, research R1, R7.
+
+**Rationale:**  
+- A change of the service is one change in `site.toml`, and Git shows it.  
+- The word tells the author where a medium is, and what no check can find.  
+- One provider can serve several libraries with different accounts.  
+- Rejected: the plugin's name in content (it changes with the plugin); `media:` (it is the folder in the repository) and `assets:` (these are the theme's); a file with facts for each medium (the service has them already).
+
+**Consequences:**  
+- The names of media with a service must stay the same when a site changes the service.  
+- The name of a library is an interface for the content that uses it.
+
+## 9.151 AD-150 — A Media Provider Is a Declaration, and Visitors Load From the Service
+**Context:**  
+Each picture on each page needs an address, often several for different widths. Code of a plugin for each would need a budget, could fail, and could answer differently from moment to moment.
+
+**Decision (2026-12-26):**  
+A provider declares in its manifest a form for addresses, such as `https://{account}.photocloud.example/{name}`, with the widths that the service offers. The host makes the addresses. It never calls the service, stores nothing of it, and passes nothing on: browsers load the media directly. The policy must grant `serve-media` with the hosts. A name can hold anything, as it is escaped part by part, and no name can lead to another host. Specification: `specs/037-media-references/`, research R6, R8, R9.
+
+**Rationale:**  
+- An address costs a page almost nothing, and is the same every time (constitution XI).  
+- An outage of the service touches only its media, not the site.  
+- The hosts are known before anything is served, so the owner decides who sees the network addresses of the visitors.  
+- Rejected: code for each address; the server as a go-between (it would carry every video); a way to add media through WhisperCMS (services have their own tools for that).
+
+**Consequences:**  
+- Services that need signed addresses cannot be used (TD-66), and missing media are not found (R-45).  
+- A provider in quarantine goes on, as none of its code runs for an address.  
+- If a library cannot be used, pictures are their texts and links their words, until it can.
+
+## 9.152 AD-151 — A Picture Without a Text Makes Content Invalid
+**Context:**  
+People who do not see a picture depend on its text. In most systems the text can be left out, and often is.
+
+**Decision (2026-12-26):**  
+Every picture in content has a text of at most 1,000 characters, or says that it is decorative: `alt=""` in HTML, `decorative = true` in front matter. `![](…)` says neither, and is an error, as are a component that shows a picture without a text, and a file in `media/` that is not there. The site is then not valid, as for every other error in content. A text that is only the name of the file gives a notice. Specification: `specs/037-media-references/`, research R2 to R4.
+
+**Rationale:**  
+- WCAG 2.2, criterion 1.1.1, asks for it, and it is cheapest to write when the picture is added.  
+- "Decorative" said on purpose can be told from "forgotten".  
+- Rejected: only a notice (nobody has to read it); a text made by a program (it does not know why the picture is there).
+
+**Consequences:**  
+- Content from before that has pictures without texts must be corrected before it is served again. `whisper validate` names every place.  
+- Whether a text is a good one, no check can say. The guide helps with it.
+
+## 9.153 AD-152 — The Size of a Picture Is Read From Its Beginning and Kept in the Index
+**Context:**  
+Without its width and height, a picture moves the text below it when it has loaded, and a browser cannot choose between variants well. The media of a commit are read from Git, which keeps files compressed.
+
+**Decision (2026-12-26):**  
+When the index is made, the first 64 KiB of each local picture that content names are read from Git, or 1 MiB if the size is not in them, and `imagesize` finds the width and height, behind the port `PictureReader`. The turn that a telephone notes in a photo counts. The index keeps them with the size of the file in the record of each item. Specification: `specs/037-media-references/`, research R5, R10.
+
+**Rationale:**  
+- Reading the beginning of a file is about as fast for a large one as for a small one.  
+- A page needs no more reads than before, and the server keeps nothing more in memory.  
+- `imagesize` has one owner, which III.3 of the constitution advises against. It has no dependencies and no `unsafe`, and the user approved it. The alternatives bring 20 crates or about 400 lines of our own.
+
+**Consequences:**  
+- The index has schema version 15.  
+- A picture over 64 MiB, or one whose size cannot be read, has none, which is no problem of the content.

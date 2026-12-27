@@ -268,10 +268,11 @@ impl<S: Source> Show<'_, S> {
 
     /// Shows `token` of an element or a text, with its address answered.
     fn element(&mut self, token: Token) {
-        let document = self.way.last();
-        let source = &mut *self.source;
-        let mut answer = |written: &str, used| source.address(document, written, used);
-        let led = finish::led(token, self.rules.html, &mut answer);
+        let mut answers = finish::Answers {
+            document: self.way.last(),
+            source: &mut *self.source,
+        };
+        let led = finish::led(token, self.rules.html, &mut answers);
         // Each time a pattern is shown, its notes are others.
         let brought = self.brought;
         let is_own = self.way.is_empty();
@@ -363,14 +364,16 @@ impl<S: Source> Show<'_, S> {
             self.beyond(Bound::Components);
             return None;
         }
-        let values = match self.led(component, values) {
-            Ok(values) => values,
+        let (values, pictures) = match self.led(component, values) {
+            Ok(led) => led,
             Err(problem) => {
                 self.wrong(number, UseFault::Value(problem));
                 return None;
             }
         };
         let (before, after) = form(component, &values, self.zone);
+        let before = self.measured(before, &pictures);
+        let after = after.map(|after| self.measured(after, &pictures));
         let all = [before.as_slice(), after.as_deref().unwrap_or_default()].concat();
         if !self.counts() || !self.fits(&all) {
             return None;
@@ -404,8 +407,36 @@ impl<S: Source> Show<'_, S> {
         self.deep -= 1;
     }
 
-    /// `values` of a use of `component` with every address as it leads now, without those that lead nowhere.
-    fn led(&mut self, component: &Component, mut values: Values) -> Result<Values, ValueProblem> {
+    /// `tokens` of a form with what is known of each of `pictures`, which are the values that lead to media: the
+    /// address of each, and how it was written.
+    fn measured(&mut self, tokens: Vec<Token>, pictures: &[(String, String)]) -> Vec<Token> {
+        let mut answers = finish::Answers {
+            document: self.way.last(),
+            source: &mut *self.source,
+        };
+        let one = |token| match token {
+            Token::Open(name, attributes) if name == "img" => {
+                let shown = finish::value(&attributes, "src");
+                let written = pictures.iter().find(|(to, _)| Some(to.as_str()) == shown);
+                let attributes = match written {
+                    Some((_, written)) => answers.measured(attributes, written),
+                    None => attributes,
+                };
+                Token::Open(name, attributes)
+            }
+            other => other,
+        };
+        tokens.into_iter().map(one).collect()
+    }
+
+    /// `values` of a use of `component` with every address as it leads now, without those that lead nowhere; and the
+    /// address of each medium among them, with how it was written.
+    fn led(
+        &mut self,
+        component: &Component,
+        mut values: Values,
+    ) -> Result<(Values, Vec<(String, String)>), ValueProblem> {
+        let mut pictures = Vec::new();
         for value in component.values() {
             let used = match value.of() {
                 SettingType::Address => Some(AddressUse::Link),
@@ -420,6 +451,9 @@ impl<S: Source> Show<'_, S> {
             match self.source.address(self.way.last(), &written, used) {
                 LinkAnswer::Leads(to) => {
                     values.insert(name.to_owned(), Value::text(&to));
+                    if used == AddressUse::Load {
+                        pictures.push((to, written));
+                    }
                 }
                 LinkAnswer::Nowhere => {
                     values.remove(name);
@@ -432,7 +466,7 @@ impl<S: Source> Show<'_, S> {
                 }
             }
         }
-        Ok(values)
+        Ok((values, pictures))
     }
 
     /// Shows the pattern `name`.

@@ -1,6 +1,7 @@
 //! Writing an item back as a content file (FR-017, research R11).
 
-use domain::content::{ContentDate, ContentItem, ContentStatus, Slug};
+use domain::content::{ContentDate, ContentItem, ContentStatus, ContentTitle, Slug};
+use domain::media::{Alt, MediaText, Medium};
 
 use super::{ContentFile, FrontMatter};
 use crate::configuration::{Key, Node, Position, Value};
@@ -18,6 +19,8 @@ pub enum FieldValue {
     Number(String),
     /// A list of values.
     List(Vec<FieldValue>),
+    /// Named values, in order.
+    Table(Vec<(&'static str, FieldValue)>),
 }
 
 impl FieldValue {
@@ -29,8 +32,36 @@ impl FieldValue {
             Custom::Decimal(number) => Self::Number(format!("{:?}", number.get())),
             Custom::Boolean(value) => Self::Boolean(*value),
             Custom::Date(date) => Self::Date(*date),
+            Custom::Media(medium) => Self::medium(medium),
             Custom::List(values) => Self::List(values.iter().map(Self::of).collect()),
             other => Self::Text(other.to_string()),
+        }
+    }
+
+    /// The value front matter gives for `medium`: its reference alone, if that is all there is.
+    pub(crate) fn medium(medium: &Medium) -> Self {
+        let text = |text: &str| Self::Text(text.to_owned());
+        let file = Self::Text(medium.reference().to_string());
+        let alt = match medium.alt() {
+            Alt::Text(alt) => Some(("alt", text(alt.as_str()))),
+            Alt::Decorative => Some(("decorative", Self::Boolean(true))),
+            Alt::Missing => None,
+        };
+        let caption = medium.caption().map(MediaText::as_str);
+        let name = medium.name().map(ContentTitle::as_str);
+        let number = |number: Option<u16>| number.map(|number| Self::Number(number.to_string()));
+        let known = [
+            alt,
+            caption.map(|caption| ("caption", text(caption))),
+            name.map(|name| ("name", text(name))),
+            number(medium.width()).map(|width| ("width", width)),
+            number(medium.height()).map(|height| ("height", height)),
+        ];
+        let known: Vec<_> = known.into_iter().flatten().collect();
+        if known.is_empty() {
+            file
+        } else {
+            Self::Table([("file", file)].into_iter().chain(known).collect())
         }
     }
 }
@@ -62,7 +93,17 @@ pub fn fields(item: &ContentItem) -> Vec<(String, FieldValue)> {
         fields.push(("excerpt", text(excerpt.as_str())));
     }
     if let Some(image) = &details.featured_image {
-        fields.push(("featured_image", text(image.as_str())));
+        fields.push(("featured_image", FieldValue::medium(image)));
+    }
+    let media = [
+        ("gallery", details.gallery.media()),
+        ("attachments", details.attachments.media()),
+    ];
+    for (name, media) in media {
+        if !media.is_empty() {
+            let media = media.iter().map(FieldValue::medium).collect();
+            fields.push((name, FieldValue::List(media)));
+        }
     }
     if let Some(template) = &details.template {
         fields.push(("template", text(template.as_str())));
@@ -155,6 +196,21 @@ fn node_value(value: FieldValue, at: Position) -> Value {
         FieldValue::Number(text) => text.parse().map_or_else(
             |_| Value::Float(text.parse().unwrap_or_default()),
             Value::Integer,
+        ),
+        FieldValue::Table(entries) => Value::Table(
+            { entries.into_iter() }
+                .map(|(name, value)| {
+                    let key = Key {
+                        name: name.to_owned(),
+                        position: at,
+                    };
+                    let node = Node {
+                        position: at,
+                        value: node_value(value, at),
+                    };
+                    (key, node)
+                })
+                .collect(),
         ),
         FieldValue::List(values) => Value::Array(
             values

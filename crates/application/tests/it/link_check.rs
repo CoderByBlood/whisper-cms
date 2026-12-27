@@ -44,6 +44,8 @@ fn details(slug: &str) -> Details {
         dates: domain::content::Dates::default(),
         excerpt: None,
         featured_image: None,
+        gallery: domain::media::Gallery::default(),
+        attachments: domain::media::Attachments::default(),
         template: None,
         terms: domain::content::Assignments::default(),
     }
@@ -112,6 +114,7 @@ impl Site {
                 html: &self.html,
                 language: None,
                 components: domain::component::Components::NONE,
+                library: domain::media::Library::NONE,
             },
             None,
         )
@@ -402,6 +405,12 @@ fn links_that_lead_somewhere_are_not_reported() {
         ("posts/2026/café", ""),
         ("posts/2026/hello", body),
     ]);
+    let site = ["media/gone.pdf", "media/2026/gone.jpg"]
+        .into_iter()
+        .fold(site, |site, path| Site {
+            files: site.files.with_file(&repository().join(path), "medium"),
+            ..site
+        });
     assert_eq!(site.problems(), []);
 }
 

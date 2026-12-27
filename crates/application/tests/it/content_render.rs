@@ -70,6 +70,7 @@ impl Sample {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         }
     }
 

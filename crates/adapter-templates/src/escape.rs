@@ -48,7 +48,7 @@ pub(crate) fn text(value: &Value) -> Cow<'_, str> {
 }
 
 /// Writes `text` to `out` with `&`, `<`, `>`, `"`, and `'` as entities.
-fn escape_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
+pub(crate) fn escape_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
     let mut written = Ok(());
     let mut rest = text;
     let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'');

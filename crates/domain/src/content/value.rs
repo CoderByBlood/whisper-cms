@@ -7,8 +7,9 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use super::field::{FieldName, FieldType};
-use super::{ContentDate, ContentId, FeaturedImage};
+use super::{ContentDate, ContentId};
 use crate::configuration::InvalidValue;
+use crate::media::{Medium, https};
 
 /// A finite number of a `decimal` field. Equal, ordered, and hashed by its value, with `-0.0`
 /// taken as `0.0`, so the order is total and agrees with equality.
@@ -135,8 +136,8 @@ pub enum FieldValue {
     Choice(String),
     /// An `https` address without credentials.
     Address(String),
-    /// A path in `media/` or an `https` address, as `featured_image`.
-    Media(FeaturedImage),
+    /// A medium, as `featured_image`.
+    Media(Medium),
     /// Another item.
     Reference(ContentId),
     /// The values of a field with `list = true`.
@@ -160,14 +161,15 @@ impl FieldValue {
     ///
     /// # Errors
     ///
-    /// The errors of [`FeaturedImage::parse`] for an address, and [`InvalidValue::Scheme`] for
-    /// text that is not an address.
+    /// Those of an address of [`crate::media::MediaReference::parse`], and [`InvalidValue::Scheme`] for
+    /// text without `://`.
     pub fn address(value: &str) -> Result<Self, InvalidValue> {
-        match FeaturedImage::parse(value)? {
-            FeaturedImage::Address(address) => Ok(Self::Address(address)),
-            FeaturedImage::Media(_) => Err(InvalidValue::Scheme {
+        if value.contains("://") {
+            https(value).map(|()| Self::Address(value.to_owned()))
+        } else {
+            Err(InvalidValue::Scheme {
                 allowed: &["https"],
-            }),
+            })
         }
     }
 
@@ -208,8 +210,8 @@ impl FieldValue {
 }
 
 impl fmt::Display for FieldValue {
-    /// The value as front matter writes it, without quotes: a reference as `<kind>/<path>`, a
-    /// list as its values separated by `, `.
+    /// The value as front matter writes it, without quotes: a reference as `<kind>/<path>`, a medium as
+    /// what it references, and a list as its values separated by `, `.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Text(text) | Self::LongText(text) => f.write_str(text.as_str()),
@@ -218,7 +220,7 @@ impl fmt::Display for FieldValue {
             Self::Boolean(value) => write!(f, "{value}"),
             Self::Date(date) => write!(f, "{date}"),
             Self::Choice(text) | Self::Address(text) => f.write_str(text),
-            Self::Media(media) => f.write_str(media.as_str()),
+            Self::Media(medium) => write!(f, "{}", medium.reference()),
             Self::Reference(id) => write!(f, "{}/{}", id.kind().folder(), id.path().as_str()),
             Self::List(values) => {
                 let shown: Vec<String> = values.iter().map(ToString::to_string).collect();

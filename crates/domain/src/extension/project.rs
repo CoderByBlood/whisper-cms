@@ -15,6 +15,7 @@ use serde_json::Value as Json;
 use crate::component::{ComponentTag, OfferedComponents};
 use crate::configuration::InvalidValue;
 use crate::endpoint::Endpoints;
+use crate::media::MediaProvider;
 use crate::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, PluginSubscription,
 };
@@ -94,13 +95,15 @@ pub enum Setting {
     Widgets,
     /// The components that a plugin gives authors.
     Components,
+    /// How a plugin makes the addresses of media.
+    Media,
     /// What a theme accepts of what plugins propose.
     Accepts,
 }
 
 impl Setting {
     /// Every setting, in the order of the manifest's fields.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Id,
         Self::Version,
         Self::Name,
@@ -112,6 +115,7 @@ impl Setting {
         Self::Templates,
         Self::Widgets,
         Self::Components,
+        Self::Media,
         Self::Accepts,
     ];
 
@@ -129,6 +133,7 @@ impl Setting {
             Self::Templates => "templates",
             Self::Widgets => "widgets",
             Self::Components => "components",
+            Self::Media => "media",
             Self::Accepts => "accepts",
         }
     }
@@ -148,6 +153,7 @@ impl Setting {
             (Language::Rust, Self::Templates) => "package.metadata.whispercms.templates",
             (Language::Rust, Self::Widgets) => "package.metadata.whispercms.widgets",
             (Language::Rust, Self::Components) => "package.metadata.whispercms.components",
+            (Language::Rust, Self::Media) => "package.metadata.whispercms.media",
             (Language::Rust, Self::Accepts) => "package.metadata.whispercms.accepts",
             (Language::AssemblyScript, Self::Id) => "whispercms.id",
             (Language::AssemblyScript, Self::Version) => "version",
@@ -160,6 +166,7 @@ impl Setting {
             (Language::AssemblyScript, Self::Templates) => "whispercms.templates",
             (Language::AssemblyScript, Self::Widgets) => "whispercms.widgets",
             (Language::AssemblyScript, Self::Components) => "whispercms.components",
+            (Language::AssemblyScript, Self::Media) => "whispercms.media",
             (Language::AssemblyScript, Self::Accepts) => "whispercms.accepts",
         }
     }
@@ -194,6 +201,8 @@ pub struct RawSettings {
     pub widgets: Option<Json>,
     /// The components that a plugin gives authors, which were read as those of a manifest are.
     pub components: OfferedComponents,
+    /// How a plugin makes the addresses of media, which was read as that of a manifest is.
+    pub media: Option<MediaProvider>,
     /// What a theme says that it accepts of what plugins propose, each by its key, such as `status` or
     /// `feeds.status`, with `None` for a value that is neither `true` nor `false`.
     pub accepts: Vec<(String, Option<bool>)>,
@@ -250,6 +259,8 @@ pub enum SettingsError {
     NoWidgets,
     /// A theme has components.
     ThemeComponents,
+    /// A theme provides media.
+    ThemeMedia,
 }
 
 /// A setting of a project that cannot be in the manifest.
@@ -294,6 +305,7 @@ impl SettingsProblem {
             | SettingsError::ThemeWidgets
             | SettingsError::NoWidgets
             | SettingsError::ThemeComponents
+            | SettingsError::ThemeMedia
             | SettingsError::NotBoolean { .. } => "invalid-value",
         }
     }
@@ -374,6 +386,10 @@ impl fmt::Display for SettingsProblem {
                 f,
                 "`{source}` has components, which only plugins have; delete it"
             ),
+            SettingsError::ThemeMedia => write!(
+                f,
+                "`{source}` provides media, which only plugins do; delete it"
+            ),
         }
     }
 }
@@ -394,6 +410,7 @@ pub struct ProjectSettings {
     /// The widgets that a plugin offers.
     widgets: OfferedWidgets,
     components: OfferedComponents,
+    media: Option<MediaProvider>,
     /// What a theme accepts, if the project says anything about it.
     accepts: Option<AcceptanceRules>,
 }
@@ -497,6 +514,7 @@ impl ProjectSettings {
                     templates,
                     widgets: widgets.unwrap_or_default(),
                     components: raw.components.clone(),
+                    media: raw.media.clone(),
                     accepts,
                 })
             }
@@ -670,7 +688,8 @@ impl Built {
 }
 
 /// The versions of the host interface that an extension needs which was built as `built`, uses the
-/// capabilities `used`, says `templates` and `accepts`, and offers `widgets` and `components`: those of its SDK that have all of it.
+/// capabilities `used`, says `templates` and `accepts`, and offers `widgets` and `components`: those of its SDK that have
+/// all of it. One that provides media uses the capability for that.
 fn host_interface(
     built: &Built,
     used: &BTreeSet<Capability>,
@@ -686,7 +705,9 @@ fn host_interface(
     let says_of = |one| accepts.of_pages().any(|(rule, _)| rule == one);
     let entries = says_of(AcceptanceRule::Menus);
     let regions = !templates.regions.all().is_empty() || says_of(AcceptanceRule::Widgets);
-    if !components.is_empty() {
+    if used.contains(&Capability::ServeMedia) {
+        host.with_media()
+    } else if !components.is_empty() {
         host.with_components()
     } else if regions || !widgets.all().is_empty() {
         host.with_widgets()
@@ -713,6 +734,17 @@ fn host_interface(
     }
 }
 
+/// The manifest with all that `settings` alone say.
+fn declared(settings: &ProjectSettings) -> Manifest {
+    let mut manifest = settings.manifest.clone();
+    manifest.accepts = settings.accepts.clone().unwrap_or_default();
+    manifest.templates = settings.templates.clone().unwrap_or_default();
+    manifest.widgets.clone_from(&settings.widgets);
+    manifest.components.clone_from(&settings.components);
+    manifest.media.clone_from(&settings.media);
+    manifest
+}
+
 /// The need for something that is `optional` or not.
 const fn needed_unless(optional: bool) -> Need {
     if optional {
@@ -736,14 +768,16 @@ const fn needed_unless(optional: bool) -> Need {
 /// services requests `call-services`, and `wait-for-services` if it waits for one, and needs the host
 /// interface that has these. One that declares settings requests `read-settings`, and needs the host interface
 /// that has them. One that offers widgets needs the host interface that has regions, and must propose. One
-/// with components needs the host interface that has these.
+/// with components needs the host interface that has these. One that provides media requests `serve-media`, and needs
+/// the host interface that has it.
 ///
 /// # Errors
 ///
 /// A [`SettingsError::NotUsed`] for each optional capability that the module does not use, a
 /// [`SettingsError::NotListened`] for each optional event that it does not listen to,
 /// [`SettingsError::NoScripts`], [`SettingsError::PluginTemplates`], [`SettingsError::ThemeWidgets`],
-/// [`SettingsError::NoWidgets`], [`SettingsError::ThemeComponents`], and [`SettingsError::PluginAccepts`].
+/// [`SettingsError::NoWidgets`], [`SettingsError::ThemeComponents`], [`SettingsError::ThemeMedia`], and
+/// [`SettingsError::PluginAccepts`].
 pub fn compose(
     settings: &ProjectSettings,
     built: &Built,
@@ -767,6 +801,7 @@ pub fn compose(
     used.extend((!built.endpoints.is_empty()).then_some(Capability::ServeEndpoints));
     used.extend((!built.services.is_empty()).then_some(Capability::CallServices));
     used.extend((!built.settings.is_empty()).then_some(Capability::ReadSettings));
+    used.extend(settings.media.is_some().then_some(Capability::ServeMedia));
     let mut services = built.services.all().values();
     let waits = services.any(Service::waits);
     used.extend(waits.then_some(Capability::WaitForServices));
@@ -801,12 +836,15 @@ pub fn compose(
     let offering = offering.flatten().map(|error| (Setting::Widgets, error));
     let having = kind == ExtensionKind::Theme && !settings.components.is_empty();
     let having = having.then_some((Setting::Components, SettingsError::ThemeComponents));
+    let providing = kind == ExtensionKind::Theme && settings.media.is_some();
+    let providing = providing.then_some((Setting::Media, SettingsError::ThemeMedia));
     let problems: Vec<_> = unused
         .chain(unheard)
         .chain(no_scripts)
         .chain(templating)
         .chain(offering)
         .chain(having)
+        .chain(providing)
         .chain(accepting)
         .map(|(setting, error)| SettingsProblem {
             setting,
@@ -817,11 +855,7 @@ pub fn compose(
     if !problems.is_empty() {
         return Err(problems);
     }
-    let mut manifest = settings.manifest.clone();
-    manifest.accepts = settings.accepts.clone().unwrap_or_default();
-    manifest.templates = settings.templates.clone().unwrap_or_default();
-    manifest.widgets.clone_from(&settings.widgets);
-    manifest.components.clone_from(&settings.components);
+    let mut manifest = declared(settings);
     let says = (&manifest.templates, &manifest.accepts);
     let offers = (&manifest.widgets, &manifest.components);
     manifest.host = host_interface(built, &used, says, offers);

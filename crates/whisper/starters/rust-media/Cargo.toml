@@ -1,0 +1,41 @@
+[package]
+name = "{{package}}"
+version = "0.1.0"
+edition = "2024"
+description = "Pictures, sounds, videos, and documents that are kept with a service."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms = {{sdk}}
+
+[lints.rust]
+# The SDK keeps what is unsafe in one place, so a plugin needs none.
+unsafe_code = "deny"
+
+# What `whisper extension build` writes into the manifest, with the version, description, and
+# license above.
+[package.metadata.whispercms]
+id = "{{id}}"
+name = "{{name}}"
+
+# Where the media of the service are. It is data: none of the plugin's code runs for it, and WhisperCMS
+# never asks the service for anything. Visitors load the media from these addresses. Change them to those of
+# your service: `{account}` is a value that each site gives, `{name}` the name of a medium.
+[package.metadata.whispercms.media]
+description = "Media with the service at media.example"
+address = "https://{account}.media.example/{name}"
+
+# The widths in which the service gives pictures. Leave this out for one that gives only the originals.
+[package.metadata.whispercms.media.variants]
+widths = [320, 640, 1280]
+address = "https://{account}.media.example/w{width}/{name}"
+
+[package.metadata.whispercms.media.values.account]
+description = "The name of your account, as in the address of your pictures"
+
+# A project of its own, even in the folder of another.
+[workspace]

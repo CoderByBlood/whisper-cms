@@ -3,8 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use application::markup::LinkAnswer;
+use application::markup::{LinkAnswer, Source};
+use domain::content::PatternName;
 use domain::html::{AddressUse, Anchor, OutlineEntry, PermittedHtml, candidates};
+use domain::media::Shown;
 
 use crate::components::is_place;
 use crate::tags::{Pair, Token};
@@ -13,9 +15,29 @@ use crate::tags::{Pair, Token};
 /// that would change how the elements around it are read: each link ends the one before it.
 pub(crate) const NOWHERE: &str = "data-nowhere";
 
-/// Answers where an address leads.
-pub(crate) trait Answer: FnMut(&str, AddressUse) -> LinkAnswer {}
-impl<F: FnMut(&str, AddressUse) -> LinkAnswer> Answer for F {}
+/// Answers for the addresses of one document: the body itself, or a pattern in it.
+pub(crate) struct Answers<'a, S> {
+    pub(crate) document: Option<&'a PatternName>,
+    pub(crate) source: &'a mut S,
+}
+
+impl<S: Source> Answers<'_, S> {
+    /// Where the address `written` leads.
+    fn address(&mut self, written: &str, used: AddressUse) -> LinkAnswer {
+        self.source.address(self.document, written, used)
+    }
+
+    /// `attributes` of a picture at the address `written`, with what is known of it, unless they have some of that.
+    pub(crate) fn measured(&mut self, mut attributes: Vec<Pair>, written: &str) -> Vec<Pair> {
+        if !Shown::is_given(attributes.iter().map(|(name, _)| name.as_str()))
+            && let Some(shown) = self.source.picture(self.document, written)
+        {
+            let known = shown.attributes().into_iter();
+            attributes.extend(known.map(|(name, value)| (name.to_owned(), value)));
+        }
+        attributes
+    }
+}
 
 /// The value of the attribute `name`.
 pub(crate) fn value<'a>(attributes: &'a [Pair], name: &str) -> Option<&'a str> {
@@ -50,7 +72,7 @@ fn level(name: &str) -> Option<u8> {
 pub(crate) fn led(
     token: Token,
     permitted: &PermittedHtml,
-    answer: &mut impl Answer,
+    answer: &mut Answers<'_, impl Source>,
 ) -> Option<Token> {
     let Token::Open(name, mut attributes) = token else {
         return Some(token);
@@ -60,10 +82,17 @@ pub(crate) fn led(
     }
     attributes.retain(|(attribute, _)| attribute != NOWHERE);
     let alternative = value(&attributes, "alt").unwrap_or_default().to_owned();
+    let picture = value(&attributes, "src")
+        .filter(|_| name == "img")
+        .map(str::to_owned);
     let (attributes, lost) = answered(&name, attributes, permitted, answer);
     Some(match (name.as_str(), lost) {
         ("a", true) => Token::Open(name, vec![(NOWHERE.to_owned(), String::new())]),
         ("img", true) => Token::Text(alternative),
+        ("img", false) if picture.is_some() => {
+            let written = picture.unwrap_or_default();
+            Token::Open(name, answer.measured(attributes, &written))
+        }
         _ => Token::Open(name, attributes),
     })
 }
@@ -72,7 +101,7 @@ pub(crate) fn led(
 pub(crate) fn resolve(
     tokens: Vec<Token>,
     permitted: &PermittedHtml,
-    answer: &mut impl Answer,
+    answer: &mut Answers<'_, impl Source>,
 ) -> Vec<Token> {
     let tokens = tokens.into_iter();
     let mut resolved: Vec<_> = tokens
@@ -88,7 +117,7 @@ fn answered(
     name: &str,
     attributes: Vec<Pair>,
     permitted: &PermittedHtml,
-    answer: &mut impl Answer,
+    answer: &mut Answers<'_, impl Source>,
 ) -> (Vec<Pair>, bool) {
     let mut lost = false;
     let kept = attributes
@@ -102,14 +131,14 @@ fn answered(
             if attribute == "srcset" {
                 let led: Vec<String> = candidates(&written)
                     .into_iter()
-                    .filter_map(|(address, size)| match answer(address, used) {
+                    .filter_map(|(address, size)| match answer.address(address, used) {
                         LinkAnswer::Leads(to) => Some(format!("{to} {size}").trim().to_owned()),
                         LinkAnswer::Nowhere | LinkAnswer::Refused(_) => None,
                     })
                     .collect();
                 return (!led.is_empty()).then(|| (attribute, led.join(", ")));
             }
-            match answer(&written, used) {
+            match answer.address(&written, used) {
                 LinkAnswer::Leads(to) => Some((attribute, to)),
                 LinkAnswer::Nowhere | LinkAnswer::Refused(_) => {
                     lost = lost || matches!(attribute.as_str(), "href" | "src");

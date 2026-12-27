@@ -567,7 +567,7 @@ impl ContentIndex for BrokenIndex<'_> {
                 .flatten()
                 .zip(types.get(id.kind()))
                 .map_or_else(domain::content::Fields::default, |(item, declared)| {
-                    declared.complete(&item.item.details().fields)
+                    declared.complete(&item.item.details().fields).into_owned()
                 })
         };
         let contains = query
@@ -777,6 +777,8 @@ fn sample_build() -> IndexBuild {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),

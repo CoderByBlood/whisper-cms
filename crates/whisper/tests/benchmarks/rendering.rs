@@ -1,6 +1,7 @@
 //! Rendering a post from an open index, as a server answers requests: an ordinary one, one with a
-//! link in every section, one with much HTML, and one with components; and reading the HTML that the index has of one.
+//! link in every section, one with much HTML, one with components, and one with pictures of a library; and reading the HTML that the index has of one.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -13,6 +14,12 @@ use application::places::CostlyPlaces;
 use application::serving::{AboutSite, Reader, SiteView};
 use application::visibility::Visitors;
 use domain::content::{ContentId, ContentKind, ContentPath};
+use domain::extension::ShownText;
+use domain::media::{
+    Library, LibraryName, LibrarySource, LibrarySources, MediaHosts, MediaPlugin, MediaProvider,
+    ProviderValues, Widths, WrittenVariants,
+};
+use domain::policy::ExtensionId;
 use testkit::components::of_plugins;
 
 use crate::sites::{MOMENT, Site, Which};
@@ -50,6 +57,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
         at_most: None,
         site: Some(Which::Plain),
         work: components,
+    },
+    Benchmark {
+        name: "rendering/pictures",
+        rounds: 5,
+        tolerance: None,
+        at_most: None,
+        site: Some(Which::Plain),
+        work: pictures,
     },
     Benchmark {
         name: "rendering/stored-post",
@@ -118,6 +133,55 @@ const USES: &str = "Text **before** them.\n\n<acme-shop-facts time=\"25\" diffic
     <acme-shop-day on=\"2026-12-26T18:00:00Z\" />, or <acme-shop-button to=\"/x/\" label=\"go\" />.\n\n\
     </acme-shop-notice>\n\n<acme-shop-picture file=\"https://example.com/a.png\" alt=\"A boat\" />\n\n";
 
+/// Renders a post with twenty pictures that a service has, each in three widths (specs/037-media-references SC-008).
+fn pictures(folder: &Path, rounds: u32) -> Result<Duration, String> {
+    let site = Site::plain(folder);
+    let configuration = site.configuration()?;
+    let index = site.index().open().map_err(text)?;
+    let visitors = Visitors::new(&index, MOMENT.parse().map_err(text)?);
+    let path = ContentPath::new("special/ordinary").map_err(text)?;
+    let id = ContentId::new(ContentKind::Post, path);
+    let mut item = index.get(&id).map_err(text)?.ok_or("the post is missing")?;
+    item.body = "Text **before** it.\n\n![A boat](library:photos/2026/boat.jpg)\n\n".repeat(20);
+    let library = library()?;
+    let rules = SiteRules::of(&configuration).with_library(&library);
+    timed(rounds, |_| {
+        let rendered = visitors
+            .render(&Markdown, rules, &item)
+            .map_err(text)?
+            .map_err(text)?;
+        let found = rendered.html.matches("/w1280/2026/boat.jpg").count();
+        expect(found == 20, found)
+    })
+}
+
+/// A library whose source `photos` has pictures in three widths.
+fn library() -> Result<Library, String> {
+    let about = ShownText::new("Photos", ShownText::DESCRIPTION).map_err(text)?;
+    let variants = WrittenVariants {
+        widths: Widths::new(&[320, 640, 1280]).map_err(text)?,
+        address: "https://a.example/w{width}/{name}",
+        local: None,
+    };
+    let provider = MediaProvider::new(
+        about,
+        ProviderValues::default(),
+        "https://a.example/{name}",
+        Some(variants),
+    );
+    let provider = provider.map_err(|wrong| format!("{wrong:?}"))?;
+    let plugin = ExtensionId::parse("acme/photocloud").map_err(text)?;
+    let hosts = MediaHosts::new(&["a.example"]).map_err(|(_, error)| text(error))?;
+    let source = LibrarySource {
+        plugin: plugin.clone(),
+        values: BTreeMap::new(),
+    };
+    let name = LibraryName::new("photos").map_err(text)?;
+    let sources = LibrarySources::new([(name, source)].into(), None).map_err(text)?;
+    let plugins = [(plugin, MediaPlugin::Sound(Some(Box::new(provider)), hosts))];
+    Ok(Library::new(&sources, &plugins.into()))
+}
+
 /// Reads the HTML of the ordinary post of the plain site, as for a visitor who is the first to ask.
 fn stored(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let site = Site::plain(folder);
@@ -127,6 +191,7 @@ fn stored(folder: &Path, rounds: u32) -> Result<Duration, String> {
         index: &site.index().open().map_err(text)?,
         site: &configuration,
         components: domain::component::Components::NONE,
+        library: domain::media::Library::NONE,
         about: &AboutSite::default(),
         rendered: &MemoryItems::new(0),
         markup: &Unused,

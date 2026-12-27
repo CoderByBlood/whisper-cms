@@ -4,6 +4,7 @@
 //! (specs/008-commit-signer-verification research R2–R8). It never runs hooks, filters, or credential helpers, and never writes a token
 //! into a repository.
 
+mod beginning;
 mod branches;
 mod changes;
 mod files;
@@ -24,8 +25,8 @@ use std::sync::Arc;
 
 use application::configuration::{InitializeError, RepositoryInitializer};
 use application::repository::{
-    BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials, SiteRepositories,
-    SiteRepository, TreeReadError,
+    Beginning, BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials,
+    SiteRepositories, SiteRepository, TreeReadError,
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::repository::{
@@ -33,6 +34,7 @@ use domain::repository::{
     TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 
+use beginning::Packs;
 pub use files::CommitFiles;
 use tree::LastDirectory;
 use unpacked::Unpacked;
@@ -59,6 +61,8 @@ impl GixRepositories {
                     path: path.to_path_buf(),
                     options: self.clone(),
                     last: RefCell::default(),
+                    last_begun: RefCell::default(),
+                    packs: RefCell::default(),
                 }
             })
             .map_err(damaged)
@@ -168,6 +172,11 @@ pub struct GixRepository {
     options: GixRepositories,
     /// The directory of the file read last.
     last: RefCell<Option<LastDirectory>>,
+    /// The directory of the file whose beginning was read last. An index reads those of pictures between whole
+    /// posts, and neither may make it read the large directory of the other again.
+    last_begun: RefCell<Option<LastDirectory>>,
+    /// The packs that the beginnings of files were read from.
+    packs: RefCell<Packs>,
 }
 
 impl SiteRepositories for GixRepositories {
@@ -207,6 +216,8 @@ impl SiteRepositories for GixRepositories {
                 path: unfinished.clone(),
                 options: self.clone(),
                 last: RefCell::default(),
+                last_begun: RefCell::default(),
+                packs: RefCell::default(),
             })
             // Closes the clone: Windows does not move a directory with open files.
             .and_then(|clone| remote::clone_into(&clone, source, start, credentials))
@@ -321,6 +332,16 @@ impl SiteRepository for GixRepository {
         limit: u64,
     ) -> Result<Vec<u8>, TreeReadError> {
         tree::read(&self.repository, &self.last, commit, path, limit)
+    }
+
+    fn beginning(
+        &self,
+        commit: &CommitId,
+        path: &RepositoryPath,
+        most: usize,
+    ) -> Result<Beginning, TreeReadError> {
+        let file = tree::file(&self.repository, &self.last_begun, commit, path)?;
+        beginning::beginning(&self.repository, &self.packs, file, most)
     }
 
     fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {

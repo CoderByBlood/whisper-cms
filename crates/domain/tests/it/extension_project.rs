@@ -15,6 +15,7 @@ use domain::extension::{
     Need, ShownText, Templates,
 };
 use domain::feed::FeedPlace;
+use domain::media::{MediaProvider, ProviderValues};
 use domain::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
 };
@@ -149,6 +150,12 @@ fn each_setting_comes_from_its_place_in_the_project() {
             "whispercms.components",
         ),
         (
+            Setting::Media,
+            "media",
+            "package.metadata.whispercms.media",
+            "whispercms.media",
+        ),
+        (
             Setting::Accepts,
             "accepts",
             "package.metadata.whispercms.accepts",
@@ -252,7 +259,7 @@ fn every_invalid_setting_is_reported_together() {
             "`package.metadata.whispercms.optional` names `logs`, which is not a capability of \
              this version of WhisperCMS; it has `add-scripts`, `call-services`, `emit-events`, `log`, \
              `observe-requests`, `propose-responses`, `read-content`, `read-settings`, \
-             `serve-endpoints`, `wait-for-services`"
+             `serve-endpoints`, `serve-media`, `wait-for-services`"
         )
     );
     assert_eq!(
@@ -1260,6 +1267,42 @@ fn a_plugin_has_components() -> TestResult {
     let why = "`key` of `whispercms.components` cannot be a component: its tag, `publisher-plugin-component`, has \
                to begin with a letter and must not be a name that HTML has for itself";
     assert_eq!(told(&read.unwrap_or_default()), one(why.to_owned()));
+    Ok(())
+}
+
+/// specs/037-media-references contracts/sdk.md: media need the host interface that has them, and request what an owner
+/// has to grant.
+#[test]
+fn a_plugin_provides_media() -> TestResult {
+    let error = |error| format!("{error}");
+    let about = ShownText::new("Photos", ShownText::DESCRIPTION).map_err(error)?;
+    let values = ProviderValues::default();
+    let media = MediaProvider::new(about, values, "https://a.example/{name}", None);
+    let media = media.map_err(|wrong| format!("{wrong:?}"))?;
+    let having = RawSettings {
+        media: Some(media.clone()),
+        ..raw()
+    };
+    let composed = |built: &Built| -> Result<_, String> {
+        Ok(compose(&settings(&having)?, built, &shape(Vec::new())))
+    };
+    let manifest = composed(&built(&[])?)?.map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(manifest.media, Some(media));
+    assert_eq!(manifest.host.to_string(), "^0.3.14");
+    let asked: Vec<_> = manifest.capabilities.iter().collect();
+    assert_eq!(asked, [(&Capability::ServeMedia, &Need::Required)]);
+    let written = manifest.to_toml();
+    let table = "\n[media]\ndescription = \"Photos\"\naddress = \"https://a.example/{name}\"\n";
+    assert!(written.ends_with(table), "{written}");
+    let Err(problems) = composed(&plain_theme()?)? else {
+        return Err("a theme provided media".to_owned());
+    };
+    let message =
+        "`package.metadata.whispercms.media` provides media, which only plugins do; delete it";
+    assert_eq!(
+        told(&problems),
+        [(Setting::Media, "invalid-value", message.to_owned())]
+    );
     Ok(())
 }
 

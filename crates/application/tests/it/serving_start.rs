@@ -248,6 +248,9 @@ fn shown(step: &StartStep<'_, Vec<u8>, FakeCompiled>) -> String {
         StartStep::Warning(StartWarning::ComponentsNotShown(uses)) => {
             format!("components {} {}", uses.mistakes, uses.missing)
         }
+        StartStep::Warning(StartWarning::LibraryNotUsable(one)) => {
+            format!("library {} {}: {}", one.source, one.files, one.why)
+        }
         StartStep::Warning(StartWarning::Theme { theme, why }) => format!("{theme} {why:?}"),
         StartStep::Warning(StartWarning::RoutesHidden { theme, routes }) => {
             let routes: Vec<_> = routes.iter().map(ToString::to_string).collect();
@@ -769,4 +772,22 @@ fn widgets_that_cannot_be_shown_are_told_of() {
     assert_eq!(told.last().map(String::as_str), Some(unshown));
     let widgets = |one: &&String| one.starts_with("regions");
     assert_eq!(told.iter().filter(widgets).count(), 1);
+}
+
+/// specs/037-media-references FR-020: the site is served all the same, and the start says so once.
+#[test]
+fn a_library_that_cannot_be_used_is_told_of() {
+    let instance = Instance::new();
+    let settings = "schema = 1\n[site]\ntitle = \"The site\"\nbase_address = \"https://example.com/\"\n\
+                    [environments]\nproduction = \"main\"\n[library.photos]\nplugin = \"acme/photocloud\"\n";
+    instance
+        .site
+        .files
+        .register("title = 1\n", document(settings));
+    let (started, told) = instance.start();
+    started.unwrap();
+    let library: Vec<_> = { told.iter() }
+        .filter(|one| one.starts_with("library"))
+        .collect();
+    assert_eq!(library, ["library photos 0: the plugin is not installed"]);
 }

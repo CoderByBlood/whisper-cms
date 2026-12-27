@@ -9,6 +9,7 @@ use application::markup::{
 };
 use domain::content::PatternName;
 use domain::html::{AddressUse, PermittedHtml};
+use domain::media::Shown;
 use testkit::conformance::markup;
 use testkit::fakes::FakeMarkup;
 
@@ -31,6 +32,9 @@ enum Rule {
     Text,
     Mistake,
     Sign,
+    Texts,
+    Unmeasured,
+    Guessed,
 }
 
 /// The fake, but for one rule.
@@ -65,6 +69,11 @@ impl<S: Source> Source for Changed<S> {
     fn pattern(&mut self, name: &PatternName) -> Option<String> {
         self.source.pattern(name)
     }
+
+    fn picture(&mut self, document: Option<&PatternName>, written: &str) -> Option<Shown> {
+        let shown = self.source.picture(document, written);
+        shown.filter(|_| self.rule != Rule::Unmeasured)
+    }
 }
 
 impl ContentMarkup for Broken {
@@ -77,6 +86,7 @@ impl ContentMarkup for Broken {
             }
             Rule::Excess => report.excess = None,
             Rule::Found => report.uses.truncate(1),
+            Rule::Texts => report.pictures.retain(|picture| picture.alt.is_some()),
             _ => {}
         }
         report
@@ -108,6 +118,7 @@ impl ContentMarkup for Broken {
             }
             Rule::Text => content.html = content.html.replace("&lt;b", "<b "),
             Rule::Mistake => rendered.problems.clear(),
+            Rule::Guessed => content.html = content.html.replace("alt=", "height=\"1\" alt="),
             Rule::Sign => content.html.push_str("<!-- other-shop -->"),
             _ => {}
         }
@@ -139,6 +150,9 @@ fn each_broken_rule_is_named() {
         (Rule::Text, "a value must stay text"),
         (Rule::Mistake, "a mistake must be told"),
         (Rule::Sign, "a missing component no sign"),
+        (Rule::Texts, "every picture must be found"),
+        (Rule::Unmeasured, "what is known of a picture"),
+        (Rule::Guessed, "must be as it is written"),
     ] {
         let broken = Broken {
             rule,
@@ -181,7 +195,7 @@ fn the_fake_renders_each_kind_of_line() {
     let html = PermittedHtml::built_in();
     let body = "# Title\n# Title\n<h2 id=\"own\">Own</h2>\n[here](/a)\n[gone](/gone)\n\
                 ![seen](/b.jpg)\n![lost](/gone)\n<script>x</script>\n<p title=\"t\">Text</p>\n\
-                !a\n[b\n<c\n";
+                !a\n[b\n<c\n[![in](/a)](/b)\n[![in](/a)](/gone)\n";
     let rendered = FakeMarkup
         .render(body, MarkupRules::html(&html), known)
         .unwrap()
@@ -191,7 +205,8 @@ fn the_fake_renders_each_kind_of_line() {
         "<h1 id=\"title\">Title</h1>\n<h1 id=\"title-1\">Title</h1>\n<h2 id=\"own\">Own</h2>\n\
          <a href=\"/site/a\">here</a>\n<p>gone</p>\n<img src=\"/site/b.jpg\" alt=\"seen\">\n\
          <p>lost</p>\n<p>x</p>\n<p title=\"t\">Text</p>\n\
-         <p>!a</p>\n<p>[b</p>\n<p>&lt;c</p>\n"
+         <p>!a</p>\n<p>[b</p>\n<p>&lt;c</p>\n<a href=\"/site/b\"><img src=\"/site/a\" alt=\"in\">\n</a>\n\
+         <img src=\"/site/a\" alt=\"in\">\n"
     );
     assert_eq!(rendered.outline.len(), 3);
     let deep = format!("{} deep", ">".repeat(101));

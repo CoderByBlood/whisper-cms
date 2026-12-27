@@ -11,21 +11,30 @@ use domain::repository::RepositoryPath;
 
 use super::SiteRules;
 use super::check::Document;
+use super::media::{Named, Wanted, in_body, meant_in_body};
 use super::validate::{Body, moved};
 use crate::configuration::{Position, Problem, ProblemCode};
+use crate::extensions::Notice;
 use crate::markup::{ContentMarkup, Excess, Refused};
 
 /// The help of a link to a file that is not there.
 const FOLDER_HELP: &str = "check the path; it starts from this file's folder";
 
-/// The links of an item's body to content files, each with its place in the item's file.
-pub(super) type FileLinks = Vec<(RepositoryPath, Position)>;
+/// The links of an item's body to content files, each with its place in the item's file, and the media
+/// that the item names, but for those elsewhere.
+#[derive(Default)]
+pub(super) struct FileLinks {
+    pub(super) items: Vec<(RepositoryPath, Position)>,
+    pub(super) media: Vec<Named>,
+}
 
 /// What a body has.
 pub(super) struct FoundInBody {
     /// What is wrong with it.
     pub(super) problems: Vec<Problem>,
-    /// Its links to content files, for [`unknown_links`].
+    /// What is worth knowing of it.
+    pub(super) notices: Vec<Notice>,
+    /// Its links, for [`unknown_links`] and for [`super::media::not_there`].
     pub(super) links: FileLinks,
     /// The body with what it uses, if that is something.
     pub(super) uses: Option<Document>,
@@ -52,18 +61,41 @@ pub(super) fn body_problems(
                 .map(|refused| at(refused_html(file, refused.what), refused.position)),
         )
         .collect();
-    let mut links = FileLinks::new();
+    let mut links = FileLinks::default();
+    let named = |wanted, position| Named {
+        wanted,
+        at: moved(position, body.before),
+        in_front: false,
+    };
     for link in report.links {
         match LinkTarget::in_file(path, &link.written, link.used) {
             Ok(LinkTarget::ContentFile { path, .. }) => {
-                links.push((path, moved(link.position, body.before)));
+                links.items.push((path, moved(link.position, body.before)));
+            }
+            Ok(LinkTarget::Media { path, .. }) => {
+                let file = Wanted::File(path.as_str().to_owned());
+                links.media.push(named(file, link.position));
+            }
+            Ok(LinkTarget::Library { source, name, .. }) => {
+                let medium = Wanted::Library(source, name);
+                links.media.push(named(medium, link.position));
             }
             Ok(_) => {}
-            Err(error) => problems.push(at(bad_link(file, error), link.position)),
+            Err(error) => {
+                let problem = bad_link(file, error);
+                let problem = match meant_in_body(&link.written, rules.library) {
+                    Some(meant) => problem.help(Some(meant)),
+                    None => problem,
+                };
+                problems.push(at(problem, link.position));
+            }
         }
     }
+    let pictures = in_body((path, file), body, &report.pictures);
+    problems.extend(pictures.problems);
     FoundInBody {
         problems,
+        notices: pictures.notices,
         links,
         uses: (!report.uses.is_empty()).then(|| Document {
             file: file.to_owned(),
@@ -84,9 +116,7 @@ pub(super) fn unknown_links<'a>(
     let items: HashSet<String> = items.map(ToString::to_string).collect();
     let unknown: Vec<(usize, &PathBuf, &RepositoryPath, Position)> = links
         .flat_map(|(entry, file, links)| {
-            links
-                .iter()
-                .map(move |(path, position)| (entry, file, path, *position))
+            { links.items.iter() }.map(move |(path, position)| (entry, file, path, *position))
         })
         .filter(|(_, _, path, _)| !items.contains(path.as_str()))
         .collect();
@@ -139,6 +169,11 @@ fn bad_link(file: &Path, error: LinkError) -> Problem {
         LinkError::NotMedia => (
             ProblemCode::BadLink,
             "add the file to `media/`, and write its path from this file's folder",
+        ),
+        LinkError::Library => (
+            ProblemCode::BadLink,
+            "write it as `library:photos/2026/soup.jpg`, with `%20` for a space, `%23` for `#`, and `%3F` for `?`; or without `library:` the path of a file in `media/` from \
+             this file's folder",
         ),
         LinkError::Malformed => (
             ProblemCode::BadLink,

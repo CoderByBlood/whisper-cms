@@ -468,6 +468,32 @@ fn content_that_cannot_be_read_is_passed_over_but_still_followed() {
     );
 }
 
+/// Texts became required later, so no address may be lost for the want of one.
+#[test]
+fn items_from_before_pictures_needed_texts_keep_their_addresses() {
+    let with = |slug: &str, image: &str, body: &str| {
+        let fields = format!("slug = \"{slug}\"\ndate = 2025-01-02T00:00:00Z\n{image}");
+        published(&fields, body)
+    };
+    let without = [
+        ("featured_image = \"a.jpg\"", "Hi\n"),
+        ("featured_image = \"gone.jpg\"", "Hi\n"),
+        ("", "![](../../media/a.jpg)\n"),
+    ];
+    for (image, body) in without {
+        let text = "featured_image = { file = \"a.jpg\", alt = \"A\" }";
+        let history = History::of(&[
+            &[("site.toml", SITE), (HELLO, &with("one", image, body))],
+            &[(HELLO, &with("two", text, "Hi\n"))],
+        ]);
+        assert_eq!(
+            history.found(),
+            ["/2025/01/02/one/: post hello until 1"],
+            "{image} {body}"
+        );
+    }
+}
+
 #[test]
 fn a_file_too_large_for_a_site_is_passed_over() {
     let large = "a".repeat(16 * 1024 * 1024 + 1);
@@ -734,6 +760,30 @@ fn the_listing_of_the_posts_leaves_the_posts_page() {
     let found = History::of(&[&early, &[("site.toml", SITE)]]).found();
     assert!(
         !found.iter().any(|line| line.contains("listing")),
+        "{found:?}"
+    );
+}
+
+/// Found by the generated histories below: while a page above the front page is gone, the posts are listed at home.
+#[test]
+fn the_listing_of_the_posts_leaves_home_when_a_page_above_the_front_page_comes_back() {
+    let blog = |more: String| more.replace("example.com/", "example.com/blog/");
+    let team = "content/pages/about/team.md";
+    let below = page("team", false).replace("title", "parent = \"about\"\ntitle");
+    let history = History::of(&[
+        &[
+            ("site.toml", &blog(front("about/team", ""))),
+            (HELLO, &post("hello", "Hi\n")),
+            (team, &below),
+        ],
+        &[(ABOUT, &page("about", false))],
+        &[("site.toml", &front("about/team", ""))],
+    ]);
+    let found = history.found();
+    let home = found.iter().find(|line| line.starts_with("/blog/: "));
+    assert_eq!(
+        home.map(String::as_str),
+        Some("/blog/: page about/team until 2, listing posts until 1"),
         "{found:?}"
     );
 }

@@ -10,5 +10,7 @@ fields:
   labels: [hot, quick]
   steps: ["Cut", "Cook & <stir>"]
   goes_with: recipes/bread
+  photo: { file: https://example.org/soup.jpg, alt: Soup }
+  signs: [{ file: logo.svg, alt: Hot }]
 ---
 Hot

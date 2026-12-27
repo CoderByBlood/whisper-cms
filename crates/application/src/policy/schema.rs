@@ -223,6 +223,13 @@ pub const GRANTS_SCHEMA: &[Field] = &[
         summary: "The addresses that its scripts may come from, 1 to 20; needed with `add-scripts`, and only with it.",
     },
     Field {
+        name: "grants.<id>.media",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The hosts that its media may come from, 1 to 20; needed with `serve-media`, and only with it.",
+    },
+    Field {
         name: "grants.<id>.services",
         kind: FieldKind::StringOrTableArray,
         required: false,

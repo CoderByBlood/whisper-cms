@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 
 use adapter_wasm::WasmModules;
 use application::extensions::ModuleReader as _;
-use domain::extension::{Capability, ExtensionKind, HostInterface};
+use domain::extension::{Capability, ExtensionKind, HostInterface, Need};
 use serde_json::Value;
 use testkit::packages::Package;
 
 use crate::extension_load::commit;
 use crate::extensions::{Shop, acme, publishers};
+use crate::library::provider;
 use crate::sdk::{LANGUAGES, build, fixture, test_report, tests_project};
 use crate::sdk_serve::{files_of, signed};
 use crate::serving::Serving;
@@ -314,5 +315,43 @@ fn both_languages_know_the_front_page_and_the_posts_page() {
         let (package, _) = parity(&shop, language);
         let args = [&arg(&project), "--package", &arg(&package)];
         test_report(&shop, &args, 0);
+    }
+}
+
+/// The variants that a service offers, which only a site with a library has
+/// (specs/037-media-references contracts/host-interface.md).
+#[test]
+fn both_languages_have_the_variants_of_a_picture() {
+    let shop = Shop::new();
+    for language in LANGUAGES {
+        let (folder, _) = parity(&shop, language);
+        let grants = "\"log\", \"read-content\"]\n\n[grants.\"fixtures/cloud\"]\nmedia = [\"a.cloud.example\"]\n\
+                      capabilities = [\"serve-media\"";
+        let site = site_of(&example(), PARITY, &signed(&folder), grants);
+        let cloud = provider("fixtures/cloud", "1.0.0", "cloud.example", Need::Required);
+        commit(&site, "fixtures/cloud", &cloud.signed(&acme()).unwrap());
+        let settings = fs::read_to_string(example().join("site.toml"))
+            .unwrap()
+            .replace("[site]\n", &format!("[site]\ntheme = \"{PARITY}\"\n"))
+            + "\n[library.photos]\nplugin = \"fixtures/cloud\"\nvalues = { account = \"a\" }\n";
+        let boat = "---\ntitle: Boat\nauthor: ana\nstatus: published\n\
+                    featured_image: { file: library:photos/b.jpg, alt: B }\n---\n";
+        site.commit(
+            "main",
+            &[
+                ("site.toml", settings.as_bytes()),
+                ("content/pages/boat.md", boat.as_bytes()),
+            ],
+        );
+        let server = Serving::start(&site, &[]);
+        let page = server
+            .get_in_time("/boat/", |reply| reply.status == 200)
+            .text();
+        let said = "\nitem.picture.variants.320=https://a.cloud.example/w320/b.jpg\n\
+                    item.picture.variants.640=https://a.cloud.example/w640/b.jpg\n";
+        assert!(page.contains(said), "{language}: {page}");
+        let shown = "<img src=\"https://a.cloud.example/b.jpg\" alt=\"B\" srcset=\"https://a.cloud.example/w320/b.jpg \
+                     320w, https://a.cloud.example/w640/b.jpg 640w\" sizes=\"50vw\">";
+        assert!(page.contains(shown), "{language}: {page}");
     }
 }

@@ -13,6 +13,7 @@ use application::extensions::{
 };
 use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
+use domain::media::Library;
 use domain::setting::SETTINGS_DIRECTORY;
 use serde_json::json;
 
@@ -27,6 +28,7 @@ use super::{
 use crate::cli::{ExtensionInstallArgs, InstanceArgs};
 use crate::component;
 use crate::instance::{current_directory, overrides, settings_location};
+use crate::library;
 use crate::report::ExitStatus;
 use crate::validate::{files_json, notices_json};
 
@@ -57,7 +59,7 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
     let ports = CheckPorts {
         settings: configuration
             .as_ref()
-            .map(|configuration| settings_of(configuration, &settings)),
+            .map(|configuration| settings_of(configuration, &settings, Library::NONE)),
         ..ports(&modules, metrics)
     };
     let installed = install_package(&ports, &CedarEngine, &repository, installation)
@@ -175,6 +177,8 @@ fn text(installed: &Installed, path: &str, at: Option<&str>) -> String {
         + &places::lines_of(&manifest.templates)
         + &places::widgets_of([manifest])
         + &component::lines_of([manifest])
+        + &library::lines_of(manifest)
+        + &library::use_of(manifest)
         + &refusals(manifest);
     let what = match &installed.outcome {
         InstallOutcome::Unchanged => {

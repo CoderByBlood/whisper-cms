@@ -95,6 +95,16 @@ pub const FILTERS: &[Filter] = &[
         gives: "a colour or a number for a style, and nothing for a missing value; anything else stops the rendering",
     },
     Filter {
+        name: "picture",
+        arguments: "(sizes=…, class=…, loading=…)",
+        gives: "the `<img>` of a medium with its text, and nothing for a missing value; each argument can be left out",
+    },
+    Filter {
+        name: "file_size",
+        arguments: "",
+        gives: "a number of bytes as people say it, such as `12 KB`, and nothing for a missing value",
+    },
+    Filter {
         name: "escape",
         arguments: "",
         gives: "the value unchanged: every output is escaped already",

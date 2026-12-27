@@ -4,7 +4,7 @@
 use whispercms::feed::Format;
 use whispercms::theme::{
     Answer, Around, FieldValue, Found, Html, Item, Items, Link, Listing, ListingLink, LookupError,
-    MenuEntry, MenuState, Period, PostsPage, Request, Site, Term, route,
+    Media, Medium, MenuEntry, MenuState, Period, PostsPage, Request, Site, Term, Variant, route,
 };
 use whispercms::{Host, Level, Recorder};
 
@@ -422,4 +422,71 @@ fn an_item_can_be_passed_on() {
         "{answer}"
     );
     assert!(!answer.contains("null"), "{answer}");
+}
+
+/// specs/037-media-references contracts/host-interface.md: a medium with all of it, and with nearly nothing; and what a
+/// handler passes on to its template is what the host gave.
+#[test]
+fn an_item_has_its_media() {
+    /// A boat, as the host writes it.
+    macro_rules! boat {
+        () => {
+            r#"{"address":"/media/boat.jpg","alt":"A boat","decorative":false,"caption":"At dawn","name":"boat.jpg",
+            "type":"image/jpeg","size":12000,"width":800,"height":600,
+            "variants":[{"address":"https://a.example/320/boat.jpg","width":320}]}"#
+        };
+    }
+    let text = concat!(
+        r#"{"kind":"post","item":{"picture":"#,
+        boat!(),
+        r#","gallery":["#,
+        boat!(),
+        r#",{"alt":"","decorative":true,"name":"line.svg"}],"attachments":[{"name":"map.pdf","new":1}],"media":{"cover":"#,
+        boat!(),
+        r#","signs":["#,
+        boat!(),
+        r#"],"none":[]}}}"#
+    );
+    let item = found(text).item().unwrap();
+    let whole = Medium {
+        address: Some("/media/boat.jpg".to_owned()),
+        alt: Some("A boat".to_owned()),
+        decorative: Some(false),
+        caption: Some("At dawn".to_owned()),
+        name: "boat.jpg".to_owned(),
+        media_type: Some("image/jpeg".to_owned()),
+        size: Some(12_000),
+        width: Some(800),
+        height: Some(600),
+        variants: vec![Variant {
+            address: "https://a.example/320/boat.jpg".to_owned(),
+            width: 320,
+        }],
+    };
+    let line = Medium {
+        alt: Some(String::new()),
+        decorative: Some(true),
+        name: "line.svg".to_owned(),
+        ..Medium::default()
+    };
+    let map = Medium {
+        name: "map.pdf".to_owned(),
+        ..Medium::default()
+    };
+    assert_eq!(item.picture, Some(whole.clone()));
+    assert_eq!(item.gallery, [whole.clone(), line]);
+    assert_eq!(item.attachments, [map]);
+    assert_eq!(item.media["cover"], Media::One(Box::new(whole.clone())));
+    assert_eq!(item.media["cover"].all(), std::slice::from_ref(&whole));
+    assert_eq!(item.media["signs"], Media::List(vec![whole]));
+    assert_eq!(item.media["none"].all(), []);
+    let given: serde_json::Value = serde_json::from_str(&text.replace(",\"new\":1", "")).unwrap();
+    let passed = serde_json::to_value(&item).unwrap();
+    for name in ["picture", "gallery", "attachments", "media"] {
+        assert_eq!(passed[name], given["item"][name], "{name}");
+    }
+    let bare = serde_json::to_value(Item::default()).unwrap();
+    for name in ["picture", "gallery", "attachments", "media"] {
+        assert_eq!(bare.get(name), None, "{name}");
+    }
 }

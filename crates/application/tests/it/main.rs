@@ -4,6 +4,8 @@
 // Shared by the test modules below.
 #[path = "support/history.rs"]
 mod history;
+#[path = "support/media_site.rs"]
+mod media_site;
 #[path = "support/nth.rs"]
 mod nth;
 #[path = "support/served.rs"]
@@ -66,14 +68,19 @@ mod html_config;
 mod index_codec;
 mod index_commit_content;
 mod index_files;
+mod index_media;
 mod index_queries;
 mod index_rebuild;
 mod index_snapshot;
 mod ingress_config;
 mod init;
 mod keep_certificate;
+mod library_config;
+mod library_site;
 mod link_check;
 mod load;
+mod media_alt;
+mod media_check;
 mod menu_config;
 mod menu_page;
 mod menu_prepare;
@@ -98,6 +105,7 @@ mod proposal_apply;
 mod proposal_detour;
 mod proposal_events;
 mod proposal_trace;
+mod provider_manifest;
 mod random_emissions;
 mod random_emissions_timing;
 mod random_hierarchy;

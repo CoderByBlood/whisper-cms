@@ -5,14 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use application::configuration::Position;
 use application::markup::{
-    Excess, FoundLink, FoundUse, MarkupReport, MarkupRules, Refused, RefusedHtml, Used,
+    Excess, FoundLink, FoundPicture, FoundUse, MarkupReport, MarkupRules, Refused, RefusedHtml,
+    Used,
 };
+use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{Node, NodeValue, Sourcepos};
 use comrak::{Arena, Options, format_html, parse_document};
 use domain::html::{AddressUse, AttributeName, ElementName, PermittedHtml, candidates};
+use domain::media::LibraryName;
 
 use crate::components::{self, Document, Tag};
-use crate::finish::permits_input;
+use crate::finish::{self, permits_input};
 use crate::limits::{self, MAX_ATTRIBUTES};
 use crate::sanitize::styles;
 use crate::tags::{self, Pair, Token, name_of, raw_kind};
@@ -168,9 +171,11 @@ enum Found {
     Link(String, AddressUse),
     Refused(Refused),
     /// What is used, whether its inside is not read as Markdown, and whether its tag ends by `/>`.
-    Use(Used, bool, bool),
+    Use(Used, bool, bool, Vec<LibraryName>),
     /// The end tag of what is used.
     End(Used),
+    /// A picture, with its address, its text, and whether it stands alone in a link.
+    Picture(String, Option<String>, bool),
 }
 
 /// What `body` holds that a site's check looks at.
@@ -184,20 +189,16 @@ pub(crate) fn inspect(body: &str, rules: MarkupRules<'_>) -> MarkupReport {
         components: rules.components.is_some(),
         identifiers: BTreeSet::new(),
         found: Vec::new(),
+        within: None,
+        words: None,
     };
-    for node in root.descendants() {
-        let data = node.data();
-        match &data.value {
-            NodeValue::Link(link) => look.link(data.sourcepos, &link.url, AddressUse::Link),
-            NodeValue::Image(image) => look.link(data.sourcepos, &image.url, AddressUse::Load),
-            value => {
-                if let Some(html) = html_of(value) {
-                    let block = matches!(value, NodeValue::HtmlBlock(_));
-                    look.html(data.sourcepos, html, block);
-                }
-            }
+    for edge in root.traverse() {
+        match edge {
+            NodeEdge::Start(node) => look.starts(node),
+            NodeEdge::End(node) => look.ends(node),
         }
     }
+    look.link_ends();
     let found = look.found;
     let excess = if found
         .iter()
@@ -230,7 +231,13 @@ fn report(body: &str, mut found: Vec<(usize, Found)>, excess: Option<Excess>) ->
                 position,
             }),
             Found::Refused(what) => report.refused.push(RefusedHtml { what, position }),
-            Found::Use(used, unformatted, single) => {
+            Found::Picture(written, alt, is_alone) => report.pictures.push(FoundPicture {
+                written,
+                alt,
+                is_alone,
+                position,
+            }),
+            Found::Use(used, unformatted, single, library) => {
                 if !single {
                     *open.entry(used.to_string()).or_default() += 1;
                 }
@@ -238,6 +245,7 @@ fn report(body: &str, mut found: Vec<(usize, Found)>, excess: Option<Excess>) ->
                     used,
                     position,
                     unformatted,
+                    library,
                 });
             }
             Found::End(used) => match open.get_mut(&used.to_string()) {
@@ -246,6 +254,7 @@ fn report(body: &str, mut found: Vec<(usize, Found)>, excess: Option<Excess>) ->
                     used,
                     position,
                     unformatted: false,
+                    library: Vec::new(),
                 }),
             },
         }
@@ -271,13 +280,16 @@ impl<'a> Places<'a> {
 
     /// The place at the byte `offset`, which is not before the last one.
     pub(crate) fn at(&mut self, offset: usize) -> Position {
-        for c in self.body.get(self.read..offset).unwrap_or_default().chars() {
-            self.position = if c == '\n' {
-                Position::new(self.position.line + 1, 1)
-            } else {
-                Position::new(self.position.line, self.position.column + 1)
-            };
-        }
+        let passed = self.body.get(self.read..offset).unwrap_or_default();
+        let (lines, last) = passed.rsplit_once('\n').unwrap_or(("", passed));
+        let count = |number| u32::try_from(number).unwrap_or(u32::MAX);
+        let along = count(last.chars().count());
+        self.position = if last.len() == passed.len() {
+            Position::new(self.position.line, self.position.column + along)
+        } else {
+            let more = count(lines.matches('\n').count()) + 1;
+            Position::new(self.position.line + more, along + 1)
+        };
         self.read = self.read.max(offset);
         self.position
     }
@@ -288,10 +300,17 @@ struct Source<'a>(Vec<(usize, &'a str)>);
 
 impl<'a> Source<'a> {
     fn of(body: &'a str) -> Self {
+        let returns = body.contains('\r');
         let mut lines = Vec::new();
         let mut start = 0;
         while let Some(rest) = body.get(start..).filter(|rest| !rest.is_empty()) {
-            let end = rest.find(['\n', '\r']).unwrap_or(rest.len());
+            // One character is found much quicker than either of two.
+            let end = if returns {
+                rest.find(['\n', '\r'])
+            } else {
+                rest.find('\n')
+            };
+            let end = end.unwrap_or(rest.len());
             let (line, after) = rest.split_at(end);
             lines.push((start, line));
             let ending = if after.starts_with("\r\n") { 2 } else { 1 };
@@ -365,9 +384,97 @@ struct Look<'a> {
     components: bool,
     identifiers: BTreeSet<String>,
     found: Vec<(usize, Found)>,
+    /// The link that this is in: whether it has words, and which of what was found are pictures in it.
+    within: Option<(bool, Vec<(usize, String)>)>,
+    /// The words for the image that this is in, and how many other images are around these.
+    words: Option<(String, usize)>,
 }
 
 impl Look<'_> {
+    /// The beginning of `node`.
+    fn starts(&mut self, node: Node<'_>) {
+        let data = node.data();
+        match &data.value {
+            NodeValue::Link(link) => {
+                self.link(data.sourcepos, &link.url, AddressUse::Link);
+                self.link_starts(&link.title);
+            }
+            NodeValue::Image(image) => {
+                self.link(data.sourcepos, &image.url, AddressUse::Load);
+                match &mut self.words {
+                    Some((_, around)) => *around += 1,
+                    None => self.words = Some((String::new(), 0)),
+                }
+            }
+            NodeValue::Text(text) => self.text(text),
+            NodeValue::Code(code) => self.text(&code.literal),
+            NodeValue::SoftBreak | NodeValue::LineBreak => self.text(" "),
+            value => {
+                if let Some(html) = html_of(value) {
+                    let block = matches!(value, NodeValue::HtmlBlock(_));
+                    self.html(data.sourcepos, html, block);
+                }
+            }
+        }
+    }
+
+    /// The end of `node`.
+    fn ends(&mut self, node: Node<'_>) {
+        let data = node.data();
+        match &data.value {
+            NodeValue::Link(_) => self.link_ends(),
+            NodeValue::Image(image) => match &mut self.words {
+                Some((_, around)) if *around > 0 => *around -= 1,
+                words => {
+                    let words = words.take().map_or_default(|(words, _)| words);
+                    let words = Some(words).filter(|words| !words.trim().is_empty());
+                    let offset = self.source.start(data.sourcepos);
+                    self.picture(offset, image.url.clone(), words);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// Words of the body: for the image that they are in, or shown.
+    fn text(&mut self, text: &str) {
+        if let Some((words, _)) = &mut self.words {
+            words.push_str(text);
+        } else if let Some((has_words, _)) = &mut self.within {
+            *has_words = *has_words || !text.trim().is_empty();
+        }
+    }
+
+    /// The beginning of a link that is called `name`, if that is not empty.
+    fn link_starts(&mut self, name: &str) {
+        self.link_ends();
+        self.within = Some((!name.trim().is_empty(), Vec::new()));
+    }
+
+    /// The end of a link, if this is in one.
+    fn link_ends(&mut self) {
+        let (has_words, pictures) = self.within.take().unwrap_or_default();
+        self.found
+            .extend(pictures.into_iter().map(|(offset, written)| {
+                let picture = Found::Picture(written, Some(String::new()), !has_words);
+                (offset, picture)
+            }));
+    }
+
+    /// The picture at `written` with the text `alt`, which is empty for one that is decorative.
+    fn picture(&mut self, offset: usize, written: String, alt: Option<String>) {
+        let alt = alt.map(|alt| alt.trim().to_owned());
+        if let Some((has_words, pictures)) = &mut self.within {
+            if alt.as_deref() == Some("") {
+                pictures.push((offset, written));
+                return;
+            }
+            *has_words = true;
+        }
+        self.found
+            .push((offset, Found::Picture(written, alt, false)));
+    }
+
     /// A link or image of Markdown's own.
     fn link(&mut self, place: Sourcepos, written: &str, used: AddressUse) {
         let offset = self.source.start(place);
@@ -393,9 +500,15 @@ impl Look<'_> {
                     let at = ends.next().map_or_default(|(at, _)| offset(*at));
                     let used = components::used(&name, &[]).filter(|_| self.components);
                     self.found.extend(used.map(|used| (at, Found::End(used))));
+                    if name == "a" {
+                        self.link_ends();
+                    }
                     continue;
                 }
-                Token::Text(_) => continue,
+                Token::Text(text) => {
+                    self.text(&text);
+                    continue;
+                }
             };
             let start = opens.next().map_or_default(|(at, _)| *at);
             let at = offset(start);
@@ -403,7 +516,12 @@ impl Look<'_> {
                 Some(used) => {
                     let unformatted = block && begins_with_text(tokens.as_slice(), &name);
                     let (_, single) = tags::repeated(html, start);
-                    self.found.push((at, Found::Use(used, unformatted, single)));
+                    // What it shows may be words.
+                    self.text(&name);
+                    let values = attributes.iter().map(|(_, value)| value.as_str());
+                    let library = FoundUse::sources(values);
+                    let found = Found::Use(used, unformatted, single, library);
+                    self.found.push((at, found));
                 }
                 None => self.element(at, &name, attributes),
             }
@@ -438,6 +556,18 @@ impl Look<'_> {
         if name == "input" && !permits_input(self.permitted, &attributes) {
             self.refuse(offset, Refused::Attribute(Some("type")));
             return;
+        }
+        let given = |name| finish::value(&attributes, name);
+        if name == "a" && given("href").is_some() {
+            let name = given("aria-label").or(given("title"));
+            self.link_starts(name.unwrap_or_default());
+        }
+        if name == "img" && self.words.is_none() {
+            // Empty is how HTML says that it is decorative, and spaces are neither that nor a text.
+            let alt = given("alt").filter(|alt| alt.is_empty() || !alt.trim().is_empty());
+            let written = given("src").unwrap_or_default().to_owned();
+            let alt = alt.map(str::to_owned);
+            self.picture(offset, written, alt);
         }
         for (attribute, value) in attributes {
             let repeated = attribute == "id" && !self.identifiers.insert(value.clone());

@@ -4,19 +4,21 @@
 mod check;
 pub(super) mod declared;
 mod files;
+mod media;
 mod trial;
 
 pub use check::{CheckedSettings, InEnvironment, check_settings};
 pub(super) use declared::settings;
 pub use declared::{SETTING_SCHEMA, VALUE_SCHEMA, declarations};
 pub use files::{SETTINGS_FILE_SCHEMA, SettingsFiles, SettingsReview, SiteSettings};
+pub use media::{SettingMedium, review_media};
 pub(crate) use trial::child_defaults;
 pub use trial::trial_settings;
 
 use std::path::Path;
 
 use domain::content::FieldProblem;
-use domain::setting::{Refusal, SettingProblem};
+use domain::setting::{Refusal, SettingPart, SettingProblem};
 
 use crate::configuration::validate::code_of;
 use crate::configuration::{Node, Position, Problem, ProblemCode, Value};
@@ -34,7 +36,7 @@ fn refused(file: &Path, setting: &str, node: &Node, problem: &SettingProblem) ->
         Refusal::UnknownSetting | Refusal::UnknownField => ProblemCode::UnknownSetting,
     };
     let told = Problem::new(code, file, format!("`{whole}` {refusal}"))
-        .at(place(node, problem))
+        .at(position(node, problem))
         .setting(whole);
     match refusal {
         Refusal::WrongType { expected, .. } => told.expected(expected),
@@ -43,20 +45,25 @@ fn refused(file: &Path, setting: &str, node: &Node, problem: &SettingProblem) ->
 }
 
 /// Where in `node`, the value of a setting, what `problem` is about is written.
-fn place(node: &Node, problem: &SettingProblem) -> Position {
-    let entry = item(node, problem.entry);
+fn position(node: &Node, problem: &SettingProblem) -> Position {
+    let (key, value) = place(node, problem.part());
+    key.filter(|_| problem.refusal == Refusal::UnknownField)
+        .unwrap_or(value)
+}
+
+/// Where `part` of `node`, the value of a setting, is written, after where the key of its field is.
+fn place(node: &Node, part: SettingPart<'_>) -> (Option<Position>, Position) {
+    let entry = item(node, part.entry);
     let field = match &entry.value {
         Value::Table(fields) => {
-            let named = |name: &String| problem.field.as_ref() == Some(name);
+            let named = |name: &String| part.field == Some(name);
             fields.iter().find(|(key, _)| named(&key.name))
         }
         _ => None,
     };
-    match field {
-        None => entry.position,
-        Some((key, _)) if problem.refusal == Refusal::UnknownField => key.position,
-        Some((_, value)) => item(value, problem.item).position,
-    }
+    field.map_or((None, entry.position), |(key, value)| {
+        (Some(key.position), item(value, part.item).position)
+    })
 }
 
 /// The value `at` of the list `node`, or `node` itself.

@@ -9,6 +9,7 @@ use crate::content::{ContentKind, ContentTypes, Taxonomies};
 use crate::extension::{MANIFEST_SCHEMA, PluginOrder};
 use crate::html::PermittedHtml;
 use crate::ingress::{CorsRules, RateLimit};
+use crate::media::LibrarySources;
 use crate::menu::Menus;
 use crate::policy::ExtensionId;
 use crate::redirect::Redirects;
@@ -471,6 +472,7 @@ pub struct SiteConfiguration {
     feeds: FeedSettings,
     menus: Menus,
     regions: Regions,
+    library: LibrarySources,
 }
 
 impl SiteConfiguration {
@@ -504,6 +506,7 @@ impl SiteConfiguration {
             feeds: FeedSettings::default(),
             menus: Menus::default(),
             regions: Regions::default(),
+            library: LibrarySources::default(),
         }
     }
 
@@ -653,6 +656,18 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn menus(&self) -> &Menus {
         &self.menus
+    }
+
+    /// The same configuration with the sources of media `library` (specs/037-media-references data-model.md).
+    #[must_use]
+    pub fn with_library(self, library: LibrarySources) -> Self {
+        Self { library, ..self }
+    }
+
+    /// The sources of media that the site names. Whether their plugins are there is not known here.
+    #[must_use]
+    pub const fn library(&self) -> &LibrarySources {
+        &self.library
     }
 
     /// The same configuration with the widgets in `regions` (specs/035-theme-regions-widgets

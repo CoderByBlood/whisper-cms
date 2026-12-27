@@ -26,6 +26,8 @@ fn details(status: ContentStatus, date: Option<ContentDate>) -> Result<Details, 
         dates: Dates::new(date, None)?,
         excerpt: None,
         featured_image: None,
+        gallery: domain::media::Gallery::default(),
+        attachments: domain::media::Attachments::default(),
         template: None,
         terms: Assignments::default(),
     })

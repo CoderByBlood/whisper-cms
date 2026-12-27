@@ -102,6 +102,10 @@ fn paths_outside_the_tree_are_not_found() {
     for path in ["../content", "content/../site.toml", "/content"] {
         assert_eq!(files.entries(Path::new(path)), Err(ReadError::NotFound));
         assert_eq!(files.read(Path::new(path), 100), Err(ReadError::NotFound));
+        assert_eq!(
+            files.beginning(Path::new(path), 1),
+            Err(ReadError::NotFound)
+        );
     }
 }
 

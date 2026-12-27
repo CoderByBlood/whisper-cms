@@ -146,3 +146,27 @@ fn a_written_manifest_with_components_reads_back_as_the_same() {
         assert_eq!(read(&written).as_ref(), Ok(&first), "{written}");
     }
 }
+
+/// A provider with every key (specs/037-media-references).
+#[test]
+fn a_written_manifest_with_media_reads_back_as_the_same() {
+    let head = "schema = 1\nid = \"acme/shop\"\nversion = \"1.0.0\"\nkind = \"plugin\"\nhost_interface = \"^0.3.14\"\n\
+                [capabilities.serve-media]\nneed = \"required\"\n";
+    let least = "[media]\ndescription = \"\\\"Photos\\\"\"\naddress = \"https://a.example/{name}?a=1&b=2\"\n";
+    let variants =
+        "[media.variants]\nwidths = [16, 8192]\naddress = \"https://a.example/{width}/{name}\"\n";
+    let local = "[media.local]\naddress = \"https://a.example/{width}/{address}\"\n";
+    let values = "[media.values.account]\ndescription = \"\\\"x\\\"\"\n[media.values.zone]\ndescription = \"y\"\n";
+    let read =
+        |text: &str| parse_manifest(&TomlFiles, Path::new("extension.toml"), text.as_bytes());
+    for more in [
+        String::new(),
+        variants.to_owned(),
+        format!("{variants}{local}{values}"),
+    ] {
+        let first = read(&format!("{head}{least}{more}")).unwrap();
+        assert!(first.media.is_some());
+        let written = first.to_toml();
+        assert_eq!(read(&written).as_ref(), Ok(&first), "{written}");
+    }
+}

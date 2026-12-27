@@ -86,6 +86,7 @@ fn check(files: &FakeContentFiles, front_matter: &FakeFrontMatter) -> CheckedCon
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
         None,
     )

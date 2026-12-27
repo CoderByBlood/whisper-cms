@@ -20,6 +20,7 @@ use tracing::Span;
 
 use super::commit_content::CommitContent;
 use super::digest::Digested;
+use super::media::{Files, Referenced};
 use super::ports::{
     INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
     IndexedTerm, UsesNotShown,
@@ -30,9 +31,11 @@ use super::words::Texts;
 use crate::components::wrong_in_patterns;
 use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::content::{
-    CONTENT_DIRECTORY, ContentFiles, Formats, FrontMatter, SiteRules, check_content, split,
+    CONTENT_DIRECTORY, CheckedContent, ContentFiles, Formats, FrontMatter, SiteRules,
+    check_content, split,
 };
 use crate::markup::ContentMarkup;
+use crate::media::{PictureReader, files_by_source};
 use crate::policy::POLICY_DIRECTORY;
 use crate::repository::{GitError, READ_LIMIT, SiteRepository};
 use crate::telemetry::catalogue::{INDEX_ITEMS, INDEX_REBUILD_DURATION};
@@ -241,7 +244,7 @@ fn outcome(result: Result<(), &RebuildError>) -> &'static str {
 pub fn rebuild_index(
     repository: &impl SiteRepository,
     configurations: &impl ConfigurationFiles,
-    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup + PictureReader>,
     store: &impl IndexStore,
     metrics: &impl Metrics,
     rules: SiteRules<'_>,
@@ -267,7 +270,7 @@ pub fn rebuild_index(
 pub fn index_commit(
     content: &CommitContent<'_, impl SiteRepository>,
     configurations: &impl ConfigurationFiles,
-    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup + PictureReader>,
     store: &impl IndexStore,
     metrics: &impl Metrics,
     rules: SiteRules<'_>,
@@ -290,7 +293,7 @@ pub fn index_commit(
 pub fn index_files(
     (files, top): (&impl ContentFiles, &Path),
     commit: &CommitId,
-    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup + PictureReader>,
     store: &impl IndexStore,
     metrics: &impl Metrics,
     rules: SiteRules<'_>,
@@ -326,7 +329,7 @@ fn kept_of<R: SiteRepository>(
 /// commit it names. `kept` finds its redirects.
 fn build(
     (files, top, commit): (&impl ContentFiles, &Path, &CommitId),
-    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup + PictureReader>,
     store: &impl IndexStore,
     metrics: &impl Metrics,
     rules: SiteRules<'_>,
@@ -382,11 +385,7 @@ fn build(
         .map(|(item, address)| (item.id(), (visible_from(&pages, item), address)))
         .collect();
     let home = Address::home();
-    let mut linked: Linked<'_> = listed.iter().cloned().collect();
-    // Whoever sees the front page sees it at the home address, and so does a link to it.
-    if let Some((_, at)) = front.and_then(|front| linked.get_mut(&front.page())) {
-        *at = Some(&home);
-    }
+    let linked = with_front(listed.iter().cloned().collect(), front, &home);
     // Without a search page, no words are read.
     let texts = Texts {
         types: rules.types,
@@ -395,10 +394,12 @@ fn build(
     let searched = rules.permalinks.search.as_ref();
     let mut vocabulary = searched.map(|_| Vocabulary::new(rules.language));
     let mut mistakes = wrong_in_patterns(formats.markup, rules.markup(), &checked.patterns);
+    let mut media = Files::new(files, top, checked.media.clone(), formats.markup);
     for (item, (id, (visible_from, address))) in checked.set.items().zip(&listed) {
+        let mut media = Referenced::of(&mut media, item, rules.types.get(item.kind()));
         let body = body(files, &checked.files, item)?;
         let site = (&linked, &checked.patterns);
-        let content = final_content(formats.markup, rules, site, id, &body);
+        let content = final_content(formats.markup, rules, site, &mut media, id, &body);
         let content = content.map(|(content, wrong)| {
             mistakes += wrong;
             content
@@ -414,6 +415,7 @@ fn build(
             visible_from: *visible_from,
             terms: checked.terms.item_terms(id).to_vec(),
             address: address.cloned(),
+            media: media.all()?,
         };
         stored.and_then(|()| rebuild.put(&item, words.as_ref()))?;
     }
@@ -422,13 +424,8 @@ fn build(
     for redirect in &kept.redirects {
         rebuild.put_redirect(redirect)?;
     }
-    let build = IndexBuild {
-        not_shown: UsesNotShown {
-            mistakes: number(mistakes),
-            missing: number(checked.missing(rules.components)),
-        },
-        ..build_record(commit.clone(), rules, &checked.set, &kept)
-    };
+    let build = build_record(commit.clone(), rules, &checked.set, &kept);
+    let build = with_uses(build, &checked, mistakes, rules);
     Ok(Rebuilt {
         build: rebuild.commit(build)?,
         terms: number(terms.len()),
@@ -437,6 +434,19 @@ fn build(
         automatic: number(kept.automatic()),
         elapsed: Duration::ZERO,
     })
+}
+
+/// `linked`, with the page of `front` at `home`: whoever sees the front page sees it at the home address, and so does a
+/// link to it.
+fn with_front<'a>(
+    mut linked: Linked<'a>,
+    front: Option<&FrontPage>,
+    home: &'a Address,
+) -> Linked<'a> {
+    if let Some((_, at)) = front.and_then(|front| linked.get_mut(&front.page())) {
+        *at = Some(home);
+    }
+    linked
 }
 
 /// Runs `rebuild` in a span of its own with its outcome, and adds how long it took and, when it built
@@ -467,6 +477,26 @@ const fn kept_count(rebuilt: &Rebuilt) -> u64 {
 /// `count`, as reports give it.
 fn number(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
+}
+
+/// `build` with what `checked` uses and visitors get less of: components, of which `mistakes` are wrong, and
+/// media of libraries.
+fn with_uses(
+    build: IndexBuild,
+    checked: &CheckedContent,
+    mistakes: usize,
+    rules: SiteRules<'_>,
+) -> IndexBuild {
+    IndexBuild {
+        not_shown: UsesNotShown {
+            mistakes: number(mistakes),
+            missing: number(checked.missing(rules.components)),
+        },
+        from_library: { files_by_source(&checked.from_library).into_iter() }
+            .map(|(source, files)| (source.clone(), number(files.len())))
+            .collect(),
+        ..build
+    }
 }
 
 /// The record of an index of `set` and `kept`, at `commit` with `rules`.
@@ -501,6 +531,8 @@ fn build_record(
         redirects: rules.redirects.digest(rules.base),
         html: rules.html.digest(),
         components: rules.components.digest(),
+        library: rules.library.digest(),
+        from_library: BTreeMap::new(),
         not_shown: UsesNotShown::default(),
         former_page_bases: kept.page_bases.clone(),
         // The digest of nothing: the commit replaces it by that of what was put.

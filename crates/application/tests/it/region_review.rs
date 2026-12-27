@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use application::content::SiteRules;
 use application::extensions::{InstalledExtensions, check_installed};
 use application::index::{IndexError, IndexStore as _};
 use application::regions::{
@@ -319,7 +320,7 @@ fn listed(
     list_regions(
         &index,
         &checked.commit,
-        (&checked.site, domain::component::Components::NONE),
+        (&checked.site, SiteRules::of(&checked.site)),
         both,
         &FakeMarkup,
         asked,
@@ -510,7 +511,7 @@ fn a_read_that_fails_fails_the_list_and_the_search_for_what_is_wrong() {
         list_regions(
             &store(left),
             &checked.commit,
-            (&checked.site, domain::component::Components::NONE),
+            (&checked.site, SiteRules::of(&checked.site)),
             both,
             &FakeMarkup,
             asked,

@@ -1,6 +1,7 @@
 //! Content types: the built-in posts and pages, and those a site declares
 //! (specs/013-custom-content-types research R1–R4).
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -245,23 +246,24 @@ impl ContentType {
     }
 
     /// `fields` with the default of each field it does not give; a value it gives is kept as it
-    /// is.
+    /// is. They are copied only if a default is missing.
     #[must_use]
-    pub fn complete(&self, fields: &Fields) -> Fields {
-        let defaults = self.fields.iter().filter_map(|field| {
-            field
-                .options()
-                .default
-                .clone()
-                .map(|default| (field.name().clone(), default))
+    pub fn complete<'a>(&self, fields: &'a Fields) -> Cow<'a, Fields> {
+        let missing = self.fields.iter().filter_map(|field| {
+            let default = field.options().default.as_ref()?;
+            fields
+                .get(field.name())
+                .is_none()
+                .then_some((field.name(), default))
         });
-        defaults
-            .chain(
-                fields
-                    .iter()
-                    .map(|(name, value)| (name.clone(), value.clone())),
-            )
-            .collect()
+        let mut missing = missing.peekable();
+        if missing.peek().is_none() {
+            return Cow::Borrowed(fields);
+        }
+        let all = missing
+            .chain(fields.iter())
+            .map(|(name, value)| (name.clone(), value.clone()));
+        Cow::Owned(all.collect())
     }
 
     fn built_in(kind: ContentKind, name: &str) -> Self {

@@ -1,8 +1,27 @@
 //! The files that visitors ask for: those of the site's `media/` folder
 //! (specs/018-server-runtime research R7) and a theme's assets. Which file an address names, and as
-//! what type it is delivered.
+//! what type it is delivered. And the media that content references, in that folder or with a service
+//! (specs/037-media-references).
 
 use std::fmt;
+
+mod form;
+mod library;
+mod medium;
+mod provider;
+mod reference;
+mod turned;
+
+pub use form::{AddressFault, AddressForm, AddressOf, AddressProblem, SourceValue};
+pub use library::{Library, MediaPlugin, NotUsable, Shown, Variant};
+pub use medium::{Alt, Attachments, Gallery, LocalFacts, MediaText, Medium, PictureSize};
+pub use provider::{
+    LibrarySource, LibrarySources, MediaHosts, MediaProvider, ProviderValues, Widths,
+    WrittenVariants,
+};
+pub use reference::{LibraryName, MediaReference, MediumName, Sort};
+pub(crate) use reference::{after_library, https, is_mixed_up, library_in_body};
+pub use turned::turned;
 
 use unicode_normalization::UnicodeNormalization as _;
 

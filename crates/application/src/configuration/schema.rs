@@ -17,12 +17,16 @@ pub enum FieldKind {
     DateTime,
     /// An array of text values.
     StringArray,
+    /// An array of whole numbers.
+    IntegerArray,
     /// A table.
     Table,
     /// An array of tables.
     TableArray,
     /// An array whose values are texts or tables.
     StringOrTableArray,
+    /// Text or a table.
+    StringOrTable,
     /// A value of a custom field's own type, or a list of them.
     FieldValue,
 }
@@ -38,9 +42,11 @@ impl FieldKind {
             Self::Boolean => "boolean",
             Self::DateTime => "date-time",
             Self::StringArray => "array of strings",
+            Self::IntegerArray => "array of integers",
             Self::Table => "table",
             Self::TableArray => "array of tables",
             Self::StringOrTableArray => "array of strings or tables",
+            Self::StringOrTable => "string or table",
             Self::FieldValue => "the field's type",
         }
     }
@@ -55,9 +61,11 @@ impl FieldKind {
             Self::Boolean => "a boolean",
             Self::DateTime => "a date-time",
             Self::StringArray => "an array of strings",
+            Self::IntegerArray => "an array of integers",
             Self::Table => "a table",
             Self::TableArray => "an array of tables",
             Self::StringOrTableArray => "an array of strings or tables",
+            Self::StringOrTable => "a string or a table",
             Self::FieldValue => "a value of the field's type",
         }
     }
@@ -312,6 +320,20 @@ pub const SITE_SCHEMA: &[Field] = &[
         summary: "The widgets in each region of the theme, each a list of them, `[[regions.<region>]]`.",
     },
     Field {
+        name: "library",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The places outside the site where [media](media.md) are kept, each a `[library.<name>]` table; at most 32.",
+    },
+    Field {
+        name: "media.variants",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The name of the library that makes the variants of the pictures in `media/`.",
+    },
+    Field {
         name: "redirects",
         kind: FieldKind::TableArray,
         required: false,
@@ -378,6 +400,25 @@ pub const CORS_SCHEMA: &[Field] = &[
         required: true,
         default: None,
         summary: "The other websites, such as `https://app.example.com`, or `*` alone for every one.",
+    },
+];
+
+/// The settings of a place where media are kept, a `[library.<name>]` table of `site.toml`
+/// (specs/037-media-references contracts/configuration.md).
+pub const LIBRARY_SCHEMA: &[Field] = &[
+    Field {
+        name: "plugin",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The plugin that makes the addresses, such as `acme/photocloud`.",
+    },
+    Field {
+        name: "values",
+        kind: FieldKind::StringTable,
+        required: false,
+        default: None,
+        summary: "What the plugin asks for, such as the name of an account.",
     },
 ];
 
@@ -907,6 +948,8 @@ pub(crate) const SITE_SETTING_NAMES: &[&str] = &[
     "menus",
     "menu_locations",
     "regions",
+    "library",
+    "media",
     "redirects",
     "rate_limit",
     "cors",

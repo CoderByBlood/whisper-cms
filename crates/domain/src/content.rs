@@ -4,7 +4,6 @@
 mod date;
 mod field;
 mod id;
-mod image;
 mod item;
 mod kind;
 mod link;
@@ -22,7 +21,6 @@ mod written;
 pub use date::{ContentDate, Dates, WrittenDate};
 pub use field::{FieldDeclaration, FieldName, FieldOptions, FieldProblem, FieldRules, FieldType};
 pub use id::{ContentId, ContentKind, ContentPath};
-pub use image::FeaturedImage;
 pub use item::{ContentItem, ContentStatus, Details, Page, Post};
 pub use kind::{ContentType, ContentTypes, TypeSlug};
 pub use link::{LinkError, LinkTarget};

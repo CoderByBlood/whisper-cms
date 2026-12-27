@@ -214,8 +214,14 @@ fn reads<E: TemplateEngine>(engine: &E, names: &[(&TemplateName, &Path); 2]) -> 
         });
     let sources: Vec<_> = sources.collect();
     let compiled = engine.compile(TemplateLanguage::Jinja, &sources, &[]);
-    let read = compiled.map(|templates| engine.fields_read(&templates, "menus"));
-    let read = read.unwrap_or_default();
+    let read = compiled.map(|templates| {
+        let never = engine.never_named(&templates, &["menus", "gallery", "side"]);
+        (engine.fields_read(&templates, "menus"), never)
+    });
+    let (read, never) = read.unwrap_or_default();
+    if never != ["gallery"] {
+        return false;
+    }
     let told = read.iter().map(|one| {
         let place = (one.line, one.column);
         (&one.template, one.original, one.field.as_str(), place)
@@ -394,6 +400,27 @@ const JINJA: &[(&str, Theme, Ending)] = &[
              <p style=\"c:{{ accent|css }}\" STYLE='{{ n|css }}'>{{ accent|css }}",
         )],
         Ok("<style>a{b:#0a84ff 3 2.5}</style><p style=\"c:#0a84ff\" STYLE='3'>#0a84ff"),
+    ),
+    (
+        "`picture` gives the `<img>` of a medium, its text without an address, and nothing for a missing value",
+        &[(
+            "page",
+            "{{ medium|picture }}{{ medium|picture(sizes=\"50vw\", class=\"a\", loading=\"lazy\") }}\
+             {{ medium_gone|picture }}{{ none_such|picture }}<p title=\"{{ medium_gone|picture }}\">",
+        )],
+        Ok(
+            "<img src=\"/a.jpg\" alt=\"A &lt;b&gt;\" srcset=\"/s.jpg 320w, /a.jpg 800w\" width=\"800\" height=\"600\">\
+             <img src=\"/a.jpg\" alt=\"A &lt;b&gt;\" srcset=\"/s.jpg 320w, /a.jpg 800w\" width=\"800\" height=\"600\" \
+             sizes=\"50vw\" class=\"a\" loading=\"lazy\">A &lt;b&gt;<p title=\"A &lt;b&gt;\">",
+        ),
+    ),
+    (
+        "`file_size` gives a number of bytes in few digits, and nothing for a missing value",
+        &[(
+            "page",
+            "{{ n|file_size }} {{ 12345|file_size }}{{ none_such|file_size }}",
+        )],
+        Ok("3 B 12 KB"),
     ),
     (
         "`date` and `number`",
@@ -578,6 +605,22 @@ fn tree() -> Value {
     Value::list([first, node("e", Vec::new())])
 }
 
+/// A picture with everything that a medium can have.
+fn medium() -> Value {
+    let small = [
+        ("address", Value::text("/s.jpg")),
+        ("width", Value::Integer(320)),
+    ];
+    Value::fields([
+        ("name", Value::text("a.jpg")),
+        ("address", Value::text("/a.jpg")),
+        ("alt", Value::text("A <b>")),
+        ("width", Value::Integer(800)),
+        ("height", Value::Integer(600)),
+        ("variants", Value::list([Value::fields(small)])),
+    ])
+}
+
 /// The context of every case of [`JINJA`].
 fn context() -> Value {
     let text = Value::text;
@@ -608,6 +651,11 @@ fn context() -> Value {
                 ("body", Value::Html(html)),
                 ("date", text("2026-03-01T23:30:00Z")),
             ]),
+        ),
+        ("medium", medium()),
+        (
+            "medium_gone",
+            Value::fields([("name", text("a.jpg")), ("alt", text("A <b>"))]),
         ),
         ("evil", text("javascript:alert(1)")),
         ("accent", text("#0A84ff")),

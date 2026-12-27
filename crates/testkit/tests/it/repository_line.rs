@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use application::repository::{
-    BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials, SiteRepositories,
-    SiteRepository, TreeReadError,
+    Beginning, BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials,
+    SiteRepositories, SiteRepository, TreeReadError,
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::repository::{
@@ -137,6 +137,14 @@ impl SiteRepository for BrokenRepository {
         limit: u64,
     ) -> Result<Vec<u8>, TreeReadError> {
         self.inner.read(commit, path, limit)
+    }
+    fn beginning(
+        &self,
+        commit: &CommitId,
+        path: &RepositoryPath,
+        most: usize,
+    ) -> Result<Beginning, TreeReadError> {
+        self.inner.beginning(commit, path, most)
     }
 
     fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {

@@ -379,6 +379,16 @@ fn filters_and_tests_take_the_kinds_of_values_they_name() {
         ("{{ \"a\"|number }}", wrong(1, 8)),
         ("{{ half|number(21) }}", wrong(1, 9)),
         (
+            "{{ gone|file_size }}|{{ 0|file_size }}|{{ 999|file_size }}|{{ 1000|file_size }}|{{ 999999|file_size }}",
+            text("|0 B|999 B|1 KB|999 KB"),
+        ),
+        (
+            "{{ 1000000|file_size }}|{{ 2590000|file_size }}|{{ 999999999|file_size }}|{{ 7340000000|file_size }}",
+            text("1.0 MB|2.5 MB|999.9 MB|7.3 GB"),
+        ),
+        ("{{ \"a\"|file_size }}", wrong(1, 8)),
+        ("{{ half|file_size }}", wrong(1, 9)),
+        (
             "{{ \"b\" is in \"abc\" }} {{ \"ab\" is in xs }} {{ 3 is in xs }}",
             text("True True False"),
         ),

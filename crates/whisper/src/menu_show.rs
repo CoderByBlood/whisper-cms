@@ -79,21 +79,15 @@ pub fn run(args: &MenuShowArgs, metrics: &impl Metrics) -> ExitStatus {
         args.list.at.as_deref(),
         args.list.format,
         metrics,
-        |folder, store, commit, (site, components), moment| {
-            list_menus(
-                store,
-                commit,
-                (site, components),
-                moment,
-                args.name.as_deref(),
-            )
-            .map(|menus| Shown {
-                commit: commit.clone(),
-                moment,
-                menus,
-                places: Places::of(folder, site, metrics),
-            })
-            .map_err(Refusal::from)
+        |folder, store, commit, (site, rules), moment| {
+            list_menus(store, commit, (site, rules), moment, args.name.as_deref())
+                .map(|menus| Shown {
+                    commit: commit.clone(),
+                    moment,
+                    menus,
+                    places: Places::of(folder, site, metrics),
+                })
+                .map_err(Refusal::from)
         },
         human,
         written,

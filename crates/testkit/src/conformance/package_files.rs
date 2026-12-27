@@ -5,6 +5,7 @@ use std::path::Path;
 use application::configuration::ReadError;
 use application::content::{ContentEntry, ContentFiles};
 use application::extensions::{Entries, PackageFiles};
+use application::repository::Beginning;
 
 use super::content_files::{self, Tree};
 use super::verdict;
@@ -21,6 +22,11 @@ impl<F: PackageFiles> ContentFiles for AsContent<'_, F> {
 
     fn read(&self, path: &Path, limit: u64) -> Result<Vec<u8>, ReadError> {
         self.0.read(path, limit)
+    }
+
+    /// The port has no such method: what it reads, cut.
+    fn beginning(&self, path: &Path, most: usize) -> Result<Beginning, ReadError> {
+        { self.read(path, u64::MAX) }.map(|bytes| Beginning::of(bytes, most))
     }
 }
 

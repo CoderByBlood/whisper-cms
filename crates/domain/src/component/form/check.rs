@@ -213,7 +213,24 @@ impl Rules<'_> {
             let checked = self.attribute(name, attribute, value);
             checked.err().map(|fault| (*at, fault))
         });
-        input.into_iter().chain(twice).chain(each).collect()
+        let has_text = |value: &[Text]| {
+            let is_given = |name: &str| {
+                let value = self.values.iter().find(|one| one.name().as_str() == name);
+                value.is_none_or(|value| value.about().required || value.default().is_some())
+            };
+            value.is_empty() || { value.iter() }.any(|part| match part {
+                Text::Written(text) => text.is_empty() || !text.trim().is_empty(),
+                Text::Value(name, _) => is_given(name),
+            })
+        };
+        let no_text = name == "img" && !has("alt").is_some_and(|(_, _, value)| has_text(value));
+        let no_text = no_text.then(|| (has("alt").map_or(0, |(at, ..)| *at), FormFault::NoAlt));
+        input
+            .into_iter()
+            .chain(no_text)
+            .chain(twice)
+            .chain(each)
+            .collect()
     }
 
     /// Checks the `attribute` with `value` of the element `name`.

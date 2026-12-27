@@ -5,8 +5,9 @@ use std::path::Path;
 use domain::address::{Address, Addresses};
 use domain::component::{ComponentTag, Components, Found};
 use domain::configuration::SiteConfiguration;
+use domain::content::ContentItem;
 use domain::extension::{
-    Capability, EXTENSIONS_DIRECTORY, ExtensionKind, Manifest, PluginOrder, Templates,
+    Capability, EXTENSIONS_DIRECTORY, ExtensionKind, Manifest, PackagePath, PluginOrder, Templates,
 };
 use domain::policy::{ExtensionId, PolicySet};
 use domain::proposal::AcceptanceRules;
@@ -342,6 +343,65 @@ pub fn unused_forms(
         })
     };
     forms.into_iter().filter_map(notice).collect()
+}
+
+/// A notice for the galleries, and one for the attachments, that items of `content` have and that no template of
+/// the site's `theme` names. The packages `installed` are in the repository at `top`. A theme without templates
+/// gets none, as nobody can see what its code reads (specs/037-media-references research R12).
+#[must_use]
+pub fn media_not_shown(
+    top: &Path,
+    theme: Option<&ExtensionId>,
+    installed: &InstalledExtensions,
+    content: &CheckedContent,
+) -> Vec<Notice> {
+    let Some(theme) = theme else {
+        return Vec::new();
+    };
+    let child = { installed.children.iter() }.find(|child| child.child.0 == *theme);
+    let own = { installed.loaded.iter() }.find(|one| one.manifest().id() == theme);
+    let never = child.map_or_else(
+        || own.map_or_default(CheckedPackage::never_named),
+        |child| child.never_named.as_slice(),
+    );
+    let place = format!("{EXTENSIONS_DIRECTORY}/{theme}/{}", PackagePath::MANIFEST);
+    let file = { place.split('/') }.fold(top.to_owned(), |path, part| path.join(part));
+    let notice = |list: &&'static str| {
+        let has = |item: &&ContentItem| {
+            let details = item.details();
+            let media = match *list {
+                "gallery" => details.gallery.media(),
+                _ => details.attachments.media(),
+            };
+            !media.is_empty()
+        };
+        let mut items = content.set.items().filter(has);
+        let first = items.next()?.id();
+        let others = match items.count() {
+            0 => String::new(),
+            1 => " and one other item".to_owned(),
+            more => format!(" and {more} other items"),
+        };
+        let has = if others.is_empty() { "has" } else { "have" };
+        let what = if *list == "gallery" {
+            "a gallery"
+        } else {
+            "attachments"
+        };
+        Some(Notice {
+            code: NoticeCode::MediaNotShown,
+            file: file.clone(),
+            message: format!(
+                "`{first}`{others} {has} {what}, and no template of the theme `{theme}` names `{list}`, so \
+                 visitors do not see it"
+            ),
+            help: format!(
+                "show `item.{list}` in a template (docs/guide/templates.md), choose another theme, or put the \
+                 media into the text; if the theme's code gives them another name, nothing is wrong"
+            ),
+        })
+    };
+    never.iter().filter_map(notice).collect()
 }
 
 /// A notice for each plugin among `installed` that `policy` lets propose, and of which the `theme` of

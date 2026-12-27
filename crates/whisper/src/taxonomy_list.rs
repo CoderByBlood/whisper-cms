@@ -4,7 +4,6 @@
 
 use std::fmt::Write as _;
 
-use application::content::SiteRules;
 use application::telemetry::Metrics;
 use application::visibility::{ListedTaxonomy, ListedTerm, TermListing, list_terms};
 use domain::configuration::TimeZoneName;
@@ -21,14 +20,8 @@ pub fn run(args: &ContentListArgs, metrics: &impl Metrics) -> ExitStatus {
         args.at.as_deref(),
         args.format,
         metrics,
-        |store, commit, (site, components), moment| {
-            list_terms(
-                store,
-                commit,
-                SiteRules::of(site).with_components(components),
-                moment,
-            )
-            .map_err(Refusal::from)
+        |store, commit, (_, rules), moment| {
+            list_terms(store, commit, rules, moment).map_err(Refusal::from)
         },
         human,
         json,

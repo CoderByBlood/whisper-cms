@@ -16,6 +16,7 @@ use domain::repository::CommitId;
 use jiff::Timestamp;
 
 use super::addressed_items;
+use crate::content::with_sample_media;
 
 /// A site as one commit of its history has it.
 #[derive(Clone, Debug)]
@@ -85,6 +86,8 @@ impl PastSite {
                 .digest(self.settings.base_address()),
             html: domain::html::PermittedHtml::built_in().digest(),
             components: domain::component::Components::NONE.digest(),
+            library: domain::media::Library::NONE.digest(),
+            from_library: std::collections::BTreeMap::new(),
             not_shown: application::index::UsesNotShown::default(),
             language: None,
             former_page_bases: Vec::new(),
@@ -104,7 +107,9 @@ impl PastSite {
                 visible_from: self.visible_from(item),
                 terms: self.terms_of(item).item_terms(&item.id()).to_vec(),
                 address: None,
+                media: Vec::new(),
             })
+            .map(with_sample_media)
             .collect();
         addressed_items(build, &items)
     }

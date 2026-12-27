@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 use domain::address::{Address, ArchiveDate, PageNumber, Paged, Target};
 use domain::configuration::FeedText;
 use domain::content::{
-    ContentId, ContentItem, ContentKind, FeaturedImage, FieldValue, LinkTarget, TermId, TermPath,
+    ContentId, ContentItem, ContentKind, ContentTitle, FieldValue, TermId, TermPath,
 };
 use domain::feed::{Feed, FeedFormat, FeedLimits, FeedOf, Identity, xml_length};
+use domain::media::{Alt, MediaReference, Medium, PictureSize, Shown, Variant};
 use domain::template::{CleanedHtml, Decimal, Value};
 use domain::theme::PageKind;
 use domain::theme::hierarchy::Step;
@@ -233,7 +234,8 @@ where
         })
     }
 
-    /// The item `id`, which a page of `kind` shows, with [`Self::more`] if it is `for_theme`.
+    /// The item `id`, which a page of `kind` shows, with its [`Self::lists`], and with [`Self::more`] if it is
+    /// `for_theme`.
     fn shown_item(
         &self,
         kind: &PageKind,
@@ -252,7 +254,7 @@ where
         let item = item
             .map(|item| {
                 let more = for_theme.then(|| self.more(&item)).transpose()?;
-                let more = more.into_iter().flatten();
+                let more = more.into_iter().flatten().chain(self.lists(&item));
                 self.item_with(&item, Some(&mut usize::MAX.clone()), more)
             })
             .transpose()?;
@@ -318,7 +320,20 @@ where
         self.item_with(item, room, [])
     }
 
-    /// What the visible `item` has only on its own page: the address of the listing of its author, if
+    /// The gallery and the attachments of the visible `item`, which only its own page has.
+    fn lists(&self, item: &IndexedItem) -> [Named<'static>; 2] {
+        let details = item.item.details();
+        let list = |media: &[Medium]| {
+            let values = media.iter().map(|medium| self.medium(item, medium));
+            (!media.is_empty()).then(|| Value::list(values))
+        };
+        [
+            ("gallery", list(details.gallery.media())),
+            ("attachments", list(details.attachments.media())),
+        ]
+    }
+
+    /// What the visible `item` has only on its own page in a theme: the address of the listing of its author, if
     /// visitors see one, and the items that it is below, the highest first.
     fn more(&self, item: &IndexedItem) -> Result<[Named<'static>; 2], IndexError> {
         let kind = item.item.kind();
@@ -407,7 +422,8 @@ where
             }
         };
         let image = details.featured_image.as_ref();
-        let known: [Named<'_>; 17] = [
+        let (custom, media) = self.custom_fields(item)?;
+        let known: [Named<'_>; 19] = [
             ("kind", text(kind)),
             ("type", text(its_type.name())),
             ("title", text(details.title.as_str())),
@@ -418,10 +434,12 @@ where
             ("author", text(details.author.as_str())),
             ("excerpt", excerpt.and_then(|excerpt| text(&excerpt))),
             ("sticky", sticky),
-            ("image", image.map(|image| self.image(image))),
+            ("image", image.and_then(|image| self.image(image))),
+            ("picture", image.map(|image| self.medium(item, image))),
+            ("media", media),
             ("parent", parent),
             ("terms", Some(self.terms(&item.terms)?)),
-            ("fields", Some(self.custom_fields(item)?)),
+            ("fields", Some(custom)),
             ("identity", identity.and_then(|one| text(one.as_str()))),
             ("summary", summary),
             ("body", html),
@@ -444,15 +462,73 @@ where
         ])
     }
 
+    /// What is known of `medium`, which `item` references (specs/037-media-references/contracts/host-interface.md).
+    fn medium(&self, item: &IndexedItem, medium: &Medium) -> Value {
+        let reference = medium.reference();
+        let facts = reference.file();
+        let facts = facts.as_ref().and_then(|file| item.facts(file));
+        let pixels = medium.pixels().or_else(|| facts?.pixels);
+        let decorative = match medium.alt() {
+            Alt::Text(_) => Some(false),
+            Alt::Decorative => Some(true),
+            Alt::Missing => None,
+        };
+        let shown = self.shown(medium, pixels);
+        let variants = shown.as_ref().map_or_default(|shown| {
+            let one = |variant: &Variant| {
+                fields([
+                    ("address", text(&variant.address)),
+                    ("width", number(variant.width)),
+                ])
+            };
+            shown.variants.iter().map(one).collect::<Vec<_>>()
+        });
+        let alt = medium.alt().text().or(decorative.map(|_| ""));
+        let name = medium.name().map(ContentTitle::as_str);
+        fields([
+            ("address", shown.and_then(|shown| text(&shown.address))),
+            ("alt", alt.and_then(text)),
+            ("decorative", decorative.map(Value::Bool)),
+            (
+                "caption",
+                medium.caption().and_then(|one| text(one.as_str())),
+            ),
+            ("name", text(name.unwrap_or(reference.file_name()))),
+            (
+                "type",
+                // Without a parameter, such as `charset`, which says nothing to people.
+                { reference.media_type() }
+                    .and_then(|one| one.name().split(';').next().and_then(text)),
+            ),
+            ("size", facts.and_then(|facts| number(facts.bytes))),
+            ("width", pixels.and_then(|pixels| number(pixels.width()))),
+            ("height", pixels.and_then(|pixels| number(pixels.height()))),
+            (
+                "variants",
+                (!variants.is_empty()).then(|| Value::list(variants)),
+            ),
+        ])
+    }
+
+    /// What visitors get for `medium`, a picture with `pixels` as far as they are known.
+    fn shown(&self, medium: &Medium, pixels: Option<PictureSize>) -> Option<Shown> {
+        let reference = medium.reference();
+        let shown = self
+            .library
+            .shown(reference, pixels, self.site.base_address())?;
+        Some(match reference {
+            MediaReference::Local(_) => Shown {
+                address: self.written(shown.address),
+                ..shown
+            },
+            _ => shown,
+        })
+    }
+
     /// Where `image` is.
-    fn image(&self, image: &FeaturedImage) -> Value {
-        match image {
-            FeaturedImage::Media(path) => {
-                let base = self.site.base_address();
-                Value::text(&self.written(LinkTarget::image_address(path, base)))
-            }
-            FeaturedImage::Address(address) => Value::text(address),
-        }
+    fn image(&self, image: &Medium) -> Option<Value> {
+        self.shown(image, None)
+            .and_then(|shown| text(&shown.address))
     }
 
     /// The terms `ids`, by their taxonomies.
@@ -507,14 +583,31 @@ where
         }))
     }
 
-    /// The declared fields of `item`, those it does not give with their defaults.
-    fn custom_fields(&self, item: &IndexedItem) -> Result<Value, IndexError> {
+    /// The declared fields of `item`, those it does not give with their defaults; and those that are media once more,
+    /// as media, if there are any.
+    fn custom_fields(&self, item: &IndexedItem) -> Result<(Value, Option<Value>), IndexError> {
         let given = self.visitors().completed(item);
+        let media: Vec<Named<'_>> = { given.iter() }
+            .filter_map(|(name, value)| Some((name.as_str(), Some(self.media(item, value)?))))
+            .collect();
         let named = given
             .iter()
             .map(|(name, value)| self.field(value).map(|value| (name.as_str(), value)))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(fields(named))
+        let media = (!media.is_empty()).then(|| fields(media));
+        Ok((fields(named), media))
+    }
+
+    /// The value `value` of a field of `item` as a medium, or a list of them; `None` if it is none.
+    fn media(&self, item: &IndexedItem, value: &FieldValue) -> Option<Value> {
+        match value {
+            FieldValue::Media(medium) => Some(self.medium(item, medium)),
+            FieldValue::List(values) => {
+                let media = values.iter().map(|value| self.media(item, value));
+                media.collect::<Option<Vec<_>>>().map(Value::list)
+            }
+            _ => None,
+        }
     }
 
     /// The value `value` of a field. A reference to an item that visitors do not see has none.
@@ -526,7 +619,7 @@ where
             FieldValue::Boolean(truth) => Some(Value::Bool(*truth)),
             FieldValue::Date(date) => text(&date.instant().to_string()),
             FieldValue::Choice(one) | FieldValue::Address(one) => text(one),
-            FieldValue::Media(image) => Some(self.image(image)),
+            FieldValue::Media(image) => self.image(image),
             FieldValue::Reference(id) => self.linked(id)?,
             FieldValue::List(values) => {
                 let values = values

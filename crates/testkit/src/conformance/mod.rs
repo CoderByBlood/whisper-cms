@@ -29,6 +29,7 @@ pub mod module_reader;
 pub mod package_files;
 pub mod package_place;
 pub mod package_seal;
+pub mod picture_reader;
 pub mod policy_engine;
 pub mod proposing;
 pub mod rendered_items;

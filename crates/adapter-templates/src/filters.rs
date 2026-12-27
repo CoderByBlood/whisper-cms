@@ -9,6 +9,7 @@ use minijinja::{Environment, Error, ErrorKind, State};
 
 use crate::escape::{charge, css, percent, text};
 use crate::object::{ASSETS, Addresses, Html, Pair, ZONE, Zone};
+use crate::picture::picture;
 
 /// The most decimals that `number` shows.
 const DECIMALS: usize = 20;
@@ -43,6 +44,8 @@ pub(crate) fn register(environment: &mut Environment<'_>) {
         changed(state, value, |text| percent(text, b"-._~"))
     });
     environment.add_filter("css", css);
+    environment.add_filter("picture", picture);
+    environment.add_filter("file_size", file_size);
     environment.add_filter("escape", Value::clone);
     environment.add_filter("e", Value::clone);
     environment.add_test("defined", |value: &Value| !value.is_undefined());
@@ -69,7 +72,7 @@ pub(crate) fn wrong(what: &str) -> Error {
 }
 
 /// The text of a value that has one: text, a number, true or false, cleaned HTML, or nothing.
-fn textual(value: &Value) -> Result<Cow<'_, str>, Error> {
+pub(crate) fn textual(value: &Value) -> Result<Cow<'_, str>, Error> {
     match value.kind() {
         ValueKind::Seq | ValueKind::Map | ValueKind::Iterable | ValueKind::Bytes => {
             Err(wrong("a list or fields"))
@@ -226,6 +229,29 @@ fn number(state: &State<'_, '_>, value: &Value, decimals: Option<usize>) -> Resu
             decimals,
             f64::try_from(value.clone()).unwrap_or_default()
         ),
+    };
+    charge(state, shown.len()).map(|()| Value::from(shown))
+}
+
+/// A number of bytes as people say it, in units of a thousand: `59 B`, `12 KB`, `2.5 MB`.
+fn file_size(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
+    if value.is_undefined() || value.is_none() {
+        return Ok(Value::from(""));
+    }
+    let bytes = value
+        .is_integer()
+        .then(|| u64::try_from(value.clone()).ok());
+    let bytes = bytes.flatten();
+    let bytes = bytes.ok_or_else(|| wrong("a value that is not a whole number of bytes"))?;
+    let tenths = |unit: u64| {
+        let all = bytes / (unit / 10);
+        format!("{}.{}", all / 10, all % 10)
+    };
+    let shown = match bytes {
+        0..1_000 => format!("{bytes} B"),
+        1_000..1_000_000 => format!("{} KB", bytes / 1_000),
+        1_000_000..1_000_000_000 => format!("{} MB", tenths(1_000_000)),
+        _ => format!("{} GB", tenths(1_000_000_000)),
     };
     charge(state, shown.len()).map(|()| Value::from(shown))
 }

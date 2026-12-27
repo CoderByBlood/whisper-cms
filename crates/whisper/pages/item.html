@@ -10,6 +10,32 @@
 <h1>{{ found.item.title }}</h1>
 <p class="quiet">
 {%- if found.item.date %}<time datetime="{{ found.item.date }}">{{ found.item.date|date("%-d %B %Y") }}</time> · {% endif %}{{ found.item.author }}</p>
+{%- if found.item.picture %}
+{%- with picture = found.item.picture|picture(sizes="(min-width: 42rem) 39rem, calc(100vw - 3rem)") %}
+{%- if picture %}
+<p>{{ picture }}</p>
+{%- endif %}
+{%- endwith %}
+{%- endif %}
 {{ found.item.body }}
+{%- if found.item.gallery %}
+{%- for one in found.item.gallery %}
+{%- with picture = one|picture(sizes="(min-width: 42rem) 39rem, calc(100vw - 3rem)", loading="lazy") %}
+{%- if picture or one.caption %}
+<figure>{{ picture }}{% if one.caption %}<figcaption>{{ one.caption }}</figcaption>{% endif %}</figure>
+{%- endif %}
+{%- endwith %}
+{%- endfor %}
+{%- endif %}
+{%- if found.item.attachments %}
+<h2>Files</h2>
+<ul>
+{%- for one in found.item.attachments %}
+<li>{% if one.address %}<a href="{{ one.address }}">{{ one.name }}</a>{% else %}{{ one.name }}{% endif %}
+{%- if one.type or one.size %} <span class="quiet">({{ one.type }}{% if one.type and one.size %}, {% endif %}{{ one.size|file_size }})</span>{% endif %}
+{%- if one.caption %}<br>{{ one.caption }}{% endif %}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
 </article>
 {% endblock %}

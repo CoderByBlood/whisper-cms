@@ -111,6 +111,7 @@ fn shown(
         index,
         site: &site,
         components: &SHOP,
+        library: domain::media::Library::NONE,
         about: &AboutSite::default(),
         rendered: &FakeRenderedItems::new(0),
         markup: &markup,

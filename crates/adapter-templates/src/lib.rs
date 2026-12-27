@@ -16,6 +16,7 @@ mod html;
 mod lex;
 mod object;
 mod parse;
+mod picture;
 mod rewrite;
 mod state;
 mod xml;
@@ -228,6 +229,15 @@ impl TemplateEngine for Templates {
             reads.collect::<Vec<_>>()
         });
         reads.collect()
+    }
+
+    fn never_named<'w>(&self, templates: &Compiled, words: &[&'w str]) -> Vec<&'w str> {
+        let mut left = words.to_vec();
+        for source in templates.sources.values().filter(|source| !source.original) {
+            let items = lex::lex(&source.text).unwrap_or_default();
+            left.retain(|word| !parse::names(&items, word));
+        }
+        left
     }
 }
 

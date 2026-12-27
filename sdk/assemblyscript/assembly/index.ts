@@ -1,6 +1,6 @@
 /**
  * The WhisperCMS extension SDK for AssemblyScript: the typed events and commands of host interface
- * 0.3.13, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
+ * 0.3.14, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
  * specs/025-theme-runtime/contracts/sdk-assemblyscript.md).
  *
  * A plugin's `assembly/index.ts` exports a function for each event that it handles, named after
@@ -64,6 +64,8 @@ export {
   Link,
   Listing,
   ListingLink,
+  Media,
+  Medium,
   MenuEntry,
   MenuState,
   Named,
@@ -72,5 +74,6 @@ export {
   Request,
   SiteFacts,
   Term,
+  Variant,
 } from "./theme";
 export { Items, site } from "./site";

@@ -149,6 +149,39 @@ fn components_come_from_package_json() -> Result<(), String> {
     Ok(())
 }
 
+/// specs/037-media-references contracts/sdk.md: media with or without components.
+#[test]
+fn media_come_from_package_json() -> Result<(), String> {
+    let root = scratch()?;
+    let read = |whispercms: &str| -> Result<_, String> {
+        let package = format!("{{\"version\": \"1.0.0\", \"whispercms\": {{{whispercms}}}}}");
+        write(root.path(), &[("package.json", &package)])?;
+        Ok(Compilers::default().settings(root.path(), Language::AssemblyScript))
+    };
+    let media = "\"media\": {\"description\": \"Photos\", \"address\": \"https://{account}.a.example/{name}\", \
+                 \"values\": {\"account\": {\"description\": \"x\"}}}";
+    let key = "\"components\": {\"key\": {\"description\": \"x\", \"form\": \"<p>x</p>\"}}";
+    for (said, components) in [(media.to_owned(), 0), (format!("{key}, {media}"), 1)] {
+        let settings = read(&said)?.map_err(|error| format!("{error:?}"))?;
+        assert_eq!(settings.components.all().len(), components);
+        let hosts = settings
+            .media
+            .as_ref()
+            .map(domain::media::MediaProvider::hosts);
+        assert_eq!(hosts, Some(["{account}.a.example"].into()));
+    }
+    let wrong = media.replace("{name}", "{nam}");
+    let Err(ToolchainError::Refused { reason }) = read(&wrong)? else {
+        return Err("a wrong address was read".to_owned());
+    };
+    assert!(
+        reason.starts_with("`whispercms.media.address`, character "),
+        "{reason}"
+    );
+    assert!(reason.ends_with("did you mean `{name}`?"), "{reason}");
+    Ok(())
+}
+
 /// specs/025-theme-runtime contracts/sdk-assemblyscript.md: what `package.json` says of routes.
 #[test]
 fn mistakes_in_the_routes_of_a_theme_are_refused_naming_them() -> Result<(), String> {

@@ -11,9 +11,10 @@ use domain::content::{
     TaxonomySlug, Term, TermId, TypeSlug, VisibleFrom,
 };
 use domain::html::RenderedContent;
+use domain::media::{LibraryName, LocalFacts};
 use domain::policy::IdentityName;
 use domain::redirect::StoredRedirect;
-use domain::repository::CommitId;
+use domain::repository::{CommitId, RepositoryPath};
 use domain::search::{ItemWords, Language};
 use jiff::Timestamp;
 
@@ -29,8 +30,9 @@ use super::{FieldQuery, Matches, Search};
 /// R7); version 8 adds the digest of what the index holds (specs/018-server-runtime research R5);
 /// version 10 is an index of `tantivy` (specs/030-site-search research R15); version 11 keeps the
 /// segment of feeds in its build record (specs/031-feeds research R3); version 12 sorts by a field by
-/// the tags of its values, without lists of their own (docs/arc42 AD-055).
-pub const INDEX_SCHEMA_VERSION: u32 = 14;
+/// the tags of its values, without lists of their own (docs/arc42 AD-055); version 15 keeps the media of items, with
+/// what is known of the files among them (specs/037-media-references research R10).
+pub const INDEX_SCHEMA_VERSION: u32 = 15;
 
 /// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
 /// moment (specs/030-site-search research R17).
@@ -61,6 +63,9 @@ pub struct IndexedItem {
     /// Its canonical address, if its kind's structure gives it one
     /// (specs/014-permalinks-url-resolution data-model.md).
     pub address: Option<Address>,
+    /// What is known of the files in `media/` that it and its body reference, by their paths, each once
+    /// (specs/037-media-references research R10).
+    pub media: Vec<LocalFacts>,
 }
 
 impl IndexedItem {
@@ -83,7 +88,15 @@ impl IndexedItem {
             visible_from,
             terms: Vec::new(),
             address: None,
+            media: Vec::new(),
         }
+    }
+
+    /// What is known of the file `path`, from the top of the repository.
+    #[must_use]
+    pub fn facts(&self, path: &RepositoryPath) -> Option<&LocalFacts> {
+        let at = self.media.binary_search_by(|facts| facts.path.cmp(path));
+        at.ok().and_then(|at| self.media.get(at))
     }
 
     /// The same item with its canonical `address`.
@@ -175,6 +188,11 @@ pub struct IndexBuild {
     /// The digest of the components in force (`Components::digest`), with which the stored content was made
     /// (specs/036-content-components research R9).
     pub components: Fingerprint,
+    /// The digest of the sources of media (`Library::digest`), with which the stored content was made
+    /// (specs/037-media-references research R10).
+    pub library: Fingerprint,
+    /// In how many files of the content each source of media is used, whether it can be used or not.
+    pub from_library: BTreeMap<LibraryName, u64>,
     /// What visitors do not get of the components and patterns.
     pub not_shown: UsesNotShown,
     /// The words before the number of a page that earlier commits used, the last one first,

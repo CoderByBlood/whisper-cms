@@ -8,6 +8,7 @@ use application::extensions::{Call, During, Invocation, LineLevel, LogLine};
 use domain::configuration::BaseAddress;
 use domain::content::{FieldRules, Written};
 use domain::extension::{Access, Capability, Ending, EntryPoint, InvocationLimits, Need};
+use domain::media::Library;
 use domain::setting::{
     About, SettingDeclaration, SettingDeclarations, SettingName, SettingType, Settings,
 };
@@ -36,7 +37,7 @@ fn settings(note: &str) -> Option<Settings> {
     let declared = SettingDeclarations::new(all).unwrap_or_default();
     let (values, _) = declared.read(&[(NOTE, Written::Text(note))]);
     let base = BaseAddress::parse("https://example.org/").ok();
-    base.and_then(|base| Settings::new(&declared, &values, &base).ok())
+    base.and_then(|base| Settings::new(&declared, &values, &base, Library::NONE).ok())
 }
 
 /// The access of an extension that asks to write to the log and to read its settings, in which `note` is

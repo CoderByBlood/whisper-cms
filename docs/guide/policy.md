@@ -283,6 +283,7 @@ capabilities = ["log"]
 | `grants.<id>` | table | yes | — | An extension, `publisher/name`; the file must name at least one. |
 | `grants.<id>.capabilities` | array of strings | yes | — | The capabilities that the site grants the extension, at least one. |
 | `grants.<id>.scripts` | array of strings | no | — | The addresses that its scripts may come from, 1 to 20; needed with `add-scripts`, and only with it. |
+| `grants.<id>.media` | array of strings | no | — | The hosts that its media may come from, 1 to 20; needed with `serve-media`, and only with it. |
 | `grants.<id>.services` | array of strings or tables | no | — | The services that it may call, 1 to 20, each a host or a table with the settings below; needed with `call-services`, and only with it. |
 | `grants.<id>.services.host` | string | yes | — | The service's host, with its port if that is not 443. |
 | `grants.<id>.services.internal` | boolean | no | `false` | Whether the host may have addresses of the server's own network. |
@@ -306,6 +307,9 @@ endpoints, or hears events of other plugins, that includes what these tell of yo
 says it is for, the key it needs, and the line that grants it. Grant only services that you trust with this. `wait-for-services` lets its endpoints make a caller wait, for at most 3 seconds, until a
 service with `wait = true` has answered; pages never wait. `internal = true` lets the plugin reach a machine in your own network, so give it only to a service that is meant to be there
 ([calling services](extensions.md#calling-services)).
+
+`serve-media` lets visitors load [media](media.md#media-with-a-service) from the hosts in `media`, and from no others. Each of these hosts learns the network
+addresses of your visitors, and often which page they read. No code of the plugin runs for that.
 
 `read-settings` lets an extension read the [settings](extensions.md#settings) that you give it in `settings/<publisher>/<name>/`, and nothing else. An extension that
 needs them is not loaded without the grant.

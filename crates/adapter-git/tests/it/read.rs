@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use adapter_git::GixRepository;
-use application::repository::{SiteRepositories, SiteRepository, TreeReadError};
+use application::repository::{Beginning, SiteRepositories, SiteRepository, TreeReadError};
 use domain::repository::{CommitId, EntryKind, RepositoryPath};
 use objects::{id, loose, unpack, writable};
 use support::GitFixture;
@@ -346,6 +346,26 @@ fn a_directory_is_read_once_for_the_files_read_from_it_one_after_the_other() {
     assert_eq!(site(&main).unwrap(), b"production\n");
 }
 
+/// An index reads the beginnings of pictures between the posts that show them. When both used one memory, ten thousand
+/// posts in one directory had it read again for each.
+#[test]
+fn the_beginning_of_a_file_makes_no_other_directory_be_read_again() {
+    let (fixture, path, [main, ..]) = cloned();
+    unpack(&fixture, &path);
+    let root = loose(&path, &id(&fixture, &path, "main^{tree}"));
+    let clone = open(&fixture, &path);
+    let site = || clone.read(&main, &at("site.toml"), 1024);
+    assert_eq!(site().unwrap(), b"production\n");
+    let begun = clone.beginning(&main, &at("content/post.md"), 2).unwrap();
+    assert_eq!(begun.bytes, b"po");
+    // Gone from the disk, so that only what was kept can answer.
+    writable(&root);
+    fs::remove_file(&root).unwrap();
+    assert_eq!(site().unwrap(), b"production\n");
+    let again = clone.beginning(&main, &at("content/post.md"), 2).unwrap();
+    assert_eq!(again.bytes, b"po");
+}
+
 #[test]
 fn the_root_is_not_a_file() {
     let (fixture, path, [main, _, _]) = cloned();
@@ -390,4 +410,82 @@ fn files_that_a_pack_stores_as_differences_are_read_whole_however_many_there_are
         assert!(read(&short) == text(index, 100_000), "{short}");
         assert!(index >= 3 || read(&long) == text(index, 200_000), "{long}");
     }
+}
+
+/// Checks that the beginnings of `name` in `commit` are those of `bytes`.
+fn begins(clone: &GixRepository, commit: &CommitId, name: &str, bytes: &[u8]) {
+    for most in [0, 1, 3, 1000, 70_000, bytes.len(), bytes.len() + 1, 1 << 20] {
+        let beginning = clone.beginning(commit, &at(name), most).unwrap();
+        let expected = Beginning::of(bytes.to_vec(), most);
+        assert!(beginning == expected, "{name}, {most}");
+    }
+}
+
+#[test]
+fn the_beginning_of_a_file_is_the_same_however_git_keeps_it() {
+    let (fixture, path, _) = cloned();
+    let photo = [b"photo".to_vec(), noise(300_000)].concat();
+    // Alike, so that a pack keeps one as its difference from the other.
+    let other = [photo.clone(), b"the end".to_vec()].concat();
+    let text = "words, words\n".repeat(20_000).into_bytes();
+    let files = [
+        ("photo.jpg", photo),
+        ("other.jpg", other),
+        ("text.md", text),
+        ("empty.md", Vec::new()),
+    ];
+    for (name, bytes) in &files {
+        fs::write(path.join(name), bytes).unwrap();
+    }
+    let git = |arguments: &[&str]| fixture.git.run(&path, arguments).unwrap();
+    let _ = git(&["add", "photo.jpg", "other.jpg", "text.md", "empty.md"]);
+    let _ = git(&["commit", "--quiet", "--message", "photos"]);
+    let commit = CommitId::parse(&id(&fixture, &path, "HEAD")).unwrap();
+    let early = open(&fixture, &path);
+    let check = |clone: &GixRepository| {
+        for (name, bytes) in &files {
+            begins(clone, &commit, name, bytes);
+        }
+    };
+    check(&early);
+    // In a pack of their own beside the one that was cloned, and then all in one, as differences.
+    for arguments in [
+        &["repack", "-d", "--quiet"][..],
+        &["repack", "-a", "-d", "-f", "--quiet"],
+    ] {
+        let _ = git(arguments);
+        // One that was opened before looks for what is new.
+        check(&early);
+        check(&open(&fixture, &path));
+    }
+    let clone = open(&fixture, &path);
+    check(&clone);
+    for (name, refused) in [
+        ("none.jpg", TreeReadError::NotFound),
+        ("content", TreeReadError::NotAFile(EntryKind::Directory)),
+        ("link", TreeReadError::NotAFile(EntryKind::Link)),
+    ] {
+        assert_eq!(clone.beginning(&commit, &at(name), 10), Err(refused));
+    }
+    let shown = format!("{clone:?}");
+    assert!(shown.contains(".idx"), "{shown}");
+}
+
+#[test]
+fn a_file_whose_beginning_is_damaged_is_read_by_what_git_says_of_it() {
+    let (fixture, path, [main, _, _]) = cloned();
+    unpack(&fixture, &path);
+    let file = loose(&path, &id(&fixture, &path, "main:large.bin"));
+    writable(&file);
+    let bytes = fs::read(&file).unwrap();
+    // Damaged after its beginning: that is still known.
+    fs::write(&file, bytes.get(..30_000).unwrap()).unwrap();
+    let clone = open(&fixture, &path);
+    let beginning = clone.beginning(&main, &at("large.bin"), 1000).unwrap();
+    assert_eq!(beginning, Beginning::of(noise(64 * 1024), 1000));
+    let whole = clone.beginning(&main, &at("large.bin"), 1 << 20);
+    assert!(matches!(whole, Err(TreeReadError::Git(_))), "{whole:?}");
+    fs::remove_file(&file).unwrap();
+    let gone = open(&fixture, &path).beginning(&main, &at("large.bin"), 1000);
+    assert!(matches!(gone, Err(TreeReadError::Git(_))), "{gone:?}");
 }

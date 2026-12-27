@@ -61,13 +61,15 @@ pub fn rss(identities: &[&str]) -> String {
 /// The site with two posts of a term and one that has none, whose theme has `routes`, makes `xml` of the
 /// template `feed.xml`, asks for `lookups`, and gives `results`.
 pub fn feeding(routes: &[&str], xml: &str, lookups: &[&str], results: Vec<Invocation>) -> Served {
-    let terms = "categories = [\"news\"]\nfeatured_image = \"2026/cat.png\"";
+    let terms =
+        "categories = [\"news\"]\nfeatured_image = { file = \"2026/cat.png\", alt = \"A cat\" }";
     let news = "[[terms]]\npath = \"news\"\nname = \"News\"\n";
     let mut served = site(&[
         ("content/taxonomies/categories.toml", news),
         ("content/posts/a.md", &post("A", 2, terms, "Hi [B](b.md)\n")),
         ("content/posts/b.md", &post("B", 3, terms, "Ho\n")),
         ("content/posts/other.md", &post("Other", 4, "", "Hey\n")),
+        ("media/2026/cat.png", "picture"),
     ]);
     let name = TemplateName::new("feed.xml").unwrap();
     served.themes.engine = FakeTemplates::default().rendering(&name, xml);

@@ -140,7 +140,7 @@ proptest! {
         if let Ok((declared, base)) = declare() {
             let (values, problems) = declared.read(&[("one", value)]);
             prop_assert!(problems.is_empty() || values == FileValues::default());
-            let settings = Settings::new(&declared, &values, &base);
+            let settings = Settings::new(&declared, &values, &base, domain::media::Library::NONE);
             let settings = settings.map_err(|_| TestCaseError::fail("a small value that is not needed"))?;
             if let Reading::Value(text) = settings.read("one") {
                 let json: serde_json::Value = serde_json::from_str(text)

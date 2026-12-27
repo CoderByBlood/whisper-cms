@@ -3,7 +3,7 @@
 
 use domain::configuration::InvalidValue;
 use domain::content::{
-    ContentId, ContentKind, ContentPath, ContentStatus, ContentTitle, Excerpt, FeaturedImage, Slug,
+    ContentId, ContentKind, ContentPath, ContentStatus, ContentTitle, Excerpt, Slug,
 };
 use domain::policy::Status;
 
@@ -182,46 +182,6 @@ fn excerpts_are_trimmed_plain_text() -> TestResult {
     );
     assert_eq!(Excerpt::new(" \n "), Err(InvalidValue::Empty));
     assert_eq!(Excerpt::new("a\tb"), Err(InvalidValue::ControlCharacter));
-    Ok(())
-}
-
-#[test]
-fn featured_images_are_media_paths_or_https_addresses() -> TestResult {
-    let media = FeaturedImage::parse("2026/photo.jpg")?;
-    assert!(matches!(&media, FeaturedImage::Media(path) if path.as_str() == "2026/photo.jpg"));
-    assert_eq!(media.as_str(), "2026/photo.jpg");
-    let address = FeaturedImage::parse("https://cdn.example.com/a.png?w=1")?;
-    assert!(matches!(address, FeaturedImage::Address(_)));
-    assert_eq!(address.as_str(), "https://cdn.example.com/a.png?w=1");
-    for bad in ["../secret.png", "/etc/passwd", "a\\b.png", "", "a b.png "] {
-        assert!(FeaturedImage::parse(bad).is_err(), "{bad:?}");
-    }
-    assert_eq!(
-        FeaturedImage::parse("http://example.com/a.png"),
-        Err(InvalidValue::Scheme {
-            allowed: &["https"]
-        })
-    );
-    assert_eq!(
-        FeaturedImage::parse("https://user:pw@example.com/a.png"),
-        Err(InvalidValue::Credentials)
-    );
-    assert_eq!(
-        FeaturedImage::parse("https://"),
-        Err(InvalidValue::FeaturedImage)
-    );
-    assert_eq!(
-        FeaturedImage::parse(" https://example.com/a.png"),
-        Err(InvalidValue::FeaturedImage)
-    );
-    assert_eq!(
-        FeaturedImage::parse(&format!("https://example.com/{}", "a".repeat(2048))),
-        Err(InvalidValue::TooLong {
-            max: 2048,
-            found: 2068
-        })
-    );
-    assert!(InvalidValue::FeaturedImage.to_string().contains("media/"));
     Ok(())
 }
 

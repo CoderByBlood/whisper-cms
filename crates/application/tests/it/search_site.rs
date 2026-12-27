@@ -3,6 +3,7 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use application::content::SiteRules;
 use application::index::IndexError;
 use application::search::{SearchReport, SiteQuestion, SiteSearchError, search_site};
 use application::visibility::ListError;
@@ -40,11 +41,12 @@ fn searched(
         limit: 20,
     };
     let store = FailingStore { store, left };
+    let site = settings(toml);
     let metrics = FakeMetrics::default();
     search_site(
         &store,
         commit,
-        (&settings(toml), domain::component::Components::NONE),
+        (&site, SiteRules::of(&site)),
         moment(),
         &question,
         &metrics,

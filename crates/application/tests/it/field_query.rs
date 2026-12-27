@@ -82,6 +82,8 @@ fn build() -> IndexBuild {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
@@ -486,8 +488,7 @@ fn sort_bytes_order_values_as_queries_do() {
     let custom = |slug: &str| ContentKind::Custom(TypeSlug::new(slug).unwrap());
     let decimal = |value: f64| FieldValue::Decimal(Decimal::new(value).unwrap());
     let long = |value: &str| FieldValue::LongText(FieldText::new(value).unwrap());
-    let media =
-        |value: &str| FieldValue::Media(domain::content::FeaturedImage::parse(value).unwrap());
+    let media = |value: &str| FieldValue::Media(testkit::content::medium(value, "x").unwrap());
     let address = |value: &str| FieldValue::address(value).unwrap();
     let list = |values: &[i64]| {
         FieldValue::List(values.iter().copied().map(FieldValue::Integer).collect())

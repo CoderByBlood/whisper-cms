@@ -7,7 +7,7 @@
 pub mod address;
 pub mod certificate;
 pub mod component;
-mod composed;
+pub mod composed;
 pub mod configuration;
 pub mod content;
 pub mod endpoint;

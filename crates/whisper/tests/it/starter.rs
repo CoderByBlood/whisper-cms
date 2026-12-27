@@ -18,7 +18,7 @@ use crate::serving::Serving;
 use crate::site::arg;
 
 /// The checkout of WhisperCMS that the new projects get the SDK from.
-fn repository() -> String {
+pub fn repository() -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     Shop::shown(&root)
 }
@@ -166,22 +166,31 @@ fn lock(folder: &Path) {
 /// Writes a project of `kind` in `language` named `fixtures/starter-<language>` beside the site, and
 /// installs what it needs, without the network.
 pub fn project(shop: &Shop, kind: &str, language: &str) -> PathBuf {
-    let folder = shop.work().join(format!("starter-{language}"));
-    let id = format!("fixtures/starter-{language}");
+    made(shop, "starter", &["--kind", kind], language)
+}
+
+/// The same for a plugin that provides media, named `fixtures/cloud-<language>`.
+pub fn provider_project(shop: &Shop, language: &str) -> PathBuf {
+    made(shop, "cloud", &["--media"], language)
+}
+
+/// Writes the project `fixtures/<name>-<language>`, of what `kind` says.
+fn made(shop: &Shop, name: &str, kind: &[&str], language: &str) -> PathBuf {
+    let folder = shop.work().join(format!("{name}-{language}"));
+    let id = format!("fixtures/{name}-{language}");
     let sdk = repository();
-    let args = [
+    let folder_arg = arg(&folder);
+    let new = [
         "new",
-        &arg(&folder),
+        &folder_arg,
         "--id",
         &id,
-        "--kind",
-        kind,
         "--language",
         language,
         "--sdk",
         &sdk,
     ];
-    shop.run(&args, 0);
+    shop.run(&[&new, kind].concat(), 0);
     if language == "assemblyscript" {
         lock(&folder);
         let installed = Command::new(NPM)

@@ -24,6 +24,7 @@ use domain::extension::trial::{
 };
 use domain::extension::{Capability, EventName, ExtensionKind, HostCall, Manifest};
 use domain::feed::FeedFormat;
+use domain::media::{Library, LibraryName, LibrarySource, SourceValue};
 use domain::plugin_event::{
     Declaration, Emission, EmitRefusal, EventShape, LocalEventName, PluginEventName, ValueName,
 };
@@ -32,6 +33,7 @@ use domain::proof::SecretLabel;
 use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules, ScriptSources};
 use domain::repository::CommitId;
 use domain::service::CallRefusal;
+use domain::setting::SettingName;
 use domain::template::{Decimal, Value as Shown};
 use jiff::Timestamp;
 use serde_json::Value as Json;
@@ -109,7 +111,9 @@ pub fn test_file(
 }
 
 /// The keys of a test of a component, and what it expects.
-const COMPONENT_KEYS: [&str; 3] = ["name", "component", "expect"];
+const COMPONENT_KEYS: [&str; 4] = ["name", "library", "component", "expect"];
+/// The name of the library of a test.
+const LIBRARY: &str = "test";
 const SHOWN_KEYS: [&str; 2] = ["html", "problems"];
 
 /// The keys of a file, a test, and an expectation.
@@ -490,7 +494,10 @@ where
         if let Some(component) = component {
             return Trial {
                 name,
-                component: Some(self.component(component, get(entries, "expect"))),
+                component: Some(ComponentUse {
+                    library: get(entries, "library").and_then(|library| self.library(library)),
+                    ..self.component(component, get(entries, "expect"))
+                }),
                 ..Trial::default()
             };
         }
@@ -556,9 +563,42 @@ where
         }
         ComponentUse {
             body,
+            library: None,
             html,
             problems: problems.unwrap_or_default(),
         }
+    }
+
+    /// The library of a site that gives the plugin the values of `node`.
+    fn library(&mut self, node: &Node) -> Option<Library> {
+        let Some(provider) = self.manifest.media.clone() else {
+            let message = "`library` is only for the tests of a plugin that provides media";
+            self.problem(node.position, message.to_owned());
+            return None;
+        };
+        let mut values = BTreeMap::new();
+        for (key, value) in self.table(node, "`library`") {
+            let what = format!("the value `{}`", key.name);
+            let name = SettingName::new(&key.name)
+                .map_err(|error| self.problem(key.position, format!("the name of {what} {error}")));
+            let given = { self.string(value, &what) }.and_then(|text| {
+                let given = SourceValue::new(&text);
+                let given =
+                    given.map_err(|error| self.problem(value.position, format!("{what} {error}")));
+                given.ok()
+            });
+            values.extend(name.ok().zip(given));
+        }
+        let source = LibrarySource {
+            plugin: self.manifest.id().clone(),
+            values,
+        };
+        LibraryName::new(LIBRARY).ok().and_then(|name| {
+            let library = Library::granted(name, &source, &provider);
+            let library =
+                library.map_err(|error| self.problem(node.position, format!("`library`: {error}")));
+            library.ok()
+        })
     }
 
     /// The codes of `node`, each of something that can be wrong with a use of a component.

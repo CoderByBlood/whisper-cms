@@ -5,10 +5,11 @@ use std::collections::BTreeSet;
 
 use domain::configuration::{InvalidValue, TimeZoneName};
 use domain::content::{
-    ContentDate, ContentId, ContentKind, ContentPath, Decimal, FeaturedImage, FieldDeclaration,
-    FieldName, FieldOptions, FieldProblem, FieldRules, FieldText, FieldType, FieldValue, TermName,
-    TypeSlug, WrittenDate,
+    ContentDate, ContentId, ContentKind, ContentPath, Decimal, FieldDeclaration, FieldName,
+    FieldOptions, FieldProblem, FieldRules, FieldText, FieldType, FieldValue, TermName, TypeSlug,
+    WrittenDate,
 };
+use domain::media::{MediaReference, Medium};
 use proptest::prelude::*;
 
 type TestResult = Result<(), InvalidValue>;
@@ -545,7 +546,7 @@ fn choices_references_and_types_without_rules_are_checked() -> TestResult {
         ),
         (
             FieldType::Media,
-            FieldValue::Media(FeaturedImage::parse("2026/photo.jpg")?),
+            FieldValue::Media(Medium::new(MediaReference::parse("2026/photo.jpg")?)),
         ),
     ] {
         assert_eq!(
@@ -643,9 +644,9 @@ fn value_of(field_type: FieldType, n: i64) -> Result<FieldValue, InvalidValue> {
         FieldType::Date => date(&format!("2026-01-{:02}", n.rem_euclid(28) + 1)),
         FieldType::Choice => Ok(FieldValue::Choice(format!("c{}", n.rem_euclid(3)))),
         FieldType::Address => FieldValue::address(&format!("https://example.com/{n}")),
-        FieldType::Media => {
-            FeaturedImage::parse(&format!("m/{}.jpg", n.rem_euclid(9))).map(FieldValue::Media)
-        }
+        FieldType::Media => MediaReference::parse(&format!("m/{}.jpg", n.rem_euclid(9)))
+            .map(Medium::new)
+            .map(FieldValue::Media),
         FieldType::Reference => reference(recipes, &format!("r{}", n.rem_euclid(9))),
     }
 }
@@ -711,7 +712,7 @@ fn values_of_different_types_order_by_type() -> TestResult {
         date("2026-01-01")?,
         FieldValue::Choice("a".to_owned()),
         FieldValue::address("https://a.example/")?,
-        FieldValue::Media(FeaturedImage::parse("a.jpg")?),
+        FieldValue::Media(Medium::new(MediaReference::parse("a.jpg")?)),
         reference(ContentKind::Post, "a")?,
         FieldValue::List(Vec::new()),
     ];

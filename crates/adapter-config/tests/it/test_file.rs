@@ -323,7 +323,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "grants = [\"network\"]\n",
-            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, and `wait-for-services`",
+            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
         ),
         (
             "[[test.step]]\nsend = \"response.sent\"\nbytes = -1\ncomplete = \"yes\"\n",
@@ -477,7 +477,7 @@ step = 2
 "#;
     let problems = refused(text, &hello());
     let expected = [
-        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, and `wait-for-services`",
+        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
         "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `bad-answer`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, `not-called`, `no-secret`, `too-large`, and `unproven`",
         "5:37: `fault` must be a string, not an integer",
         "5:49: a line must have a `text`",
@@ -489,7 +489,7 @@ step = 2
         "9:1: `path` is not a key of a `system.started` step; its keys are `send`, `services`, `expect`, and `commit`",
         "11:16: `fault` is only for `outcome = \"fault\"` and `outcome = \"bad-answer\"`",
         "12:25: `lines-left-out` must be an integer, not a string",
-        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, and `wait-for-services`",
+        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
         "14:39: `log.write` must be at least 0, not -1",
         "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `settings.read`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, and `services-wait.wait`",
         "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, `not_emitted`, and `refused_calls`",
@@ -1377,7 +1377,13 @@ fn configured(text: &str) -> Vec<(Vec<String>, Vec<String>)> {
     let base = BaseAddress::parse(TestFile::BASE).unwrap();
     let tests = file.tests.iter().map(|test| {
         let GivenSettings { values, refused } = &test.settings;
-        let settings = Settings::new(&manifest.settings, values, &base).unwrap();
+        let settings = Settings::new(
+            &manifest.settings,
+            values,
+            &base,
+            domain::media::Library::NONE,
+        )
+        .unwrap();
         let read = ["days", "since"].map(|name| format!("{name} {:?}", settings.read(name)));
         let refused = refused.iter();
         let refused = refused.map(|one| format!("{} => {}", one.setting, one.message));
@@ -1512,11 +1518,13 @@ fn a_test_of_a_component_has_markdown_and_what_comes_of_it() {
         [
             Some(ComponentUse {
                 body: "<acme-hello-notice>\n".to_owned(),
+                library: None,
                 html: Some("<p>x</p>".to_owned()),
                 problems: vec!["unknown-value".to_owned(), "missing-value".to_owned()],
             }),
             Some(ComponentUse {
                 body: "x".to_owned(),
+                library: None,
                 html: Some(String::new()),
                 problems: vec![],
             }),
@@ -1552,7 +1560,7 @@ fn a_test_of_a_component_has_markdown_and_what_comes_of_it() {
         (
             "component = \"x\"\ngrants = []\nexpect = { problems = [\"wrong\", 1] }\n",
             vec![
-                "5:1: `grants` is not a key of a test with `component`; its keys are `name`, `component`, and `expect`"
+                "5:1: `grants` is not a key of a test with `component`; its keys are `name`, `library`, `component`, and `expect`"
                     .to_owned(),
                 format!("6:24: `wrong` is nothing that can be wrong with a component; {codes}"),
                 "6:33: a problem must be a string, not an integer".to_owned(),
@@ -1564,4 +1572,78 @@ fn a_test_of_a_component_has_markdown_and_what_comes_of_it() {
                 &hello()
             ), expected, "{test}");
     }
+}
+
+/// A plugin that provides media with one value.
+fn photocloud() -> Manifest {
+    let media = "schema = 1\nid = \"acme/photocloud\"\nversion = \"1.0.0\"\nkind = \"plugin\"\n\
+        host_interface = \"^0.3.14\"\n[capabilities.serve-media]\nneed = \"required\"\n\
+        [media]\ndescription = \"x\"\naddress = \"https://{account}.photocloud.example/{name}\"\n\
+        [media.values.account]\ndescription = \"x\"\n";
+    parse_manifest(&TomlFiles, Path::new("extension.toml"), media.as_bytes()).unwrap()
+}
+
+/// specs/037-media-references contracts/sdk.md: the values of a library, whose provider is the plugin.
+#[test]
+fn a_test_can_have_a_library() {
+    let test = |library: &str| {
+        format!(
+            "format = 1\n[[test]]\nname = \"a\"\n{library}component = \"x\"\nexpect.html = \"\"\n"
+        )
+    };
+    let given = test("library = { account = \"regatta\" }\n");
+    let file = test_file(&given, &photocloud(), load, checked).unwrap();
+    let library = file.tests[0].component.clone().unwrap().library.unwrap();
+    let sources: Vec<_> = library
+        .sources()
+        .map(|(name, plugin, hosts)| format!("{name} {plugin} {hosts:?}"))
+        .collect();
+    assert_eq!(
+        sources,
+        ["test acme/photocloud Ok({\"regatta.photocloud.example\"})"]
+    );
+    let without = test_file(&test(""), &photocloud(), load, checked).unwrap();
+    assert_eq!(without.tests[0].component.clone().unwrap().library, None);
+
+    for (library, expected) in [
+        (
+            "library = {}\n",
+            vec!["4:11: `library`: the value `account` is missing"],
+        ),
+        (
+            "library = { account = \"a\", plan = \"b\" }\n",
+            vec!["4:11: `library`: the plugin has no value `plan`"],
+        ),
+        (
+            "library = { account = 1 }\n",
+            vec![
+                "4:11: `library`: the value `account` is missing",
+                "4:23: the value `account` must be a string, not an integer",
+            ],
+        ),
+        (
+            "library = \"photos\"\n",
+            vec![
+                "4:11: `library` must be a table, not a string",
+                "4:11: `library`: the value `account` is missing",
+            ],
+        ),
+    ] {
+        assert_eq!(
+            refused(&test(library), &photocloud()),
+            expected,
+            "{library}"
+        );
+    }
+    let odd = refused(&test("library = { \"A b\" = \"a b\" }\n"), &photocloud());
+    assert_eq!(odd[0], "4:11: `library`: the value `account` is missing");
+    assert!(
+        odd[1].starts_with("4:13: the name of the value `A b` "),
+        "{odd:?}"
+    );
+    assert!(odd[2].starts_with("4:21: the value `A b` "), "{odd:?}");
+    assert_eq!(
+        refused(&test("library = {}\n"), &hello()),
+        ["4:11: `library` is only for the tests of a plugin that provides media"]
+    );
 }

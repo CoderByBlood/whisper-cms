@@ -7,6 +7,7 @@ use super::ContentId;
 use crate::address::{encode, unescape};
 use crate::configuration::BaseAddress;
 use crate::html::{AddressUse, absolute, plain};
+use crate::media::{LibraryName, MediumName, after_library, is_mixed_up, library_in_body};
 use crate::repository::RepositoryPath;
 
 /// Where an address written in an item leads.
@@ -32,6 +33,15 @@ pub enum LinkTarget {
         /// The query and anchor written after it.
         suffix: String,
     },
+    /// A medium with the service that the site gave a name (specs/037-media-references research R1).
+    Library {
+        /// The name of the source.
+        source: LibraryName,
+        /// The name of the medium with the service, decoded.
+        name: MediumName,
+        /// The anchor written after it, such as `#t=10`.
+        suffix: String,
+    },
 }
 
 /// Why an address written in an item leads nowhere.
@@ -55,6 +65,12 @@ pub enum LinkError {
     /// An image, or something else the page loads, that is not a file in `media/`.
     #[error("must be a file in `media/` or an `https://` address")]
     NotMedia,
+    /// What begins with `library:` and names no medium.
+    #[error(
+        "must be `library:`, the name that `site.toml` gives a source, `/`, and the name of the medium with the \
+         service"
+    )]
+    Library,
     /// Not an address.
     #[error("is not a valid address")]
     Malformed,
@@ -135,6 +151,18 @@ impl LinkTarget {
         }
         if written.starts_with('/') {
             return Ok(Self::Site(written.to_owned()));
+        }
+        if is_mixed_up(written) {
+            return Err(LinkError::Library);
+        }
+        if after_library(written).is_some() {
+            return library_in_body(written)
+                .map(|(source, name, suffix)| Self::Library {
+                    source,
+                    name,
+                    suffix,
+                })
+                .ok_or(LinkError::Library);
         }
         if has_scheme(written) {
             return absolute(written, used).map(|()| Self::Elsewhere(written.to_owned()));

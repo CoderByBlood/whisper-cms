@@ -37,6 +37,8 @@ fn details(slug: &str, author: &str) -> Details {
         dates: Dates::default(),
         excerpt: None,
         featured_image: None,
+        gallery: domain::media::Gallery::default(),
+        attachments: domain::media::Attachments::default(),
         template: None,
         terms: Assignments::default(),
     }
@@ -112,6 +114,7 @@ fn check(
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
         policy,
     )
@@ -378,6 +381,14 @@ impl application::content::ContentFiles for Failing {
                 |(_, error)| Err(error.clone()),
             )
     }
+
+    fn beginning(
+        &self,
+        path: &Path,
+        most: usize,
+    ) -> Result<application::repository::Beginning, application::configuration::ReadError> {
+        self.files.beginning(path, most)
+    }
 }
 
 #[test]
@@ -432,6 +443,7 @@ fn files_that_cannot_be_read_are_named_with_why() {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
         None,
     );
@@ -470,6 +482,7 @@ fn files_that_cannot_be_read_are_named_with_why() {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
         None,
     );
@@ -784,6 +797,7 @@ fn an_undefined_default_category_is_reported_in_the_site_configuration() {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
         None,
     );
@@ -941,6 +955,7 @@ fn check_under(
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
         None,
     )

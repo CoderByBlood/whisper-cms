@@ -58,10 +58,26 @@ const EXCERPT: Field = Field {
 
 const FEATURED_IMAGE: Field = Field {
     name: "featured_image",
-    kind: FieldKind::String,
+    kind: FieldKind::StringOrTable,
     required: false,
     default: None,
-    summary: "Its image: a path inside `media/`, or an `https://` address.",
+    summary: "Its picture: a medium, as a table with `file`, and `alt` or `decorative`.",
+};
+
+const GALLERY: Field = Field {
+    name: "gallery",
+    kind: FieldKind::StringOrTableArray,
+    required: false,
+    default: None,
+    summary: "Its pictures, in order: at most 200 media, each as `featured_image`.",
+};
+
+const ATTACHMENTS: Field = Field {
+    name: "attachments",
+    kind: FieldKind::StringOrTableArray,
+    required: false,
+    default: None,
+    summary: "What it offers for download, in order: at most 50 media, each a path in `media/`, `library:…`, or an `https://` address, or a table with `file` and `name`.",
 };
 
 const TEMPLATE: Field = Field {
@@ -96,6 +112,8 @@ pub const POST_SCHEMA: &[Field] = &[
     UPDATED,
     EXCERPT,
     FEATURED_IMAGE,
+    GALLERY,
+    ATTACHMENTS,
     TEMPLATE,
     Field {
         name: "sticky",
@@ -137,6 +155,8 @@ pub const PAGE_SCHEMA: &[Field] = &[
     UPDATED,
     EXCERPT,
     FEATURED_IMAGE,
+    GALLERY,
+    ATTACHMENTS,
     TEMPLATE,
     Field {
         name: "parent",

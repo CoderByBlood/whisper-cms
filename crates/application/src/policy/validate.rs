@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use domain::configuration::InvalidValue;
 use domain::extension::Capability;
+use domain::media::MediaHosts;
 use domain::policy::{
     Action, AdminIdentity, Condition, DisplayName, ExtensionId, ExtensionSelector, Grant, Grants,
     IdentityKind, IdentityName, ItemKind, KeyFingerprint, POLICY_SCHEMA, PathPattern, PolicySet,
@@ -759,11 +760,13 @@ impl Checker {
         self.problems.extend(cx.unknown_keys(
             entries,
             &setting,
-            &["capabilities", "scripts", "services"],
+            &["capabilities", "scripts", "services", "media"],
         ));
         let before = self.problems.len();
         let scripts = get(entries, "scripts")
             .and_then(|(_, list)| self.script_sources(cx, list, &format!("{setting}.scripts")));
+        let media = get(entries, "media")
+            .and_then(|(_, list)| self.media_hosts(cx, list, &format!("{setting}.media")));
         let services = get(entries, "services")
             .and_then(|(_, list)| self.service_grants(cx, list, &format!("{setting}.services")));
         let field = "grants.<id>.capabilities";
@@ -788,11 +791,12 @@ impl Checker {
             .collect();
         // One that does not exist is a problem already; that none is left would only distract.
         if let Some(extension) = extension.filter(|_| self.problems.len() == before) {
-            let grants = Grants::with_services(
+            let grants = Grants::with_media(
                 extension,
                 capabilities,
                 scripts.unwrap_or_default(),
                 services.unwrap_or_default(),
+                media.unwrap_or_default(),
             );
             let grants = self.check(cx, list.position, &setting, grants);
             self.grants.extend(grants);
@@ -891,21 +895,43 @@ impl Checker {
         node: &Node,
         setting: &str,
     ) -> Option<ScriptSources> {
-        let found = self.strings(cx, node, setting, "grants.<id>.scripts")?;
-        let addresses: Vec<_> = found.iter().map(|(address, _)| *address).collect();
-        let sources = if addresses.is_empty() {
+        self.listed(cx, node, setting, "grants.<id>.scripts", |all| {
+            ScriptSources::new(all)
+        })
+    }
+
+    /// Checks the list of hosts `node`, which `setting` has.
+    fn media_hosts(&mut self, cx: &Context<'_>, node: &Node, setting: &str) -> Option<MediaHosts> {
+        self.listed(cx, node, setting, "grants.<id>.media", |all| {
+            MediaHosts::new(all)
+        })
+    }
+
+    /// Checks the list of texts `node`, which `setting` has and the schema calls `field`, with `read`, which gives a
+    /// problem with the position of its text. An empty list is one.
+    fn listed<T>(
+        &mut self,
+        cx: &Context<'_>,
+        node: &Node,
+        setting: &str,
+        field: &str,
+        read: impl FnOnce(&[&str]) -> Result<T, (usize, InvalidValue)>,
+    ) -> Option<T> {
+        let found = self.strings(cx, node, setting, field)?;
+        let texts: Vec<_> = found.iter().map(|(text, _)| *text).collect();
+        let all = if texts.is_empty() {
             Err((0, InvalidValue::TooFew { min: 1 }))
         } else {
-            ScriptSources::new(&addresses)
+            read(&texts)
         };
-        let (at, sources) = match sources {
-            Ok(sources) => (0, Ok(sources)),
+        let (at, all) = match all {
+            Ok(all) => (0, Ok(all)),
             Err((at, error)) => (at, Err(error)),
         };
         let position = found
             .get(at)
             .map_or(node.position, |(_, position)| *position);
-        self.check(cx, position, setting, sources)
+        self.check(cx, position, setting, all)
     }
 
     /// Checks the identities of a file of `kind = "identities"`.

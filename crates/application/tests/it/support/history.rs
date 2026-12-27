@@ -4,6 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use application::configuration::{Key, Node, Position, SourceFile, Value, validate_site};
@@ -17,6 +18,7 @@ use domain::address::Target;
 use domain::configuration::{BranchName, RepositorySource, SiteConfiguration};
 use domain::content::ContentKind;
 use domain::feed::FeedOf;
+use domain::media::Library;
 use domain::repository::{CommitId, VerifiedRecord};
 use testkit::fakes::{
     FakeCommit, FakeConfigurationFiles, FakeCredentials, FakeFrontMatter, FakeIndexStore,
@@ -68,7 +70,22 @@ fn open<'a>(table: &'a mut Vec<(Key, Node)>, path: &[&str]) -> Option<&'a mut Ve
 }
 
 fn value(text: &str) -> Option<Value> {
-    if let Some(inner) = text.strip_prefix('[') {
+    if let Some(inner) = text.strip_prefix("{ ") {
+        let entries = inner.strip_suffix(" }")?.split(", ");
+        let entries = entries.map(|entry| {
+            let (name, written) = entry.split_once(" = ")?;
+            let key = Key {
+                name: name.to_owned(),
+                position: Position::new(1, 1),
+            };
+            Some((key, node(value(written)?)))
+        });
+        entries.collect::<Option<_>>().map(Value::Table)
+    } else if let Some(inner) = text.strip_prefix("[{ ") {
+        let tables = inner.strip_suffix(" }]")?.split(" }, { ");
+        let tables = tables.map(|table| value(&format!("{{ {table} }}")).map(node));
+        tables.collect::<Option<_>>().map(Value::Array)
+    } else if let Some(inner) = text.strip_prefix('[') {
         let inner = inner.strip_suffix(']')?;
         let items = inner.split(", ").filter(|item| !item.is_empty());
         items
@@ -90,7 +107,7 @@ fn value(text: &str) -> Option<Value> {
 }
 
 /// The document `text` holds, in the part of TOML these tests use: headers of tables and of lists
-/// of tables, and keys with a text, number, flag, date, or list on one line. `None` for anything
+/// of tables, and keys with a text, number, flag, date, list, or table on one line. `None` for anything
 /// else.
 pub fn document(text: &str) -> Option<Node> {
     let mut root = Vec::new();
@@ -312,6 +329,7 @@ impl History {
     /// The index of `clone`'s commit `commit`, whose `site.toml` is `site`, whatever is checked out.
     pub fn index_commit(&self, clone: &FakeRepository, commit: &CommitId, site: &str) -> Rebuilt {
         let settings = settings(site);
+        let library = Library::new(settings.library(), &BTreeMap::new());
         index_commit(
             &CommitContent::new(clone, commit.clone()),
             &self.configurations,
@@ -321,7 +339,7 @@ impl History {
             },
             &FakeIndexStore::default(),
             &FakeMetrics::default(),
-            SiteRules::of(&settings),
+            SiteRules::of(&settings).with_library(&library),
             None,
         )
         .unwrap()
@@ -330,6 +348,7 @@ impl History {
     /// Rebuilds `store` from the last commit, whose `site.toml` is `site`.
     pub fn rebuild(&self, site: &str, store: &FakeIndexStore) -> Result<Rebuilt, RebuildError> {
         let settings = settings(site);
+        let library = Library::new(settings.library(), &BTreeMap::new());
         rebuild_index(
             &self.cloned(),
             &self.configurations,
@@ -339,7 +358,7 @@ impl History {
             },
             store,
             &FakeMetrics::default(),
-            SiteRules::of(&settings),
+            SiteRules::of(&settings).with_library(&library),
             None,
         )
     }

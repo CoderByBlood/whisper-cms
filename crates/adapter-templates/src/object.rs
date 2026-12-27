@@ -16,12 +16,17 @@ pub(crate) const ZONE: &str = "__zone";
 /// The name under which the addresses of the theme's assets are kept.
 pub(crate) const ASSETS: &str = "__assets";
 
-/// HTML that WhisperCMS cleaned, shared with the context. Only the formatter of text outputs it
+/// HTML that WhisperCMS cleaned or wrote, shared with the context. Only the formatter of text outputs it
 /// unchanged; anywhere else it is its text, and it is escaped as text is.
 #[derive(Debug)]
 pub(crate) struct Html(Arc<str>);
 
 impl Html {
+    /// `html`, which this crate wrote with everything from outside escaped.
+    pub(crate) fn written(html: String) -> minijinja::Value {
+        minijinja::Value::from_object(Self(html.into()))
+    }
+
     /// The HTML as text.
     pub(crate) fn as_str(&self) -> &str {
         &self.0

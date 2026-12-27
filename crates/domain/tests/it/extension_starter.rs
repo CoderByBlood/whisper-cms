@@ -69,6 +69,7 @@ fn the_names_come_from_the_identity() {
         language: Language::AssemblyScript,
         id: ExtensionId::parse("acme/seo-tools").unwrap(),
         sdk: SdkSource::Path("/src".to_owned()),
+        media: false,
     };
     assert_eq!(spec.display_name(), "Seo-tools");
     assert_eq!(spec.package_name(), "acme-seo-tools");

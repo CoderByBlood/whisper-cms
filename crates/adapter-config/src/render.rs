@@ -1,6 +1,7 @@
 //! New configuration files, with a comment explaining every setting.
 
 use domain::address::Permalinks;
+use domain::media::LibrarySources;
 use domain::menu::{Entry, MenuTarget, Menus};
 use domain::widget::{Heading, Kind, Regions, Widget};
 use std::fmt::Write as _;
@@ -115,6 +116,7 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     front_page_table(&mut text, site);
     menu_tables(&mut text, site.menus());
     region_tables(&mut text, site.regions());
+    library_tables(&mut text, site.library());
     redirect_tables(&mut text, site);
     html_table(&mut text, site.html());
     rate_limit_table(&mut text, site.rate_limit());
@@ -328,6 +330,39 @@ fn region_tables(text: &mut String, regions: &Regions) {
         let widgets: Vec<String> = widgets.iter().map(widget).collect();
         let _ = writeln!(text, "{region} = [{}]", widgets.join(", "));
     }
+}
+
+/// Appends a `[library.<name>]` table for each of `sources`, and `[media]` with the one for variants, or an example of
+/// each, as a comment, when there is none.
+fn library_tables(text: &mut String, sources: &LibrarySources) {
+    comment(text, SITE_SCHEMA, "library");
+    if sources.is_empty() {
+        text.push_str(
+            "# [library.photos]\n# plugin = \"acme/photocloud\"\n\
+             # values = { account = \"regatta\" }\n",
+        );
+    }
+    for (name, source) in sources.iter() {
+        let values = source.values.iter();
+        let values = values.map(|(name, value)| format!("{name} = {}", quote(value.as_str())));
+        let _ = write!(
+            text,
+            "[library.{name}]\nplugin = {}\nvalues = {{ {} }}\n",
+            quote(&source.plugin.to_string()),
+            values.collect::<Vec<_>>().join(", ")
+        );
+    }
+    let variants = sources.variants();
+    text.push_str(if variants.is_some() {
+        "\n[media]"
+    } else {
+        "\n# [media]"
+    });
+    comment(text, SITE_SCHEMA, "media.variants");
+    let _ = match variants {
+        Some(name) => writeln!(text, "variants = {}", quote(name.as_str())),
+        None => writeln!(text, "# variants = \"photos\""),
+    };
 }
 
 /// A widget as a TOML table on one line, with every setting that its kind has.

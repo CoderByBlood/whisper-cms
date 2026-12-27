@@ -3,7 +3,6 @@
 
 use std::fmt::Write as _;
 
-use application::content::SiteRules;
 use application::telemetry::Metrics;
 use application::visibility::{ListedType, TypeListing, list_types};
 use domain::configuration::TimeZoneName;
@@ -21,14 +20,7 @@ pub fn run(args: &TypeListArgs, metrics: &impl Metrics) -> ExitStatus {
         None,
         args.format,
         metrics,
-        |store, commit, (site, components), _| {
-            list_types(
-                store,
-                commit,
-                SiteRules::of(site).with_components(components),
-            )
-            .map_err(Refusal::from)
-        },
+        |store, commit, (_, rules), _| list_types(store, commit, rules).map_err(Refusal::from),
         human,
         json,
     )

@@ -3,12 +3,12 @@
 
 use std::path::Path;
 
-use domain::component::Components;
 use domain::configuration::{
     BranchName, EnvironmentName, Environments, Fingerprint, InstanceSettings, SiteConfiguration,
     StateFingerprint,
 };
 use domain::extension::EXTENSIONS_DIRECTORY;
+use domain::media::Library;
 use domain::policy::ExtensionId;
 use domain::repository::{
     BranchUpdate, CommitId, EnvironmentHead, IntegrityReport, PullOutcome, UpdateStatus,
@@ -28,6 +28,7 @@ use crate::index::{
     CommitContent, ContentIndex, IndexBuild, IndexStore, RebuildError, UsesNotShown, index_commit,
 };
 use crate::markup::ContentMarkup;
+use crate::media::{PictureReader, UnusableSource, site_library, unusable};
 use crate::menus::missing_targets;
 use crate::policy::{LoadedPolicy, PolicyEngine, load_policy_at};
 use crate::proposals::InsertionMarkup;
@@ -122,6 +123,8 @@ pub enum StartWarning {
     WidgetsNotShown(Vec<(String, WhyNotShown)>),
     /// Components and patterns in the content cannot be shown (specs/036-content-components FR-011, FR-012).
     ComponentsNotShown(UsesNotShown),
+    /// A source of media cannot be used (specs/037-media-references FR-020).
+    LibraryNotUsable(UnusableSource),
     /// Content or a redirect has the addresses of these routes of the theme's own, and wins
     /// (specs/025-theme-runtime US6).
     RoutesHidden {
@@ -225,6 +228,8 @@ pub struct Started<I, C, L, T = ()> {
     pub policy: LoadedPolicy<C>,
     /// The extensions of the served commit, each checked completely and tried once.
     pub extensions: LoadedExtensions<L, T>,
+    /// The sources of media that the configuration names, by these extensions and the policy.
+    pub library: Library,
     /// What is served.
     pub state: ServedState,
 }
@@ -306,7 +311,7 @@ where
     F: ConfigurationFiles,
     E: PolicyEngine,
     P: FrontMatter,
-    K: ContentMarkup + InsertionMarkup,
+    K: ContentMarkup + InsertionMarkup + PictureReader,
     W: ModuleReader,
     X: Sandbox,
     I: IndexStore,
@@ -334,7 +339,7 @@ where
             .in_scope(|| load_settled(ports, &repository, &served.commit))?;
         observer(StartStep::Configuration);
         let of = (&served.environment, &served.commit);
-        let extensions = step_span("extensions")
+        let (extensions, library) = step_span("extensions")
             .in_scope(|| load_extensions(ports, &repository, of, &policy, &site))?;
         observer(StartStep::Extensions(&extensions));
         for warning in warnings_of(&extensions) {
@@ -357,8 +362,10 @@ where
         let ((index, index_use), hidden, missing, unshown) =
             step_span("content").in_scope(|| {
                 {
-                    let of = (&site, &extensions.components);
-                    open_index(ports, &repository, &served.commit, of, &policy)
+                    let rules = SiteRules::of(&site)
+                        .with_components(&extensions.components)
+                        .with_library(&library);
+                    open_index(ports, &repository, &served.commit, rules, &policy)
                 }
                 .and_then(|opened| {
                     let hidden = routes.map_or(Ok(Vec::new()), |routes| {
@@ -383,7 +390,10 @@ where
         });
         let not_shown = index.build().not_shown;
         let theme = theme.map(|theme| (theme, hidden));
-        for warning in warnings_of_content(missing, unshown, not_shown, theme) {
+        let unusable = unusable(&library, &index.build().from_library);
+        let unusable = unusable.into_iter().map(StartWarning::LibraryNotUsable);
+        let warnings = warnings_of_content(missing, unshown, not_shown, theme);
+        for warning in warnings.into_iter().chain(unusable) {
             observer(StartStep::Warning(&warning));
         }
         let fingerprint = StateFingerprint::of(
@@ -399,6 +409,7 @@ where
             site,
             policy,
             extensions,
+            library,
             state: ServedState {
                 environment: served.environment,
                 commit: served.commit,
@@ -592,15 +603,18 @@ where
     Ok((site, configuration, policy))
 }
 
-/// The installed extensions of `commit`, loaded as its `policy` says, whatever the working copy
-/// holds.
+/// The installed extensions, and the sources of media.
+type WithLibrary<M, T> = (LoadedExtensions<M, T>, Library);
+
+/// The installed extensions of `commit`, loaded as its `policy` says, and the sources of media that `site` names,
+/// whatever the working copy holds.
 fn load_extensions<R, S, F, E, P, K, W, X, I, M, Y, C>(
     ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
     repository: &impl SiteRepository,
     (environment, commit): (&EnvironmentName, &CommitId),
     policy: &LoadedPolicy<C>,
     site: &SiteConfiguration,
-) -> Result<LoadedExtensions<X::Module, Y::Templates>, GitError>
+) -> Result<WithLibrary<X::Module, Y::Templates>, GitError>
 where
     S: SignatureVerifier,
     F: ConfigurationFiles,
@@ -610,49 +624,55 @@ where
     Y: TemplateEngine,
 {
     let packages = CommitPackages::new(repository, commit.clone());
+    let check = CheckPorts {
+        files: &packages,
+        documents: ports.files,
+        verifier: ports.verifier,
+        modules: ports.modules,
+        metrics: ports.metrics,
+        templates: ports.templates,
+        settings: None,
+    };
+    let top = Path::new(EXTENSIONS_DIRECTORY);
+    let library = site_library(&check, top, Some(&policy.set), site);
     let installed = load_installed(
         &LoadPorts {
             check: CheckPorts {
-                files: &packages,
-                documents: ports.files,
-                verifier: ports.verifier,
-                modules: ports.modules,
-                metrics: ports.metrics,
-                templates: ports.templates,
                 settings: Some(SiteSettings {
                     folder: Path::new(SETTINGS_DIRECTORY),
                     environments: site.environments(),
                     serving: Some(environment),
                     theme: site.theme(),
                     base: site.base_address(),
+                    library: &library,
                 }),
+                ..check
             },
             sandbox: ports.sandbox,
         },
-        Path::new(EXTENSIONS_DIRECTORY),
+        top,
         &policy.set,
         (site.theme(), site.plugin_order()),
     );
-    packages.failure().map_or(Ok(installed), Err)
+    packages.failure().map_or(Ok((installed, library)), Err)
 }
 
-/// The index of `commit` with the settings of `site` and its `components`: the one there is, or a new one.
+/// The index of `commit` made with `rules`: the one there is, or a new one.
 fn open_index<R, S, F, E, P, K, W, X, I, M, Y>(
     ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
     repository: &impl SiteRepository,
     commit: &CommitId,
-    (site, components): (&SiteConfiguration, &Components),
+    rules: SiteRules<'_>,
     policy: &LoadedPolicy<E::Compiled>,
 ) -> Result<(I::Index, IndexUse), RebuildError>
 where
     F: ConfigurationFiles,
     E: PolicyEngine,
     P: FrontMatter,
-    K: ContentMarkup,
+    K: ContentMarkup + PictureReader,
     I: IndexStore,
     M: Metrics,
 {
-    let rules = SiteRules::of(site).with_components(components);
     // One that is missing, damaged, of another version, or of something else is replaced.
     let opened = ports.store.open().ok();
     let current = opened.filter(|index| same_site(index.build(), commit, rules).is_ok());

@@ -4,10 +4,11 @@
 <h1>{{ item.title }}</h1>
 <p class="quiet">{% if item.date %}{% with day = item.date %}{% include "parts/date" %}{% endwith %} {% endif %}{% with word = "by" %}{% include "parts/say" %}{% endwith %} {% if item.author_address %}<a href="{{ item.author_address }}" rel="author">{{ item.author }}</a>{% else %}{{ item.author }}{% endif %}
 {%- if item.updated %} · {% with word = "updated" %}{% include "parts/say" %}{% endwith %} {% with day = item.updated %}{% include "parts/date" %}{% endwith %}{% endif %}</p>
-{%- if item.image %}
-<img class="picture" src="{{ item.image }}" alt="">
+{%- if item.picture %}
+{{ item.picture|picture(class="picture", sizes="(min-width: 42rem) 40rem, calc(100vw - 2rem)") }}
 {%- endif %}
 <div class="text">{{ item.body }}</div>
+{%- include "parts/media" %}
 {%- for taxonomy, terms in item.terms|items if terms %}
 <div class="terms">
 <p id="terms-{{ taxonomy }}">{% if taxonomy == "categories" %}{% with word = "in" %}{% include "parts/say" %}{% endwith %}{% elif taxonomy == "tags" %}{% with word = "tags" %}{% include "parts/say" %}{% endwith %}{% else %}{{ taxonomy }}{% endif %}</p>

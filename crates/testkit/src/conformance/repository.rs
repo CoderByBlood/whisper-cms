@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use application::repository::{
-    BranchMove, ChangedPath, CommitRecord, GitError, SiteRepositories, SiteRepository,
+    Beginning, BranchMove, ChangedPath, CommitRecord, GitError, SiteRepositories, SiteRepository,
     TreeReadError,
 };
 use domain::configuration::{
@@ -361,6 +361,16 @@ impl<F: RepositoryFixture> Session<'_, F> {
             .map(|((clone, commit), path)| clone.read(commit, &path, limit))
     }
 
+    fn beginning(
+        &self,
+        commit: Option<&CommitId>,
+        text: &str,
+        most: usize,
+    ) -> Option<Result<Beginning, TreeReadError>> {
+        { self.clone.as_ref().zip(commit).zip(path(text)) }
+            .map(|((clone, commit), path)| clone.beginning(commit, &path, most))
+    }
+
     fn list(
         &self,
         commit: Option<&CommitId>,
@@ -544,12 +554,20 @@ fn read_checks<F: RepositoryFixture>(
     session: &Session<'_, F>,
     c1: Option<&CommitId>,
     c2: Option<&CommitId>,
-) -> [(bool, &'static str); 2] {
+) -> [(bool, &'static str); 3] {
     let reads = session.read(c2, "site.toml", 1024) == Some(Ok(b"title = 1\n".to_vec()))
         && session.read(c1, "content/b.md", 1024) == Some(Err(TreeReadError::NotFound))
         && session.read(c2, "content", 1024)
             == Some(Err(TreeReadError::NotAFile(EntryKind::Directory)))
         && session.read(c2, "site.toml", 3) == Some(Err(TreeReadError::TooLarge { size: 10 }));
+    let file = b"title = 1\n";
+    let begins = [0, 1, file.len(), file.len() + 1].iter().all(|most| {
+        let whole = Beginning::of(file.to_vec(), *most);
+        session.beginning(c2, "site.toml", *most) == Some(Ok(whole))
+    }) && session.beginning(c1, "content/b.md", 1)
+        == Some(Err(TreeReadError::NotFound))
+        && session.beginning(c2, "content", 1)
+            == Some(Err(TreeReadError::NotAFile(EntryKind::Directory)));
     let lists = session.list(c2, "")
         == Some(Ok(vec![
             entry("content", EntryKind::Directory),
@@ -568,6 +586,11 @@ fn read_checks<F: RepositoryFixture>(
             reads,
             "read must return a file's bytes and refuse missing paths, directories, and files \
              over the limit",
+        ),
+        (
+            begins,
+            "beginning must give the first bytes of a file and its whole size, and refuse missing paths \
+             and directories",
         ),
         (
             lists,

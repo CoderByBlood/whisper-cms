@@ -21,6 +21,7 @@ use super::feeds::feed_settings;
 use super::fields::site_fields;
 use super::html::site_html;
 use super::ingress::{site_cors, site_rate_limit, trusted_proxies};
+use super::library::site_library;
 use super::menus::{Known, site_menus};
 use super::outbound::outbound;
 use super::permalinks::{base_of, same_base, site_permalinks};
@@ -106,6 +107,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
     let feeds = feed_settings(&walk, &mut problems);
     let known = (types.as_ref(), taxonomies.as_ref());
     let (menus, regions) = placed(&walk, known, &mut problems);
+    let library = site_library(&walk, &mut problems);
     // The types are checked against the taxonomies above, so the configuration takes them.
     let site = match (
         problems.is_empty(),
@@ -136,6 +138,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .with_feeds(feeds)
             .with_menus(menus)
             .with_regions(regions)
+            .with_library(library)
             .with_permalinks(permalinks)
             .and_then(|site| site.with_taxonomies(taxonomies).with_content_types(types))
             .ok(),

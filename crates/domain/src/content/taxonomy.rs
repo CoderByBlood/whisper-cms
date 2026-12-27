@@ -9,7 +9,7 @@ use crate::address::Segment;
 use crate::configuration::InvalidValue;
 
 /// The front-matter fields a taxonomy may not be named after, since its slug becomes a field.
-pub const RESERVED_FIELDS: [&str; 11] = [
+pub const RESERVED_FIELDS: [&str; 13] = [
     "title",
     "slug",
     "status",
@@ -18,6 +18,8 @@ pub const RESERVED_FIELDS: [&str; 11] = [
     "updated",
     "excerpt",
     "featured_image",
+    "gallery",
+    "attachments",
     "template",
     "sticky",
     "parent",

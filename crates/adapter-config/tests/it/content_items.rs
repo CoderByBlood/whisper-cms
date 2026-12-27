@@ -6,7 +6,8 @@ use std::path::Path;
 use adapter_config::DocumentFrontMatter;
 use application::content::{ContentFile, FrontMatterFormat, validate_content_file};
 use domain::configuration::TimeZoneName;
-use domain::content::{ContentId, ContentKind, ContentPath};
+use domain::content::{ContentId, ContentKind, ContentPath, ContentTitle};
+use domain::media::{Alt, MediaText};
 
 #[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
 fn read(kind: ContentKind, text: &str) -> ContentFile {
@@ -26,6 +27,7 @@ fn read(kind: ContentKind, text: &str) -> ContentFile {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
     )
     .unwrap()
@@ -160,4 +162,59 @@ fn the_complete_examples_of_the_documentation_are_valid_and_equal_but_for_their_
     assert_eq!(toml.body, yaml.body);
     assert_eq!(toml.item.details().slug, yaml.item.details().slug);
     assert_eq!(toml.item.details().dates, yaml.item.details().dates);
+}
+
+#[test]
+fn media_are_read_from_either_format() {
+    let toml = r#"+++
+title = "A walk"
+author = "ana"
+featured_image = { file = "library:photos/2026/lake.jpg", alt = "A lake", caption = "In June" }
+gallery = [
+  { file = "2026/a.jpg", alt = "A boat" },
+  { file = "https://example.com/b", decorative = true, width = 40, height = 30 },
+]
+attachments = ["2026/route.pdf", { file = "library:sounds/birds.mp3", name = "Birds" }]
++++
+"#;
+    let yaml = "---
+title: A walk
+author: ana
+featured_image:
+  file: library:photos/2026/lake.jpg
+  alt: A lake
+  caption: In June
+gallery:
+  - file: 2026/a.jpg
+    alt: A boat
+  - { file: https://example.com/b, decorative: true, width: 40, height: 30 }
+attachments:
+  - 2026/route.pdf
+  - file: library:sounds/birds.mp3
+    name: Birds
+---
+";
+    let item = read(ContentKind::Post, toml).item;
+    assert_eq!(read(ContentKind::Post, yaml).item, item);
+    let details = item.details();
+    let image = details.featured_image.as_ref().unwrap();
+    assert_eq!(
+        image.reference().to_string(),
+        "library:photos/2026/lake.jpg"
+    );
+    assert_eq!(image.alt().text(), Some("A lake"));
+    assert_eq!(image.caption().map(MediaText::as_str), Some("In June"));
+    let gallery = details.gallery.media();
+    assert_eq!(gallery.len(), 2);
+    assert_eq!(gallery[1].alt(), &Alt::Decorative);
+    assert_eq!(
+        (gallery[1].width(), gallery[1].height()),
+        (Some(40), Some(30))
+    );
+    let attachments = details.attachments.media();
+    assert_eq!(attachments[0].name(), None);
+    assert_eq!(
+        attachments[1].name().map(ContentTitle::as_str),
+        Some("Birds")
+    );
 }

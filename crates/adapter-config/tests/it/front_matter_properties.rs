@@ -11,8 +11,9 @@ use application::content::{
 use domain::configuration::TimeZoneName;
 use domain::content::{
     Assignments, ContentDate, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle,
-    Dates, Details, Excerpt, FeaturedImage, Page, Post, Slug, TaxonomySlug, TermPath, WrittenDate,
+    Dates, Details, Excerpt, Page, Post, Slug, TaxonomySlug, TermPath, WrittenDate,
 };
+use domain::media::{Alt, Attachments, Gallery, MediaReference, MediaText, Medium, PictureSize};
 use domain::policy::IdentityName;
 use proptest::prelude::*;
 
@@ -59,6 +60,30 @@ fn written() -> impl Strategy<Value = String> {
         })
 }
 
+/// A gallery with `image` in each way that a picture can be written, with `title` as its texts.
+fn gallery(title: &str, image: Option<&str>) -> Option<Gallery> {
+    let Some(image) = image else {
+        return Some(Gallery::default());
+    };
+    let reference = MediaReference::parse(image).ok()?;
+    let decorative = Medium::new(reference.clone()).with_alt(Alt::Decorative);
+    let elsewhere = Medium::new(MediaReference::parse("https://example.com/a").ok()?)
+        .with_pixels(PictureSize::new(65_535, 1)?)
+        .ok()?;
+    let captioned = decorative.clone().with_caption(MediaText::new(title).ok()?);
+    let all = vec![Medium::new(reference), decorative, captioned, elsewhere];
+    Gallery::new(all).ok()
+}
+
+/// Attachments with `image` and without a name, and with `title` as one.
+fn attachments(title: &str, image: Option<&str>) -> Option<Attachments> {
+    let files = image.map(MediaReference::parse).transpose().ok()?;
+    let files = files.into_iter().map(Medium::new);
+    let named = |file: Medium| Some(file.with_name(ContentTitle::new(title).ok()?));
+    let files = files.flat_map(|file| [named(file.clone()), Some(file)]);
+    Attachments::new(files.collect::<Option<_>>()?).ok()
+}
+
 /// An item from generated parts, or `None` when they break a rule of the item as a whole.
 #[expect(clippy::too_many_arguments, reason = "one argument per generated part")]
 fn item(
@@ -90,7 +115,9 @@ fn item(
         author: IdentityName::new("ana").ok()?,
         dates: Dates::new(date, date).ok()?,
         excerpt: excerpt.map(Excerpt::new).transpose().ok()?,
-        featured_image: image.map(FeaturedImage::parse).transpose().ok()?,
+        featured_image: image.and_then(|file| testkit::content::medium(file, title)),
+        gallery: gallery(title, image)?,
+        attachments: attachments(title, image)?,
         template: None,
         terms: Assignments::default(),
     };
@@ -127,6 +154,7 @@ proptest! {
         image in proptest::option::of(prop_oneof![
             Just("2026/photo.jpg".to_owned()),
             Just("https://example.com/a b\"c.png".to_owned()),
+            Just("library:photos/2026/caf\u{e9}, \"a\" } #1.jpg".to_owned()),
         ]),
         body in "[^\\x00]{0,80}",
         hierarchical in proptest::collection::btree_set("[a-zé]{1,6}(/[a-z0-9]{1,6}){0,2}", 0..4),
@@ -159,6 +187,7 @@ proptest! {
                     html: testkit::content::default_html(),
                     language: None,
                     components: domain::component::Components::NONE,
+                    library: domain::media::Library::NONE,
                 },
             );
             prop_assert_eq!(read.as_ref().ok(), Some(&file), "{}", text);
@@ -214,19 +243,23 @@ fn values(
     }
 }
 
-/// `value`, with the positions of the elements of a list cleared.
+/// `value`, with the positions of the elements of lists and tables cleared.
 fn unplaced(value: &application::configuration::Value) -> application::configuration::Value {
-    use application::configuration::{Node, Position, Value};
+    use application::configuration::{Key, Node, Position, Value};
+    let position = Position::new(1, 1);
+    let node = |node: &Node| Node {
+        position,
+        value: unplaced(&node.value),
+    };
     match value {
-        Value::Array(elements) => Value::Array(
-            elements
-                .iter()
-                .map(|element| Node {
-                    position: Position::new(1, 1),
-                    value: unplaced(&element.value),
-                })
-                .collect(),
-        ),
+        Value::Array(elements) => Value::Array(elements.iter().map(node).collect()),
+        Value::Table(entries) => {
+            let clear = |(key, one): &(Key, Node)| {
+                let name = key.name.clone();
+                (Key { name, position }, node(one))
+            };
+            Value::Table(entries.iter().map(clear).collect())
+        }
         other => other.clone(),
     }
 }

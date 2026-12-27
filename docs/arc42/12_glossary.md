@@ -77,7 +77,12 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Assignment** | An item's listing of a term in its front matter; a term holds the items assigned to it or to a term below it. |
 | **Archive** | The visible items holding a term at a moment: posts newest first, pages by path. |
 | **Default Category** | The category, named by `site.default_category`, that a post listing no category is filed under. |
-| **Media Reference** | A typed reference from content to media stored and delivered by a media provider extension. |
+| **Media Reference** | What content names as a medium: a file in `media/`, a medium of a library, or an `https://` address (AD-149). |
+| **Medium** | A picture, a sound, a video, or another file that content shows or offers, with its text, caption, or name. |
+| **Library** | A place outside the site where media are kept, such as a photo service, under a name that the site chooses: `library:photos/…` (AD-149). |
+| **Media Provider** | A plugin that declares how the names of media with a service become addresses (AD-150). |
+| **Variant** | A picture in another width, which a service offers, so that a small screen loads fewer bytes. |
+| **Decorative** | Said of a picture that tells a reader nothing and therefore has no text (AD-151). |
 | **System-of-Record** | The authoritative data source. For content, configuration, and extension state it is always Git, and changes are durable only once committed. Operational data that cannot live in Git is held in the authoritative operational store. |
 | **Commit** | A verifiable change recorded in Git that captures a snapshot of content and configuration state. |
 | **Branch** | A named timeline of commits (e.g., *main*, *staging*, *preview*) representing different environments or lifecycles. |

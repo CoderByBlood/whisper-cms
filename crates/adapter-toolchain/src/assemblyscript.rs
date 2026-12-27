@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use application::extensions::{RawSettings, ToolchainError};
-use domain::extension::project::{Built, Language, Setting};
+use domain::extension::project::{Built, Language};
 use domain::extension::{EventName, HostInterface, HostRequirement};
 use domain::service::Services;
 use domain::theme::Routes;
@@ -21,7 +21,7 @@ use crate::assemblyscript_settings::Configured;
 use crate::cargo::{accepted, names, text};
 use crate::module::{facts, routes};
 use crate::run::{failed, replace_file, run, unique};
-use crate::settings::{components, in_package};
+use crate::settings::{Said, in_package};
 
 /// The version of the generated entry that this build writes, which the SDK's `package.json`
 /// gives as `whispercms.entryVersion`.
@@ -59,11 +59,12 @@ pub fn settings(project: &Path) -> Result<RawSettings, ToolchainError> {
         let whispercms = package.get("whispercms");
         let at = |name: &str| package.get(name);
         let ours = |name: &str| whispercms.and_then(|values| values.get(name));
-        let source = Setting::Components.source(Language::AssemblyScript);
         // Values keep the order in which the project has them, for authors read them in it.
-        let read = ours("components").and_then(|_| fs::read(&file).ok());
-        let read = read.and_then(|package| in_package(&package));
-        components(source, read).map(|components| RawSettings {
+        let read = ours("components").or_else(|| ours("media"));
+        let read = read.and_then(|_| fs::read(&file).ok());
+        let said = read.map_or_else(Said::default, |package| in_package(&package));
+        let said = said.check(Language::AssemblyScript);
+        said.map(|(components, media)| RawSettings {
             id: text(ours("id")),
             version: text(at("version")),
             name: text(ours("name")),
@@ -75,6 +76,7 @@ pub fn settings(project: &Path) -> Result<RawSettings, ToolchainError> {
             templates: ours("templates").cloned(),
             widgets: ours("widgets").cloned(),
             components,
+            media,
             accepts: accepted(ours("accepts")),
         })
     })

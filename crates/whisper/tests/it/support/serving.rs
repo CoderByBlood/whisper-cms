@@ -174,6 +174,13 @@ impl Serving {
         self.get(target)
     }
 
+    /// What it answers to a `GET` of `target`, which the default theme should show. On a busy machine that may be
+    /// over its time, and then the built-in page is shown instead: as [`Self::get_in_time`].
+    pub fn get_by_theme(&self, target: &str) -> Reply {
+        // The theme's button for dark pages, which no built-in page has.
+        self.get_in_time(target, |reply| reply.text().contains("id=\"mode\""))
+    }
+
     /// Ends it at once, as a power failure would.
     pub fn kill(mut self) {
         self.child.kill().unwrap();

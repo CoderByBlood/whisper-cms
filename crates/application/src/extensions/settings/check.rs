@@ -10,6 +10,7 @@ use domain::setting::{
     FileValues, SettingDeclaration, SettingName, Settings, Shape, Source, Unresolved,
 };
 
+use super::SettingMedium;
 use super::files::{Given, SettingsFiles, SiteSettings};
 use crate::configuration::{ConfigurationFiles, Problem, ProblemCode};
 
@@ -22,6 +23,8 @@ pub struct CheckedSettings {
     pub environments: Vec<InEnvironment>,
     /// Every problem, with the environments in which it keeps the extension from being loaded.
     pub problems: Vec<(Problem, BTreeSet<EnvironmentName>)>,
+    /// The media that the files of the site name.
+    pub media: Vec<SettingMedium>,
 }
 
 /// The settings of an extension in one environment.
@@ -70,14 +73,16 @@ pub fn check_settings(
     let mut problems: Vec<(Problem, BTreeSet<EnvironmentName>)> = Vec::new();
     let unlisted = found.unlisted.iter().filter(|_| !declared.is_empty());
     problems.extend(unlisted.map(|problem| (problem.clone(), everywhere.clone())));
-    let shared = found.read(ports, id, None, declared);
+    let mut shared = found.read(ports, id, None, declared);
+    let mut media = std::mem::take(&mut shared.media);
     let of_shared = shared.problems.iter().cloned();
     problems.extend(of_shared.map(|problem| (problem, everywhere.clone())));
     let mut missing: Vec<(SettingName, BTreeSet<EnvironmentName>)> = Vec::new();
     let mut too_large: Vec<(usize, BTreeSet<EnvironmentName>)> = Vec::new();
     let mut environments = Vec::new();
     for name in names {
-        let own = found.read(ports, id, Some(name), declared);
+        let mut own = found.read(ports, id, Some(name), declared);
+        media.append(&mut own.media);
         let of_own = own.problems.iter().cloned();
         problems.extend(of_own.map(|problem| (problem, [name.clone()].into())));
         let all = declared.all().iter();
@@ -87,7 +92,7 @@ pub fn check_settings(
         });
         let sources = sources.collect();
         let values: FileValues = own.values.over(&shared.values).over(child);
-        let settings = match Settings::new(declared, &values, site.base) {
+        let settings = match Settings::new(declared, &values, site.base, site.library) {
             Ok(settings) => Some(Arc::new(settings)),
             Err(Unresolved::Missing(names)) => {
                 let told = names
@@ -110,10 +115,6 @@ pub fn check_settings(
         });
     }
     let file = SettingsFiles::path(site, id, None);
-    let within = |of: &BTreeSet<EnvironmentName>| {
-        let names: Vec<_> = of.iter().map(|name| format!("`{name}`")).collect();
-        format!(" in {}", names.join(", "))
-    };
     // In the order of the manifest.
     for one in declared.all() {
         let concerned = missing.iter().find(|(name, _)| name == one.name());
@@ -163,7 +164,14 @@ pub fn check_settings(
     CheckedSettings {
         environments,
         problems,
+        media,
     }
+}
+
+/// The words for the environments `of`.
+fn within(of: &BTreeSet<EnvironmentName>) -> String {
+    let names: Vec<_> = of.iter().map(|name| format!("`{name}`")).collect();
+    format!(" in {}", names.join(", "))
 }
 
 /// Whether it is no news that `name` has no value, as something is wrong with one of `files`.

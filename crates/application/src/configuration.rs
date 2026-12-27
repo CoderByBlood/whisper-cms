@@ -13,6 +13,7 @@ mod front_page;
 mod html;
 mod ingress;
 mod init;
+mod library;
 pub(crate) mod load;
 mod menus;
 mod outbound;
@@ -43,8 +44,8 @@ pub use ports::{
 };
 pub use problem::{COMMAND_LINE, Invalid, MAX_PROBLEMS_PER_FILE, Problem, ProblemCode, Problems};
 pub use schema::{
-    CORS_SCHEMA, FIELD_SCHEMA, Field, FieldKind, MENU_ENTRY_SCHEMA, REDIRECT_SCHEMA,
-    SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA, WIDGET_SCHEMA,
+    CORS_SCHEMA, FIELD_SCHEMA, Field, FieldKind, LIBRARY_SCHEMA, MENU_ENTRY_SCHEMA,
+    REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA, WIDGET_SCHEMA,
 };
 pub use validate::{validate_settings, validate_site};
 pub use way::check_serving_way;

@@ -12,6 +12,7 @@ pub mod extensions;
 pub mod feeds;
 pub mod index;
 pub mod markup;
+pub mod media;
 pub mod menus;
 pub mod places;
 pub mod policy;
