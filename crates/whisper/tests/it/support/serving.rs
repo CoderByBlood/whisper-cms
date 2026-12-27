@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use domain::extension::Ending;
 use testkit::http::{Reply, get};
 
 use crate::process::command;
@@ -35,8 +36,13 @@ pub fn whisper(site: &Site, args: &[&str], env: &[(&str, &str)]) -> Command {
     command
 }
 
-/// How the log says that a call of an extension took longer than it may.
-pub const OUT_OF_TIME: &str = "outcome=\"out-of-time\"";
+/// How often `log` says that a call of an extension took longer than it may, of a processor's time or by the
+/// clock. Both happen on a busy computer to a call that is good.
+pub fn late(log: &str) -> usize {
+    let ends = [Ending::OutOfTime, Ending::Overdue];
+    let said = ends.map(|end| format!("outcome=\"{}\"", end.as_str()));
+    said.iter().map(|one| log.matches(one).count()).sum()
+}
 
 /// How the log says that a handler used up its part of what another plugin left, of time or of work.
 pub const USED_UP: &str = "used up";
@@ -158,16 +164,15 @@ impl Serving {
     /// of an extension may be over its time without any fault of its own: only if the log says so, this
     /// asks again, twice at most.
     pub fn get_in_time(&self, target: &str, expected: impl Fn(&Reply) -> bool) -> Reply {
-        let late = || self.log().matches(OUT_OF_TIME).count();
         for _ in 0..2 {
-            let before = late();
+            let before = late(&self.log());
             let reply = self.get(target);
             if expected(&reply) {
                 return reply;
             }
             // The log is read beside this.
             thread::sleep(Duration::from_millis(200));
-            if late() == before {
+            if late(&self.log()) == before {
                 return reply;
             }
         }

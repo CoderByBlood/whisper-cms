@@ -47,25 +47,50 @@ pub(crate) fn text(value: &Value) -> Cow<'_, str> {
         .unwrap_or_else(|| Cow::Owned(value.to_string()))
 }
 
+/// Writes `text` to `out` with each byte that is `special`, which is of ASCII, as what `entity` gives for it.
+///
+/// A text may be a whole post, so parts without such bytes are passed over as a whole, which lets the processor
+/// look at many bytes at once. Each part is looked at once, however many it has.
+fn entities_into(
+    out: &mut impl fmt::Write,
+    text: &str,
+    special: impl Fn(u8) -> bool,
+    entity: impl Fn(u8) -> &'static str,
+) -> fmt::Result {
+    const PART: usize = 32;
+    let mut done = 0;
+    let parts = text.as_bytes().chunks(PART).zip((0..).step_by(PART));
+    let marked =
+        parts.filter(|(part, _)| part.iter().fold(false, |any, byte| any | special(*byte)));
+    let mut found = marked.flat_map(|(part, start)| {
+        let bytes = part.iter().zip(start..);
+        bytes.filter(|(byte, _)| special(**byte))
+    });
+    let written = found.try_for_each(|(byte, at)| {
+        let before = text.get(done..at).unwrap_or_default();
+        done = at + 1;
+        out.write_str(before)
+            .and_then(|()| out.write_str(entity(*byte)))
+    });
+    written.and_then(|()| out.write_str(text.get(done..).unwrap_or_default()))
+}
+
 /// Writes `text` to `out` with `&`, `<`, `>`, `"`, and `'` as entities.
 pub(crate) fn escape_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
-    let mut written = Ok(());
-    let mut rest = text;
     let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'');
-    while let (Ok(()), Some(at)) = (written, rest.bytes().position(special)) {
-        let (before, after) = rest.split_at(at);
-        let mut characters = after.chars();
-        let entity = match characters.next() {
-            Some('&') => "&amp;",
-            Some('<') => "&lt;",
-            Some('>') => "&gt;",
-            Some('"') => "&quot;",
-            _ => "&#39;",
-        };
-        written = out.write_str(before).and_then(|()| out.write_str(entity));
-        rest = characters.as_str();
+    entities_into(out, text, special, entity)
+}
+
+/// The entity for `byte`, which is special in HTML or in XML.
+const fn entity(byte: u8) -> &'static str {
+    match byte {
+        b'&' => "&amp;",
+        b'<' => "&lt;",
+        b'>' => "&gt;",
+        b'"' => "&quot;",
+        b'\'' => "&#39;",
+        _ => "&#13;",
     }
-    written.and_then(|()| out.write_str(rest))
 }
 
 /// Writes an output: cleaned HTML, and what an escaper made, unchanged; anything else, which is
@@ -182,24 +207,7 @@ fn xml(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
 /// written as its reference, because a reader would take it for the end of a line.
 fn xml_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
     let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'' | b'\r');
-    let text = domain::feed::in_xml(text);
-    let mut written = Ok(());
-    let mut rest = text.as_ref();
-    while let (Ok(()), Some(at)) = (written, rest.bytes().position(special)) {
-        let (before, after) = rest.split_at(at);
-        let mut characters = after.chars();
-        let entity = match characters.next() {
-            Some('&') => "&amp;",
-            Some('<') => "&lt;",
-            Some('>') => "&gt;",
-            Some('"') => "&quot;",
-            Some('\'') => "&#39;",
-            _ => "&#13;",
-        };
-        written = out.write_str(before).and_then(|()| out.write_str(entity));
-        rest = characters.as_str();
-    }
-    written.and_then(|()| out.write_str(rest))
+    entities_into(out, &domain::feed::in_xml(text), special, entity)
 }
 
 /// In CSS, and the filter `css`: a colour or a number, or nothing for a missing value. What it gives has only

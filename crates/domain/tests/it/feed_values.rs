@@ -102,3 +102,20 @@ fn characters_that_xml_cannot_hold_are_left_out() {
     );
     assert!(is_xml('\u{20}') && !is_xml('\u{1f}'));
 }
+
+/// Lengths and escapes are found for many bytes at once, so each place in such a part, and between two, counts.
+#[test]
+fn a_special_character_counts_wherever_it_is() {
+    for special in ["<", ">", "&", "'", "\"", "\r", "\u{0}", "\u{ffff}", "é"] {
+        for before in 0..70 {
+            let text = "a".repeat(before) + special + &"b".repeat(70 - before);
+            assert_eq!(
+                xml_length(&text),
+                escape_xml(&text).len(),
+                "{special:?} after {before}"
+            );
+        }
+        let many = special.repeat(1_000);
+        assert_eq!(xml_length(&many), escape_xml(&many).len(), "{special:?}");
+    }
+}

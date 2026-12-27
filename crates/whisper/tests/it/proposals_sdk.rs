@@ -11,7 +11,7 @@ use testkit::git::Signer;
 use crate::extensions::{acme, publishers};
 use crate::proposals::site;
 use crate::sdk_serve::{built, said_by};
-use crate::serving::{OUT_OF_TIME, Serving};
+use crate::serving::{Serving, late};
 
 const ID: &str = "fixtures/proposals";
 
@@ -122,7 +122,7 @@ fn seen(language: &str, lines: usize) -> (Vec<Seen>, Vec<String>) {
     let ask = || answered(&Serving::start(&site, &["--log", "info"]), lines);
     let mut found = ask();
     for _ in 0..2 {
-        if !found.1.contains(OUT_OF_TIME) {
+        if late(&found.1) == 0 {
             break;
         }
         found = ask();

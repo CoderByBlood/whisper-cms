@@ -100,10 +100,16 @@ struct Around {
 /// Something at a place.
 type Piece = (usize, String);
 
+/// An element as [`Element::is`] names it.
+type Named<'a> = (&'static str, &'static str, Option<&'a str>);
+
 /// What is being put into a feed.
 struct Work<'a> {
     adding: &'a Adding<'a>,
-    places: FeedPlaces,
+    places: &'a FeedPlaces,
+    /// The elements that were added to the feed, and to each entry.
+    to_feed: Vec<Named<'a>>,
+    to_entries: Vec<Vec<Named<'a>>>,
     pieces: Vec<Piece>,
     around: Vec<Around>,
     /// The bytes that can still be added.
@@ -113,29 +119,31 @@ struct Work<'a> {
 /// `feed`, which has `places`, with what `wanted` adds to it, in that order. An element that can be there once
 /// and is there already stays as it is; that of the feed goes before all, and then the first. What does not fit
 /// into all of its places is in none.
-pub(super) fn insert(
+pub(super) fn insert<'a>(
     feed: &str,
-    places: FeedPlaces,
-    adding: &Adding<'_>,
-    wanted: &[&Insertion],
+    places: &'a FeedPlaces,
+    adding: &'a Adding<'a>,
+    wanted: &[&'a Insertion],
 ) -> Inserted {
     let larger = FeedLimits::FEED.saturating_sub(feed.len());
     let mut work = Work {
         around: vec![Around::default(); places.entries.len()],
         adding,
         places,
+        to_feed: Vec::new(),
+        to_entries: vec![Vec::new(); places.entries.len()],
         pieces: Vec::new(),
         room: ProposalLimits::INSERTIONS.min(larger),
     };
     let decisions = wanted.iter().map(|one| work.add(one)).collect();
     let Work {
-        places,
-        mut pieces,
-        around,
-        ..
+        mut pieces, around, ..
     } = work;
     let texts = around.into_iter().map(|one| one.before + &one.after);
-    let checked = places.entries.into_iter().filter_map(|entry| entry.text);
+    let checked = places
+        .entries
+        .iter()
+        .filter_map(|entry| entry.text.as_ref());
     // Stable: those at one place stay in their order.
     pieces.sort_by_key(|(at, _)| *at);
     Inserted {
@@ -176,9 +184,9 @@ pub(crate) fn spliced(text: &str, pieces: &[Piece]) -> String {
     all
 }
 
-impl Work<'_> {
+impl<'a> Work<'a> {
     /// Adds what `insertion` is, if it can.
-    fn add(&mut self, insertion: &Insertion) -> Decision {
+    fn add(&mut self, insertion: &'a Insertion) -> Decision {
         match (insertion.place(), insertion.inserted()) {
             (Place::Feed(FeedPlace::Feed), What::Element(element)) => {
                 self.add_to_feed(insertion, element)
@@ -193,7 +201,7 @@ impl Work<'_> {
         }
     }
 
-    fn writing(&self) -> Writing<'_> {
+    fn writing(&self) -> Writing<'a> {
         Writing {
             format: self.adding.format,
             origin: self.adding.origin,
@@ -208,23 +216,27 @@ impl Work<'_> {
         left.is_some()
     }
 
-    fn add_to_feed(&mut self, insertion: &Insertion, element: &Element) -> Decision {
+    fn add_to_feed(&mut self, insertion: &Insertion, element: &'a Element) -> Decision {
         if !self.adding.is_for(insertion, self.adding.page) {
             return Decision::NotHere;
         }
-        let Some(piece) = self.places.feed.piece(element, &self.writing()) else {
+        let Some(piece) = self
+            .places
+            .feed
+            .piece(element, &self.to_feed, &self.writing())
+        else {
             return Decision::Conflict;
         };
         if !self.takes(piece.1.len()) {
             return Decision::TooLarge;
         }
         self.pieces.push(piece);
-        self.places.feed.note(element, self.adding.format);
+        self.to_feed.push(element.is(self.adding.format));
         Decision::Applied
     }
 
     /// The entries that `insertion` is for, with their positions and their pages.
-    fn meant(&self, insertion: &Insertion) -> Vec<(usize, &EntryPlaces, &ItsPage)> {
+    fn meant(&self, insertion: &Insertion) -> Vec<(usize, &'a EntryPlaces, &'a ItsPage)> {
         let entries = self.places.entries.iter().enumerate();
         entries
             .filter_map(|(number, entry)| {
@@ -235,7 +247,7 @@ impl Work<'_> {
             .collect()
     }
 
-    fn add_to_entries(&mut self, insertion: &Insertion, element: &Element) -> Decision {
+    fn add_to_entries(&mut self, insertion: &Insertion, element: &'a Element) -> Decision {
         let meant = self.meant(insertion);
         if meant.is_empty() {
             return Decision::NotHere;
@@ -244,7 +256,8 @@ impl Work<'_> {
         let pieces: Vec<(usize, Piece)> = meant
             .into_iter()
             .filter_map(|(number, entry, _)| {
-                let piece = entry.elements.piece(element, &writing);
+                let added = self.to_entries.get(number).map_or_default(Vec::as_slice);
+                let piece = entry.elements.piece(element, added, &writing);
                 piece.map(|piece| (number, piece))
             })
             .collect();
@@ -256,8 +269,8 @@ impl Work<'_> {
         }
         for (number, piece) in pieces {
             self.pieces.push(piece);
-            let entry = self.places.entries.get_mut(number).into_iter();
-            entry.for_each(|entry| entry.elements.note(element, self.adding.format));
+            let added = self.to_entries.get_mut(number).into_iter();
+            added.for_each(|added| added.push(element.is(self.adding.format)));
         }
         Decision::Applied
     }
@@ -302,25 +315,22 @@ impl Work<'_> {
 }
 
 impl ElementPlace {
-    /// `element` as it is written here, unless it can be here once and is.
-    fn piece(&self, element: &Element, writing: &Writing<'_>) -> Option<Piece> {
+    /// `element` as it is written here, where others were `added`, unless it can be here once and is.
+    fn piece(
+        &self,
+        element: &Element,
+        added: &[Named<'_>],
+        writing: &Writing<'_>,
+    ) -> Option<Piece> {
         let own = element.is(writing.format);
-        let is_there = element.rule().once
-            && self
-                .there
-                .iter()
-                .any(|(space, name, rel)| (space.as_str(), name.as_str(), rel.as_deref()) == own);
+        let there = { self.there.iter() }
+            .map(|(space, name, rel)| (space.as_str(), name.as_str(), rel.as_deref()));
+        let is_there =
+            element.rule().once && there.chain(added.iter().copied()).any(|one| one == own);
         let declared = |prefix: &str, space: &str| {
             let declared = self.namespaces.get(prefix).map(String::as_str);
             declared.unwrap_or_default() == space
         };
         (!is_there).then(|| (self.at, element.xml(writing, declared)))
-    }
-
-    /// Notes that `element` is here now.
-    fn note(&mut self, element: &Element, format: FeedFormat) {
-        let (space, name, rel) = element.is(format);
-        let rel = rel.map(str::to_owned);
-        self.there.push((space.to_owned(), name.to_owned(), rel));
     }
 }

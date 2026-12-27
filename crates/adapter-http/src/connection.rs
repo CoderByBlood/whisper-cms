@@ -1,19 +1,23 @@
 //! One visitor's connection: its encryption, its protocol, its limits, and how it ends.
 
+use std::future::poll_fn;
 use std::io;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use application::extensions::RequestPhases;
 use application::serving::Answers;
 use application::telemetry::Metrics;
+use hyper::Request;
+use hyper::body::{Body as _, Incoming};
 use hyper::server::conn::{http1, http2};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use jiff::Timestamp;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, ReadBuf, copy, sink};
 use tokio::net::TcpStream;
 use tokio::time::{Sleep, sleep, timeout};
 
@@ -30,6 +34,9 @@ const SEND_BUFFER: usize = 16 * 1024;
 
 /// The bytes of a body that a visitor may send without being asked for more: bodies are not read.
 const WINDOW: u32 = 64 * 1024;
+
+/// How long what a visitor still sends is taken, and thrown away, after an answer that did not wait for it.
+const LINGERING: Duration = Duration::from_secs(2);
 
 /// Answers the requests of the connection `stream` until it is closed, or those in progress when the
 /// server is `asked` to stop.
@@ -88,23 +95,47 @@ async fn http1<S, A, P, C, M>(
     M: Metrics + Send + Sync + 'static,
 {
     let site = Arc::clone(&visit.site);
-    let service = service_fn(move |request| handle(visit.clone(), None, request));
-    let mut connection = pin!(
-        http1::Builder::new()
-            .timer(TokioTimer::new())
-            .header_read_timeout(limits.head_time)
-            .max_buf_size(limits.head_bytes.max(LEAST_HEAD))
-            .serve_connection(TokioIo::new(stream), service)
-    );
+    // Whether the last request came with a message, which may not have been read.
+    let message = Arc::new(AtomicBool::new(false));
+    let noted = Arc::clone(&message);
+    let service = service_fn(move |request: Request<Incoming>| {
+        noted.store(!request.body().is_end_stream(), Ordering::Relaxed);
+        Box::pin(handle(visit.clone(), None, request))
+    });
+    let mut connection = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(limits.head_time)
+        .max_buf_size(limits.head_bytes.max(LEAST_HEAD))
+        .serve_connection(TokioIo::new(stream), service);
     let ended = tokio::select! {
-        ended = connection.as_mut() => ended,
+        ended = poll_fn(|context| connection.poll_without_shutdown(context)) => ended,
         () = asked.times(1) => {
-            connection.as_mut().graceful_shutdown();
-            connection.await
+            Pin::new(&mut connection).graceful_shutdown();
+            poll_fn(|context| connection.poll_without_shutdown(context)).await
         }
     };
-    if let Err(error) = ended {
-        closed_early(&error, &site.metrics);
+    let stream = connection.into_parts().io.into_inner();
+    match ended {
+        Ok(()) => close(stream, message.load(Ordering::Relaxed)).await,
+        Err(error) => {
+            closed_early(&error, &site.metrics);
+            if error.is_parse() {
+                close(stream, true).await;
+            }
+        }
+    }
+}
+
+/// Ends `stream`. If something may be `unread`, takes what still comes for at most [`LINGERING`] and throws it
+/// away: a system resets a connection that is closed before, and may then throw away the answer that the visitor
+/// has not read yet.
+async fn close<S>(mut stream: S, unread: bool)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let sent = stream.shutdown().await;
+    if unread && sent.is_ok() {
+        let _ = timeout(LINGERING, copy(&mut stream, &mut sink())).await;
     }
 }
 

@@ -16,6 +16,7 @@ use crate::events::{CTRL_C, serving};
 use crate::extensions::Shop;
 use crate::sdk::{LANGUAGES, build, fixture, test_report, tests_project};
 use crate::sdk_serve::{BOTH, said_by, site};
+use crate::serving::late;
 use crate::site::arg;
 
 /// The steps of the one test of `whisper extension test` on `fixture` of `language`, whose test
@@ -156,7 +157,7 @@ fn too_much_memory_in_assemblyscript_is_a_fault_with_the_same_reason() {
 
 #[test]
 fn a_handler_that_never_ends_is_over_its_budget() {
-    let over = ["out-of-work", "out-of-time"];
+    let over = ["out-of-work", "out-of-time", "overdue"];
     for language in LANGUAGES {
         let steps = tested(language, "forever", BOTH, &[REQUEST]);
         let outcome = steps[0]["outcome"].as_str().unwrap();
@@ -217,5 +218,15 @@ fn a_plugin_that_keeps_failing_is_quarantined() {
         let shown = served(language, failing, BOTH, &["/x"; 6]);
         assert_eq!(shown.matches(FAILED).count(), 5, "{language}: {shown}");
         line(&shown, "an extension is in quarantine");
+    }
+}
+
+/// Tests ask again after a call that a busy computer kept from its end, whichever limit ended it.
+#[test]
+fn a_call_that_was_late_is_known_by_either_limit() {
+    let log = |outcome| format!("called outcome=\"{outcome}\" plugin=\"a/b\"\n");
+    assert_eq!(late(&(log("out-of-time") + &log("overdue"))), 2);
+    for other in ["completed", "fault", "out-of-work", "used-up", "busy"] {
+        assert_eq!(late(&log(other)), 0, "{other}");
     }
 }

@@ -75,13 +75,16 @@ pub fn is_whole(address: &str) -> bool {
 #[must_use]
 pub fn xml_length(text: &str) -> usize {
     let text = in_xml(text);
-    let more = |byte: u8| match byte {
-        b'<' | b'>' => 3,
-        b'&' | b'\'' | b'\r' => 4,
-        b'"' => 5,
-        _ => 0,
+    let when = |held: bool, more: u8| if held { more } else { 0 };
+    let more = |byte: u8| {
+        when(matches!(byte, b'<' | b'>'), 3)
+            + when(matches!(byte, b'&' | b'\'' | b'\r'), 4)
+            + when(byte == b'"', 5)
     };
-    text.len() + text.bytes().map(more).sum::<usize>()
+    // A feed has whole posts. The sum of a part fits into a byte, so the processor adds up many at once.
+    let parts = text.as_bytes().chunks(32);
+    let parts = parts.map(|part| part.iter().fold(0_u8, |all, byte| all + more(*byte)));
+    text.len() + parts.map(usize::from).sum::<usize>()
 }
 
 /// `text` as it is written in XML, in a text or in an attribute, without the characters that XML cannot hold.

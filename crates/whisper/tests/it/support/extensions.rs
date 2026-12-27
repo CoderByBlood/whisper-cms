@@ -12,7 +12,7 @@ use testkit::git::Signer;
 use testkit::packages::Package;
 
 use crate::process::text;
-use crate::serving::{OUT_OF_TIME, USED_UP};
+use crate::serving::{USED_UP, late};
 use crate::site::{Sandbox, arg};
 use crate::site_repository::assert_status;
 use crate::type_list::conforms;
@@ -131,7 +131,7 @@ impl Shop {
         let mut output = self.output(&args);
         for _ in 0..2 {
             let log = text(&output.stderr);
-            if !log.contains(OUT_OF_TIME) && !log.contains(USED_UP) {
+            if late(&log) == 0 && !log.contains(USED_UP) {
                 break;
             }
             output = self.output(&args);

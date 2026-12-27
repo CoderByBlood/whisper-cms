@@ -70,7 +70,7 @@ fn is_text(names: &str) -> bool {
 
 /// `text` as a reader finds it, if it is written as templates write it.
 fn read(text: &str) -> Option<String> {
-    if text.contains(['>', '\r']) {
+    if text.contains('>') || text.contains('\r') {
         return None;
     }
     let mut read = String::with_capacity(text.len());

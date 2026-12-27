@@ -222,8 +222,9 @@ pub trait FeedMarkup {
     /// `feed`, which keeps to its rules, with what `wanted` adds to it, in that order, and what became of
     /// each.
     fn insert(&self, feed: &str, adding: &Adding<'_>, wanted: &[&Insertion]) -> Inserted {
-        let places = adding.places.cloned();
-        let places = places.unwrap_or_else(|| self.feed_places(feed, adding.format));
-        insert::insert(feed, places, adding, wanted)
+        adding.places.map_or_else(
+            || insert::insert(feed, &self.feed_places(feed, adding.format), adding, wanted),
+            |places| insert::insert(feed, places, adding, wanted),
+        )
     }
 }
