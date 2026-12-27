@@ -109,6 +109,49 @@ fn a_body_is_not_read_and_ends_the_connection() {
     assert_eq!(connection.rest().unwrap(), b"");
 }
 
+/// The heads of requests that are answered before all that was sent is read, with the answer.
+fn refused_early() -> [(String, u16); 2] {
+    let head = |rest: &str| format!("POST / HTTP/1.1\r\nHost: a\r\n{rest}");
+    [
+        (head("Content-Length: 999999999\r\n\r\n"), 413),
+        (head(&format!("X-Long: {}", "a".repeat(64 * 1024))), 431),
+    ]
+}
+
+/// If the server closed the connection at once, what is still on its way would reset it, and a system may then
+/// throw away the answer, which the visitor has not read yet.
+#[test]
+fn who_is_refused_while_sending_is_not_cut_off() {
+    let site = site(limits());
+    for (head, status) in refused_early() {
+        let mut connection = Connection::open(site.address).unwrap();
+        connection.send(&head).unwrap();
+        // The server has answered.
+        assert_eq!(connection.head().unwrap().status, status);
+        for _ in 0..5 {
+            connection.send_bytes(&[b'a'; 1_000]).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // It ended its side in order.
+        connection.rest().unwrap();
+    }
+}
+
+#[test]
+fn who_goes_on_sending_after_a_refusal_is_cut_off() {
+    let site = site(limits());
+    for (head, status) in refused_early() {
+        let mut connection = Connection::open(site.address).unwrap();
+        connection.send(&head).unwrap();
+        assert_eq!(connection.head().unwrap().status, status);
+        let started = Instant::now();
+        while connection.send_bytes(&[b'a'; 1_000]).is_ok() {
+            assert!(started.elapsed() < Duration::from_secs(20), "{status}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 #[test]
 fn a_visitor_who_stops_reading_is_cut_off() {
     let large = vec![7; 32 * 1024 * 1024];
