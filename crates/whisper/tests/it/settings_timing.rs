@@ -13,7 +13,7 @@ use testkit::packages::Package;
 use testkit::packages::settings::{hundred, texts, using};
 
 use crate::endpoints_timing::served;
-use crate::events_timing::best;
+use crate::events_timing::costs_nothing;
 use crate::extension_timing::{MANY, loaded, start};
 use crate::extensions::{acme, publishers};
 use crate::serve_timing::{MEASURING, SLACK, fifty_visitors, over, site_with};
@@ -48,39 +48,22 @@ fn declaring(package: Package, names: &[String]) -> Package {
 #[test]
 fn settings_that_nothing_reads_cost_those_who_read_pages_nothing() {
     let _measuring = MEASURING.lock();
-    let sites: Vec<(Site, Serving)> = [false, true, false, true, false, true]
-        .into_iter()
-        .map(|has| {
-            let module = using(&[], &[EntryPoint::Event], "");
-            let shop = Package::plugin("acme/shop", "1.0.0")
-                .subscribing(&["response.sent"])
-                .requesting(Capability::ObserveRequests, Need::Required)
-                .with("module.wasm", &module);
-            let shop = if has {
-                declaring(shop, &hundred())
-            } else {
-                shop.signed(&acme()).unwrap()
-            };
-            served(&[("acme/shop".to_owned(), shop)])
-        })
-        .collect();
-    for (_, server) in &sites {
+    costs_nothing("a hundred settings", |has| {
+        let module = using(&[], &[EntryPoint::Event], "");
+        let shop = Package::plugin("acme/shop", "1.0.0")
+            .subscribing(&["response.sent"])
+            .requesting(Capability::ObserveRequests, Need::Required)
+            .with("module.wasm", &module);
+        let shop = if has {
+            declaring(shop, &hundred())
+        } else {
+            shop.signed(&acme()).unwrap()
+        };
+        let (site, server) = served(&[("acme/shop".to_owned(), shop)]);
         // A site whose plugin is refused would be measured without any.
         assert_eq!(server.report["extensions"]["refused"], json!([]));
-    }
-    let servers: [&Serving; 6] = std::array::from_fn(|at| &sites.get(at).unwrap().1);
-    let [first, has_first, second, has_second, third, has_third] = best(servers, 11);
-    println!(
-        "95th percentile: without settings {:?}, with a hundred {:?}",
-        [first, second, third],
-        [has_first, has_second, has_third]
-    );
-    let fastest = first.min(second).min(third);
-    let slowest = first.max(second).max(third);
-    // How far servers of the same kind differ is what measuring alone adds.
-    let allowed = fastest + fastest * 2 * SLACK / 100 + slowest.abs_diff(fastest);
-    let has = has_first.min(has_second).min(has_third);
-    assert!(has <= allowed, "{has:?} is more than {allowed:?}");
+        (site, server)
+    });
 }
 
 /// A site of `posts` posts with [`MANY`] extensions, of which one is its theme, that each have a hundred settings,

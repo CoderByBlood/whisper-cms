@@ -9,7 +9,7 @@ use domain::extension::EventName;
 use testkit::http::Connection;
 use testkit::packages::{Package, modules};
 
-use crate::events_timing::best;
+use crate::events_timing::{best, costs_nothing};
 use crate::proposals::site;
 use crate::serve_timing::{MEASURING, SLACK, over};
 use crate::serving::Serving;
@@ -75,21 +75,7 @@ fn watching(may: bool) -> Vec<(String, Package)> {
 #[test]
 fn plugins_that_emit_nothing_cost_what_those_cost_that_only_watch() {
     let _measuring = MEASURING.lock();
-    let sites: Vec<(Site, Serving)> = [false, true, false, true, false, true]
-        .into_iter()
-        .map(|may| served(&watching(may)))
-        .collect();
-    let servers: [&Serving; 6] = std::array::from_fn(|at| &sites.get(at).unwrap().1);
-    let [first, may_first, second, may_second, third, may_third] = best(servers, 11);
-    let watch = [first, second, third];
-    let may = [may_first, may_second, may_third];
-    println!("95th percentile: only watching {watch:?}, emitting nothing {may:?}");
-    let fastest = first.min(second).min(third);
-    let slowest = first.max(second).max(third);
-    // How far servers of the same kind differ is what measuring alone adds.
-    let allowed = fastest + fastest * 2 * SLACK / 100 + slowest.abs_diff(fastest);
-    let may = may_first.min(may_second).min(may_third);
-    assert!(may <= allowed, "{may:?} is more than {allowed:?}");
+    costs_nothing("leave to emit", |may| served(&watching(may)));
 }
 
 /// SC-002.
