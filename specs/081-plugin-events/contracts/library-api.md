@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 | Item | Crate | Contract |
 |------|-------|----------|
 | `plugin_event::*` | domain | [data-model.md](../data-model.md). Pure. `Emission::parse(&[u8], &Declarations) -> Result<Emission, EmitRefusal>`; `Emission::for_subscriber(&self, &ExtensionId, &EventShape) -> PluginEvent`; `EventShape::fits` |

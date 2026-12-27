@@ -13,9 +13,12 @@ Each problem has the item's file, line, and column, and a help text. Text of the
 | `insecure-address` | the address must not use `http://` for what the page loads by itself | use `https://`, or add the file to `media/` |
 | `credential-in-address` | as for other addresses | |
 | `html-not-permitted` | `<iframe>` is not permitted | remove it, or permit it in `[html.elements]` of `site.toml` |
-| `html-not-permitted` | `<svg>` is never permitted; the attribute `onclick` is never permitted | remove it |
+| `html-not-permitted` | `<script>` is never permitted; the attribute `onclick` is never permitted | remove it |
 | `html-not-permitted` | the attribute `class`, or its value, is not permitted here | remove it, or permit it in `[html]` of `site.toml` |
-| `html-not-permitted` | an element that HTML does not have | to show it as text, write it between backticks, or write `&lt;` for `<` |
+| `html-not-permitted` | an element that HTML does not have, such as `<svg>` | to show it as text, write it between backticks, or write `&lt;` for `<` |
+| `missing-alt` | the picture has no text (feature 37) | write what it shows, or `<img src="…" alt="">` if it tells a reader nothing |
+| `unknown-media` | there is no such file in `media/` (feature 37) | add the file, or check the path |
+| `unknown-library` | `site.toml` names no library `photos` (feature 37) | name it in `site.toml` |
 | `too-complex` | the body has more than 100 elements inside each other | … |
 | `reserved-address` | `/media/about/` is below the address of the site's media | change the slug |
 | `invalid-value` | `site.toml`: `html.elements.script` can never be permitted: it runs script | remove it |

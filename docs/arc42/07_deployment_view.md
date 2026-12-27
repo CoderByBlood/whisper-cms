@@ -10,6 +10,8 @@ The system consists of two primary deployable artifacts:
 These two components communicate only through **Git repositories**, not through direct API calls â€” including change-proposal review, which travels on a dedicated review branch.
 Git serves as the **synchronization and audit boundary**, ensuring all configuration and content are versioned and verified.
 
+The admin client, updates while a server runs, the operational store, the extension data store, the review branch, several instances of a site, and agents are planned. [5.1](05_building_block_view.md#planned-parts) lists each with its feature.
+
 Extensions are not deployed as separate processes or services. They are signed WebAssembly modules that arrive with the Git repository and run inside the sandboxes of the runtime that hosts them.
 
 A **model endpoint** is an optional external dependency. It is used only by agent tasks and never by the request/response cycle.
@@ -44,11 +46,11 @@ Git acts as the **delivery and control channel** between admin and server, repla
 | **Ingress Controller** | Edge layer for request validation and forwarding. |
 | **Web Server** | Hosts routes mapped to active Theme handlers. |
 | **Content Index** | Derived embedded store for indexing, queries, and search; rebuildable from Git. |
-| **Operational Store** | Authoritative embedded store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
-| **Extension Data Store** | Authoritative embedded store for host-provided per-extension data. |
+| **Operational Store** | Planned (feature 57): authoritative embedded store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
+| **Extension Data Store** | Planned (feature 60): authoritative embedded store for host-provided per-extension data. |
 | **Local Storage** | For the Git clone, content, and templates. Files of `media/` in the repository are delivered by the server itself from a cache (`cache/media/`), which each start empties; other media are stored and delivered by media provider extensions. |
 | **Extension Sandboxes** | WebAssembly sandboxes, hosted by the server process, that run plugin and theme modules. |
-| **Agent Runtime and Model Gateway** | Host agent tasks and mediate model access; idle when no agentic extension is installed. |
+| **Agent Runtime and Model Gateway** | Planned (features 67 and 68): host agent tasks and mediate model access; idle when no agentic extension is installed. |
 | **Policy Engine** | Enforces runtime authorization rules. |
 | **Secrets Store** | Authoritative, per-instance encrypted file, `secrets/store` in the site directory beside the Git clone and never in Git, holding this instance's credentials (AD-047). Its protection key is kept apart from it (see Persistence). |
 
@@ -68,7 +70,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
   - With a certificate, a second, plain port (`server.http_listen`, usually 80) only leads to HTTPS and shows proofs to the authority.
   - A proxy names the visitor in `X-Forwarded-For`, which the server believes only from the machines in `server.trusted_proxies`, by default its own (AD-069).
   - Outbound HTTPS to the certificate authority, only for an automatic certificate.
-  - Outbound access to remote Git repositories, including pushes to the review branch.
+  - Outbound access to remote Git repositories, and, from feature 59 on, pushes to the review branch.
   - Outbound access to a model endpoint, only where agent tasks with a granted model capability run.
   - Outbound access for extensions only through the capability-gated outbound network service.
   - Optional outbound OTLP/HTTP to a telemetry collector on the same host; another host only when explicitly allowed (TD-14).
@@ -90,9 +92,12 @@ Git acts as the **delivery and control channel** between admin and server, repla
 2. Check the extension packages, their signatures first, and try each once in the sandbox; leave out those that fail.
 3. Update the content index from repository content.
 4. Start the ingress controller and web server.
-5. Serve requests and dispatch events.
-6. Pull Git updates and verify their signers. Content-only commits are re-ingested by the running instance; commits that change configuration, extensions, or policies are applied by starting a new instance and switching traffic to it once it is ready (blue-green). Unauthorized commits are refused and reported.
-7. Push change proposals that require human approval to the review branch, and pull administrators' decisions from it.
+5. Serve requests and dispatch events, all from the commit it started on, until it is restarted.
+
+Planned:
+
+6. Features 39 and 40: pull Git updates and verify their signers. Content-only commits are re-ingested by the running instance; commits that change configuration, extensions, or policies are applied by starting a new instance and switching traffic to it once it is ready (blue-green). Unauthorized commits are refused and reported.
+7. Feature 59: push change proposals that require human approval to the review branch, and pull administrators' decisions from it.
 
 Blue-green updates briefly run two instances side by side, so a host needs spare capacity for a second instance (R-19).
 
@@ -189,7 +194,7 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 - **Container** model: each instance pulls Git updates and serves locally; configuration changes roll out by starting a new container on the new commit and switching traffic to it (blue-green).
 - **Persistent storage**: use mounted volumes for the Git repo and data stores. The content index may be discarded; the volumes of the operational store, extension data store, and secrets store must be backed up, and the secrets protection key backed up apart from them.
 - **Scaling**: horizontal scale-out with a shared Git remote keeps content and configuration consistent; one primary instance per site owns the authoritative stores (AD-033). A blue-green swap hands store ownership to the new instance once it is ready.
-- **Monitoring**: expose tracing data and health checks over HTTP endpoints.
+- **Monitoring**: ask `/_whisper/health` whether the server accepts requests. Metrics, and spans if wanted, are pushed to a collector over OTLP/HTTP; no address of the server shows them (AD-043).
 
 ## 7.8 Agent and Model Deployment
 **Summary:** Agents are deployed as part of their extensions. Models are external and optional.
@@ -222,7 +227,7 @@ This follows from hosting agents and is not yet decided:
 | **Extension Boundary** | Plugins and themes are signed, run in WebAssembly sandboxes, and cannot access system files or sockets; outbound network access goes only through the capability-gated host service. |
 | **Model Boundary** | Models are reached only through the model gateway, only by agent tasks, and never from the request path. |
 | **Admin Client Boundary** | The admin UI is isolated from the backend and cannot invoke privileged operations directly. |
-| **Secret Boundary** | Credentials stay in each instance's secrets store, outside Git, and are read only by trusted components (Git remote, commit signer, certificate keeper, model gateway). They are never exposed to extensions: no adapter, including the extension host, may depend on the store's adapter. |
+| **Secret Boundary** | Credentials stay in each instance's secrets store, outside Git, and are read only by trusted components ([8.2](08_crosscutting_concepts.md#82-safety-and-isolation) lists them). They are never exposed to extensions: no adapter, including the extension host, may depend on the store's adapter. |
 
 ## 7.10 Build and Verification Infrastructure
 **Summary:** Every change is built and verified on GitHub-hosted runners before it reaches `main` (AD-039, AD-042).

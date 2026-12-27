@@ -98,7 +98,8 @@ posts = "news"
 `content/pages/about.md` is then at the address of the site, and the latest posts are at `/news/`, below the title and the text of
 `content/pages/news.md`. [Configuration](configuration.md#the-front-page) has the details.
 
-A page whose layout is made of its text alone, without a visible heading, an author, or a date, asks for the template `landing`:
+A page that says all in its own text, without a visible heading, an author, or a date, asks for the template `landing`. Its gallery, its files to download, and
+links to the pages above and below it are still shown, if it has any:
 
 <!-- front page: content/pages/about.md -->
 ```markdown

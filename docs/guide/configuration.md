@@ -983,6 +983,8 @@ redirect leads from, so reports are safe to share. At most 50 problems are liste
 | `reserved-name` | A declared taxonomy's slug is `categories`, `tags`, or a front-matter field; or a declared type's slug is `posts`, `pages`, `taxonomies`, `patterns`, or a taxonomy's. |
 | `credential-in-address` | An address contains a user name or password. |
 | `insecure-address` | A repository address uses `http://` or `git://`, or a redirect leads to an `http://` address. |
+| `bad-structure` | `permalinks.posts` or a type's `permalink` breaks a rule of [structures](#permalinks), such as one without `{slug}` or with an unknown token. |
+| `same-base` | Two settings give the same [base](#permalinks), such as `permalinks.tag_base` and that of a type or taxonomy. |
 | `redirect-loop` | Redirects lead back to one another, or more than 10 follow one another. |
 | `duplicate-redirect` | Two redirects lead from one address. |
 | `bad-redirect` | A redirect's `from` or `to` is an address it may not have. |

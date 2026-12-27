@@ -5,11 +5,11 @@
 WhisperCMS emphasizes **predictability, traceability, and isolation** during execution.
 Each runtime flow is statically defined to prevent untrusted code from influencing core initialization, I/O, or content delivery paths.
 
-Runtime behavior falls into four categories:
+Runtime behavior falls into five categories:
 1. **Server Startup Flow** – initialization and registration of core components.
 2. **Server Content Delivery Flow** – user-facing request handling and theme rendering.
-3. **Admin Client Flow** – authoring, configuration, extension management, change-proposal review, and publishing, on desktop and mobile.
-4. **Agent Task Flow** – agent work run by the agent runtime, outside the request/response cycle.
+3. **Admin Client Flow** – authoring, configuration, extension management, change-proposal review, and publishing, on desktop and mobile. Planned (features 41 to 59).
+4. **Agent Task Flow** – agent work run by the agent runtime, outside the request/response cycle. Planned (features 67 and 68).
 5. **Extension Development Flow** – building and testing a plugin on an author's computer, outside any site or server.
 
 Flows are described by role. Technology selections are recorded in sections 04 and 09.
@@ -62,7 +62,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Split metadata (front matter) from the content body: the first line chooses TOML (`+++`) or YAML (`---`), and sizes are checked before anything is parsed.
    - Check each file against its kind's schema, then the whole set: unique slugs and paths, authors who are admins in the policy, and a page hierarchy without loops, at most 10 levels deep. Every problem is reported with its file, line, column, and fix; `whisper validate` runs these checks today (AD-050, [docs/guide/content.md](../guide/content.md)).
    - Update the content index with structured data and metadata. The index is derived: a full rebuild from Git is always possible and yields the same result as incremental ingestion.
-   - `whisper rebuild-index` runs this step today, as a full rebuild (AD-051): it refuses unless the repository holds a verified checked-out commit with no unfinished update and no uncommitted change under `content/`, `policy/`, or in `site.toml`; checks the content of that commit, read from Git objects; writes every item and its places in every list; and commits them together with the commit, the schema version, and the time zone. A refusal or failure leaves the previous index as it was. Each item is stored with the moment from which visitors see it, from its status, its date, and the pages above it (AD-052). Incremental updates of a running index arrive with live content updates (feature 39).
+   - `whisper rebuild-index` runs this step today, as a full rebuild (AD-051): it refuses unless the repository holds a verified checked-out commit with no unfinished update and no uncommitted change under `content/`, `policy/`, `extensions/`, or in `site.toml`; checks the content of that commit, read from Git objects; writes every item and its places in every list; and commits them together with the commit, the schema version, and the time zone. A refusal or failure leaves the previous index as it was. Each item is stored with the moment from which visitors see it, from its status, its date, and the pages above it (AD-052). Incremental updates of a running index arrive with live content updates (feature 39).
    - What visitors see is decided at query time: `application::visibility::Visitors` compares each item's visible-from moment with a moment the caller supplies, and answers a hidden item as a missing one. `whisper content list --at MOMENT` shows it for administration.
    - Custom fields are parsed by type and checked against their declarations, and references against the whole content set, before anything is written. Each visible item's queryable values are written in its kind's order, so a sort or one condition reads one list from the moment on until its page is full, and several conditions meet their matches; a query is checked against the kind's fields first (AD-054, AD-055).
    - Terms are resolved at rebuild: each reference in front matter becomes a term path, each post without a category gets the default one, and each assignment is stored with the term's ancestors, so an archive of a term holds the items below it with no walk at query time. Archives and filters are answered from a moment like every other visitor query, and `whisper taxonomy list --at MOMENT` shows each term's visible counts (AD-053).
@@ -74,8 +74,8 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 
 6. **Extension Registration**
    - Take the Plugins and Themes that were loaded in step 4, and no others.
-   - Register Plugin event subscriptions and endpoint routes, Theme page routes, and declared agents.
-   - The event bus is built from the loaded extensions: each subscription in a manifest, in the order of the extensions' names. A subscription to an event of requests is left out, with a warning, when the extension requests `observe-requests` as optional and is not granted it (AD-083).
+   - Register Plugin event subscriptions and endpoint routes, Theme page routes, and, from feature 67 on, declared agents.
+   - The event bus is built from the loaded extensions: each subscription in a manifest, those of the extensions that `site.plugin_order` names first and in its order, then the others in the order of their names (AD-101). A subscription to an event of requests is left out, with a warning, when the extension requests `observe-requests` as optional and is not granted it (AD-083).
 
 7. **Web Server Bootstrapping**
    - Give the web server the active theme with its routes, and the table of the Plugins' endpoints, with the secrets that their proofs need. A missing secret is a warning, and that endpoint answers 503 (AD-107). A route of the theme at a fixed address that content has is a warning: content wins (AD-091).
@@ -87,7 +87,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 8. **Ready State**
    - WhisperCMS listens for incoming requests.
    - System guarantees that no extension is called for a visitor before the server is fully initialized: the only handlers that run before are those of `system.started`.
-   - The agent runtime accepts agent tasks only from this point on.
+   - From feature 67 on, the agent runtime accepts agent tasks only from this point.
 
 **Key Properties:**
 - Deterministic startup order.
@@ -136,11 +136,11 @@ Which of the four ways a site is served follows from the settings, and a way tha
 1. **Ingress Validation**
    - A connection is encrypted first; one for a host that is not the site's ends in the handshake. On the plain port, every request but a proof for the certificate authority is led to the same address over HTTPS.
    - The ingress controller receives the HTTP request, and takes the visitor's address from the connection or, when that is a trusted proxy, from `X-Forwarded-For` (AD-069).
-   - It checks in a fixed order, and the first that fails decides the answer: the visitor's allowance (429), host (400, and 421 over HTTPS when it is not one of the site's), repeated headers (400), the length of the address (414), the size of the body (413), and the method (405). Another website's advance question is answered before the method is checked (204). The health address is exempt from the allowance. [The contract](../../specs/019-ingress-controller/contracts/http.md) lists every answer.
+   - It checks in a fixed order, and the first that fails decides the answer: the visitor's allowance (429), over HTTP/2 the number of headers (431), the form of the host (400), repeated headers (400), a host that is not one of the site's, over HTTPS (421), the length of the address (414), the size of the body (413), and the method (405). Another website's advance question is answered before the method is checked (204). The health address is exempt from the allowance. [The contract](../../specs/019-ingress-controller/contracts/http.md) lists every answer.
    - What passes goes to the web server as `Admitted`; a request that was refused has asked the site for nothing (AD-068).
 
 2. **Routing**
-   - The host resolves the address, in a fixed order: the health address, the sitemap, `robots.txt`, and `/favicon.ico` (AD-153), media, the theme's assets, what the content index has, redirects included, the addresses of the theme's own, and *not found* (AD-091). What it finds is a page kind, such as a post or an archive.
+   - The host resolves the address, in a fixed order: the health address, media, the theme's assets, the sitemap, `robots.txt`, and `/favicon.ico` (AD-153), what the content index has, redirects included, the addresses of the theme's own, and *not found* (AD-091). What it finds is a page kind, such as a post or an archive.
    - The page kind chooses the route of the active theme, which its manifest lists; `fallback` answers every kind without a route of its own.
    - Everything below `/_whisper/` is decided before: it is the server's own, an endpoint of a Plugin, or not found, and no theme learns of it (AD-105).
    - A Theme handling a form submission, which comes with a later feature, validates the visitor input and may turn it into a change proposal; it never writes directly. Visitor personal data in the submission goes only to the operational store.
@@ -282,7 +282,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 - Phase rules prevent re-entrant dispatch and feedback loops.
 - A handler that exceeds its budget is terminated and its response proposals are discarded.
 - A handler that fails or runs out of its share counts towards quarantine; one whose extension is in quarantine, or that finds no free place, is skipped, and its share goes to no one. Each dispatch runs in the span `whisper.extension.dispatch`, and each handler is counted in `whisper.extension.handled` with its event and outcome.
-- How one invocation runs, for `whispercms_start` and for each handler, is this: ask whether the extension is in quarantine; wait for one of 16 places, within its time; make a new instance with only the functions of the host interface; run it in portions, looking at the clock between them; drop the instance; and then write its lines, count, and note the failure or success for the quarantine (AD-078, AD-080).
+- How one invocation runs, for `whispercms_start` and for each handler, is this: ask whether the extension is in quarantine; wait for one of the places, of which there are as many as processors and at most 16, up to 1 s by the clock (AD-158); make a new instance with only the functions of the host interface; run it in portions, looking at the clock between them; drop the instance; and then write its lines, count, and note the failure or success for the quarantine (AD-078, AD-080).
 - Handlers in this flow cannot reach the model gateway.
 
 ## 6.6 Agent Task Flow
@@ -360,7 +360,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 | **Extension Host** | Package signatures verified on install and every load; WebAssembly sandbox enforces isolation; capability-based access to host interfaces. |
 | **Model Access** | Model gateway is the only route from an agent to a model; denied on the request path; subject to capability, policy, and usage limits. |
 | **Persistence** | Git cryptographically secures commits; a server serves a commit only after verifying its signature and that its signer is authorized for the paths it changes, so direct pushes cannot bypass roles. Pulls only fast-forward, so a rewritten remote history is refused rather than adopted, and every object is checked against its id before it is trusted. Repository operations read no user or system Git configuration and run no hooks, filters, or programs a repository configures. Visitor personal data stays out of Git. |
-| **Secrets** | Each instance's secrets store is one authenticated, encrypted file; a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file. Values are read only through `read_secret` by a trusted reader (Git remote, commit signer, certificate keeper, model gateway); no adapter, including the extension host, can depend on the store's adapter. No output, log, metric, trace, or error contains a value. |
+| **Secrets** | Each instance's secrets store is one authenticated, encrypted file; a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file. Values are read only through `read_secret` by a trusted reader ([8.2](08_crosscutting_concepts.md#82-safety-and-isolation) lists them); no adapter, including the extension host, can depend on the store's adapter. No output, log, metric, trace, or error contains a value. |
 
 These guarantees ensure no untrusted code can alter system behavior outside its declared scope.
 

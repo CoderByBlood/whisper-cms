@@ -1,6 +1,8 @@
 # Contract: Library API (feature 06)
 
-Signatures are the contract; bodies are not. Every fallible function documents its errors.
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
+Every fallible function documents its errors.
 
 ## `domain::secrets`
 
@@ -56,7 +58,10 @@ pub trait SecretsStore {
                  change: impl FnOnce(&mut Secrets) -> Result<T, SecretsError>) -> Result<T, SecretsError>;
 }
 
-pub enum TrustedReader { GitRemote, CommitSigner, ModelGateway }
+pub enum TrustedReader { GitRemote, CommitSigner, ModelGateway,
+                         CertificateKeeper,                             // since 2026-12-20, feature 19
+                         EndpointProofs,                                // since 2026-12-24, feature 27
+                         ServiceKeys, OutboundProxy }                   // since 2026-12-24, feature 28
 pub enum SecretsError { /* data-model.md, with exit statuses */ }
 
 /// Use cases. `environments` are the site configuration's; `now` comes from the caller's clock.

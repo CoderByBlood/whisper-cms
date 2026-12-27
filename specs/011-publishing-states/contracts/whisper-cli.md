@@ -1,5 +1,7 @@
 # CLI Contract: `whisper content list`
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 ```text
 whisper content list [--settings FILE] [--site-dir DIR] [--repository DIR] [--at MOMENT]
                      [--format human|json]
@@ -74,7 +76,7 @@ error: the content index was built from commit 1a2b3c4d5e6f, but 5b6c7d8e9f0a is
 `moment` and `next_change` are UTC instants in RFC 3339; `next_change` is `null` when nothing is
 waiting. On refusal: `{"outcome": "refused", "reason": "<kind>", "message": "…"}` where `reason` is
 `no_repository`, `nothing_checked_out`, `no_index`, `stale_index`, `damaged_index`, `other_commit`,
-or `other_time_zone`; settings problems are reported as `whisper validate` reports them.
+`other_time_zone`, or, since feature 13, `other_configuration`; settings problems are reported as `whisper validate` reports them.
 
 ## Exit statuses
 

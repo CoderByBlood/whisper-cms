@@ -13,7 +13,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Priority Model** | The guiding hierarchy for all design decisions: **1) Safety → 2) Performance → 3) User Experience → 4) Developer Experience**. No lower priority may override a higher one. |
 | **Clean Architecture** | WhisperCMS's layering: concentric circles of crates (`domain`, `application`, adapters, binaries) whose source-code dependencies point inward only. |
 | **Hexagonal Architecture** | Also known as Ports & Adapters; inner layers define port traits and outer layers implement them. WhisperCMS applies it at the boundaries of its Clean Architecture. |
-| **Port** | A trait defined in `application` describing what a use case needs from the outside world, e.g. `ContentRepository`, `IndexStore`, `ProposalQueue`, `Clock`. |
+| **Port** | A trait defined in `application` describing what a use case needs from the outside world, e.g. `SiteRepository`, `IndexStore`, `Sandbox`, `Metrics`. |
 | **Composition Root** | A binary crate — the only place where concrete adapters are chosen and wired together. |
 | **Domain Layer** | The inner layer defining core business rules, content models, and policies, independent of delivery or infrastructure. |
 | **Adapter Layer** | Interfaces connecting the domain to the outside world — includes web routes, CLI commands, plugins, and admin client UI interactions. Each external concern has its own adapter crate. |
@@ -122,14 +122,14 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Proof** | What the server shows on its own ports so that the authority sees that a host name leads to it. |
 | **Additional Host** | Another host name that leads to the site, and whose visitors are sent to its base address. |
 | **Web Server** | HTTP server routing page requests to Theme handlers and endpoint routes to Plugins, and triggering event dispatch to Plugins. |
-| **Startup Flow** | Deterministic initialization sequence: read local instance settings → open or clone the Git repository and verify commit signers → validate site configuration → ingest content into the content index → verify and register extensions → start the web server. |
+| **Startup Flow** | Deterministic initialization sequence: read local instance settings → open or clone the Git repository and verify commit signers → validate site configuration and policy → check and try the extensions → open the content index, or rebuild it → register the extensions → start the web server. |
 | **Delivery Flow** | Request-handling lifecycle: ingress validation → resolution to a page kind → plugin events → the theme's handler → template rendering → response streaming. |
 | **Request/Response Cycle** | The response-time-sensitive handling of a single visitor request, from ingress to the completed response. No page request performs or waits for a model interaction. |
 | **Request Path** | The code that executes within the request/response cycle, including the plugin and theme handlers invoked for a request. |
 | **Sandbox** | Isolated execution context for untrusted plugin or theme code, provided by WebAssembly. |
 | **WebAssembly (WASM)** | A portable binary format executed in a sandbox with isolated memory and no ambient access to the host. WhisperCMS uses it to isolate all extension code. |
 | **WebAssembly Module** | The compiled unit containing an extension's executable logic. |
-| **Host Interface** | What the core offers to extension modules across the sandbox boundary: functions, each available only with the corresponding capability. It has a semantic version of its own, `0.3.0` today, and each manifest says which versions its extension works with. |
+| **Host Interface** | What the core offers to extension modules across the sandbox boundary: functions, each available only with the corresponding capability. It has a semantic version of its own, which grows with each addition ([docs/guide/extensions.md](../guide/extensions.md) names today's), and each manifest says which versions its extension works with. |
 | **Execution Budget** | Host-enforced limits on the memory and execution time of an extension invocation. The handlers of a request share one budget of 40 million units and 50 ms of processor time (AD-081). By the clock there is only a limit of 1 s, which is nobody's failure (AD-158). |
 
 ## 12.4 Extensions and Event System
@@ -171,7 +171,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Outcome** | What came of a call: an answer, or the kind of its failure. The plugin is told in the phase of that name. |
 | **Proof** | What shows that a message comes from who has the shared secret: a signature of the message, or a token in a header. WhisperCMS checks it (AD-107). |
 | **Extension Host** | The runtime adapter managing package verification, sandbox lifecycle, capability enforcement, host services, and communication with extensions. |
-| **Capability** | The right to use one part of what the host interface offers (e.g., writing to the log, and later outbound network, extension data storage, or model access). An extension has it only if its manifest requests it and the policy grants it (AD-079). |
+| **Capability** | The right to use one part of what the host interface offers (e.g., writing to the log or calling external services, and later extension data storage or model access; [5.5](05_building_block_view.md#capability-manifests) lists them). An extension has it only if its manifest requests it and the policy grants it (AD-079). |
 | **Grant** | What the policy of a site gives an extension, by its full name, in a file of the kind `grants`. |
 | **Invocation** | One call of an extension by the host, in a new instance, with limits on work, time, and memory. |
 | **Quarantine** | The time in which an extension that failed repeatedly is not invoked; it ends with a trial that succeeds (AD-080). |
@@ -195,7 +195,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Template Hierarchy** | The names of templates that fit a page, from the most to the least specific, as WordPress has them. The host shows the page with the first that the theme has (AD-131). |
 | **Offered Template** | A template that a theme lets authors choose for an item, such as `landing`. |
 | **Manifest** | A metadata file describing an extension's type, version, required host interface, capabilities, event subscriptions, page or endpoint routes, and agents. |
-| **Event** | Something that happens in WhisperCMS and that plugins may handle: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, or `system.stopping`. Its data is canonical JSON (AD-082). |
+| **Event** | Something that happens in WhisperCMS and that plugins may handle: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, or `system.stopping`, and, for themes too, `sitemap.entries` or `sitemap.additions`. Its data is canonical JSON (AD-082). |
 | **Event Bus** | `EventBus` in `application`: takes each request through its phases and dispatches each event to its handlers, in order and within a budget; the extension host runs them. |
 | **Event Type** | One of the standardized event categories: Request, Content, Response, or System. |
 | **Subscription** | An event that an extension lists in `events` in its manifest. One to an event of requests is kept only with `observe-requests` (AD-083). `listens` has those to events of other plugins (AD-103). |
@@ -204,7 +204,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Subscriber** | A plugin that handles an event. For a plugin event, it gets only the values that its manifest names (AD-103). |
 | **Handler** | Extension code invoked by the host for an event (plugins) or a route (themes). For an event the host calls the export `whispercms_event`; with the SDK, a handler is an ordinary function of the author's that takes its event's data as a typed value, registered by event name with `plugin!` in Rust, or exported under its event's name in AssemblyScript. |
 | **Phase** | One of the steps of a request, each once and in this order: observe, propose, answer, apply, finalize; *endpoint* in the place of *answer* for a request to an endpoint; and start, system, and outcome outside requests. Each allows some host calls (AD-081). |
-| **Dispatch** | Running the handlers of one event, one after another in the order of the extensions' names, each within its share of the budget. |
+| **Dispatch** | Running the handlers of one event, one after another, those that `site.plugin_order` names first and in its order, then the others in the order of their names (AD-101), each within its share of the budget. |
 | **Response Proposal** | A suggestion a plugin makes for the response being served: a status, a redirect, a header, or an insertion. The host checks it when it is made, the theme accepts or discards it, and it never persists (AD-097). |
 | **Insertion** | A response proposal that puts an entry of the head, HTML, or a script at one of four places of a page, or an element or HTML into a feed (AD-128), perhaps only under conditions (AD-097). |
 | **Acceptance Rules** | The table `accepts` of a theme's manifest, which says what the theme refuses of plugins' response proposals (AD-098). |
@@ -236,7 +236,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Secrets Store** | An instance's encrypted, authoritative store of credentials, one file in `secrets/` in the site directory, never in Git. Each secret belongs to one environment, and only trusted readers read values. |
 | **Protection Key** | The 256-bit key that seals the secrets store, kept apart from it in the platform's credential store, a key file, or the `WHISPER_SECRETS_KEY` variable. |
 | **Key Check** | A SHA-256 hash of a fixed label and the protection key, kept in the secrets store's header, that tells a wrong key from an altered store. |
-| **Trusted Reader** | One of the core components allowed to read a secret's value: the Git remote, the commit signer, or the model gateway. Extensions are never trusted readers. |
+| **Trusted Reader** | One of the core components allowed to read a secret's value, such as the Git remote or the certificate keeper. [8.2](08_crosscutting_concepts.md#82-safety-and-isolation) lists them all. Extensions are never trusted readers. |
 | **Policy** | A declarative rule controlling what identities can perform which actions under which conditions. |
 | **Identity** | A verified actor — admin user, system process, or extension instance — written `admin:<name>`, `system:<name>`, or `extension:<publisher>/<name>`. |
 | **Action Catalogue** | The list of privileged actions, each with its scope and the identity kinds that may ever be allowed it. |

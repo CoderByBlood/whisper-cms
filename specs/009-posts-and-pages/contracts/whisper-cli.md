@@ -1,5 +1,7 @@
 # Contract: `whisper validate`
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Extends specs/004-site-configuration/contracts/whisper-cli.md. Options do not change.
 
 Order: configuration, policy, content. Invalid configuration stops the check, as before. Policy and

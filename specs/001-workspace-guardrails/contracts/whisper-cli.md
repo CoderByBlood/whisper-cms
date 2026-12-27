@@ -1,7 +1,7 @@
 # Contract: `whisper` command line
 
 The `whisper` binary's external interface (Principle XVI.1). Verified by tests in
-`crates/whisper/tests/cli.rs` that run the built binary.
+`crates/whisper/tests/it/cli.rs` that run the built binary.
 
 | Invocation | Exit status | Standard output | Standard error |
 | ---------- | ----------- | --------------- | -------------- |

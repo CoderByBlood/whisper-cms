@@ -9,8 +9,11 @@ partition "1. Local instance settings" {
   if (Local instance settings exist?) then (yes)
     :Read local instance settings;
   else (no)
-    :Ask the administrator for settings;
-    :Write local instance settings;
+    :Report that there are none;
+    note right
+      whisper init writes them.
+    end note
+    end
   endif
 }
 
@@ -22,8 +25,7 @@ partition "2. Repository initialization (adapter-git)" {
       the site is served as it was last pulled.
     end note
   else (no)
-    :Ask for remote repository details;
-    :Clone the remote repository;
+    :Clone the repository that the settings name;
   endif
   :Verify each unverified commit's signature and
   that policy authorizes its signer for the paths it changes;
@@ -88,10 +90,11 @@ partition "6. Extension registration (extension host)" {
     else (no)
     endif
     :Register plugin event subscriptions,
-    the active theme's routes, and declared agents;
+    endpoints, and the active theme's routes;
   endwhile (no)
   :Build the event bus from the subscriptions,
-  in the order of the extensions' names;
+  in the order of site.plugin_order
+  and then of the extensions' names;
   note right
     No extension is called for a visitor
     before the server is ready.
@@ -118,7 +121,6 @@ partition "8. Ready" {
     and asks the filters of extensions.
     Requests only read it.
   end note
-  :Agent runtime starts accepting agent tasks;
 }
 
 partition "Stopping" {

@@ -1,5 +1,7 @@
 # Library API: Content Index
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Public contracts this feature adds. Each port has a fake and a conformance suite in `testkit`;
 the real adapter passes the same suite. Errors are those of data-model.md.
 

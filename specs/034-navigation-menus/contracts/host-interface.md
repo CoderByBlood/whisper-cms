@@ -27,7 +27,7 @@ No capability is needed. Labels are text and are escaped like every text. Addres
 
 The request has `menus` if the theme declares locations: `{"primary":{"assigned":true,"entries":5},"footer":{"assigned":false,"entries":0}}`. `entries` counts those at the top, plugins' included.
 
-Lookup `{"menu":"primary"}`: the list of entries as templates get them; `null` for a location that is not declared. It needs `read-content` and counts as one of 20.
+Lookup `{"menu":"primary"}`: the list of entries as templates get them; `null` for a location that is not declared. It needs `read-content` and counts as one of the lookups of the call: at most 20, or 100 in one about the sitemap (since feature 38).
 
 ## Plugins
 

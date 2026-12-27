@@ -36,7 +36,7 @@ No answer, or one that [the HTTP contract](http.md) does not permit, is a failur
 
 ## Phase
 
-While it answers, a plugin may call `log.write`, these three, and `plugin-events.emit`. Everything else returns -1. What it emits is sent when it has ended without a failure and with a good answer, before `response.answering`, to subscribers that are granted `observe-requests`. A subscriber then may only read its event and write to the log.
+While it answers, a plugin may call `log.write`, these three, and `plugin-events.emit`; since later features also the functions of `whispercms:services` and `whispercms:services-wait` (28), `settings.read` (29), and `content.find` and `content.read` (38). Everything else, proposals included, returns -1. What it emits is sent when it has ended without a failure and with a good answer, before `response.answering`, to subscribers that are granted `observe-requests`. A subscriber then may only read its event and write to the log, and since later features call services without waiting (28), read its settings (29), and look for published content (38).
 
 ## Events of a request to an endpoint
 

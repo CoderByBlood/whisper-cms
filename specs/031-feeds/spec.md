@@ -308,7 +308,7 @@ A plugin for a shop adds a line about the current sale to each entry of the site
 - Feeds of dates and of searches, which WordPress has, are not part of this feature: a past month does not change, and what is searched for is not to be recorded (feature 30), while readers store addresses.
 - The site's feed has posts, as in WordPress. Pages are not news.
 - In a built-in feed, images appear in the text of an entry. Attachments and preview pictures come from a theme or a plugin, which know which field they are in.
-- Plugins cannot read content yet, so an insertion for entries depends on what they know from events, settings, and conditions. A theme can use custom fields.
+- An insertion of a plugin for entries depends on what it knows from events, settings, conditions, and, if the site grants `read-content`, from lookups of published content (changed on 2026-12-27 by feature 38, AD-157; plugins could not read content before). A theme can use custom fields.
 - JSON Feed, telling services about news at once (WebSub), and feeds for signed-in people are not part of this feature. A plugin can offer other formats at an endpoint of its own.
 - Taking over the identities of entries from a WordPress site belongs to the migration tool.
 - A site that moves to another host name may have its entries shown as new once. Moving from `http` to `https` does not.

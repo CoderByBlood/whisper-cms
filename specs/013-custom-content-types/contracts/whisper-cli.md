@@ -1,5 +1,7 @@
 # CLI Contract: Custom Content Types and Fields
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 ## `whisper validate` (changed)
 
 Checks `[types]` and `[fields]` in `site.toml`, then every item of every kind, including custom
@@ -7,7 +9,7 @@ fields. New problems, each with file, line, column, field, and help:
 
 | Code | Where | Example message |
 | ---- | ----- | --------------- |
-| `reserved-name` | `site.toml`, `types.<slug>` | `` `taxonomies` is reserved: content/taxonomies/ holds term files `` |
+| `reserved-name` | `site.toml`, `types.<slug>` | `` `taxonomies` is reserved: content/taxonomies/ holds term files ``; `patterns` too, since feature 36 |
 | `invalid-value` | `site.toml`, a field setting | `` `min` 10 is above `max` 5 `` |
 | `unknown-setting` | `site.toml`, a field setting | `` `values` is not a rule of `integer` fields `` |
 | `unexpected-file` | `content/events/x.md` | `` no type `events` is declared; did you mean `recipes`? `` |
@@ -24,7 +26,7 @@ Exit statuses are unchanged.
 ## `whisper rebuild-index` (changed)
 
 Reports custom items: `indexed 3 posts, 2 pages, 4 recipes, and 5 terms … (schema 4)`; JSON gains
-`custom: {"recipes": 4}` and `schema_version: 4`.
+`custom: {"recipes": 4}`, and `schema_version` rises.
 
 ## `whisper content list [--at MOMENT] [--type KIND] [--format human|json]` (changed)
 

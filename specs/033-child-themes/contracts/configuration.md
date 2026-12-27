@@ -30,7 +30,7 @@ scripts = false
 | `[parent]` or `[defaults]` in a plugin; `[defaults]` without `[parent]` | `not-a-child` |
 | `host_interface` permits hosts before 0.3.10 | `incompatible-host`, with the line to write |
 | The theme names itself | `own-parent` |
-| `module.wasm`, routes, events, endpoints, services, or a capability other than `read-settings` | `child-with-code`, one for each, with what to do instead |
+| `module.wasm`, `routes`, `events`, `emits`, `listens`, `endpoints`, `services`, `[discovery]` (since feature 38), or a capability other than `read-settings` | `child-with-code`, one for each, with what to do instead |
 | `templates.hierarchy` | `child-with-code`: the parent's code decides it |
 | No `[parent]` and no module | `missing-file`, as before |
 

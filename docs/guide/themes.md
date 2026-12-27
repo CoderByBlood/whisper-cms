@@ -387,7 +387,8 @@ as `GET` and one of these:
 - WhisperCMS finds out what is at an address, as `whisper address resolve` shows. A theme cannot change it: it cannot make a
   draft visible or put another page in the place of a post.
 - A handler for `GET` also answers `HEAD`. Other methods are refused (405) before a handler runs.
-- Redirects, `media/`, the theme's assets, and `/_whisper/health` are answered without the theme.
+- Redirects, `media/`, the theme's assets, and `/_whisper/health` are answered without the theme. So are the files for
+  [crawlers](discovery.md): the sitemap with its parts if the site has one, and, for a site at the top of its host, `/robots.txt` and, if it has an icon, `/favicon.ico`.
 - `start` may also be registered, as for a plugin. It runs once when a server starts. Nothing stays in the module's memory
   from it, or from one request to the next.
 
@@ -476,11 +477,11 @@ The kinds of listings and archives have their values in `found` itself:
 | `author` | the author, of an `author-archive` |
 | `date` | the `year`, `month`, and `day` of a `date-archive`, as far as it has them |
 | `search` | what the visitor typed, of a `search`, if anything: text of a stranger, which templates show as text |
-| `feeds` | the addresses of its [feeds](#feeds), `rss` and `atom`, of the front page, a `listing`, an `archive`, and an `author-archive`, if there are any |
+| `feeds` | the addresses of its [feeds](#feeds), `rss` and `atom`, of a front page that shows the latest posts, a `listing`, an `archive`, and an `author-archive`, if there are any |
 
 ### Lookups
 
-A handler can ask for more published content, up to 20 times. This needs the capability `read-content`, which the build
+A handler can ask for more published content, up to 20 times, or 100 times when it [filters the sitemap](discovery.md#for-authors-of-themes). This needs the capability `read-content`, which the build
 writes into the manifest when the module uses it, and which a site grants or not.
 
 | Rust | AssemblyScript | What it gives |
@@ -524,8 +525,9 @@ reason in `site.lastError`.
 | `Answer::redirect("/about/")`, `Answer.redirect("/about/")` | sends the visitor to an address of the site (302), or for good with `.permanent()` (301) |
 
 **HTML** comes only from templates and from WhisperCMS. A handler can pass a body on, with `value` or as the `body` of an item, and
-cannot read or make one; every text that it gives is [escaped](templates.md#escaping). The template also has `site`, unless the
-handler gives a value of that name.
+cannot read or make one; every text that it gives is [escaped](templates.md#escaping). The template also has `site` and, except in a feed, `discovery`,
+unless the handler gives a value of that name. `discovery.head` has the lines for search engines and the icon that belong in the `<head>` of
+every page: write it in your layout, as [Sitemap, crawlers, and icon](discovery.md#for-authors-of-themes) shows.
 
 A handler that fails, takes too long, or gives an answer that cannot be used fails alone. The visitor gets the
 [built-in page](#the-built-in-pages) of what they asked for, whole, or a short error page (500) at an address of the theme's
@@ -614,8 +616,8 @@ Programs that read feeds look for these lines in the head of a page. A new theme
 {%- endif %}
 ```
 
-`site.feeds` has the addresses of the feeds with all posts, `rss` and `atom`. `found.feeds` has those of the front page, listing, category, tag, or
-author that is shown. Each is missing where there are none. For a link that readers see, pass it on with `.value("feeds", "found.feeds")`, and
+`site.feeds` has the addresses of the feeds with all posts, `rss` and `atom`. `found.feeds` has those of the listing, category, tag, or
+author that is shown, and of a front page that shows the latest posts. A page that the site chose as its front page has none of its own. Each is missing where there are none. For a link that readers see, pass it on with `.value("feeds", "found.feeds")`, and
 write `<a href="{{ feeds.rss }}">Follow this category</a>` between `{% if feeds %}` and `{% endif %}`.
 
 ### Make a feed
@@ -1180,7 +1182,8 @@ WhisperCMS shows the site on plain pages of its own when no theme is named, when
 gives no answer: its handler failed, it is in quarantine, or no place was free for it.
 
 - They are there for the front page, every post, page, and item of a declared type, listings, archives, and *not found*. They have
-  the site's title, the content with its title, date, author, and body, and links to the other pages of a listing and to the feeds.
+  the site's title, the content with its title, date, author, picture, body, gallery, and files to download, and links to the other pages of a listing. Their head names
+  the feeds, and has the lines of [`discovery.head`](discovery.md#for-authors-of-themes).
 - The feeds that no route of the theme answers are WhisperCMS's own too, and so is every feed while the theme fails.
 - They do not show declared fields: only a theme knows what those mean. They have no [widgets](widgets.md) either.
 - They follow the device's light or dark mode, need no script, and cannot be configured.
@@ -1207,10 +1210,10 @@ own, apart from those of plugins. Rendering has [the limits of templates](templa
 | Names and values of all headers of an answer | 8 KiB |
 | The value of a header | 4,096 characters |
 | Parts of a path of `value` | 16 |
-| Lookups of a call | 20 |
+| Lookups of a call | 20; 100 in one that filters the sitemap |
 | Items of a lookup | 100 |
-| Items of a lookup with bodies | 20 |
-| Bodies of all lookups of a call | 8 MiB |
+| Items of a lookup with bodies or texts | 20 |
+| Bodies and texts of all lookups of a call | 8 MiB |
 | Conditions on fields in a lookup | 8 |
 
 A lookup takes 10,000 units of an invocation's work.

@@ -34,7 +34,7 @@ from = ["https://stats.example/js/"]    # optional: what the report suggests to 
 body_start = false                       # everything else is accepted
 ```
 
-Keys of `accepts`: `status`, `redirect`, `headers`, `content_policy`, `scripts`, `head_start`, `head_end`, `body_start`, `body_end`. A plugin with `accepts` is refused (`plugin-accepts`). A script needs `scripts` and its place. A content policy needs `content_policy` alone, and every other header `headers`.
+Keys of `accepts`: `status`, `redirect`, `headers`, `content_policy`, `scripts`, `head_start`, `head_end`, `body_start`, `body_end`; since feature 34 also `menus`, and since feature 35 `widgets`. Since feature 31 the table `[accepts.feeds]` says the same of feeds, with the keys `status`, `redirect`, `headers`, `content_policy`, `feed`, `entry`, `entry_text_start`, and `entry_text_end`. A plugin with `accepts` is refused (`plugin-accepts`). A script needs `scripts` and its place. A content policy needs `content_policy` alone, and every other header `headers`.
 
 In a project: `package.metadata.whispercms.scripts` and `.accepts` in `Cargo.toml`, `whispercms.scripts` and `.accepts` in `package.json`.
 

@@ -164,8 +164,8 @@ log. The line appears when the server starts.
 - **A grant for an extension that is not installed**: reported by `whisper validate` as a warning, as it may come later.
 - **A new version of an extension that requests more**: the new part is not granted by what was granted before.
 - **An extension that fails already when the server starts**: it is not loaded, with the reason; the site is served without it.
-- **Many invocations at once**: their memory together is limited. No more run at once than the computer has
-  processors. One beyond that waits as long as the clock allows it (FR-007a), and is then given up as busy. That is no failure of the extension.
+- **Many invocations at once**: their memory together is limited. In each group of calls that has its own places (FR-006), no
+  more run at once than the computer has processors. One beyond that waits as long as the clock allows it (FR-007a), and is then given up as busy. That is no failure of the extension.
 - **The server is ending while extensions run**: each ends within a second by the clock, which is far shorter than the time that requests get
   to finish.
 - **The machine is much slower**: limits that are counted decide alike everywhere. The limit in processor time is a second one for
@@ -197,8 +197,19 @@ log. The line appears when the server starts.
 
 - **FR-005**: Every invocation MUST have a limit for its memory, its counted work, its time, and the depth of its calls. The
   limits MUST be the same for all extensions, MUST be documented, and MUST NOT be something an extension can change.
-- **FR-006**: An instance MUST have at most one memory of at most 16 MB, and at most 50,000 table entries. All instances at one time
-  MUST have at most 256 MB.
+- **FR-006**: An instance MUST have at most one memory of at most 16 MB, and at most 50,000 table entries. Calls of extensions MUST
+  have places in groups, so that none takes the places of another group. The instances of each group MUST have at most 256 MB at one
+  time:
+  - **events**: the handlers of events. As many run as the computer has processors, at most 16.
+  - **the theme**: its handlers. As many as for events, beside them.
+  - **endpoints**: half as many as processors, at least 1 and at most 8. A handler that waits for a service gives its place back but
+    keeps its memory, so at most 8 more that wait are added (AD-111).
+  - **the sitemap**: what decides about its entries. One at a time.
+  - **calls to services**: what is told of what came of them. One at a time.
+
+  All together MUST have at most 320 MB on a computer with 4 processors, and at most 800 MB with 16 or more. (Changed from 2026-12-22 to
+  2026-12-27 by features 25, 27, 28, and 38, which gave places of their own to the theme, endpoints, services, and the sitemap; before,
+  all instances together had at most 256 MB.)
 - **FR-007**: An invocation MUST be stopped at its limit of counted work, which an ordinary machine does in about 10 milliseconds,
   and in any case after 100 milliseconds of processor time. Processor time is the time in which a processor works on that invocation;
   the time in which it is paused, waits for a place, or waits for a service MUST NOT count. Work that the host does for an extension
@@ -213,7 +224,8 @@ log. The line appears when the server starts.
 - **FR-009**: The manifest MAY list the capabilities an extension requests, each as required or as optional. A name this
   version does not know MUST be a problem, with a suggestion where one is close.
 - **FR-010**: The site's policy MUST say which capabilities each extension is granted, by its full name. There MUST NOT be a grant for
-  all extensions, for all of a publisher, or of all capabilities. A site's initial policy MUST grant none.
+  all extensions, for all of a publisher, or of all capabilities. A site's initial policy MUST grant none, except to the default theme what it needs, `log` and
+  `read-content`, when the site is made with it (changed on 2026-12-25 by feature 32, AD-133; `whisper init --no-theme` grants none).
 - **FR-011**: An extension MUST have a capability only if its manifest requests it and the policy grants it.
 - **FR-012**: A module that uses a part of the host interface whose capability its manifest does not request, or anything that the
   host interface does not have, MUST be refused by `whisper extension validate`, by `install`, and on every load. So

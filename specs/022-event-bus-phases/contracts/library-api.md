@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Rust signatures that tests are written against. Behavior and errors are documented on each item.
 
 ## domain
@@ -90,7 +92,7 @@ impl<S, T, M> EventBus<S, T, M> {
 impl<S, T, M> RequestPhases for EventBus<S, T, M> { /* observes() is whether any handler hears requests */ }
 ```
 
-Changed: `invoke(ports, extension, call: &Call, now)`; `Answer::NoTheme { item: Option<FoundItem> }`; `LoadedExtensions::fingerprint`
+Changed: `invoke(ports, extension, call: &Call, now)`; `Answer::NoTheme { item: Option<FoundItem> }` (gone since 2026-12-22, feature 25, which shows built-in pages instead); `LoadedExtensions::fingerprint`
 includes the subscriptions; `check_package` reports the problems of R2.
 
 `Observed`, `Proposed`, `Applied`: `#[must_use]`, not `Clone`; made only by `observe`, `propose`, and `apply`

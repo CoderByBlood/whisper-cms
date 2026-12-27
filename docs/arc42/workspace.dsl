@@ -12,7 +12,7 @@ workspace {
         WhisperCMS = softwareSystem WhisperCMS "Rust-based content engine that hosts untrusted extensions in WebAssembly sandboxes, with Git as the system-of-record" "WhisperCMS,System" {
 
             # ===== Authoring & Administration =====
-            AdminClient = container AdminClient "Native, local-first admin and authoring app for macOS, Windows, Linux, Android, iOS, and iPadOS: content editing, configuration, extension management, proposal review, and publishing. The UI reaches the trusted backend only through a mediated bridge." "Rust" "Container,AdminClient" {
+            AdminClient = container AdminClient "Planned (features 41 to 56): native, local-first admin and authoring app for macOS, Windows, Linux, Android, iOS, and iPadOS: content editing, configuration, extension management, proposal review, and publishing. The UI reaches the trusted backend only through a mediated bridge." "Rust" "Container,AdminClient" {
                 # Clean Architecture circles (constitution Principle I): dependencies point inward
                 group "Inbound adapters" {
                     Admin_UI = component Admin_UI "Admin UI (admin console and proposal review; cannot perform privileged operations)" "" "Component,Adapter,Inbound"
@@ -65,30 +65,30 @@ workspace {
                 group "Runtime adapters" {
                     ExtensionHost = component ExtensionHost "Extension Host (adapter-sandbox: runs each invocation in a sandbox of its own, with only the granted capabilities and within its budget)" "Rust" "Component,Adapter,Runtime"
                     TemplateEngine = component TemplateEngine "Template Engine (adapter-templates: a guard that escapes every output for its place, then minijinja; compiles themes' templates when their packages are checked and renders them within limits)" "Rust" "Component,Adapter,Runtime"
-                    AgentRuntime = component AgentRuntime "Agent Runtime (adapter crate; schedules and supervises agent tasks outside the request path)" "Rust" "Component,Adapter,Runtime"
+                    AgentRuntime = component AgentRuntime "Agent Runtime (planned, feature 67: adapter crate; schedules and supervises agent tasks outside the request path)" "Rust" "Component,Adapter,Runtime"
                 }
 
                 # Extension code, untrusted; runs only inside the sandbox
                 group "WebAssembly sandbox (untrusted)" {
                     PluginHandlers = component PluginHandlers "Plugin handlers (observe events, make response proposals, serve plugin endpoints, submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
                     ThemeHandlers = component ThemeHandlers "Theme handlers (handle page routes and visitor input, declare which response proposals are accepted, answer with a template and its context)" "WebAssembly" "Component,Extension,Untrusted"
-                    Agents = component Agents "Agents of agentic extensions (run as agent tasks, never on the request path; can only submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
+                    Agents = component Agents "Agents of agentic extensions (planned, feature 67: run as agent tasks, never on the request path; can only submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
                 }
 
                 group "Outbound adapters" {
-                    GitAdapter = component GitAdapter "Content Repository Adapter (adapter-git; content, configuration, and extension packages from Git; commit signer verification; review branch)" "Git" "Component,Adapter,Outbound"
+                    GitAdapter = component GitAdapter "Content Repository Adapter (adapter-git; content, configuration, and extension packages from Git; commit signer verification; planned, feature 59: review branch)" "Git" "Component,Adapter,Outbound"
                     IndexAdapter = component IndexAdapter "Content Index Adapter (adapter-index; derived, rebuildable from Git)" "Embedded store" "Component,Adapter,Outbound"
                     RenderedCache = component RenderedCache "Rendered Content Cache (adapter-cache; in memory, for as long as a result is valid)" "Rust" "Component,Adapter,Outbound"
                     MarkupAdapter = component MarkupAdapter "Content Markup Adapter (adapter-markup; turns Markdown and permitted HTML into safe HTML; sanitizes last; checks finished feeds)" "Rust" "Component,Adapter,Outbound,Security"
-                    ExtDataAdapter = component ExtDataAdapter "Extension Data Adapter (adapter-extdata; per-extension data, isolated per extension; written only through approved change proposals)" "Embedded store" "Component,Adapter,Outbound"
+                    ExtDataAdapter = component ExtDataAdapter "Extension Data Adapter (planned, feature 60: per-extension data, isolated per extension; written only through approved change proposals)" "Embedded store" "Component,Adapter,Outbound"
                     OutboundNetwork = component OutboundNetwork "Outbound Network Service (adapter-outbound; capability-gated, host-restricted, time-bounded, circuit-broken calls to the external services that are granted)" "Rust" "Component,Adapter,Outbound,Security"
-                    OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; change proposals, decisions, audit log, visitor personal data, operational settings)" "Embedded store" "Component,Adapter,Outbound"
+                    OpsAdapter = component OpsAdapter "Operational Store Adapter (planned, feature 57: adapter-ops; change proposals, decisions, audit log, visitor personal data, operational settings)" "Embedded store" "Component,Adapter,Outbound"
                     PolicyEngine = component PolicyEngine "Policy Engine (declarative authorization)" "Rust" "Component,Adapter,Outbound,Security"
                     Secrets = component Secrets "Secrets Store (credentials, keys; never exposed to extensions)" "Rust" "Component,Adapter,Outbound,Security"
                     SignatureVerifier = component SignatureVerifier "Signature Verifier (adapter-signing; says which SSH key signed a commit or an extension package)" "Rust" "Component,Adapter,Outbound,Security"
                     ModuleChecker = component ModuleChecker "Module Checker (adapter-wasm; says whether a WebAssembly module is valid and within the limits; runs nothing)" "Rust" "Component,Adapter,Outbound,Security"
                     CertificateAuthorityAdapter = component CertificateAuthorityAdapter "Certificate Authority Adapter (adapter-acme; orders and renews certificates)" "Rust" "Component,Adapter,Outbound,Security"
-                    ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route from an agent to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
+                    ModelGateway = component ModelGateway "Model Gateway (planned, feature 68: adapter-models; the only route from an agent to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
                     ToolchainAdapter = component ToolchainAdapter "Toolchain Adapter (adapter-toolchain: compiles an extension project with cargo, or Node.js with AssemblyScript and Binaryen, and writes its package folder; used only by whisper extension build)" "Rust" "Component,Adapter,Outbound"
                 }
 
@@ -139,9 +139,9 @@ workspace {
 
             # Internal data stores (modeled as containers); engines are chosen per store in feature plans
             ContentIndex = container ContentIndex "Derived store: structured content, metadata, and search indexes; rebuildable from Git, never backed up" "Embedded store" "Container,Database,Derived"
-            OpsStore = container OpsStore "Authoritative store held by each server: change proposals, decisions, audit log, visitor personal data, operational settings; backed up" "Embedded store" "Container,Database,Authoritative"
+            OpsStore = container OpsStore "Planned (feature 57): authoritative store held by each server: change proposals, decisions, audit log, visitor personal data, operational settings; backed up" "Embedded store" "Container,Database,Authoritative"
 
-            ExtensionData = container ExtensionData "Authoritative store: per-extension data that is not content (counters, subscriber lists, form entries); backed up" "Embedded store" "Container,Database,Authoritative"
+            ExtensionData = container ExtensionData "Planned (feature 60): authoritative store: per-extension data that is not content (counters, subscriber lists, form entries); backed up" "Embedded store" "Container,Database,Authoritative"
 
             # Container-to-container wiring
             Server -> ContentIndex "Updates and queries content and search indexes"
@@ -157,10 +157,10 @@ workspace {
         VisitorDesktop = softwareSystem VisitorDesktop "The browsers that visitors use from their desktops" "Browser,Windows,MacOS,iOS,Android"
 
         
-        Marketplace = softwareSystem Marketplace "Index of publicly available extensions (optional)" "External,System,Marketplace,Optional"
+        Marketplace = softwareSystem Marketplace "Index of publicly available extensions (optional; planned, feature 79)" "External,System,Marketplace,Optional"
         ExternalServices = softwareSystem ExternalServices "Services that extensions are granted to call: media, email, spam checks, embed providers (optional)" "External,System,Optional"
         CertificateAuthority = softwareSystem CertificateAuthority "Gives certificates for the site's host names, by default Let's Encrypt (optional)" "External,System,Optional"
-        ModelEndpoint = softwareSystem ModelEndpoint "AI model used by the agents of agentic extensions (optional)" "External,System,Model,Optional"
+        ModelEndpoint = softwareSystem ModelEndpoint "AI model used by the agents of agentic extensions (optional; planned, feature 68)" "External,System,Model,Optional"
         Compilers = softwareSystem Compilers "The author's compilers: cargo for wasm32-unknown-unknown, or Node.js with AssemblyScript and Binaryen" "External,System"
 
         # People ↔ Systems
@@ -176,7 +176,7 @@ workspace {
 
         # Systems ↔ External Systems
         AdminClient -> GitRepo "Commit & push environment branches; review change proposals on the review branch" "Git"
-        Server -> GitRepo "Pulls and verifies commits (content hot, configuration by blue-green swap); pushes pending change proposals to the review branch" "Git"
+        Server -> GitRepo "Pulls and verifies commits at its start; planned: while it runs (features 39 and 40), and pushes pending change proposals to the review branch (59)" "Git"
         AdminClient -> Marketplace "Search extension metadata" "" "Optional"
         OutboundNetwork -> ExternalServices "Calls granted hosts for extensions" "HTTPS" "Optional"
         CertificateAuthorityAdapter -> CertificateAuthority "Orders certificates" "HTTPS (ACME)" "Optional"

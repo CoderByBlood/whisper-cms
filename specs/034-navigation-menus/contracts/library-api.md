@@ -1,5 +1,7 @@
 # Contract: Library
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 | Item | Behaviour |
 | ---- | --------- |
 | `domain::menu::Menu::shown(&self, seen: impl Fn(&MenuTarget) -> Option<Seen>) -> Vec<ShownEntry>` | Steps 1 to 3 of the [data model](../data-model.md). Pure and total |

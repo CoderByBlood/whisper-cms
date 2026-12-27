@@ -35,7 +35,7 @@ WhisperCMS writes what search engines and browsers ask a site for: the sitemap, 
 ### 4. Advanced Recommendation Engines
 The architecture provides structured content and queryable metadata. It includes a basic full-text search of the site (AD-119 to AD-122) and feeds of what is new (AD-124 to AD-129). While its data enables implementations to add semantic ranking and basic personalization, it does not define or include advanced personalization or AI-assisted content recommendation. Implementations may add these capabilities through external search backends or specialized extensions.
 ### 5. Analytics, Reporting, and Dashboards
-Observability and metrics are supported at the operational level including site traffic reports, but not the business intelligence level. WhisperCMS does not produce editorial analytics or engagement metrics. These are integration surfaces for external tools, not core platform functions.
+Observability and metrics are supported at the operational level, such as counts and times of requests, but not the business intelligence level. There are no reports of the site's traffic. WhisperCMS does not produce editorial analytics or engagement metrics. These are integration surfaces for external tools, not core platform functions.
 ### 6.  Localization, Internationalization, and Multilingual Workflows
 The architecture is language-agnostic and locale-independent. It defines no conventions for translating or versioning content across locales. Multi-language publishing can be implemented through content structures or extensions, but it is not a core concern of the platform.
 ### 7.  User Management Beyond Administrative Access

@@ -44,6 +44,11 @@ if (An asset of the active theme?) then (yes)
   stop
 else (no)
 endif
+if (The sitemap, robots.txt, or\n/favicon.ico?) then (yes)
+  :Send the stored text, or lead to the icon;
+  stop
+else (no)
+endif
 :Resolve the address against the content index
 at the current moment;
 if (It redirects?) then (yes)

@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 | Item | Crate | Contract |
 | ---- | ----- | -------- |
 | `feed::{FeedFormat, FeedOf, Feed}` | domain, new | A feed: what it lists and its format. `FeedOf` cannot be a page, an item, a date, or a search |
@@ -12,7 +14,7 @@
 | `Permalinks.feeds` | domain | `None` when feeds are off |
 | `Visitors::resolve` | application, changed | Feeds, by the rules of research R1 |
 | `Visitors::entries(&FeedOf, limit)` | application, new | The newest visible items with a date, as index items, in the order of research R2 |
-| `feeds::make(…)` | application, new | The use case: from `Wanted`, a feed and a moment, to a finished feed, the theme's or the built-in one. `FeedError`: `Busy`, when there was no place in time; `Unread`, when the index cannot be read. A theme that fails at an address of its own, where there is no built-in feed, gives `Answer::NoFeed` |
+| `feeds::make(…)` | application, new | The use case: from `Wanted`, a feed and a moment, to a finished feed, the theme's or the built-in one. `FeedError`: `Busy`, when there was no place in time; `Unread`, when the index cannot be read. A theme that fails at an address of its own, where there is no built-in feed, gives `Answer::ThemeFailed`, or `ThemeUnavailable` if it may work again soon. `Answer::NoFeed` is for a status that a plugin proposes in place of a feed |
 | `FeedMarkup::check(&self, feed, rules) -> Result<CheckedFeed, FeedFault>` | application, **new port** | The rules of [the host interface](host-interface.md#themes). `FeedFault` has the rule, line, and column. Never fails otherwise, whatever the text. A `CheckedFeed` also has its places |
 | `FeedMarkup::feed_places` | application, new port | The places in a checked feed, and what is there already |
 | `FeedMarkup::insert(&self, &CheckedFeed, &[Placed]) -> Inserted` | application, provided by the port | The feed with what goes in, a decision on each, and `rest`, the part of the feed that is to be checked again. Places that are known already are given in `Adding`. The same input gives the same bytes |

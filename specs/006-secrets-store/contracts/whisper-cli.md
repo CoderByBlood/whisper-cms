@@ -75,7 +75,7 @@ never the value.
 | ------ | ---- |
 | 0 | Success. |
 | 1 | The store cannot be read or written, or the value cannot be read from standard input. |
-| 2 | Usage: a bad name, an unknown or missing `--environment`, a value given on the command line (there is no such option), a value that is empty or over 64 KiB, or `rekey` without `--new-key-file` when the key comes from a file or variable. |
+| 2 | Usage: a bad name, `set` for `tls.automatic`, which only the server writes (since 2026-12-20, feature 19), an unknown or missing `--environment`, a value given on the command line (there is no such option), a value that is empty or over 64 KiB, or `rekey` without `--new-key-file` when the key comes from a file or variable. |
 | 65 | The store is altered or damaged, its format version is unsupported, or `remove` names a secret that is not stored. |
 | 69 | The protection key is unavailable. |
 | 73 | The store already holds 1,024 secrets, or `new-key` cannot create its file (including an existing one). |

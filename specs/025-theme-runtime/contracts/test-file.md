@@ -31,6 +31,6 @@ redirect = "/other/"                # instead of a page
 - An address that the host answers itself, such as a redirect, has the outcome `not-called`.
 - Where the theme fails, the step has that outcome and no page: a test never passes on a built-in page.
 - Differences are reported as for plugins; a difference of `page` shows at most 200 characters around the nearest place.
-- `site` and `moment` are required where there is a `get` step. `site` and `get` are refused for a plugin, and `send` for a theme: a theme handles no events.
+- `site` and `moment` are required where there is a `get` step. `get` is refused for a plugin, and `send` for a theme. Since feature 38, a plugin may have a `site` to read from, and a theme may handle the two events of the sitemap, which the step `sitemap = true` tries (changed on 2026-12-27).
 - `fault` may also be expected of `bad-answer`. `route` is the target alone, such as `item:recipes`, `/ask/{what}/`, or `fallback`.
 - A value of `context` is a text, a number, or a boolean, by its dotted path. Headers of one name are joined with `, `. A redirect has no `headers`.

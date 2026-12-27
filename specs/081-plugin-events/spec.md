@@ -147,7 +147,7 @@ A developer writes an emitter or a subscriber in Rust or AssemblyScript, with ty
 
 - **A plugin that subscribes to its own event**: refused when validated. It can call its own code.
 - **Two plugins that subscribe to each other's events**: permitted, as handlers of plugin events cannot emit.
-- **A theme that declares, emits, or subscribes**: refused when validated, as for host events.
+- **A theme that declares, emits, or subscribes**: refused when validated, as for all host events but those of the sitemap.
 - **An event emitted at `whispercms_start`**: refused as out of phase, as not every plugin is loaded yet.
 - **An event emitted while handling `response.sent`**: sent after the visitor has the answer, within the budget of `response.sent`. While handling `system.started` or `system.stopping`: sent before the server goes on, within the emitter's limits.
 - **A subscriber in quarantine, or no free place**: skipped, logged, and counted, as for host events.
@@ -178,7 +178,7 @@ A developer writes an emitter or a subscriber in Rust or AssemblyScript, with ty
 
 **Emitting**
 
-- **FR-009**: A handler of any host event MUST be able to emit events that its own plugin declares, and no others. A handler of a plugin event, and the start of an extension, MUST be refused as out of phase.
+- **FR-009**: A handler of a host event of a request or of the system, of an endpoint (since 2026-12-24, feature 27), and of what came of a call to a service (since 2026-12-24, feature 28) MUST be able to emit events that its own plugin declares, and no others. A handler of a plugin event or of an event of the sitemap (changed on 2026-12-27 by feature 38, AD-155), and the start of an extension, MUST be refused as out of phase.
 - **FR-010**: Data MUST be checked against the declaration when it is emitted. What does not fit MUST be refused with a reason that the handler receives, logged and counted, and MUST NOT count as a failure.
 - **FR-011**: One handler MUST be limited to 16 emitted events. The data of one MUST be limited to 16 KB and each value to 4 KB. What is larger MUST be refused, never cut.
 - **FR-012**: The events of a handler that fails or exceeds its budget MUST all be discarded.
@@ -193,7 +193,7 @@ A developer writes an emitter or a subscriber in Rust or AssemblyScript, with ty
 
 **Budgets**
 
-- **FR-018**: The handlers of the events that one handler emitted MUST together use at most what it left of its own share, in work and in time, each an equal part of it. The shares of all other handlers MUST be as without them, so the bounds of feature 22 hold.
+- **FR-018**: The handlers of the events that one handler emitted MUST together use at most what it left of its own share, in work and in processor time (feature 38, AD-158), each an equal part of it. The shares of all other handlers MUST be as without them, so the bounds of feature 22 hold.
 - **FR-019**: If the part of each call that one handler's events cause would be below a fixed, documented least amount, none of these calls MUST be made. That, and a subscriber that ran out of its part, MUST be logged and counted, and MUST NOT count towards quarantine. Any other failure of a subscriber MUST count as for host events, for the subscriber only.
 
 **Rights and privacy**
@@ -267,6 +267,6 @@ Left out on purpose:
 - The data of an event is flat, with lists of simple values. A plugin with more to say sends an identifier, or several events. Nesting can be added when a use needs it.
 - Compatibility is decided by the values that a subscriber names, not by version numbers of events. An emitter that changes a type gives the event a new name.
 - An event is sent on the server that handles the request. Events between servers are not needed.
-- Emitting from plugin endpoints (27) and scheduled events (66) comes with those features, by the same rules.
+- Emitting from plugin endpoints came with feature 27, by the same rules. Emitting from scheduled events comes with feature 66.
 - Commands that persist something come with change proposals (58).
 - Themes stay outside of plugin events. A theme shows what plugins contribute through proposals (26), and later through regions and content components (35, 36).

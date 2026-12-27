@@ -1,5 +1,7 @@
 # Library Contract: Content Rendering Pipeline
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Public signatures added or changed. Types are in [data-model.md](../data-model.md); every error and
 rule below is tested through these signatures only (Principle XVI).
 
@@ -69,4 +71,4 @@ Refuses as `list_content` does (index missing, of another commit, or of another 
 renders hidden items too, and always afresh. A server renders with `Visitors::render` only before the moment from which
 the HTML that the index stores is right (since 2026-12-24, AD-123).
 Links are answered for the moment, whoever asks, so an operator sees what visitors will.
-It reads the index only.
+It gives components in their plain form (since 2026-12-26, AD-147). It reads the index only.

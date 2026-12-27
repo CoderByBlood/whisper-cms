@@ -1,5 +1,7 @@
 # Contract: Command Line
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Exit statuses do not change. Each report exists for people and as JSON; the schemas in `docs/schemas/` are extended.
 
 ## `whisper extension validate` and `install`

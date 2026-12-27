@@ -1,5 +1,7 @@
 # Contract: The Theme API in Rust
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 In the crate `whispercms`, module `theme`, beside what feature 24 gives.
 
 ```rust
@@ -26,7 +28,7 @@ whispercms::theme! {
 
 | Item | What it is |
 |------|------------|
-| `theme!` | registers handlers: `start`, `fallback` (required), `home`, `post`, `page`, `author_archive`, `date_archive`, `not_found`, `item("…")`, `listing("…")`, `archive("…")`, `address("…")`. An unknown name (E0560), a name given twice (E0062), and no `fallback` (E0063) are compile errors; the rest is found by `whisper extension build` |
+| `theme!` | registers handlers: `start`, `fallback` (required), `home`, `post`, `page`, `author_archive`, `date_archive`, `not_found`, `item("…")`, `listing("…")`, `archive("…")`, `address("…")`. Later features added `search` (30), `feed` (31), and `sitemap` and `sitemap_additions` (38). An unknown name (E0560), a name given twice (E0062), and no `fallback` (E0063) are compile errors; the rest is found by `whisper extension build` |
 | `Request` | the data of `request`, with `query(name) -> Option<&str>` and `segment(name) -> Option<&str>` |
 | `Site: Host` | `found() -> Found`, read once when it is asked for; `item(address)`, `items(Items) -> Result<Listing, LookupError>`; `asset(path) -> Option<String>` |
 | `Found`, `Item`, `Listing`, `Term` | the types of data-model.md; HTML is the opaque `Html`, which can only be passed on |

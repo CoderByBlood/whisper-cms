@@ -111,7 +111,7 @@ A visitor has read a post and wants more: the next one, others on the same subje
 1. **Given** a listing or an archive with more than one page, **When** a visitor is on any of them, **Then** they can go to the one before, the one after, the first, and the last, and see where they are.
 2. **Given** a post, **When** a visitor has read it, **Then** links lead to its categories, tags, and terms of custom taxonomies, its author, and the posts before and after it.
 3. **Given** a page below another, **When** a visitor opens it, **Then** links lead to the pages above it.
-4. **Given** a site with feeds, **When** a visitor looks at the front page, an archive, or a listing, **Then** they see a link to its feed. Programs find it on every page.
+4. **Given** a site with feeds, **When** a visitor looks at a front page that shows the posts, an archive, or a listing, **Then** they see a link to its feed. Programs find the site's feed on every page, also on a fixed page at the front.
 5. **Given** a site without a search or without feeds, **When** any page is shown, **Then** nothing leads to them.
 6. **Given** an address where nothing is, **When** a visitor opens it, **Then** they are told so in plain words, with a search and a link to the front page.
 
@@ -192,7 +192,7 @@ An author wants to make a theme. They run the command for a new theme, and what 
 
 - **FR-022**: Lists of more than one page MUST have links to the first, previous, next, and last page, and say which page of how many this is. Archives of terms with a parent and pages below others MUST link what is above them.
 - **FR-023**: A post MUST have links to the posts published before and after it that visitors see. Themes MUST be able to know them without looking through a listing.
-- **FR-024**: Where the site has feeds, every page MUST name them for programs, and the front page, archives, and listings MUST show a link to theirs. Where it has none, there MUST be no link.
+- **FR-024**: Where the site has feeds, every page MUST name them for programs, and a front page that shows the posts, archives, and listings MUST show a link to theirs. A fixed page at the front has no feed of its own, and shows no link. Where it has none, there MUST be no link.
 - **FR-025**: The page for *not found* MUST have the status 404, or the one that a plugin proposed, and offer the search and the front page.
 
 **For everybody**

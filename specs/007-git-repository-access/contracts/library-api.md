@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 The public surface this feature adds. Types and fields are defined in
 [data-model.md](../data-model.md); this file states the behaviour each test must hold.
 
@@ -16,7 +18,7 @@ The public surface this feature adds. Types and fields are defined in
 | Item | Contract |
 | ---- | -------- |
 | `SiteRepositories::open` | `Ok(None)` when the path holds no repository; never contacts a remote; never writes. |
-| `SiteRepositories::clone_from` | Clones into a missing or empty directory; checks out the default branch; then fetches the branches the callback returns (read from the cloned `site.toml`); on any failure removes everything it created. `DestinationNotEmpty`, `UnsupportedRemote`, `Unreachable`, `CredentialsRefused`. |
+| `SiteRepositories::clone_from` | Clones into a missing or empty directory; fetches the default branch and checks it out at the commit `start` (since 2026-12-17, feature 08); the first pull fetches the environment branches; on any failure removes everything it created. `DestinationNotEmpty`, `UnsupportedRemote`, `Unreachable`, `CredentialsRefused`. |
 | `SiteRepository::fetch` | Updates only remote-tracking refs; returns each requested branch's remote commit or `None`. Calls `RemoteCredentials::token` only when the remote asks for credentials. |
 | `SiteRepository::contains` | True iff `ancestor` is `descendant` or in its history. |
 | `SiteRepository::move_branches` | All moves or none; a move whose current commit is not the expected `before` fails the whole transaction. Like `fetch`, it first removes the lock files of references that a killed process left, known by its record in `.git/whisper/references` (one reference name on each line; locked by the operating system while the process lives), and removes none while another process is changing references. |

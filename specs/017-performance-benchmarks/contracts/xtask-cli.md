@@ -56,6 +56,6 @@ reason = "Links are now checked against the address of every translation"
 ## Workflow
 
 Job `benchmarks (linux)` in `.github/workflows/ci.yml`: `ubuntu-latest`, 30 minutes, `contents: read`, checks out
-the whole history, installs `valgrind`, and runs `cargo xtask check --only benchmarks`. The `check` jobs run
-`--except timing benchmarks`. `.github/required-checks.toml` lists it; the repository's owner applies that with
+the whole history, installs `valgrind`, and runs `cargo xtask check --only benchmarks`. The `check`
+jobs leave `timing` and `benchmarks` out (specs/002-ci-pipeline/contracts/workflows.md). `.github/required-checks.toml` lists it; the repository's owner applies that with
 `cargo xtask required-checks apply` once the job has reported.

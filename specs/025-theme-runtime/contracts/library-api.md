@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 ## `application::themes` (new; a root of `request-path.toml`)
 
 | Item | Contract |

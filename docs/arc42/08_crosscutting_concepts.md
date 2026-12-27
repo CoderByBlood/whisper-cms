@@ -48,8 +48,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Feeds:** Readers show what is in a feed on pages of their own, so a feed that a theme made, or that a plugin added to, is checked as a whole before it is sent (AD-126): it is well-formed, without a document type or instructions; it has no element of XHTML, SVG, or MathML and no script; the HTML in its texts has only what content may have; every address is whole; and each entry is one that visitors may see. Texts that WhisperCMS gave are known again and not parsed, and after a plugin only what it added and what is around it is checked again. A feed shows nothing that its page would not.
 
 - **Policy Enforcement:**
-  - The policy engine, an outbound adapter, evaluates authorization policies declaratively before any privileged action.
-  - It decides every change proposal: apply automatically, require human approval, or reject. A change proposal no policy covers requires human approval.
+  - The policy engine, an outbound adapter, evaluates authorization policies declaratively: for every path that a commit changes, before a server takes the commit. Commands that change only the user's own machine or working copy ask no policy ([5.8](05_building_block_view.md#58-cli-subsystem)).
+  - From feature 58 on, it decides every change proposal: apply automatically, require human approval, or reject. A change proposal no policy covers requires human approval.
   - Fine-grained roles for admin, system, and extension identities, including which signers may change which paths.
 
 - **Secret Management:**
@@ -57,7 +57,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - The store is one file sealed with XChaCha20-Poly1305 under a 256-bit protection key, with a new random nonce for every write. Its header, including a key check, is authenticated with the contents, so a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file.
   - The protection key comes from the platform's credential store on desktops, or from a key file or the `WHISPER_SECRETS_KEY` variable on servers and containers, as the `[secrets]` instance settings choose. Settings and site configuration never hold a key.
   - Changes are written atomically under a lock, and a re-key is crash-safe. Re-keying replaces the key, so the old key no longer opens the store.
-  - Only trusted components read values, through `read_secret` with a trusted reader: the Git remote, the commit signer, the check of messages to endpoints of plugins, the keys of services and the password of a proxy, and the model gateway. Secrets never reach extension contexts, including model credentials: no adapter may depend on another, so the extension host cannot reach the store's adapter.
+  - Only trusted components read values, through `read_secret` with a trusted reader. There are seven: the **Git remote**; the **certificate keeper**, for the automatic certificate; the **check of messages** to endpoints of plugins; the **keys of services** that plugins call; the **outbound proxy**, for its password; and, once they exist, the **commit signer** (feature 45) and the **model gateway** (feature 68). Secrets never reach extension contexts, including model credentials: no adapter may depend on another, so the extension host cannot reach the store's adapter.
   - A value is `Sensitive`, cannot be compared, cloned, or serialized, and is wiped from memory when dropped. No command prints a value, and no log, metric, trace, or error contains one. The reference is [docs/guide/secrets.md](../guide/secrets.md).
 
 - **Deterministic Execution:**
@@ -71,7 +71,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Static Dispatch:** Ports are consumed through generics resolved at compile time; `dyn` is used only where static dispatch is impossible, and every use is on a reviewed allowlist.
 - **Async and Streaming I/O:** Non-blocking request handling and streaming transformations.
 - **Pay-for-What-You-Use:** Optional features compiled conditionally; unused modules incur no cost. With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
-- **Limits for Extensions:** An invocation may take 20 million units of work, 100 ms of processor time, 1 s by the clock, and 16 MiB of memory, and 16 run at once, so together they never take more than 256 MiB (AD-078, AD-158). A loaded extension of ordinary code keeps about the size of its module in memory.
+- **Limits for Extensions:** An invocation may take 20 million units of work, 100 ms of processor time, 1 s by the clock, and 16 MiB of memory (AD-078, AD-158). Events, the theme, endpoints, the sitemap, and what is told of calls to services have places of their own, so that none takes those of another; no more of each run at once than there are processors, and at most 16. All together never take more than 320 MiB with 4 processors, and 800 MiB with 16 or more. A loaded extension of ordinary code keeps about the size of its module in memory.
 - **Budget of a Request:** The handlers of a request's events share 40 million units and 50 ms of processor time before it is answered, in equal shares, however many they are. When they take longer by the clock, as the computer is busy, they go on, and the log warns; after 1 s they end, which is nobody's failure (AD-158); `response.sent` has a budget of the same size of its own, after the answer (AD-081). A site without subscriptions to requests' events gathers nothing for them: it costs under 2 % (timing test `events_timing`, benchmark `extensions/dispatch`).
 - **Sandbox Boundary Cost:**
   - Modules are validated and prepared at startup, so per-request work is limited to running handlers.
@@ -95,7 +95,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Settings of extensions (AD-115):** an extension declares in its manifest what a site can choose, and the site gives it values in `settings/<publisher>/<name>/settings.toml`, and in `settings.<environment>.toml` beside it what differs in one environment. All files are in every branch, so a merge takes no value to where it is not meant. Each value takes the place of the one below it as a whole. `whisper validate`, an install, and a start check them with one function; a mistake never stops the site, only the extension in the environments that it concerns, and no message, log, or trace has a value.
 - **Deterministic overrides:** for each local setting, a command-line option beats an environment variable, which beats the file, which beats the default. An empty variable counts as unset. Relative paths resolve against the current directory for options and variables and against the file's directory for the file.
 - **Fingerprint:** a SHA-256 hash of a canonical encoding of the site configuration's values. Formatting, comments, key order, and equivalent spellings never change it, and it is the same on every platform.
-- **File safety:** files over 1 MiB, files that are not UTF-8, files with a byte-order mark, and links in the site repository are refused. New files are written so they never replace an existing one, and `whisper init` removes what it created if a later step fails.
+- **File safety:** files over 1 MiB (`site.toml`: over 4 MiB), files that are not UTF-8, files with a byte-order mark, and links in the site repository are refused. New files are written so they never replace an existing one, and `whisper init` removes what it created if a later step fails.
 - The complete reference is [docs/guide/configuration.md](../guide/configuration.md), which a test keeps in step with the schema.
 - **Immutable Startup:** A server loads configuration once, at startup; a running instance never changes it. A commit that changes configuration, extensions, or policies is applied by starting a new instance on that commit and switching traffic to it once it is ready (blue-green). Content-only commits are re-ingested by the running instance.
 - **Cross-Environment Consistency:** Git branches separate staging, preview, and production states.
@@ -206,7 +206,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 **Summary:** Event-driven communication decouples core, plugins, and themes.
 
 - **Event Bus:** `EventBus` in `application` takes every request through its phases and dispatches events to the handlers that subscribe to them; the extension host, a runtime adapter, runs them behind the `Sandbox` port. Names, data, phases, and shares of the budget are pure rules in `domain` (AD-081).
-- **Event Types:** request, content, response, and system events: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, and `system.stopping`. Their data is canonical JSON, the same for the same facts on every platform (AD-082).
+- **Event Types:** request, content, response, and system events: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, `system.stopping`, `sitemap.entries`, and `sitemap.additions`. The last two are for themes as well as plugins (AD-155). Their data is canonical JSON, the same for the same facts on every platform (AD-082).
 - **Events of Plugins:** a plugin declares events of its own in `[emits]`, with typed values, and emits them with the capability `emit-events`. Another names one in `[listens]`, with the values it uses. Whether the two fit is decided when a server starts, and reported by `whisper validate` before (AD-103). They are commands of the emitting handler: the bus sends them after the current event, one level deep (AD-102), and the emitter pays for them (AD-104).
 - **Messages from Outside:** a service reaches a plugin through one of its endpoints. The bus asks the handler in a phase of its own, `endpoint`, in the place of the theme, with a budget and places apart from those of events (6.10). It gets a whole message whose sender WhisperCMS has checked (AD-106, AD-107). A message can come twice, and handlers are told to expect it.
 - **Calls to Outside:** a plugin hands a call over, and is told what came of it in a phase of its own, `outcome`, on one thread and in a sandbox apart from those of visitors (6.11). It names a host that it declared and the policy grants, never an address. A call can be lost or arrive twice, and what a service answers, a model too, is as untrusted as anything else from outside.
@@ -286,14 +286,17 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Proposals never persist, and never reach a built-in page. They reach a built-in feed only while the active theme works. So a plugin's status is no way to withdraw content; unpublishing it is.
   - Log lines, metrics, and trace headers name plugins, kinds, and decisions, never what was proposed.
 
-- **Manifest-Driven:** Each extension declares the following. Today a manifest has the version, the required host interface, capabilities, event subscriptions, a theme's routes, and, for a theme with templates, their language; the others come with the features that use them, and are refused until then:
-  - Capabilities (filesystem, outbound network, config access, extension data storage, endpoint routes, model access).
+- **Manifest-Driven:** Each extension declares in its manifest what it needs and offers. What a manifest does not know is refused:
+  - Capabilities ([5.5](05_building_block_view.md#capability-manifests) lists them). None gives access to files. Those for extension data and for models come with features 60 and 68.
   - Version compatibility and required host interfaces.
-  - Configuration schema.
-  - Event subscriptions, page routes, what a theme refuses of plugins, the addresses of a plugin's scripts, or endpoint routes.
-  - Agents, if any.
+  - Settings, with their types and limits.
+  - Event subscriptions, and the events that a plugin emits and listens to.
+  - Of a theme: page routes, its parent, templates, menu locations, regions, and what it refuses of plugins.
+  - Of a plugin: endpoints, services, widgets, components, media, and the addresses of its scripts.
+  - What crawlers may not read.
+  - From feature 67 on, agents.
 
-- **Host Services:** Capability-gated services the extension host offers: content queries; change-proposal submission; per-extension data storage in the extension data store (an authoritative store; writes only through change proposals decided by policy); plugin endpoint routes registered at startup; an outbound network service (time-bounded, circuit-broken, outside the request path by default); extension points for media providers; and translatable strings in the extension SDK. Features such as email and media handling are extensions built on these services, not core functions.
+- **Host Services:** Capability-gated services the extension host offers: content queries; plugin endpoint routes registered at startup; an outbound network service (time-bounded, circuit-broken, outside the request path by default); and extension points for media providers. Planned are the submission of change proposals (feature 58); per-extension data storage in the extension data store (60; an authoritative store; writes only through change proposals decided by policy); and translatable strings in the SDK (53). Features such as email and media handling are extensions built on these services, not core functions.
 - **Settings:** An extension reads the checked values of its own settings, by name, in every phase; there is no function that writes or that names another extension (AD-116). The templates of a theme have them as `settings`, and the filter `css` shows a colour or a number in a style (AD-117).
 
 - **Lifecycle:**
@@ -345,7 +348,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 Identities are written `admin:<name>`, `system:<name>`, and `extension:<publisher>/<name>`. Admins have a display name, shown to people only and never recorded with a decision.
 | **Pseudonymous Visitor Identifier** | Not an identity that can act: an identifier that stands in for a visitor in Git, resolvable only through the operational store. |
 
-- **Authorization Engine:** The policy engine evaluates policies for every sensitive operation, including model access.
+- **Authorization Engine:** The policy engine decides whether the signer of a commit may change each path in it, and from features 58 and 68 on about change proposals and access to models. Commands that change only the user's own machine ask no policy ([5.8](05_building_block_view.md#58-cli-subsystem)).
 - **Action Catalogue:** Every privileged action has a name (`content.publish`), a scope (the site or one item), and the identity kinds that may ever be allowed it: extensions only `proposal.submit`, system identities only `proposal.record` and `proposal.apply`, and everything else only admins. Later features add actions to the catalogue.
 - **Roles and Policy:** Policy is versioned in `policy/` in the site repository. Roles grant actions, optionally only on owned items and on some kinds and statuses, and may include other roles; nothing is allowed unless a grant allows it. Roles are TOML, translated to Cedar; Cedar files add what roles cannot express, and a `forbid` always wins (AD-046). Default roles match WordPress's Administrator, Editor, Author, and Contributor.
 - **Invariants:** Whatever the policy says, unknown and disabled identities are denied everything, no identity is allowed an action outside its kind's set, and a valid policy always lets an enabled admin change policy.
@@ -365,17 +368,17 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Feeds:** A request for a feed has the route `feed`, and the outcome `feed_busy` when there was no place. A feed of the theme that breaks a rule is logged with the rule, the line, and the column.
 - **Tracing Layers:** Correlate spans across ingress, event, extension, and persistence layers.
 - **Structured Logs:** Every operation emits structured logs for analysis.
-- **Metrics:** Built-in counters for request latency, event processing time, sandbox invocations, agent tasks, and model usage.
-- **Agent Traces:** Each agent task records its trigger, model interactions, change proposals submitted, and outcome.
-- **Debug Mode:** Extended instrumentation with source-linked spans for developers.
-- **Crash Safety:** Uncaught errors converted to structured error reports and stored in logs.
+- **Metrics:** Built-in counters for request latency, event processing time, sandbox invocations, and more; `docs/contributing/observability.md` lists them. Those of agent tasks and model usage come with features 67 and 68.
+- **Agent Traces:** From feature 67 on, each agent task records its trigger, model interactions, change proposals submitted, and outcome.
+- **For Developers:** `--log` shows more diagnostics, of all targets or of one, and `whisper serve --development` shows in headers what plugins did with each page.
+- **Crash Safety:** A panic while a request is answered ends only that request. The log has an error with a reference, which the visitor's page shows too.
 
 ## 8.11 Error Handling and Resilience
 **Summary:** Faults are isolated and contained to preserve uptime.
 
 - **Error Typing:** Typed, contextual errors: each library crate defines `thiserror` types with their causes as sources; untyped catch-all errors are refused in library code by a source rule. Binaries report an error as one `error:` line and one `caused by:` line per cause, and map it to a documented exit status (`docs/contributing/observability.md`).
-- **Circuit Breaking:** Protects external calls, including Git remotes, model endpoints, and extensions' outbound network requests. Of these, a service of a plugin is left alone after 5 failures in a row, for 30 seconds and then for twice as long each time, at most 10 minutes; then one call tries.
-- **Retry Policies:** deterministic retry with exponential backoff for transient Git or I/O errors.
+- **Circuit Breaking:** Protects the calls of plugins to services: a service is left alone after 5 failures in a row, for 30 seconds and then for twice as long each time, at most 10 minutes; then one call tries. A model endpoint gets the same with feature 68.
+- **Git Remotes:** A remote is contacted once for each command or start, and given up after 20 seconds without a connection over HTTPS. When a server starts and has the repository already, that is a warning, and the site is served as it was last pulled. Repeated contact comes with feature 39, and with it circuit breaking and retry with a growing pause.
 - **Containment:** Extension failures logged and quarantined; core continues unaffected. A sandbox fault or exhausted budget ends only that invocation. Quarantine begins with five failures in a minute and ends with a trial that succeeds (AD-080).
 - **Agent Failures:** A failed or slow agent task, or an unavailable model, has no effect on content delivery.
 - **Graceful Shutdown:** Ctrl+C and the platform's other requests to end let requests in progress finish within 30 seconds, then flush telemetry and exit with status 0 (6.2).
@@ -387,8 +390,8 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Git Commits:** Represent atomic state transitions.
 - **Schema Stability:** Content models versioned through migrations, never implicit changes.
 - **Extension Compatibility:** Semantic versioning enforced at load time, including the version of the host interface an extension requires, a range as Cargo writes it. A refusal says whether WhisperCMS or the extension has to be updated.
-- **Upgrade Path:** CLI tools validate and upgrade configuration schemas safely.
-- **Backward Compatibility:** Maintained at the host interface boundary; adapters bridge older extension versions.
+- **Upgrade Path:** `whisper validate` checks the configuration against its schema. Upgrading it to a newer schema comes with feature 77.
+- **Backward Compatibility:** Kept at the host interface: an extension that asks for `^0.3` is loaded by every version `0.3`. Nothing translates between an extension and a version outside its range; it is refused.
 
 ## 8.13 Internationalization (L10N/I18N)
 **Summary:** WhisperCMS is locale-neutral at its core.
@@ -396,7 +399,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Core Independence:** No built-in multilingual assumption; multilingual content remains out of core scope.
 - **One Language for Each Site:** `language` under `[site]` names it by its standard code. A search follows its published rules for the forms of a word, its own letters, and its very common words, for 18 languages (AD-120); templates have it as `site.language`. Without one, words are found as they are written.
 - **Optional Support:** Provided through themes or extensions.
-- **Admin Localization:** The admin client UI is localizable, including right-to-left layouts, and the extension SDK supports translatable strings.
+- **Admin Localization:** Planned: the admin client UI is localizable, including right-to-left layouts (feature 44), and the extension SDK offers translatable strings (feature 53).
 - **Accessibility:** Admin clients and the default theme meet WCAG 2.2 AA. The default theme marks its own words as English on a site in another language. A pinned browser checks its pages before every merge (AD-134), and people check what a machine cannot.
 - **Storage:** Content stored in UTF-8, no locale-specific transformations.
 - **Templates:** The `date` filter of templates shows dates in the site's time zone, with month and day names in English for now (TD-49).
@@ -427,7 +430,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 **Summary:** WhisperCMS is written in safe, idiomatic, functional Rust.
 
 - **Safe Rust:** `unsafe` is forbidden in every crate except a reviewed allowlist, and never permitted in `domain` or `application`. Each allowed use is minimal, documented with its safety invariants, and Miri-tested.
-- **Functional Core, Imperative Shell:** Domain and application logic are pure functions over immutable data; side effects live in adapters behind ports.
+- **Functional Core, Imperative Shell:** Domain and application logic are pure functions over immutable data; side effects live in adapters behind ports. What changes while a server runs and several threads share, such as calls that wait, is kept by an adapter behind the ports `Shared` and `Places` (AD-159); the `source-rules` check refuses locks, cells, and atomics in the core. A value that is filled once and is the same from then on is allowed.
 - **Types as Guarantees:** Newtypes and enums make illegal states unrepresentable; input is parsed into validated types at the boundaries.
 - **Total Functions:** Failure is returned as `Result` or `Option`. `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, `unimplemented!`, and unchecked indexing are not used outside tests.
 - **Idioms and Lints:** The Rust API Guidelines apply; Clippy's `all` and `pedantic` groups are denied, and every lint exception is scoped to one item with a stated reason.

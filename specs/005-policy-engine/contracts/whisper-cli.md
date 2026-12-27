@@ -1,5 +1,7 @@
 # Contract: `whisper` Command Line (feature 05 changes)
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Extends specs/004-site-configuration/contracts/whisper-cli.md. Problem formats, the JSON report
 shape, instance options, and exit statuses are unchanged unless stated here.
 
@@ -59,7 +61,11 @@ whisper init <DIRECTORY> --admin NAME [--admin-name TEXT] [--settings FILE] [--t
 | `--admin` | required: the first administrator's name, giving identity `admin:<NAME>` |
 | `--admin-name` | `<NAME>`: the administrator's display name |
 
-Also writes `policy/roles.toml` and `policy/identities.toml` after `site.toml`. Output gains one
+Also writes `policy/roles.toml` and `policy/identities.toml` after `site.toml`; since 2026-12-17
+(feature 08) also `policy/signers.toml`; and since 2026-12-25 (feature 32), unless `--no-theme` is given,
+the default theme in `extensions/`, `policy/whispercms-publisher.toml`, and
+`policy/whispercms-grants.toml`. The output then names the theme and what it brings, and step 2 adds
+`extensions` too (specs/032-default-theme/contracts/whisper-cli.md). Output gains one
 line after the site configuration, and step 2 adds the policy files:
 
 ```text

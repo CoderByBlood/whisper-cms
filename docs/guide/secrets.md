@@ -3,9 +3,9 @@
 Each WhisperCMS instance keeps the credentials it needs, such as a Git remote token, a commit
 signing key, a model provider's key, or what proves who sent a message to a plugin, in an encrypted **secrets store** (Principle IX). Each
 secret belongs to one of the site's environments, so production and staging hold different values
-under the same name. Only trusted components inside WhisperCMS read values: the Git remote, the
-commit signer, the model gateway, and what checks messages to [endpoints of plugins](#secrets-of-plugins). Extensions can never reach the store. No command prints a
-value, and no log, metric, trace, or error message contains one.
+under the same name. Only [the trusted components listed below](#who-reads-the-values) read values.
+Extensions can never reach the store. No command prints a value, and no log, metric, trace, or error
+message contains one.
 
 The store is local to the instance. It is never committed and never copied by Git, and each
 instance holds its own (Principle IV).
@@ -171,11 +171,24 @@ To restore, put `store` back in `secrets/` and make the same key available.
 
 Errors name the environment and the secret, and never the value or the key.
 
+## Who reads the values
+
+Only these parts of WhisperCMS can read a value, each for one purpose. No plugin or theme is ever given one.
+
+| Reader | What it reads secrets for |
+| ------ | ------------------------- |
+| `git_remote` | The site's [Git remote](#the-git-remotes-token), when it asks for credentials. |
+| `certificate_keeper` | [The certificate that the server obtains](#the-certificate-that-the-server-obtains). |
+| `endpoint_proofs` | Checking who sent a message to an [endpoint of a plugin](#secrets-of-plugins). |
+| `service_keys` | Adding the key of a service to a [plugin's calls](#secrets-of-plugins). |
+| `outbound_proxy` | [The password of a proxy](#the-password-of-a-proxy). |
+| `commit_signer` | Signing commits. Nothing uses it yet. |
+| `model_gateway` | The keys of model providers. Nothing uses it yet. |
+
 ## What is recorded
 
 Every operation opens a `whisper.secrets.operation` span, with fields `operation` (`set`, `list`,
-`remove`, `read`, `rekey`), `environment`, `name`, `reader` (for reads: `git_remote`,
-`commit_signer`, `model_gateway`, `certificate_keeper`, `endpoint_proofs`, `service_keys`,
-`outbound_proxy`), and `outcome`. It also adds one to the
+`remove`, `read`, `rekey`), `environment`, `name`, `reader` (for reads, from [the list above](#who-reads-the-values)),
+and `outcome`. It also adds one to the
 `whisper.secrets.operations` counter, labelled `operation` and `outcome`
 ([observability](../contributing/observability.md)). Values and keys are never recorded.

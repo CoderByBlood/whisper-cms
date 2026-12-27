@@ -44,7 +44,7 @@ Bytes outside the memory are a fault. **Work**: 100 units, and 1 for each 32 byt
 
 | Phase | `call` | `wait` |
 |-------|--------|--------|
-| *propose*, *finalize*, *system* | yes | -1 |
+| *propose*, *finalize*, *system* | yes, but -1 while `response.answering` is handled | -1 |
 | *endpoint*, its handler | yes | yes |
 | *outcome* | yes | -1 |
 | handlers of plugin events, in each of these | yes | -1 |

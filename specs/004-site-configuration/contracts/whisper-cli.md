@@ -1,5 +1,7 @@
 # Contract: `whisper` Command Line (feature 04 additions)
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Tested by process tests in `crates/whisper/tests/`, which run the built binary with a temporary
 directory and their own environment (`HOME`, `APPDATA`, `XDG_CONFIG_HOME`, and every `WHISPER_*`
 variable set or cleared explicitly), so no test touches the real user's settings.
@@ -27,8 +29,9 @@ whisper validate --site <REPOSITORY> [--format human|json]
 
 - Without `--site`: loads the local instance settings and the site configuration they point to
   (FR-017).
-- With `--site <REPOSITORY>`: checks only `<REPOSITORY>/site.toml`; no settings are read, and
-  instance options are refused as a usage error (FR-018).
+- With `--site <REPOSITORY>`: checks only that repository: its `site.toml`, policy (feature 05), content
+  (feature 09), and extensions (feature 20). No settings are read, and instance options are refused as
+  a usage error (FR-018).
 - `--format` (default `human`) selects the report format below. Diagnostics from `--log` still go
   to standard error in both formats.
 
@@ -95,7 +98,9 @@ One JSON document on standard output, valid or not:
 ```
 
 `fingerprint` is the `sha256:…` string when valid. `setting`, `line`, `column`, `expected`, and
-`help` are `null` when they do not apply. Keys are added only in a new `format` number.
+`help` are `null` when they do not apply. Keys may be added within a `format` number, so
+readers ignore keys that they do not know. Removing a key or changing its meaning needs a new number
+(changed on 2026-12-27; before, a new key needed one too).
 
 ## `whisper init`
 

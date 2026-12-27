@@ -111,9 +111,10 @@ hidden precedence rules that confuse authors.
    content is checked, **Then** it is reported as a collision.
 4. **Given** an address of a term archive and an item's address that are the same, **When** the
    content is checked, **Then** it is reported as a collision.
-5. **Given** a page `author` or `page`, or a page `category` while categories use that base,
+5. **Given** a page `author`, or a page `category` while categories use that base,
    **When** the content is checked, **Then** the page is reported as taking an archive or listing
-   address, with the base that claims it and a fix.
+   address, with the base that claims it and a fix. A page `page` is allowed: only addresses of the
+   shape of a numbered page, such as `/page/2/`, are reserved.
 
 ---
 
@@ -185,10 +186,13 @@ in human or JSON form, to check a site before it goes live or after changing its
 - An address with `..`, empty segments (`//`), encoded `/`, or control characters names nothing.
 - An address longer than a limit (2,048 bytes) names nothing, without work proportional to its
   length beyond the limit.
-- The site's home address (`/`) is never an item's address: it is the listing of posts, and its
-  numbered pages are `/page/2/` and on. What a theme renders there is its choice.
+- The site's home address (`/`) is the listing of posts, and its numbered pages are `/page/2/` and
+  on, unless `[front_page]` names a page that visitors see: that page is then at `/`, and the
+  listing of posts at the address of the posts page, if one is named and visible (changed on
+  2026-12-25 by feature 32, AD-130). What a theme renders there is its choice.
 - A date archive, author archive, or listing whose items are all hidden is "not found", so it
-  reveals no hidden item; a defined term is found even with no visible item, as on WordPress.
+  reveals no hidden item, except the listing of posts, which is found even when it is empty (changed
+  on 2026-12-25 by feature 32, AD-130); a defined term is found even with no visible item, as on WordPress.
 - A numbered page `0`, a page number with leading zeros, or a number beyond the last page names
   nothing.
 
@@ -208,12 +212,17 @@ in human or JSON form, to check a site before it goes live or after changing its
   address, an absolute path under the base address's path, with a trailing `/`, its segments
   percent-encoded UTF-8 in composed form.
 - **FR-004**: Checking the configuration MUST refuse a structure without `{slug}`, with an unknown
-  or repeated token, with `{category}` for a kind `categories` does not classify, with an empty or
+  or repeated token, with another token after `{slug}`, with `{month}` but no `{year}` before it or
+  `{day}` but no `{month}` before it, with `{category}` for a kind `categories` does not classify,
+  with an empty or
   invalid literal segment, or longer than 255 characters, each reported with its place and a fix.
 - **FR-005**: Checking the content MUST report every address shared by two items, or by an item
   and a term archive or listing, after case folding and composition, naming both and the address;
   and every item whose address has the shape of a date archive, an author archive, or a numbered
   page, or lies under a taxonomy's or the author base, whether or not that archive exists yet.
+  An item MUST NOT be at or below the address of the search page (since 2026-12-25, feature 30), at
+  that of a feed of the posts or of a type's listing (since 2026-12-25, feature 31), or below
+  `/media/` (since 2026-12-19, feature 16) either.
 - **FR-006**: Resolving an address MUST consider only its path under the base address's path; it
   MUST answer the item or archive visitors see at the given moment, "not found" when none, or the
   canonical address when the request differs from it only in trailing `/`, percent-encoding,
@@ -229,14 +238,19 @@ in human or JSON form, to check a site before it goes live or after changing its
   by default; each dated custom type MUST have them under its listing address. Each author MUST
   have an archive of their posts at `/author/<name>/`, its base configurable. Date and author
   archives hold posts, or the dated type's items, only, as on WordPress.
-- **FR-009b**: The listing of posts MUST be the home address, and each custom type MUST have a
-  listing at `/<type slug>/`, configurable with its structure.
+- **FR-009b**: The listing of posts MUST be at the home address, and each custom type MUST have a
+  listing at `/<type slug>/`, configurable with its structure. While visitors see the page that
+  `[front_page]` names, that page MUST be at the home address instead, and the listing of posts at
+  the address of the posts page, or nowhere without one (changed on 2026-12-25 by feature 32,
+  AD-130).
 - **FR-009c**: Every listing and archive MUST have numbered pages at `<its address>page/<n>/` for
   `n` from 2 to its last page, with the base `page` configurable and the number of items per page a
   site setting (default 10); `page/1/` MUST name the listing's own address as canonical.
 - **FR-009d**: A date archive, author archive, listing, or numbered page MUST resolve only when it
   holds at least one item visitors see at that moment; a defined term's archive resolves while the
-  term is defined, and its numbered pages only up to its last page of visible items.
+  term is defined, and its numbered pages only up to its last page of visible items. The first page
+  of the listing of posts resolves also when it is empty (changed on 2026-12-25 by feature 32,
+  AD-130).
 - **FR-010**: Malformed addresses (traversal segments, empty segments, encoded `/`, control
   characters, invalid percent-encoding, or longer than 2,048 bytes) MUST name nothing.
 - **FR-011**: The index MUST record the permalink configuration it was built with; listing or

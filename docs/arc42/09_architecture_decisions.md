@@ -90,10 +90,10 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-075 | The policy names trusted publishers, and no command adds one | Trust is a signed, reviewed decision; a first install takes one more step |
 | AD-076 | Modules are core WebAssembly 2.0 without vectors, limited by counted work | Every platform refuses the same modules, in bounded time and memory |
 | AD-077 | Extensions run in an interpreter, `wasmi`, on every platform | One behaviour everywhere and no code made at run time; 5 to 6 times slower than compiled code |
-| AD-078 | Work is counted in units, and time is a second limit | The same invocation ends in the same place on every machine, and never takes long |
+| AD-078 | Work is counted in units, and time is a second limit (processor time since AD-158) | The same invocation ends in the same place on every machine, and never takes long |
 | AD-079 | A capability is requested in the manifest and granted by name in the policy | An extension never has more than both say; a new capability needs a new grant |
 | AD-080 | Quarantine begins with repeated failures and ends with a trial | One failure does not stop an extension, and a broken one costs next to nothing |
-| AD-081 | A request runs in four phases that are types, and its handlers share a budget in equal, fixed shares | No phase can be skipped or repeated; 20 handlers take at most 50 ms of processor time |
+| AD-081 | A request runs in phases that are types (four, and five since AD-094), and its handlers share a budget in equal, fixed shares | No phase can be skipped or repeated; 20 handlers take at most 50 ms of processor time |
 | AD-082 | A handler reads its event as canonical JSON through one host call | Any language can read it, the bytes are the same everywhere, and the host writes only where it was asked |
 | AD-083 | Events of requests need `observe-requests` and pass only listed headers | An administrator decides who sees visitors' requests, and nobody sees cookies, credentials, or addresses |
 | AD-084 | Themes' templates are in a language the host owns and the manifest names; `jinja` is rendered by `minijinja` behind a guard of our own | Themes are written in a familiar language, and a second language can come later without changing themes |
@@ -171,6 +171,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-156 | Rules for all crawlers are repeated for each named one | A rule for one crawler opens nothing to it |
 | AD-157 | Plugins read published content through the lookups of themes | One place decides what is hidden |
 | AD-158 | An extension is judged by processor time, and not by the clock | A busy computer puts no plugin in quarantine and takes nothing from a page; delays are warnings |
+| AD-159 | Adapters keep what threads share; the core says how it changes | The core has no hidden state, and a check keeps it so |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -823,7 +824,7 @@ CI runs on GitHub Actions, and every merge gate is a required status check on `m
 **Consequences:**  
 - The CI feature (02) is achievable without mobile test infrastructure.  
 - Until feature 41, a mobile-only defect in shared crates can be caught only by building, not by tests (R-24).  
-- It is implemented as five required checks (`check` on each desktop platform, `timing` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the `mobile` guardrail of the local check, which compiles libraries without linking and so runs on every runner.  
+- It is implemented as six required checks (`check` on each desktop platform, `timing` and, since AD-063, `benchmarks` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the `mobile` guardrail of the local check, which compiles libraries without linking and so runs on every runner.  
 
 ## 9.41 AD-040 — Name Tools in Engineering Standards, Not the Constitution
 **Context:**  
@@ -1024,7 +1025,7 @@ A content item is a Markdown file under `content/posts/` or `content/pages/`, wh
 Posts and pages must be read from a derived store, not from files, so that requests stay fast (Principle IV, AD-012). The index must be rebuildable from Git at any time, must never show a half-built state, and must describe exactly the content that was verified and checked (Principles I, IV, X). The engine has to be pure Rust, embedded, and build for every desktop and mobile target.
 
 **Decision:**  
-`adapter-index` keeps the content index in the folder `index/` of the site directory, behind the `IndexStore` port of `application`. Its engine is the subject of AD-118; until 2026-12-24 it was `redb`. `rebuild_index` refuses unless the repository's checked-out commit is verified, with no unfinished update and no uncommitted change under `content/`, `policy/`, or in `site.toml`; it then checks the content of that commit, read from Git objects, and writes every item, with its body and its places in every list, in one commit that takes away all that was there before. The commit also holds a build record naming the commit, the schema version, the number of posts and pages, and the time zone. An index of another schema version is reported as stale, and an unreadable one as damaged; both are replaced whole by the next rebuild. Specification: `specs/010-content-index/`.
+`adapter-index` keeps the content index in the folder `index/` of the site directory, behind the `IndexStore` port of `application`. Its engine is the subject of AD-118; until 2026-12-24 it was `redb`. `rebuild_index` refuses unless the repository's checked-out commit is verified, with no unfinished update and no uncommitted change under `content/`, `policy/`, `extensions/` (since 2026-12-27, as components of plugins are part of what the index holds), or in `site.toml`; it then checks the content of that commit, read from Git objects, and writes every item, with its body and its places in every list, in one commit that takes away all that was there before. The commit also holds a build record naming the commit, the schema version, the number of posts and pages, and the time zone. An index of another schema version is reported as stale, and an unreadable one as damaged; both are replaced whole by the next rebuild. Specification: `specs/010-content-index/`.
 
 **Rationale:**  
 - One commit makes a rebuild atomic: until it is done, readers see the previous index, and an interrupted process leaves it untouched (SC-004).  
@@ -1504,6 +1505,9 @@ An extension must not hold a server up. A limit in time alone ends the same invo
 **Decision:**  
 An invocation may do 20 million units of work: one for an instruction, and more for what takes longer. The engine gets them in portions of 200,000, and the host looks at the clock between two and begins none in the last twentieth of the time, so that none takes longer than 100 ms. A call that may do only a part of the work, as a handler of a request may, gets portions that are smaller by as much, so its shorter time holds as well. Both are failures. Making the instance is counted too. 16 invocations run at once; others wait within their own time.
 
+**Changed (2026-12-27):**  
+By AD-158, the 100 ms are processor time, and by the clock an invocation has 1 s. No more invocations run at once than there are processors, and at most 16.
+
 **Rationale:**  
 - What an extension can do is the same everywhere and can be tested by its publisher.  
 - Portions need no thread and no signal, and no `unsafe`.  
@@ -1536,7 +1540,7 @@ Each capability is one module of imports, such as `whispercms:log`. The manifest
 The constitution asks for failing extensions to be put in quarantine. A single failure may come from one odd request. An extension that always fails would cost its whole budget each time.
 
 **Decision:**  
-Five failures within a minute begin a quarantine of a minute. Then one invocation is let through. If it succeeds, the extension is in use; if not, the quarantine is twice as long, up to an hour. The rules are a pure function in `domain`; `adapter-sandbox` keeps the state of each extension in memory.
+Five failures within a minute begin a quarantine of a minute. Then one invocation is let through; another only once that one has ended, or after 5 s without a word of it (1 s until 2026-12-27, which an endpoint that waits for a service could exceed). If it succeeds, the extension is in use; if not, the quarantine is twice as long, up to an hour. The rules are a pure function in `domain`; `adapter-sandbox` keeps the state of each extension in memory.
 
 **Rationale:**  
 - A broken extension is invoked at most ten times in an hour, and one that recovers comes back without anyone.  
@@ -1552,6 +1556,9 @@ Plugins see each request at fixed moments: when it arrives, when its content is 
 
 **Decision:**  
 `application` has the trait `RequestPhases` with the phases `observe`, `propose`, `apply`, and `finalize`. Each gives a type, `Observed`, `Proposed`, or `Applied`, that only the next takes and nothing else can make, so the compiler refuses an order that skips or repeats one. `adapter-http` is generic over the trait, with no `dyn`; it gathers the facts of a request only when the trait `observes`, runs `finalize` on a blocking thread when the body is dropped, and calls `closing` once when it stops listening. `EventBus` implements it. The handlers of `request.received`, `content.resolved`, and `response.answering` share `RequestBudget::STANDARD`, 40 million units and 50 ms, in equal shares fixed by their number at startup, each at most what one invocation may take; those of `response.sent` have a budget of the same size of their own; system events get the limits of one invocation.
+
+**Changed (2026-12-27):**  
+By AD-094, there is a fifth phase, *answer*, between *propose* and *apply*. By AD-158, the 50 ms are processor time, and all plugins that a request calls have 1 s together by the clock.
 
 **Rationale:**  
 - A mistake in the order is a compile error, not a test that might miss it.  
@@ -1810,6 +1817,9 @@ A theme is untrusted code that can fail, be quarantined as a whole (IX.8), or be
 **Decision:**  
 Four templates in the `whisper` program show an item, a listing, and *not found*. They are compiled at the start by the engine that themes use, and rendered with the same data. They are shown whenever `themes::answer` has no page for a page kind, whatever the reason, with `Cache-Control: no-store`. An address of the theme's own has none: it gets a short error page. Every such answer is counted and, for a failure, logged with the route and the reason.
 
+**Changed (2026-12-27):**  
+There are five templates of pages, as feature 30 added the search page, and two of feeds since feature 31, for RSS and Atom.
+
 **Rationale:**  
 - What breaks a theme cannot break them: no untrusted code, no budget, no files of the site.  
 - One rule for a failure, a quarantine, no free place, and no theme.  
@@ -1843,6 +1853,9 @@ The constitution gives the theme the last word on proposals. Asking a theme's ha
 
 **Decision:**  
 The manifest of a theme has the table `accepts` with nine switches: statuses, redirects, headers, content policies, scripts, and each of the four places. A switch is on unless it says `false`. The host applies them.
+
+**Changed (2026-12-27):**  
+For pages there are eleven switches, since features 34 and 35 added `menus` and `widgets`. Feature 31 added eight of their own for feeds, in the table `accepts.feeds`.
 
 **Rationale:**  
 - Rules can be read before a theme is installed, and `whisper validate` can say that a plugin and a theme do not suit each other.  
@@ -2830,3 +2843,24 @@ Work is still counted in units, so that code that never ends is stopped alike ev
 **Consequences:**  
 - A page can take longer on a computer that is too busy, instead of missing something. The log says so, without blaming anybody.  
 - A thread's processor time is read through `rustix` on macOS and Linux. Windows tells it only in steps of about 16 ms, so there `winsafe` reads the cycles of the thread, which are divided by the most that this computer does in a second. `winsafe` has one owner, which III.3 of the constitution advises against. It has no dependencies, our code needs no `unsafe` with it, and the user approved it.
+
+## 9.160 AD-159 — Adapters Keep What Threads Share; the Core Says How It Changes
+**Context:**  
+XV.3 of the constitution forbids shared mutable state in `domain` and `application`. An audit of all features on 2026-12-27 found some in `application`: the calls to services that wait, the places for searches and feeds, how often plugins are warned about, and the script of a trial, each behind a lock of its own. No check had noticed.
+
+**Decision (2026-12-27):**  
+`application` has two ports for it, and keeps the rules, as plain values and functions:
+
+- `Shared<V>` holds a value that several threads change: `change` applies a function to it, `tell` does so and wakes who waits, and `wait` looks again after each of these. The port `ExtensionStates` names the adapter's type for it, so that all is resolved at compile time.  
+- `Places` lets a few in at once, in the order in which they came. How many, and how long one waits, is the plain value `CostlyPlaces` of `application`; commands, which do one thing after the other, use `Alone`.
+
+`adapter-sandbox` implements them as `Locked` and `FairPlaces`, and `testkit` has a fake and a conformance suite for each. The guardrail `source-rules` refuses locks, condition variables, cells, atomics, `static mut`, and `thread_local!` in `src/` of `domain` and `application`. What is filled once and is the same from then on, such as a `OnceLock`, is allowed, as nobody can see it change.
+
+**Rationale:**  
+- The rules for calls, breakers, and warnings can be read and tested as functions from a state to the next.  
+- A generic port costs nothing when the server runs; `dyn` would have been avoidable, which II.3 forbids.  
+- Rejected: to allow such state in the constitution (nothing would then keep the core free of it); a port for each use (four ports with the same three functions).
+
+**Consequences:**  
+- `SiteView`, `ServedSite`, and `Outbound` have one more type parameter each.  
+- New state that threads share needs an adapter, or one of these two ports.

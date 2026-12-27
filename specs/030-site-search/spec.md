@@ -260,7 +260,7 @@ Somebody writes that a post cannot be found. The administrator wants to see what
 
 ## Assumptions
 
-- Plugins do not search. They have no way to read content yet, and the feature gives the search to themes. A theme shows recommendations by lookups.
+- This feature gives the search to themes. A theme shows recommendations by lookups. Plugins look up published content too, also by words (changed on 2026-12-27 by feature 38, AD-157; they could not read content before).
 - A site has one language. Items and pages in several languages on one site belong to multilingual extensions, as the constitution has it. Sites whose texts mix languages find foreign words as they are written.
 - The built-in pages and the names of months stay in English. Naming the site's language makes translating them possible later.
 - Forms are found by rules, not by a dictionary: `went` does not find `go`, and a rule may now and then join two words that have nothing to do with each other. Quotes find words exactly.

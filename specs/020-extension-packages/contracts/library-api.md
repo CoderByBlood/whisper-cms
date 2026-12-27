@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Each item is documented in rustdoc; this file fixes names, behaviour, and errors. Types are in [data-model.md](../data-model.md).
 
 ## `domain::extension`

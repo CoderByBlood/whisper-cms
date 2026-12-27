@@ -183,7 +183,8 @@ accepts the result, and a site that trusts the key installs it.
 **The package**
 
 - **FR-001**: A package MUST be a folder that contains a manifest, one WebAssembly module, a list of its files with the digest
-  of each, and the publisher's signature over that list. A theme's MAY contain templates and assets, each in a folder of their
+  of each, and the publisher's signature over that list. The package of a child theme MUST NOT contain a module, as the code of
+  its parent runs (changed on 2026-12-25 by feature 33, AD-136). A theme's MAY contain templates and assets, each in a folder of their
   own. Anything else MUST be refused. The module MUST be a core module of WebAssembly 2.0; components and later proposals are
   refused for now. (Feature 21 also refuses vector instructions and modules that run code by being loaded.)
 - **FR-002**: Every file except the list and the signature MUST be in the list, and every file in the list MUST exist with that
@@ -201,9 +202,10 @@ accepts the result, and a site that trusts the key installs it.
   extension's publisher and name, written as policy writes them (`publisher/name`), its version, whether it is a plugin or a
   theme, and the host interface versions it works with. It MAY give a display name, a description, a licence, and a home page.
 - **FR-006**: The extension's version MUST be a semantic version, and what it requires a range of semantic versions.
-- **FR-007**: A setting the schema does not know MUST be a problem, with a suggestion where one is close. Capabilities, events,
-  routes, configuration, and agents are reserved for the features that bring them (21, 22, 25, 27, 29, 67): a manifest that has
-  one MUST be refused, saying that this version of WhisperCMS does not support it yet.
+- **FR-007**: A setting the schema does not know MUST be a problem, with a suggestion where one is close. Agents are reserved for
+  the feature that brings them (67): a manifest that has `agents` MUST be refused, saying that this version of WhisperCMS does not
+  support it yet. (Changed from 2026-12-20 to 2026-12-24 by features 21, 22, 25, 27, and 29, which brought `capabilities`,
+  `events`, `routes`, `endpoints`, and `settings`; before, these were reserved too.)
 - **FR-008**: A published JSON Schema or reference document MUST describe every setting of the manifest, and a test MUST keep it
   in step with what is checked.
 
@@ -268,7 +270,7 @@ accepts the result, and a site that trusts the key installs it.
 
 - **Package**: the files of one version of an extension, with their list and its signature.
 - **Manifest**: who and what the extension is, its version, and what it requires.
-- **Module**: the WebAssembly code of the extension; one for each package.
+- **Module**: the WebAssembly code of the extension; one for each package, but none for a child theme (feature 33).
 - **Publisher**: a name and its public keys; part of the site's policy.
 - **Host interface version**: what this version of WhisperCMS offers to extensions.
 - **Installed extension**: a package at its place in the site repository; loaded or refused at each start.
@@ -309,8 +311,9 @@ accepts the result, and a site that trusts the key installs it.
 - Packages are folders, not archives. They are kept in Git as folders, where changes to templates can be reviewed, and
   unpacking archives from strangers is a risk of its own. A single file for delivery may come with the marketplace (79).
 - A site has at most one version of an extension.
-- Every installed extension is loaded. Turning one off without removing it comes with extension management (52), choosing the
-  active theme with the theme runtime (25), and granting capabilities with the sandbox (21).
+- Every installed plugin is loaded, and of the themes only the one that shows the site, or its parent for a child theme (changed on
+  2026-12-22 and 2026-12-25 by features 25 and 33). Turning a plugin off without removing it comes with extension management (52).
+  What a plugin or theme requires must be granted (21).
 - Until then an extension is removed by deleting its folder and committing that.
 - Dependencies of one extension on another are left out; the architecture's glossary is corrected accordingly.
 - Templates and assets are only checked as files here. The template engine (23) and the theme runtime (25) check what is in them.

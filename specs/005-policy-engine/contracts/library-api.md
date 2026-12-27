@@ -1,8 +1,9 @@
 # Contract: Library API (feature 05)
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Public items other crates rely on. Each is covered by contract tests in the owning crate's
-`tests/` directory; ports are also checked by conformance suites in `testkit`. Names of private
-helpers may change; these items may not without updating this file.
+`tests/` directory; ports are also checked by conformance suites in `testkit`.
 
 ## `domain::policy`
 
@@ -23,7 +24,7 @@ impl Action {
     pub fn as_str(self) -> &'static str;
     pub fn parse(&str) -> Option<Action>;
     pub fn description(self) -> &'static str;
-    pub fn scope(self) -> Scope;               // Item or Site
+    pub fn scope(self) -> Scope;               // Item, Site, or Path (feature 08)
     pub fn allowed_kinds(self) -> &'static [IdentityKind];
 }
 pub enum ItemKind { Post, Page, Media }

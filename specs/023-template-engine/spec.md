@@ -153,7 +153,8 @@ escaped and how, the limits, and a complete example of a small theme's templates
   template can test whether a value is there.
 - A value of the wrong kind, such as a loop over a number, is a rendering error with the template, line, and column, not a crash.
 - Text in a template that is not valid UTF-8 is a problem when the theme is checked.
-- A template file name that does not end in `.html` is not a template; such a file in `templates/` is a problem.
+- A template file name that ends neither in `.html` nor, for feeds, in `.xml` is not a template; such a file in `templates/` is a problem
+  (changed on 2026-12-25 by feature 31, AD-127).
 - A layout built on another layout is allowed, up to the depth limit; a layout built on itself, directly or not, is a circle.
 - A partial or layout named with a path outside `templates/`, or with `..`, is a problem.
 - Whitespace is kept as written, except where a tag asks for it to be trimmed, so output is predictable.
@@ -172,7 +173,8 @@ escaped and how, the limits, and a complete example of a small theme's templates
 **Templates and their language**
 
 - **FR-001**: A theme's templates MUST be the `.html` files under `templates/` in its package; each is named by its path below
-  `templates/`, without `.html` (for example `partials/post-summary`).
+  `templates/`, without `.html` (for example `partials/post-summary`). Templates for feeds are the `.xml` files there, whose names keep
+  their ending, such as `feed.xml` (changed on 2026-12-25 by feature 31, AD-127).
 - **FR-002**: The host MUST offer the template language Twig/Jinja style, named `jinja` (`{{ post.title }}`, `{% if %}`,
   `{% for %}`, `{% extends %}`, `{% block %}`, `{% include %}`); other languages may be added later. Every language MUST provide: output of values and of fields of values; conditions with else-if and else; loops over lists and over
   named fields, with the position in the loop and an else for an empty list; comparisons and `and`, `or`, `not`; comments; trimming of
@@ -199,10 +201,11 @@ escaped and how, the limits, and a complete example of a small theme's templates
 
 - **FR-008**: Every value from the context MUST be escaped for the place in the HTML where it is output, with no setting that turns
   escaping off for a template or a theme. Escaping MUST be context-aware: text and attribute values are each escaped their own way;
-  in attributes that hold a URL, such as `href`, `src`, and `action`, a value whose scheme is not `http`, `https`, `mailto`, or a relative
+  in attributes that hold a URL, such as `href`, `src`, and `action`, a value whose scheme is not `http`, `https`, `mailto`, `tel`, or a relative
   address (such as `javascript:` or `data:`) is replaced with a harmless one; and a template that puts a value inside `<script>`,
   `<style>`, an event attribute such as `onclick`, a `style` attribute, or a tag or attribute name is a problem when the theme is
-  checked.
+  checked. Only in `<style>` and in a `style` attribute a value is permitted if its last filter is `css`, which lets nothing through but
+  what is safe there (changed on 2026-12-24 by feature 29, AD-117).
 - **FR-009**: A value MUST be output as HTML without escaping only when it is HTML that the host itself produced and cleaned, such as the
   body of an item rendered from Markdown under the site's `[html]` rules. A language MUST NOT offer a way to mark any other value as safe
   (such as a `raw` or `safe` filter); a template that tries is a problem when the theme is checked, and a

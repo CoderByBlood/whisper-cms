@@ -46,21 +46,41 @@ WhisperCMS
      └── Themes                      page routes, request handling, presentation
 ```
 
+### Planned Parts
+The architecture is described as a whole. These parts are planned and do not exist yet, wherever arc42 speaks of them:
+
+| Part | Feature |
+| ---- | ------- |
+| New commits taken by a running server | 39 (content), 40 (configuration, extensions, and policies, by a blue-green swap) |
+| The admin client | 41 to 56 |
+| Commits and pushes by WhisperCMS itself | 45 |
+| The operational store with `adapter-ops` | 57 |
+| Change proposals | 58 |
+| The review branch | 59 |
+| The extension data store with its adapter | 60 |
+| Forms of visitors | 61 |
+| Several instances of one site | 65 |
+| Scheduled events | 66 |
+| Agents and the agent runtime | 67 |
+| The model gateway with `adapter-models` | 68 |
+| Upgrades of the configuration to a newer schema | 77 |
+| The marketplace | 79 |
+
 ### **Top-Level Components**
 
 | Component | Description |
 | --------- | ----------- |
 | **Core (Kernel)** | Trusted domain and application layer. Defines content entities, metadata, taxonomy, typed media references, identity, policy rules, and the handling of change proposals as pure logic; reaches persistence, extension execution, and policy evaluation only through ports. |
 | **Runtime Adapters** | Stateful runtime services implementing application ports: the extension host, the template engine, and the agent runtime. |
-| **Extension Host** | Runtime adapter, `adapter-sandbox`, that runs the extensions whose packages `application` has checked (AD-073): WebAssembly execution, capability enforcement, execution budgets, and the host services offered to extensions. It decides nothing: `application` says what an extension may use and when it is left alone. |
+| **Extension Host** | Runtime adapter, `adapter-sandbox`, that runs the extensions whose packages `application` has checked (AD-073): WebAssembly execution, capability enforcement, execution budgets, and the host services offered to extensions. It decides nothing: `application` says what an extension may use and when it is left alone. It also keeps what several threads share while a server runs, behind the ports `Shared` (calls to services, the health of extensions) and `Places` (who may search or make a feed) of `application` (AD-159). |
 | **Extensions** | Untrusted, publisher-signed plugins and themes, delivered as WebAssembly modules. An extension that declares agents is an agentic extension. |
 | **Event Bus** | `EventBus` in `application`: it takes each request through its phases and dispatches events to the handlers that subscribe to them, in a fixed order and within a budget, through the `Sandbox` port. The events, their data, the phases, and the shares of the budget are pure rules in `domain` (AD-081). |
 | **Server Runtime** | Web-facing delivery process (ingress controller and web server) that routes page requests to theme handlers and plugin endpoint routes to plugin handlers, serves content, and dispatches events to plugins. |
 | **Admin Client Runtime** | Local-first native application on macOS, Windows, Linux, Android, iOS, and iPadOS, used for authoring, configuration, extension management, change-proposal review, and site publishing. It meets WCAG 2.2 AA and its UI is localizable, including right-to-left layouts. |
-| **CLI Interface** | Command-line control surface for setup, migration, and maintenance operations. |
+| **CLI Interface** | Command-line control surface for setup and maintenance operations. |
 | **Persistence Layer** | Git as system-of-record for content and configuration, plus a review branch for pending change proposals that is never served; a derived content index for queries and search; an authoritative operational store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings; an authoritative extension data store for per-extension data. |
 | **Policy and Security** | Outbound adapters: the policy engine (authorization and change-proposal decisions) and the secrets store; plus capability enforcement, signature verification, and ingress validation. |
-| **Model Gateway** | Outbound adapter (`adapter-models`) through which agents reach AI models. It is not available on the request path. |
+| **Model Gateway** | Planned (feature 68): outbound adapter (`adapter-models`) through which agents reach AI models. It is not available on the request path. |
 
 The core and its adapters are implemented in safe **Rust**. Extensions execute as **WebAssembly** modules inside the extension host.
 
@@ -70,8 +90,8 @@ The building blocks map onto concentric circles of crates. Source-code dependenc
 | Circle | Crates | Contains |
 | ------ | ------ | -------- |
 | **Domain** | `domain` | Entities, value objects, and domain rules. Pure; no I/O, async runtime, framework, or storage-engine crates. |
-| **Application** | `application` | Use cases and the ports they need, e.g. `ContentRepository`, `IndexStore`, `ProposalQueue`, `Clock`, `Sandbox`, plus the event bus and the trait `RequestPhases`. |
-| **Adapters** | `adapter-telemetry`, `adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-index`, `adapter-markup`, `adapter-templates`, `adapter-cache`, `adapter-ops`, `adapter-http`, `adapter-acme`, `adapter-outbound`, `adapter-toolchain`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. The next table describes most of them. |
+| **Application** | `application` | Use cases and the ports they need, e.g. `SiteRepository`, `IndexStore`, `Metrics`, `Sandbox`, plus the event bus and the trait `RequestPhases`. |
+| **Adapters** | `adapter-telemetry`, `adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-index`, `adapter-markup`, `adapter-templates`, `adapter-cache`, `adapter-http`, `adapter-acme`, `adapter-outbound`, `adapter-toolchain`; planned: `adapter-ops` (feature 57), one for the extension data store (60), `adapter-models` (68) | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. The next table describes most of them. |
 | **Binaries** | server, admin clients, CLI | Composition roots that choose and wire concrete adapters. |
 | **Test kit** | `testkit` | In-memory fakes of the ports and their conformance suites. Depends on `domain` and `application`; other crates use it only as a dev-dependency, so it is never part of a shipped binary (AD-035). |
 | **Extension SDKs** | `sdk` (`whispercms`), `sdk-test` (`whispercms-test`), and the AssemblyScript package `@whispercms/sdk` | The guest SDKs that authors build plugins with, and the test library of the Rust one (AD-087). Outside the circles, in a role of their own, `sdk`: they depend on no workspace crate, and no workspace crate may depend on them, so the server never links guest code. The only `unsafe` is `sdk`'s bridge to the host interface, which runs only in WebAssembly (5.9). |
@@ -184,18 +204,18 @@ The server's components are shown in views drawn from the same model, one per ru
 | **Theme Handlers** | Theme code, running in the sandbox, that owns page routes and request handling, says in its manifest which response proposals it accepts, and controls presentation. Today its handlers answer `GET` and `HEAD` with a template and its values, or a redirect (AD-092). With later features it handles form submissions, and may turn validated visitor input into change proposals. |
 | **Built-in Pages** | Templates of the `whisper` program, rendered by the host with no extension involved, that show the content when the active theme gives no page or there is none (AD-096). |
 | **Plugin Handlers** | Plugin code, running in the sandbox, that reacts to events with response proposals, serves the plugin's own endpoint routes (for example webhooks and callbacks), and may submit change proposals. |
-| **Agents** | Agent code of agentic extensions, running in the sandbox as agent tasks and never on the request path. |
+| **Agents** | Planned (feature 67): agent code of agentic extensions, running in the sandbox as agent tasks and never on the request path. |
 | **Event Bus** | `EventBus` in `application`: takes each request through the phases observe, propose, answer, apply, and finalize, and runs the handlers of each event, in the order of `site.plugin_order` and then of names, within a shared budget (AD-101). After each event it sends the events that the plugins emitted meanwhile (AD-102). The extension host runs them. |
 | **Core Services** | Domain and application services: content, revisioning, change-proposal validation, and policy decisions. |
 | **Extension Host** | Runtime adapter: verifies package signatures, validates manifests, manages the sandbox lifecycle, enforces capabilities and execution budgets, and serves the capability-gated host services. |
-| **Agent Runtime** | Runtime adapter that schedules and supervises agent tasks outside the request path. |
+| **Agent Runtime** | Planned (feature 67): runtime adapter that schedules and supervises agent tasks outside the request path. |
 | **Template Engine** | Runtime adapter, `adapter-templates`, behind the `TemplateEngine` port: it compiles a theme's templates when its package is checked, refusing every output whose place has no safe escaper, and renders them with a context, within limits of size and work (AD-084 to AD-086). |
 | **Content Repository** | Git adapter providing content, configuration, and extension packages with immutable commit history and rollback; verifies commit signers and exchanges pending change proposals on the review branch. |
 | **Content Index** | Derived store holding structured content, metadata, and search indexes, rebuildable from Git. |
-| **Operational Store** | Authoritative store held by each server for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
-| **Extension Data Store** | Authoritative store for host-provided per-extension data; written only through change proposals decided by policy. |
-| **Security & Policy Layer** | Outbound adapters: the policy engine, which authorizes privileged actions and decides change proposals, and the secrets store. |
-| **Model Gateway** | Outbound adapter (`adapter-models`); the only route from an agent to a model; not available on the request path. |
+| **Operational Store** | Planned (feature 57): authoritative store held by each server for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
+| **Extension Data Store** | Planned (feature 60): authoritative store for host-provided per-extension data; written only through change proposals decided by policy. |
+| **Security & Policy Layer** | Outbound adapters: the policy engine, which decides whose commits may change which paths, and later change proposals (feature 58), and the secrets store. |
+| **Model Gateway** | Planned (feature 68): outbound adapter (`adapter-models`); the only route from an agent to a model; not available on the request path. |
 | **Telemetry** | Tracing provides observability across layers. |
 
 ### **Runtime Flow (from delivery diagram)**
@@ -240,17 +260,17 @@ A request to an endpoint of a plugin passes the same ingress validation, and the
 | Component | Description |
 | --------- | ----------- |
 | **Extension Host** | Runtime adapter that manages extension loading, sandbox lifecycle, host services, and communication. |
-| **Package Validator** | The use case `check_package` in `application::extensions`, not part of the host (AD-073). On install and on every load it checks a package's files, the list of their digests, the publisher's signature over the list, the trust that the policy gives the key, the manifest, the host interface it requires, and the module. An unsigned or mismatched package is not loaded. Capabilities, event subscriptions, and a theme's routes are part of the manifest; configuration and agents join it with the features that bring them, and until then a manifest that names them is refused. |
+| **Package Validator** | The use case `check_package` in `application::extensions`, not part of the host (AD-073). On install and on every load it checks a package's files, the list of their digests, the publisher's signature over the list, the trust that the policy gives the key, the manifest, the host interface it requires, and the module. An unsigned or mismatched package is not loaded. The manifest also names what the extension needs and offers, such as capabilities, events, routes, endpoints, services, settings, widgets, and components. Agents join it with feature 67; until then a manifest that names them is refused. |
 | **WebAssembly Sandbox** | Executes extension modules with isolated memory, bounded resources, and only the host interfaces their capabilities allow. |
-| **Event Interface** | Six events: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, and `system.stopping`. A handler reads the data of its event as canonical JSON through the host call `read` (AD-082). |
+| **Event Interface** | Eight events of WhisperCMS: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, `system.stopping`, and, for themes as well as plugins, `sitemap.entries` and `sitemap.additions` (AD-155). Plugins can declare events of their own (AD-102). A handler reads the data of its event as canonical JSON through the host call `read` (AD-082). |
 | **Theme Interface** | The entry point `whispercms_route` and the host functions of `whispercms:theme` (the request, what was found, an asset's address, the answer) and `whispercms:content` (lookups). `application::themes` turns an answer into a rendered page. |
 | **Plugin Adapter** | Delivers events to plugin handlers, collects their response proposals, and invokes their endpoints. The event bus does this today. |
-| **Agent Runtime** | Runtime adapter that schedules and supervises agent tasks outside the request path. |
-| **Model Gateway** | Outbound adapter (`adapter-models`); the only route from an agent to a model; applies capability, policy, credential, and usage controls. |
+| **Agent Runtime** | Planned (feature 67): runtime adapter that schedules and supervises agent tasks outside the request path. |
+| **Model Gateway** | Planned (feature 68): outbound adapter (`adapter-models`); the only route from an agent to a model; applies capability, policy, credential, and usage controls. |
 
 ### Extension Package
 An extension is delivered as a package, a folder (AD-074) containing:
-- a **manifest**, `extension.toml`, describing its type, version, and the host interface it requires, the capabilities it requests, the events it subscribes to, a theme's routes, a plugin's endpoints, and later its configuration schema and any agents;
+- a **manifest**, `extension.toml`, describing its type, version, and the host interface it requires, the capabilities it requests, the events it subscribes to, a theme's routes, a plugin's endpoints, services, widgets, and components, its settings, and later any agents (feature 67);
 - a **WebAssembly module**, `module.wasm`, containing all of its executable logic;
 - for themes, **templates and static assets**, in `templates/` and `assets/`;
 - the **list** of every file with its SHA-256, `files.sha256`, whose own SHA-256 is the package's fingerprint;
@@ -371,7 +391,24 @@ Every invocation runs under host-enforced limits on work, memory, and execution 
 The handlers of one request share a budget of 40 million units and 50 ms of processor time before its answer is sent, in equal, fixed shares, each at most what one invocation may take; those of `response.sent` have a budget of the same size of their own, and those of system events the limits of one invocation (AD-081). By the clock, all plugins that a request calls have 1 s together, and a delay is only reported (AD-158). A share that is not used, because its extension is in quarantine or no place is free, goes to no one.
 
 ### Capability Manifests
-Today there are two capabilities: `log`, and `observe-requests`, which lets an extension receive the events of visitors' requests (AD-083). In the manifest, an extension requests each as `required` or `optional`; the policy of the site grants them by name in files of the kind `grants`; and an extension has only what is in both (AD-079). Without a required one it is not loaded; without an optional one it runs, and each use is denied, counted, and logged.
+There are twelve capabilities:
+
+| Capability | What it permits |
+| ---------- | --------------- |
+| `log` | Write to the site's log |
+| `observe-requests` | Receive the events of visitors' requests (AD-083) |
+| `read-content` | Look published content up (AD-093, AD-157) |
+| `read-settings` | Read the extension's own settings (AD-116) |
+| `propose-responses` | Propose changes to answers (AD-097) |
+| `add-scripts` | Propose scripts (AD-099) |
+| `emit-events` | Tell other plugins what happened (AD-102) |
+| `serve-endpoints` | Answer at addresses of its own (AD-105) |
+| `call-services` | Call external services (AD-110) |
+| `wait-for-services` | Wait for their answers in an endpoint (AD-111) |
+| `serve-media` | Say where a service has its media (AD-150) |
+| `guide-crawlers` | Decide about the sitemap and what crawlers may not read (AD-155) |
+
+In the manifest, an extension requests each as `required` or `optional`; the policy of the site grants them by name in files of the kind `grants`; and an extension has only what is in both (AD-079). Without a required one it is not loaded; without an optional one it runs, and each use is denied, counted, and logged.
 
 Every extension declares a Capability Manifest specifying which events it may observe and which host interfaces it may call. The manifest is checked at load time, and only the granted host interfaces are made available to that extension’s module. Capabilities are additive but not hierarchical — Themes require response-writing capabilities, whereas Plugins may be restricted to read and response-proposal capabilities. No capability grants a direct persistent write; persistent changes are always change proposals. Endpoint routes, per-extension data storage, and outbound network access are separate capabilities. Model access is a separate capability that must be declared per agent and granted explicitly.
 
@@ -384,13 +421,13 @@ The extension host offers these services to extension code, each only with the c
 | **Settings** | The checked values of the extension's own settings, one at a time as JSON, by `read` (AD-116). A site gives them in `settings/`; the rules are pure functions in `domain::setting`, and `application::extensions::settings` finds, reads, and checks the files (AD-115). |
 | **Events** | The data of the event being handled, as canonical JSON of at most 16 KiB, copied into the module's memory by `read` (AD-082). Only listed headers pass, and never cookies, credentials, the visitor's address, or the body (AD-083). |
 | **Content queries** | Read access to published content and metadata in the content index, for themes and plugins with `read-content`: only what visitors see at the moment of the request, and no HTML for plugins (AD-093, AD-157). |
-| **Change-proposal submission** | The only write path for extension code (see Change Proposals). |
-| **Extension data storage** | Host-provided per-extension storage in the extension data store, an authoritative store under the same rules as the operational store. Writes happen only through change proposals decided by policy. |
+| **Change-proposal submission** | Planned (feature 58): the only write path for extension code (see Change Proposals). |
+| **Extension data storage** | Planned (feature 60): host-provided per-extension storage in the extension data store, an authoritative store under the same rules as the operational store. Writes happen only through change proposals decided by policy. |
 | **Endpoint routes** | Plugin routes such as webhooks and callbacks, outside the theme's page routes, registered at startup. |
 | **Outbound network** | Time-bounded, circuit-broken outbound requests. Outside the request path by default; request-path use needs an explicit grant and a strict time budget. A grant is honored whatever the service is, one that is or uses a model included (AD-112); it is no way to the model gateway. Services such as email are provided by extensions through it. The rules are pure functions in `domain::service`; the queue, shares, repeats, and pauses are in `application::extensions::outbound`; `adapter-outbound` makes the calls (AD-109 to AD-111). Without a granted service there is no thread, runtime, or queue. |
 | **Media providers** | A plugin declares in its manifest how the names of media with a service become addresses, also in several widths (AD-150). None of its code runs for that. The site gives the service a name, and its policy grants the hosts with `serve-media`. |
 | **Sitemap and crawlers** | A theme or a plugin with `guide-crawlers` is asked about the entries of the sitemap in groups of at most 20, and for addresses to add. The host checks each answer and writes the files (AD-155). What crawlers may not read is declared in the manifest, and can only forbid. |
-| **Translatable strings** | The extension SDK supports translatable strings, so extension-provided admin text follows the admin client's locale. |
+| **Translatable strings** | Planned (feature 53): the SDK offers translatable strings, so that admin text of an extension follows the language of the admin client. |
 
 ### Observability and Traceability
 Each request produces a structured trace that records:
@@ -399,7 +436,7 @@ Each request produces a structured trace that records:
 - Filters and ordering decisions made by the Theme
 - Final applied operations and results
 
-In development mode, this trace can be returned through diagnostic headers (X-Theme-Trace, X-Proposals-Applied) or logged for interactive replay. A “dry-run” mode allows the host to evaluate Plugin logic without applying response proposals, supporting extension testing and tuning.
+With `whisper serve --development`, headers of each page say what happened: `X-Whisper-Route`, `X-Whisper-Template`, `X-Whisper-Template-Theme`, `X-Whisper-Handlers`, and `X-Whisper-Proposals`. With `--dry-run` as well, the proposals of plugins are judged and shown, and not applied.
 
 Each agent task produces its own trace: the trigger, the model interactions made, the change proposals submitted, and the outcome. Every change-proposal decision is recorded with the policy or person that made it.
 
@@ -426,8 +463,8 @@ The design emphasizes power with predictability: developers can observe, compute
 | **Content Index** | Derived store for fast local querying, indexing, and search; also the finished sitemap, written by the server and taken away by every rebuild (AD-153). Owned by `adapter-index`, a `tantivy` index in the folder `index/` in the site directory (AD-118), reached through the `IndexStore`, `IndexRebuild`, and `ContentIndex` ports of `application` (AD-051). Each item is stored with the moment from which visitors see it, and `application::visibility` answers visitor queries at a moment the caller supplies (AD-052). Terms are modelled in `domain::content` (`Taxonomy`, `Term`, `TermPath`, `TermSet`); the index stores every term with its counts and each item's terms expanded to their ancestors, and `ContentIndex` answers `terms`, `term`, `term_items`, and `filtered`, from which `Visitors` gives each term's visible items and filters of up to 8 terms (AD-053). Content types and their fields are modelled in `domain::content` (`ContentKind`, `TypeSlug`, `ContentType`, `ContentTypes`, `FieldDeclaration`, `FieldValue`, `Fields`); every `ContentIndex` query takes a kind, the build records the types, and `ContentIndex::query` answers a checked `FieldQuery` over the queryable fields, which `Visitors::query` and `Visitors::items` give for any kind (AD-054, AD-055). Addresses are modelled in `domain::address` (`Permalinks`, `Structure`, `Address`, `AddressKey`, `RequestPath`, `Target`, `Resolution`, and the `Addresses` view); the index stores every fixed address by key, `ContentIndex` answers `by_address`, `between`, and `by_author`, and `Visitors::resolve` gives what a request names at a moment (AD-056). `whisper rebuild-index` recreates it from the checked-out commit, and CI verifies that every rebuild from one commit answers every query the same, whatever the index held before. |
 | **Site Search** | What visitors find by words. `domain::search` reads what is typed, says what a word and its forms are in the site's language, and scores what matches (AD-119 to AD-121); it is pure. `adapter-index` finds the matches among visible items. `application::search` is the use case of the search page, of the lookups of themes, and of `whisper search`, and owns the places for searches (AD-122). |
 | **Feeds** | What readers subscribe to, in RSS and Atom. A feed has no record in the index: `Visitors::resolve` finds the page that its address belongs to (AD-124), and `Visitors::entries` gives the newest visible items of it. `application::feeds` makes it. |
-| **Operational Store** | Authoritative store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. Owned by `adapter-ops`; uses forward-only migrations and crash-safe durability; backed up with tested restores. |
-| **Extension Data Store** | Authoritative store for host-provided per-extension data, written only through change proposals decided by policy. Owned by one adapter crate; same migration, durability, and backup rules as the operational store. |
+| **Operational Store** | Planned (feature 57): authoritative store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. Owned by `adapter-ops`; uses forward-only migrations and crash-safe durability; backed up with tested restores. |
+| **Extension Data Store** | Planned (feature 60): authoritative store for host-provided per-extension data, written only through change proposals decided by policy. Owned by one adapter crate; same migration, durability, and backup rules as the operational store. |
 | **Sync Engine** | Promotes validated local commits to Git and exchanges the review branch. |
 | **Schema Mapper** | Ensures deterministic serialization of content and metadata. |
 
@@ -453,7 +490,7 @@ Changes produced by extension code, including agents and themes handling visitor
 | --------- | ----------- |
 | **Policy Engine** | Outbound adapter (`adapter-policy`, behind the `PolicyEngine` port) that evaluates fine-grained, declarative authorization policies and decides each change proposal: apply automatically, require human approval, or reject. The policy lives in `policy/` in the site repository: roles and identities in TOML, which the adapter translates to Cedar, and optional Cedar policies; Cedar decides every question (AD-046). `application` validates the files, enforces the identity invariants before asking the engine, and records each decision with the deciding rule and the policy fingerprint. |
 | **Signature Verifier** | Verifies extension package signatures on install and every load, and, before a server serves a commit, that the commit is validly signed by a signer authorized for the paths it changes. `adapter-signing` implements the `SignatureVerifier` port and only says which SSH key made a signature, each kind in a namespace of its own, so that a signed commit never passes for a package; `application` judges each commit by its first parent's policy and decides how far each branch moves (AD-049), and each package by the publishers that the policy names (AD-075). |
-| **Secrets Manager** | Outbound adapter (`adapter-secrets`, behind the `SecretsStore` and `KeySource` ports) that keeps each instance's credentials, per environment, in one file sealed with XChaCha20-Poly1305 under a protection key held by the platform's credential store, a key file, or a variable (AD-047). `application` holds the use cases: `set_secret`, `list_secrets`, `remove_secret`, `rekey`, and `read_secret`, which only a trusted reader (Git remote, commit signer, model gateway) may call. Values are redacted, never compared, cloned, or serialized, and wiped from memory when dropped. Secrets are never handed to extension code: no adapter, including the extension host, may depend on `adapter-secrets`. The reference is [docs/guide/secrets.md](../guide/secrets.md). |
+| **Secrets Manager** | Outbound adapter (`adapter-secrets`, behind the `SecretsStore` and `KeySource` ports) that keeps each instance's credentials, per environment, in one file sealed with XChaCha20-Poly1305 under a protection key held by the platform's credential store, a key file, or a variable (AD-047). `application` holds the use cases: `set_secret`, `list_secrets`, `remove_secret`, `rekey`, and `read_secret`, which only a trusted reader may call ([8.2](08_crosscutting_concepts.md#82-safety-and-isolation) lists them). Values are redacted, never compared, cloned, or serialized, and wiped from memory when dropped. Secrets are never handed to extension code: no adapter, including the extension host, may depend on `adapter-secrets`. The reference is [docs/guide/secrets.md](../guide/secrets.md). |
 | **Sandbox Enforcer** | Mediates plugin and theme capability scope at the WebAssembly boundary. |
 | **Model Gateway** | Outbound adapter (`adapter-models`) that mediates all model access for agents and denies it on the request path. |
 | **Ingress Validator** | Verifies all external inputs before routing to themes. |
@@ -464,7 +501,7 @@ Changes produced by extension code, including agents and themes handling visitor
 | Component | Description |
 | --------- | ----------- |
 | **Command Interface** | Command definition and parsing for setup and maintenance tasks. |
-| **Git Operations** | Clone, pull, commit, and sync actions. |
+| **Git Operations** | `whisper init` creates a repository, `whisper pull` clones it or brings it up to date, and `whisper integrity` checks it. No command commits or pushes: that is done with `git`, and by WhisperCMS from feature 45 on. |
 | **Content Scanner** | Parses raw files into structured data for the content index; `whisper rebuild-index` checks the content of the checked-out commit, read from Git objects rather than the working copy, and recreates the index from it (AD-051). |
 | **Plugin/Theme Manager** | `whisper extension validate`, `seal`, and `install` check, prepare, and install extension packages, including their publisher signatures. An install changes only the working copy; the signed commit brings it to servers. |
 | **Extension Development** | `whisper extension new`, `build`, and `test` start, build, and test a plugin project on an author's computer, without a site, a server, or a key (5.9). |
@@ -475,10 +512,12 @@ Changes produced by extension code, including agents and themes handling visitor
 | **Components** | `whisper component list` lists the components that the plugins of the site offer to authors, with an example of each and where content uses them. `whisper validate` reports each wrong use with its line and column (AD-145). |
 | **Libraries** | `whisper library list` lists the places outside the site where media are kept, with their hosts, why one cannot be used, and where content uses it (AD-149). `whisper validate` reports each missing text, file, and library with its line and column (AD-151). |
 | **Discovery** | `whisper validate` reports what is in the way of the sitemap, `robots.txt`, and the icon, and which rules of extensions are not used. `whisper address resolve` knows these addresses, and `whisper serve` says at its start whether search engines may list the site (AD-154). |
-| **Server Control** | Starts and stops web and ingress services. |
+| **Server Control** | `whisper serve` runs the ingress controller and the web server until it is told to stop. |
 | **Secret Commands** | `whisper secret set`, `list`, `remove`, `rekey`, and `new-key` manage the instance's secrets store through the secrets use cases; no command prints a value. |
 
-The operations view shows how CLI commands reach the rest of the server. The CLI is a binary — a composition root — so, unlike an adapter, it may depend on adapters directly. Setup and maintenance commands go through the domain and application services, which authorize them and then use the same outbound adapters as the server. Server control starts and stops the ingress controller and web server. Extension management is a use case of the application services too, which check packages with the signature verifier and the module checker and never run one (AD-073). The CLI has no direct access to the stores or to Git.
+The operations view shows how CLI commands reach the rest of the server. The CLI is a binary — a composition root — so, unlike an adapter, it may depend on adapters directly. Setup and maintenance commands go through the domain and application services, and use the same outbound adapters as the server. Server control starts and stops the ingress controller and web server. Extension management is a use case of the application services too, which check packages with the signature verifier and the module checker and never run one (AD-073). It reaches the stores and Git only through these services.
+
+Commands that change only the user's own machine or working copy ask no policy, as any editor can do the same. What they produce counts for a server only by a signed commit that the policy allows: `whisper pull` and `whisper serve` ask the policy about each path that a commit changes. Secrets stay on the machine of who stores them, and never pass through a commit.
 
 ![WhisperCMS Server Operations](../diagrams/structurizr-WhisperCMS-Component-Server-Operations.svg)
 ![WhisperCMS Server Operations Key](../diagrams/structurizr-WhisperCMS-Component-Server-Operations-key.svg)
@@ -493,7 +532,7 @@ The SDKs hold only what has to run inside a module, or inside an author's tests.
 
 | Element | Description |
 | ------- | ----------- |
-| **Rust SDK** | The crate `whispercms` in `crates/sdk`: one type per event of host interface 0.3.0, read from its canonical JSON; the trait `Host` for the commands, with typed results; the macro `plugin!`, which registers handlers by event name, writes the entry points, and writes the custom section `whispercms-sdk`, which names the handled events; and `Recorder`, a host for native tests. `Host` is used through generics and implemented by a zero-sized type, so a command compiles to the import call. Its only `unsafe` is the bridge to the host's imports in `wasm.rs`, which runs only in WebAssembly, behind a safe API, on the allowlist. |
+| **Rust SDK** | The crate `whispercms` in `crates/sdk`: one type per event of the host interface, read from its canonical JSON; the trait `Host` for the commands, with typed results; the macro `plugin!`, which registers handlers by event name, writes the entry points, and writes the custom section `whispercms-sdk`, which names the handled events; and `Recorder`, a host for native tests. `Host` is used through generics and implemented by a zero-sized type, so a command compiles to the import call. Its only `unsafe` is the bridge to the host's imports in `wasm.rs`, which runs only in WebAssembly, behind a safe API, on the allowlist. |
 | **AssemblyScript SDK** | The package `@whispercms/sdk`, from `sdk/assemblyscript/assembly/`, with the same events and commands. Handlers are exports of the entry file named after their events, and the build generates the entry points from them. Its reader of JSON is written for the SDK, as no maintained library works without a compiler transform. Its `package.json` is the repository's root, so that npm can install it by Git address (AD-090). |
 | **Rust Test Library** | The crate `whispercms-test` in `crates/sdk-test`, for an author's native tests: it runs `whisper extension build`, writes a test as a test file, runs `whisper extension test` with it, and gives typed results. It links no adapter: it finds `whisper` through the variable `WHISPER` or the `PATH`. |
 | **Starter** | `whisper extension new` writes a plugin project in either language from templates in `crates/whisper/starters/`, filled by the use case `starter` of `application`: a handler of `request.received` that logs the path, and a test file that expects that line. The starter of themes is the only source of the default theme: `cargo xtask default-theme build` builds it into `crates/whisper/default-theme/`, the project's owner signs that, and the gates fail when the two differ (AD-132). |

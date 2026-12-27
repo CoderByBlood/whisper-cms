@@ -36,7 +36,7 @@ Each feature carries one status line, which is the only record of its progress:
 | ------ | ------- |
 | `**Status:** Planned` | Not started. |
 | `**Status:** In progress — specs/0NN-short-name/` | Its branch and spec folder exist; the SDD cycle is under way. |
-| `**Status:** Implemented — specs/0NN-short-name/` | Merged with every applicable merge gate passing. |
+| `**Status:** Implemented — specs/0NN-short-name/` | Every task is done and the fast local checks pass. It reaches `main` only with every required CI check passing. |
 
 The next feature to build is the first one in this file that is not Implemented. Features are built
 in the order they are listed. A feature added later takes the next free number and is placed where
@@ -297,8 +297,8 @@ Implement the extension host as a runtime adapter behind application ports:
 
 **Status:** Implemented — specs/022-event-bus-phases/
 
-Implement typed request, content, response, and system events. Request handling runs four
-deterministic phases: observe, propose, apply, finalize. Subscriptions come from manifests and
+Implement typed request, content, response, and system events. Request handling runs five
+deterministic phases: observe, propose, answer (added by 25), apply, finalize. Subscriptions come from manifests and
 are registered at startup. Phase rules prevent re-entrant dispatch, and every handler runs under
 a budget. This replaces WordPress actions and filters. *(IX, XI)*
 
@@ -323,8 +323,8 @@ adds its API to the SDK. This is the WordPress plugin developer experience, with
 
 **Status:** Implemented — specs/025-theme-runtime/
 
-Let a theme own routing and presentation: route handlers for HTTP methods, rendering through the
-template engine, static assets, and response headers and status. Exactly one active theme serves
+Let a theme own routing and presentation: route handlers for `GET` and `HEAD` (forms of visitors come
+with 61), rendering through the template engine, static assets, and response headers and status. Exactly one active theme serves
 the site, selected in site configuration. Adds the theme API to the SDK. *(IX)*
 
 ### 26. Plugins and response proposals

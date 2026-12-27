@@ -22,6 +22,6 @@ Capabilities, both optional: `read-content`, and `log`, which it uses only when 
 | `index` | Any page for which there is no other |
 | `home`, `archive`, `search`, `404` | Lists, search, and what is not there, or gone (410) |
 | `single`, `page` | An item with details; a page with what is above and below it |
-| `landing` | Offered for pages: the text alone |
+| `landing` | Offered for pages: the text, without a visible heading, author, or date; also the gallery and attachments (since feature 37), and links to the pages above and below |
 
 `assets/site.css` and `assets/mode.js` as in the starter of today. Together with the front page of the test site under 50 KB.

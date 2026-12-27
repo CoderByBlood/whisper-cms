@@ -66,7 +66,7 @@ Quality
 |  | Ensure error transparency. | 100 % of recoverable errors produce actionable messages. | Manual and automated UI tests. |
 |  | Keep model access under administrator control. | 100 % of model capabilities granted only after explicit confirmation. | Automated UI tests + manifest audit. |
 |  | Make administration accessible. | Admin clients and the default theme meet WCAG 2.2 AA. | Automated accessibility checks + manual audit with assistive technologies. |
-|  | Localize administration. | Admin client UI fully localizable, including right-to-left layouts; extension SDK supports translatable strings. Multilingual content remains out of core scope. | Automated UI tests in a right-to-left locale + pseudo-localization. |
+|  | Localize administration. | Admin client UI fully localizable, including right-to-left layouts (feature 44); extension SDK offers translatable strings (feature 53). Multilingual content remains out of core scope. | Automated UI tests in a right-to-left locale + pseudo-localization. |
 | **DX** | Provide type-safe extension API. | 0 runtime panics caused by plugin API misuse. | Compile-time checks in both SDKs (misuse is a compile error or a typed result) + integration tests of built plugins. |
 |  | Support fast feedback loop. | `cargo test` completes in < 60 s on dev hardware. | CI metrics. |
 |  | Verify every line through contracts. | 100 % line, region, and function coverage reached only through contract tests; no exclusions. | Merged CI coverage across the platform matrix + scheduled mutation testing. |
@@ -75,14 +75,15 @@ Quality
 |  | Make agent work traceable. | 100 % of agent tasks record trigger, model interactions, change proposals, and outcome. | Integration tests on agent traces. |
 
 ## 10.4 Quality Scenarios
+Scenarios about agents, models, change proposals, and updates while a server runs are for planned parts ([5.1](05_building_block_view.md#planned-parts)), and are met with their features.
 
 ### 10.4.1 Safety Scenarios
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
 | **S-01** | Malicious plugin attempts to leave its sandbox. | No module has a way to files, the network, or other memory; a use of a capability that is not granted is denied and logged; the site continues serving requests (AD-077, AD-079). Tests with modules made to break out on every platform, and a million random ones in the timing test. |
-| **S-02** | Admin modifies core settings incorrectly. | Validation fails; transaction rolled back; invalid commit rejected by Git hook. |
+| **S-02** | Admin modifies core settings incorrectly. | `whisper validate` reports every mistake with its line. If such a commit reaches a server anyway, it does not start on it, and exits with status 78 before it listens. A commit whose signer may not change the settings is never served. |
 | **S-03** | A request with a missing, repeated, or malformed header, a method that is not offered, or too large an address, head, or body reaches the server. | The ingress controller refuses it with its own status before anything is looked up for it: the contract tests' fake site is asked for nothing (AD-068). |
-| **S-04** | Unauthorized theme attempts privileged API. | Policy check denies action; incident recorded. |
+| **S-04** | Unauthorized theme attempts privileged API. | It has only the functions of the capabilities that its manifest requests and the policy grants. Any other call is denied, counted in `whisper.extension.denials`, and logged (AD-079). |
 | **S-05** | Request-path handler attempts a model request. | Model gateway is not available on the request path; request denied and logged; response completes without model interaction. |
 | **S-06** | Agent requests a model without a granted model capability. | Model gateway denies the request; incident recorded; no credentials exposed. |
 | **S-07** | Model output leads an agent to propose a change outside its extension's capabilities. | Model output treated as untrusted; core rejects the change proposal on schema, capability, and policy checks; nothing is applied; failure logged. |
@@ -110,7 +111,7 @@ Quality
 | **P-01** | Site receives 100 concurrent visitors. | Async non-blocking handlers maintain < 50 ms p95 latency. |
 | **P-02** | Plugin emits heavy computation. | It is stopped after 20 million units of work or 100 ms of processor time (AD-078, AD-158), or sooner when it handles a request's event and its share of the request's budget is used up (AD-081); while extensions attack, 95 % of requests are answered in under 50 ms (timing test). |
 | **P-03** | Idle instance with no traffic. | Memory footprint < 50 MB without extensions, and at most 1.5 times its module and 100 KB more for each loaded one of ordinary code; CPU near 0 %. |
-| **P-04** | Large content rebuild (10 000 pages). | Batched content-index updates + incremental Git commits complete within 60 s. |
+| **P-04** | Large content rebuild (10 000 pages). | `whisper rebuild-index` replaces the index in one step, within 60 s (the index timing test). It writes nothing to Git. |
 | **P-05** | Agent task is slow, or the model endpoint is unavailable, while the site serves traffic. | No request waits on the task; p95 latency stays < 50 ms; task ends within its budget and the failure is logged. |
 | **P-06** | No agentic extension is installed. | Agent runtime and model gateway stay idle; overhead stays within the target for zero-cost optional features. |
 | **P-07** | A commit changes site configuration while the site serves traffic. | A new instance starts on the commit; traffic switches only once it is ready; p95 latency stays within target and the running instance's configuration never changes. |

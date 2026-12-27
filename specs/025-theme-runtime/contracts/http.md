@@ -21,7 +21,8 @@ The row *Something visitors see, no theme*, 503, is gone. An address outside the
 
 **Headers a theme may set**: `Cache-Control`, `Content-Language`, `Content-Security-Policy`, `Cross-Origin-Opener-Policy`, `Link`, `Permissions-Policy`, `Referrer-Policy`, `Retry-After`, `Vary`, `X-Robots-Tag`.
 
-- `Content-Security-Policy` is sent beside the default, `base-uri 'none'; object-src 'none'; frame-ancestors 'self'`, so it can only be stricter.
+- `Content-Security-Policy` is sent beside the default, `base-uri 'none'; object-src 'none'; frame-ancestors 'self'`, so it can only be stricter. A feed has `default-src 'none'; frame-ancestors 'none'; sandbox` instead (feature 31).
 - `Vary` is added to that of CORS.
 - Each may be given once, but for `Link` and `Vary`.
-- `Content-Type` is always `text/html; charset=utf-8`.
+- `Content-Type` of a page is always `text/html; charset=utf-8`. That of a feed is `application/rss+xml; charset=utf-8` or
+  `application/atom+xml; charset=utf-8` (changed on 2026-12-25 by feature 31). A theme cannot set it.
