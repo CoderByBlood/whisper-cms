@@ -418,3 +418,26 @@ fn every_level_of_a_recursive_loop_is_escaped_for_its_place() {
         "{shown}"
     );
 }
+
+/// Texts are looked at in parts of many bytes, so each place in such a part, and between two, counts.
+#[test]
+fn a_special_character_is_escaped_wherever_it_is() {
+    for (special, html, xml) in [
+        ("<", "&lt;", "&lt;"),
+        (">", "&gt;", "&gt;"),
+        ("&", "&amp;", "&amp;"),
+        ("\"", "&quot;", "&quot;"),
+        ("'", "&#39;", "&#39;"),
+        ("\r", "\r", "&#13;"),
+        ("é", "é", "é"),
+    ] {
+        for before in 0..70 {
+            let (start, end) = ("a".repeat(before), "b".repeat(70 - before));
+            let value = Value::text(&format!("{start}{special}{end}{special}"));
+            let shown = render_with("{{ x }}", &value).unwrap();
+            assert_eq!(shown, format!("{start}{html}{end}{html}"));
+            let shown = render_as("feed.xml", "<a>{{ x }}</a>", &value).unwrap();
+            assert_eq!(shown, format!("<a>{start}{xml}{end}{xml}</a>"));
+        }
+    }
+}

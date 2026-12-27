@@ -183,6 +183,8 @@ mod theme_hierarchy;
 #[cfg(debug_assertions)]
 mod theme_inheritance;
 #[cfg(debug_assertions)]
+mod theme_json;
+#[cfg(debug_assertions)]
 mod theme_lookup;
 #[cfg(debug_assertions)]
 mod theme_routes;
