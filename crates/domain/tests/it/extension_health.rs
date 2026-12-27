@@ -80,7 +80,7 @@ fn one_trial_decides_about_the_end() {
     assert!(admission.is_some_and(|one| one.is_trial()));
     // No second one beside it.
     let (health, beside) = health.admit(at(61));
-    assert_eq!(beside, Err(at(62)));
+    assert_eq!(beside, Err(at(61) + Health::TRIAL));
     let ended = admission.map(|one| health.after(one, &Ending::Completed, at(61)));
     assert_eq!(
         ended,
@@ -158,10 +158,13 @@ fn counts_neither_way(ending: &Ending) {
 #[test]
 fn a_trial_of_which_nothing_is_heard_is_given_up() {
     let (health, lost) = trial(resting(Duration::ZERO), MINUTE);
-    let (health, second) = trial(health, MINUTE + SECOND);
+    let (health, early) = trial(health, MINUTE + at(4));
+    assert_eq!(early, None);
+    let (health, second) = trial(health, MINUTE + Health::TRIAL);
     assert!(second.is_some_and(|one| one.is_trial()));
     // The lost one is heard of after all, and changes nothing.
-    let after = lost.map(|one| health.clone().after(one, &Ending::Completed, at(61)));
+    let end = MINUTE + Health::TRIAL;
+    let after = lost.map(|one| health.clone().after(one, &Ending::Completed, end));
     assert_eq!(after, Some((health, None)));
 }
 

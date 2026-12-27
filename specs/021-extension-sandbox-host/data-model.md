@@ -92,8 +92,8 @@ The values of `InvocationLimits::STANDARD`, which every server has; tests of the
 | `Working` | a failure, 4 in the minute before | `Resting`, 1 minute; *quarantine began* |
 | `Resting`, not over | `admit` | the same; refused |
 | `Resting`, over | `admit` | `OnTrial`; admitted as the trial |
-| `OnTrial` for less than 1 s | `admit` | the same; refused |
-| `OnTrial` for 1 s or more | `admit` | `OnTrial` from now; admitted as the trial |
+| `OnTrial` for less than 5 s | `admit` | the same; refused |
+| `OnTrial` for 5 s or more | `admit` | `OnTrial` from now; admitted as the trial |
 | `OnTrial` | the trial completes | `Working`, no failures; *quarantine ended* |
 | `OnTrial` | the trial fails | `Resting`, twice the wait, at most 1 hour |
 | `OnTrial` | the trial is `Busy` | `Resting`, over at once, the same wait |

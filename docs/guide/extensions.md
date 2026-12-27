@@ -147,12 +147,12 @@ A theme's [routes](themes.md#routes) come from `theme!` in Rust. In AssemblyScri
 `whispercms.routes` binds the routes that the name of a function cannot say.
 
 The manifest subscribes to the events that the module handles, and requests what the module uses: `log`
-for the log, `observe-requests` when it handles the events of requests, `emit-events` when it emits
+for the log, `propose-responses` when it makes [proposals](#proposals), `add-scripts` when it adds scripts, `read-content` when it reads [published content](#published-content), `guide-crawlers` when it says something to crawlers or about the sitemap, `observe-requests` when it handles the events of requests, `emit-events` when it emits
 [events of its own](#events-of-plugins), `serve-endpoints` when it has [endpoints](#endpoints), `read-settings` when it has [settings](#settings), `serve-media` when it [provides media](#media-with-a-service), and `call-services` and `wait-for-services` when it
 [calls services](#calling-services). Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. A plugin that only listens to other plugins requests
 `observe-requests` as optional. `optional` may also name an event of another plugin. `host_interface` is
-the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, `^0.3.6` for one with settings, `^0.3.7` for a theme with the route `search`, `^0.3.8` for a theme with a route for feeds, and `^0.3.9` for a theme that says something about its templates. `optional` naming something that the module does not use is
+the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, `^0.3.6` for one with settings, `^0.3.7` for a theme with the route `search`, `^0.3.8` for a theme with a route for feeds, `^0.3.9` for a theme that says something about its templates, `^0.3.11` for a theme with locations for menus, `^0.3.12` for a theme with regions and a plugin with widgets, `^0.3.13` for a plugin with components, `^0.3.14` for one that provides media, and `^0.3.15` for a plugin that reads published content, and for an extension that says something to crawlers or about the sitemap. What a theme says in `accepts` about menus, widgets, or feeds needs the version of these too. `optional` naming something that the module does not use is
 refused. `scripts` are the addresses that a plugin that adds scripts wants them from, `templates` is what a theme says about its templates, and `accepts` is what a theme
 [accepts of plugins](themes.md#what-plugins-propose).
 
@@ -2098,7 +2098,7 @@ site too. A rule for an address below `/_whisper/` alone is refused, and a site 
 A handler gets the whole message, never a part of one. It is never given the caller's network address, a cookie, a password, or the proof.
 
 It may write to the log and [emit events](#events-of-plugins). What it emits is sent before the answer, and only if the handler succeeds, to plugins that are granted
-`observe-requests`. It can [call services](#calling-services). It cannot propose changes to pages or read content.
+`observe-requests`. It can [call services](#calling-services), and read [published content](#published-content). It cannot propose changes to pages.
 
 ### What it can answer
 
@@ -2731,7 +2731,7 @@ homepage = "https://acme.example/gallery"
 | `parent.version` | string | no | — | The versions of the parent that it works with, such as `^0.1`. |
 | `defaults` | table | no | — | Values for settings that the parent declares, where the site gives none; themes with a parent only. |
 | `capabilities` | table | no | — | The capabilities it requests, each a `[capabilities.<name>]` table. |
-| `events` | array of strings | no | — | The events it subscribes to, such as `["request.received"]`; plugins only. |
+| `events` | array of strings | no | — | The events it subscribes to, such as `["request.received"]`; of a theme, only those about the sitemap. |
 | `emits` | table | no | — | The events it defines for other plugins, each an `[emits."<name>"]` table; plugins only. |
 | `listens` | table | no | — | The events of other plugins it subscribes to, each a `[listens."<publisher>/<plugin>:<name>"]` table; plugins only. |
 | `endpoints` | table | no | — | The addresses it answers itself, each an `[endpoints.<name>]` table; plugins only. |
@@ -2773,7 +2773,8 @@ extension's name are also names of folders, so the rules for files' names hold f
 A capability is requested as [above](#capabilities), with the setting `need`. `add-scripts` may also have `from`, the addresses that its scripts come
 from, which reports suggest to grant.
 
-`events` lists the [events](#events) that the extension handles, each once. A theme has none.
+`events` lists the [events](#events) that the extension handles, each once. A theme can list only the two
+of the sitemap, `sitemap.entries` and `sitemap.additions`.
 Because TOML puts every setting after a table into that table, write `events` before the first
 `[capabilities.<name>]`.
 
@@ -2932,7 +2933,8 @@ memory, if `capacity` is at least its length, and returns its length either way,
 ask again with more room. It returns `-1` when there is no event to read, as in `whispercms_start`.
 Bytes outside the memory are a fault. Like `write`, it costs 100 units and 1 more for each 32 bytes.
 
-The functions of `whispercms:theme` and `whispercms:content` are for themes only, and are allowed only in
+The functions of `whispercms:content` are for themes and plugins, to read [published content](#published-content), in the [phases](#phases) that
+allow it. The functions of `whispercms:theme` are for themes only, and are allowed only in
 `whispercms_route(route, length)`: `route` is the number of the route in `routes`, from 0, and `length` the
 length of the request's data. All texts are UTF-8, and all data is JSON.
 
@@ -3113,7 +3115,7 @@ only what that phase allows:
 | observe | WhisperCMS gathers the request and finds its content | — |
 | propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `settings.read`, `events.read`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `services.call` |
 | answer | the theme's handler answers its route; then handlers of `response.answering`, with what propose allows but for `services.call` | `log.write`, `settings.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read` |
-| endpoint | instead of a theme's route, the handler of a plugin's endpoint; what it emits is handled before the answer is sent, and those handlers may only call `log.write`, `settings.read`, `events.read`, and `services.call` | `log.write`, `settings.read`, `content.find`, `content.read`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, `services-wait.wait` |
+| endpoint | instead of a theme's route, the handler of a plugin's endpoint; what it emits is handled before the answer is sent, and those handlers may only call `log.write`, `settings.read`, `events.read`, `services.call`, `content.find`, and `content.read` | `log.write`, `settings.read`, `content.find`, `content.read`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, `services-wait.wait` |
 | outcome | outside any request, `whispercms_outcome`, and then handlers of what it emitted, which may only call `log.write`, `settings.read`, `events.read`, and `services.call` | `log.write`, `settings.read`, `plugin-events.emit`, `services.call`, `services.outcome`, `services.content` |
 | apply | WhisperCMS applies to the page what plugins proposed and the theme accepts | — |
 | finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `settings.read`, `events.read`, `plugin-events.emit`, `services.call` |

@@ -360,12 +360,12 @@ It refuses, and leaves the index untouched, when:
 - the site directory holds no repository (run `whisper init` or `whisper pull` first);
 - nothing is checked out, or a working-copy update was interrupted (run `whisper pull` again);
 - the checked-out commit is not one `whisper pull` verified;
-- the working copy has uncommitted changes under `content/`, `policy/`, or in `site.toml`, which it
-  lists, one per line, as `added`, `changed`, or `deleted`: commit or discard them first;
+- the working copy has uncommitted changes under `content/`, `policy/`, `extensions/`, or in `site.toml`,
+  which it lists, one per line, as `added`, `changed`, or `deleted`: commit or discard them first;
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":15,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":16,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -700,10 +700,10 @@ A problem of a template is reported with its file, line, and column, and what to
 A [child theme](child-themes.md) is checked together with its parent, which is looked for [as every command does](#the-parent-of-a-child-theme). The report ends with what the child changes:
 
 ```text
-acme/harbour 0.1.0, with its parent whispercms/default 0.1.0
+acme/harbour 0.1.0, with its parent whispercms/default 0.1.4
   overrides templates/parts/footer.html
   adds      templates/category-news.html
-parent     whispercms/default 0.1.0, the one that comes with whisper
+parent     whispercms/default 0.1.4, the one that comes with whisper
 ```
 
 ### `whisper extension seal <FOLDER> [--format human|json]`
@@ -940,7 +940,7 @@ For authors of [child themes](child-themes.md): lists every template, asset, and
 
 ```text
 $ whisper theme parts harbour
-parent     whispercms/default 0.1.0, the one that comes with whisper
+parent     whispercms/default 0.1.4, the one that comes with whisper
 inherited  assets/mode.js
 inherited  assets/site.css
 …

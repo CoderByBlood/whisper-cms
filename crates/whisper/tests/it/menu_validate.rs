@@ -33,18 +33,23 @@ fn missing_targets_are_errors_of_the_check_only() {
     let told = |at: usize, name: &str| problems[at][name].clone();
     let expected = [
         (
+            4,
             "unknown-item",
             "menus.main[0].below[0].item",
             "did you mean `pages/team`?",
         ),
         (
+            5,
             "unknown-term",
             "menus.main[1].term",
             "did you mean `categories:boats`?",
         ),
     ];
     assert_eq!(problems.len(), expected.len(), "{report}");
-    for (at, (code, setting, help)) in expected.into_iter().enumerate() {
+    for (at, (line, code, setting, help)) in expected.into_iter().enumerate() {
+        // Each is found in the file by its line, whatever comes before the menus.
+        let first = problems[0]["line"].as_u64().unwrap();
+        assert_eq!(told(at, "line"), json!(first + line - 4));
         let said = [told(at, "code"), told(at, "setting"), told(at, "help")];
         assert_eq!(said, [json!(code), json!(setting), json!(help)]);
         for part in [code, setting, help] {

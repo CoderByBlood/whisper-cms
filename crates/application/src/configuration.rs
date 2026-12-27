@@ -16,6 +16,7 @@ mod ingress;
 mod init;
 mod library;
 pub(crate) mod load;
+mod locate;
 mod menus;
 mod outbound;
 mod permalinks;
@@ -39,6 +40,7 @@ pub use load::{
     LoadedConfiguration, Origin, Overrides, SettingsLocation, load, load_settings, load_site,
     load_site_at,
 };
+pub use locate::located;
 pub use outbound::{OutboundProxy, ProxyOrigin, ProxyWarning, outbound_proxy};
 pub use ports::{
     ConfigurationFiles, InitializeError, Links, NotAdded, Prepared, ReadError,

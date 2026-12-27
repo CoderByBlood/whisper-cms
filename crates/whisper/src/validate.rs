@@ -14,7 +14,8 @@ use adapter_policy::CedarEngine;
 use adapter_wasm::WasmModules;
 use application::components::{self, components_of};
 use application::configuration::{
-    Invalid, Problem, ProblemCode, check_serving_way, load, load_site,
+    ConfigurationFiles, Invalid, Links, Problem, ProblemCode, check_serving_way, load, load_site,
+    located,
 };
 use application::content::{
     CheckedContent, Formats, SiteRules, check_content, review_front_page, review_templates,
@@ -269,6 +270,9 @@ fn installed(
     notices.extend(set.map_or_default(|set| never_accepted(&file, site.theme(), &found, set)));
     let (unfit, events) = set.map_or_default(|set| review_events(&found, &top, set));
     notices.extend(events);
+    // Without the file, which was there a moment ago, they are told without their lines.
+    let source = TomlFiles.read(&file, Links::Refused).ok();
+    let nowhere = source.iter().fold(nowhere, located);
     let misplaced = check_order(&file, site.plugin_order(), &found);
     let settings = found.settings.iter().flat_map(|one| &one.problems);
     let settings = settings.map(|(problem, _)| problem);

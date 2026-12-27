@@ -68,8 +68,10 @@ impl Health {
     pub const FIRST_WAIT: Duration = Duration::from_mins(1);
     /// The longest quarantine.
     pub const LONGEST_WAIT: Duration = Duration::from_hours(1);
-    /// When a trial of which nothing is heard is given up.
-    pub const TRIAL: Duration = Duration::from_secs(1);
+    /// When a trial of which nothing is heard is given up. It is longer than any invocation can take: a second by
+    /// the clock, and the three seconds that the handler of an endpoint may wait for services. So there is never
+    /// a second trial beside one that still runs.
+    pub const TRIAL: Duration = Duration::from_secs(5);
 
     /// Whether the extension may be invoked at `now`.
     ///

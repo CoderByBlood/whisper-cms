@@ -84,6 +84,7 @@ mod library_config;
 mod library_site;
 mod link_check;
 mod load;
+mod located;
 mod media_alt;
 mod media_check;
 mod menu_config;

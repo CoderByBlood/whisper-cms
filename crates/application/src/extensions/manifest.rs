@@ -124,7 +124,7 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         kind: FieldKind::StringArray,
         required: false,
         default: None,
-        summary: "The events it subscribes to, such as `[\"request.received\"]`; plugins only.",
+        summary: "The events it subscribes to, such as `[\"request.received\"]`; of a theme, only those about the sitemap.",
     },
     Field {
         name: "emits",

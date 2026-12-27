@@ -624,7 +624,7 @@ fn a_verified_descendant_covers_the_checked_out_commit() {
 }
 
 #[test]
-fn uncommitted_changes_to_settings_policy_or_content_are_refused() {
+fn uncommitted_changes_to_what_an_index_is_made_of_are_refused() {
     for (path, change) in [
         (
             "content/posts/new.md",
@@ -642,6 +642,12 @@ fn uncommitted_changes_to_settings_policy_or_content_are_refused() {
             "policy/roles.toml",
             UncommittedChange::Added {
                 path: "policy/roles.toml".to_owned(),
+            },
+        ),
+        (
+            "extensions/acme/cards/module.wasm",
+            UncommittedChange::Added {
+                path: "extensions/acme/cards/module.wasm".to_owned(),
             },
         ),
     ] {
