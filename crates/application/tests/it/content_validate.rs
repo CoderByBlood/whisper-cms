@@ -8,9 +8,8 @@ use std::path::Path;
 use application::configuration::{Node, Position, Value};
 use application::content::{FrontMatterFormat, validate_content_file};
 use domain::configuration::TimeZoneName;
-use domain::content::{
-    ContentId, ContentItem, ContentKind, ContentPath, ContentStatus, FeaturedImage,
-};
+use domain::content::{ContentId, ContentItem, ContentKind, ContentPath, ContentStatus};
+use domain::media::{Alt, MediaReference};
 use support::{entry, table, text};
 use testkit::fakes::FakeFrontMatter;
 
@@ -62,6 +61,7 @@ fn validate(
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
     )
 }
@@ -107,10 +107,9 @@ fn a_post_with_every_field_is_read() {
         "2026-12-18T00:00:00Z"
     );
     assert_eq!(details.excerpt.as_ref().unwrap().as_str(), "A first post.");
-    assert!(matches!(
-        details.featured_image,
-        Some(FeaturedImage::Media(_))
-    ));
+    let image = details.featured_image.as_ref().unwrap();
+    assert_eq!(image.reference().to_string(), "2026/photo.jpg");
+    assert_eq!(image.alt(), &Alt::Missing);
 }
 
 #[test]
@@ -156,10 +155,8 @@ fn a_page_names_its_parent_and_a_draft_post_needs_no_date() {
         panic!("not a page")
     };
     assert_eq!(page.parent().map(ContentPath::as_str), Some("about"));
-    assert!(matches!(
-        page.details().featured_image,
-        Some(FeaturedImage::Address(_))
-    ));
+    let image = page.details().featured_image.as_ref().unwrap();
+    assert!(matches!(image.reference(), MediaReference::Address(_)));
     let draft = validate(
         &id(ContentKind::Post, "draft"),
         FrontMatterFormat::Toml,
@@ -257,6 +254,7 @@ fn a_written_file_reads_back_equal_in_both_formats() {
                     html: testkit::content::default_html(),
                     language: None,
                     components: domain::component::Components::NONE,
+                    library: domain::media::Library::NONE,
                 },
             )
             .unwrap();
@@ -286,13 +284,15 @@ fn only_fields_that_differ_from_their_defaults_are_written() {
             "updated",
             "excerpt",
             "featured_image",
+            "gallery",
+            "attachments",
             "template",
             "sticky"
         ]
     );
     assert_eq!(names(&items[1]), ["title", "author"]);
     assert_eq!(names(&items[2]), ["title", "slug", "author", "parent"]);
-    assert_eq!(fields(&items[0])[9].1, FieldValue::Boolean(true));
+    assert_eq!(fields(&items[0])[11].1, FieldValue::Boolean(true));
 }
 
 #[test]
@@ -395,6 +395,7 @@ fn more_than_50_problems_are_counted_and_the_rest_omitted() {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
     )
     .unwrap_err();
@@ -631,6 +632,7 @@ fn a_written_file_with_terms_reads_back_equal() {
                 html: testkit::content::default_html(),
                 language: None,
                 components: domain::component::Components::NONE,
+                library: domain::media::Library::NONE,
             },
         )
         .unwrap();

@@ -4,6 +4,7 @@ mod conformance;
 mod escaping;
 mod feed_built_in;
 mod language;
+mod picture;
 mod random_feeds;
 mod random_feeds_timing;
 mod reader;

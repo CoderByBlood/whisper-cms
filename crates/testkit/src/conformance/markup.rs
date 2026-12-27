@@ -4,11 +4,14 @@ use std::collections::BTreeSet;
 
 use application::configuration::Position;
 use application::markup::{
-    ContentMarkup, Excess, FoundLink, LinkAnswer, MarkupRules, Refused, RefusedHtml, Source,
+    ContentMarkup, Excess, FoundLink, FoundPicture, LinkAnswer, MarkupRules, Refused, RefusedHtml,
+    Source,
 };
+use domain::component::Components;
 use domain::configuration::TimeZoneName;
 use domain::content::PatternName;
 use domain::html::{AddressUse, KeptUse, PermittedHtml, RenderedContent};
+use domain::media::{PictureSize, Shown, Variant};
 
 use super::verdict;
 use crate::components::of_plugins;
@@ -252,6 +255,105 @@ fn uses(markup: &impl ContentMarkup) -> Vec<(bool, &'static str)> {
     ]
 }
 
+/// Pictures with a text, without one, with spaces for one, decorative, and alone in a link, and one for which the author
+/// gives a width.
+const PICTURES: &str = "![ A bowl ](soup.jpg)\n\n![](soup.jpg)\n\n![  ](soup.jpg)\n\n\
+    <img src=\"soup.jpg\" alt=\"\">\n\n<img src=\"soup.jpg\">\n\n\
+    [![A bowl](soup.jpg)](about.md)\n\n[![](soup.jpg)](about.md)\n\n\
+    <img src=\"soup.jpg\" alt=\"A bowl\" width=\"5\">\n\n![Gone](gone.jpg)\n";
+
+/// Knows a width and height and one variant of every picture, and notes what it is asked.
+struct Measured(Vec<String>);
+
+impl Source for &mut Measured {
+    fn address(&mut self, _: Option<&PatternName>, to: &str, used: AddressUse) -> LinkAnswer {
+        if to == "gone.jpg" {
+            LinkAnswer::Nowhere
+        } else {
+            leads(to, used)
+        }
+    }
+
+    fn pattern(&mut self, _: &PatternName) -> Option<String> {
+        Some("![In a pattern](soup.jpg)\n".to_owned())
+    }
+
+    fn picture(&mut self, _: Option<&PatternName>, written: &str) -> Option<Shown> {
+        self.0.push(written.to_owned());
+        Some(Shown {
+            address: "/soup.jpg".to_owned(),
+            pixels: PictureSize::new(800, 600),
+            variants: vec![Variant {
+                address: "https://a.example/a&b".to_owned(),
+                width: 320,
+            }],
+        })
+    }
+}
+
+/// Checks the promises on pictures (specs/037-media-references contracts/library-api.md).
+fn pictures(markup: &impl ContentMarkup) -> Vec<(bool, &'static str)> {
+    let html = PermittedHtml::built_in();
+    let rules = MarkupRules::html(&html);
+    let found = |alt: Option<&str>, line| FoundPicture {
+        written: "soup.jpg".to_owned(),
+        alt: alt.map(str::to_owned),
+        is_alone: false,
+        position: Position::new(line, 1),
+    };
+    let expected = [
+        found(Some("A bowl"), 1),
+        found(None, 3),
+        found(None, 5),
+        found(Some(""), 7),
+        found(None, 9),
+        found(Some("A bowl"), 11),
+        found(None, 13),
+        found(Some("A bowl"), 15),
+    ];
+    let mut told = markup.inspect(PICTURES, rules).pictures;
+    // An image of Markdown in a link starts after the link does.
+    for picture in &mut told {
+        picture.position.column = 1;
+    }
+    let last = told.pop().map(|picture| picture.written);
+    let mut source = Measured(Vec::new());
+    let shown = markup.render(PICTURES, rules, &mut source);
+    let shown = shown.unwrap_or_default().content.html;
+    let known =
+        "srcset=\"https://a.example/a&amp;b 320w, /soup.jpg 800w\" width=\"800\" height=\"600\"";
+    let zone = TimeZoneName::utc();
+    let with_patterns = MarkupRules {
+        html: &html,
+        components: Some((Components::NONE, &zone)),
+    };
+    let body = "<use-pattern name=\"bowl\" />\n";
+    let in_pattern = markup.render(body, with_patterns, &mut Measured(Vec::new()));
+    let in_pattern = in_pattern.unwrap_or_default().content.html;
+    let plain = rendered_with(markup, PICTURES, leads).html;
+    vec![
+        (
+            told == expected && last.as_deref() == Some("gone.jpg"),
+            "every picture must be found with its text, or that it has none",
+        ),
+        (
+            shown.matches(known).count() == 7
+                && source.0 == ["soup.jpg"; 7]
+                && shown.contains("width=\"5\"")
+                && !shown.contains("gone.jpg"),
+            "what is known of a picture must be added, unless the author gives some of it",
+        ),
+        (
+            in_pattern.contains(known),
+            "what is known of a picture must be added in a pattern too",
+        ),
+        (
+            !plain.contains("srcset") && !plain.contains("height"),
+            "a picture of which nothing is known must be as it is written",
+        ),
+    ]
+}
+
 /// Whether each heading of `content` has an identifier that nothing else has.
 fn is_unique(content: &RenderedContent) -> bool {
     let anchors = content.outline.iter().map(|heading| &heading.anchor);
@@ -365,6 +467,7 @@ pub fn check(markup: &impl ContentMarkup) -> Result<(), String> {
             ),
         ]
         .into_iter()
-        .chain(uses(markup)),
+        .chain(uses(markup))
+        .chain(pictures(markup)),
     )
 }

@@ -444,6 +444,10 @@ shows nothing for it, Rust has `None`, and AssemblyScript `null`.
 | `excerpt` | its excerpt, or the first 55 words of its text |
 | `sticky` | whether it stays at the top of listings, if it is dated |
 | `image` | the address of its featured image, if it has one |
+| `picture` | its featured image with its text and size, a [medium](media.md#media-in-a-theme), if it has one |
+| `gallery` | the pictures of its gallery, each a medium; only on its own page, and only if it has any |
+| `attachments` | the files to download, each a medium; only on its own page, and only if it has any |
+| `media` | the media in its declared fields, such as `media.photo`: a medium, or a list of them for a field with several |
 | `parent` | the `title` and `address` of the page above it, if visitors see that |
 | `parents` | the `title` and `address` of every page above it, the highest first; only on its own page |
 | `terms` | its terms by taxonomy, such as `terms.categories`: each with `name`, `slug`, `path`, and `address` |

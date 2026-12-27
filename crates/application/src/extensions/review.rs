@@ -78,11 +78,21 @@ pub enum NoticeCode {
     UnusedPattern,
     /// A template of the site's theme shows a component that the site does not have.
     ComponentFormNotUsed,
+    /// The text of a picture is the name of its file.
+    AltIsFileName,
+    /// A decorative picture is all there is in a link.
+    LinkWithoutName,
+    /// A source of media cannot be used.
+    LibraryNotUsable,
+    /// Nothing uses a source of media.
+    LibraryNotUsed,
+    /// The site's theme shows no gallery, or no attachments, of items that have them.
+    MediaNotShown,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 34] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -112,6 +122,11 @@ impl NoticeCode {
         Self::InsideNotFormatted,
         Self::UnusedPattern,
         Self::ComponentFormNotUsed,
+        Self::AltIsFileName,
+        Self::LinkWithoutName,
+        Self::LibraryNotUsable,
+        Self::LibraryNotUsed,
+        Self::MediaNotShown,
     ];
 
     /// The stable name in reports.
@@ -147,6 +162,11 @@ impl NoticeCode {
             Self::InsideNotFormatted => "inside-not-formatted",
             Self::UnusedPattern => "unused-pattern",
             Self::ComponentFormNotUsed => "component-form-not-used",
+            Self::AltIsFileName => "alt-is-file-name",
+            Self::LinkWithoutName => "link-without-name",
+            Self::LibraryNotUsable => "library-not-usable",
+            Self::LibraryNotUsed => "library-not-used",
+            Self::MediaNotShown => "media-not-shown",
         }
     }
 }
@@ -374,10 +394,11 @@ pub fn grant_advice(policy: &PolicySet, manifest: &Manifest) -> Option<GrantAdvi
         .contains_key(&Capability::AddScripts)
         .then(|| script_lines(&policy.scripts(id), &manifest.scripts));
     let lines = format!(
-        "{head}{optional}[grants.\"{id}\"]\ncapabilities = [{}]{}{}",
+        "{head}{optional}[grants.\"{id}\"]\ncapabilities = [{}]{}{}{}",
         names.join(", "),
         scripts.unwrap_or_default(),
-        service_lines(grants, manifest)
+        service_lines(grants, manifest),
+        media_lines(grants, manifest)
     );
     Some(GrantAdvice { action, lines })
 }
@@ -397,6 +418,27 @@ fn service_lines(grants: Option<&Grants>, manifest: &Manifest) -> String {
     } else {
         format!("\nservices = [{}]", services.join(", "))
     }
+}
+
+/// The lines that let media come from the hosts that `grants` has, or else from those that `manifest` needs.
+fn media_lines(grants: Option<&Grants>, manifest: &Manifest) -> String {
+    let Some(provider) = &manifest.media else {
+        return String::new();
+    };
+    let granted: Vec<_> = grants.map_or_default(|grants| grants.media().iter().collect());
+    let hosts: Vec<_> = if granted.is_empty() {
+        provider.hosts().into_iter().collect()
+    } else {
+        granted
+    };
+    // A brace is in no name of a host, so it begins a value.
+    let note = if hosts.iter().any(|host| host.contains('{')) {
+        "\n# Write what your site gives in `site.toml` in place of each name in braces."
+    } else {
+        ""
+    };
+    let hosts: Vec<_> = hosts.iter().map(|one| format!("\"{one}\"")).collect();
+    format!("{note}\nmedia = [{}]", hosts.join(", "))
 }
 
 /// The lines that grant scripts: from what is `granted` already, or else from what is `wanted`.

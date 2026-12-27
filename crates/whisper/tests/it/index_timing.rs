@@ -387,7 +387,7 @@ fn typed_item(index: usize, fields: bool) -> (String, Vec<u8>) {
             "[fields]\nrank = {}\nscore = {}.5\ngroup = \"g{}\"\nlabels = [\"l{}\", \"m{}\"]\n\
              subtitle = \"Subtitle {index}\"\nnotes = \"One line\\nand another\"\n\
              on = 2025-{:02}-01T00:00:00Z\nflag = {}\nlink = \"https://example.com/{index}\"\n\
-             photo = \"https://example.com/{index}.jpg\"\n",
+             photo = {{ file = \"https://example.com/{index}.jpg\", alt = \"Photo {index}\" }}\n",
             index % 1_000,
             index % 97,
             (index / 4) % 4,
@@ -522,6 +522,7 @@ fn ten_thousand_items_of_custom_types_are_rebuilt_and_queried_within_the_bounds(
         site
     });
     let (report, without, with) = timed_in_turn(&plain, &site);
+    println!("rebuilt in {with:?} s with custom fields, and in {without:?} s without");
     assert_eq!(report["posts"].as_u64(), Some(2_500));
     assert!(
         with[0] <= without[0] * LONGER_WITH_FIELDS,
@@ -918,6 +919,7 @@ fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
             let path = format!("content/posts/{}/p{index}.md", index % 100);
             (path, linked_post(index))
         })
+        .chain((0..20).map(|part| (format!("media/{part}.jpg"), b"jpeg".to_vec())))
         .collect();
     let files: Vec<(&str, &[u8])> = files
         .iter()
@@ -946,6 +948,7 @@ fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
         html: testkit::content::default_html(),
         language: None,
         components: domain::component::Components::NONE,
+        library: domain::media::Library::NONE,
     };
     let mut times: Vec<Duration> = (0..200)
         .map(|at| {
@@ -987,6 +990,7 @@ fn stored_html_is_quick(index: &impl ContentIndex, site: &SiteConfiguration, ren
         index,
         site,
         components: domain::component::Components::NONE,
+        library: domain::media::Library::NONE,
         about: &AboutSite::default(),
         rendered: &MemoryItems::new(0),
         markup: &adapter_markup::Markdown,

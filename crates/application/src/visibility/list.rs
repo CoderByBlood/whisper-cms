@@ -164,6 +164,7 @@ pub(crate) fn same_site(
             && build.html == rules.html.digest()
             && build.language.as_ref() == rules.language
             && build.components == rules.components.digest()
+            && build.library == rules.library.digest()
         {
             Ok(())
         } else {

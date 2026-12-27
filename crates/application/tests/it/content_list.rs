@@ -36,6 +36,8 @@ fn build(schema_version: u32) -> IndexBuild {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
@@ -64,6 +66,7 @@ fn rules(zone: &TimeZoneName) -> SiteRules<'_> {
         html: testkit::content::default_html(),
         language: None,
         components: domain::component::Components::NONE,
+        library: domain::media::Library::NONE,
     }
 }
 
@@ -333,6 +336,7 @@ fn custom_kinds_follow_pages_by_slug_each_in_its_shape_s_order() {
         html: testkit::content::default_html(),
         language: None,
         components: domain::component::Components::NONE,
+        library: domain::media::Library::NONE,
     };
     let moment = at("2026-12-17T12:00:00Z");
     let commit = CommitId::from_bytes(COMMIT);

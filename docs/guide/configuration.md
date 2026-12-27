@@ -109,6 +109,8 @@ kinds = ["posts"]
 | `menus` | table | no | — | The site's [menus](#menus), each a list of entries, `[[menus.<name>]]`. |
 | `menu_locations` | table of strings | no | — | The menu that each location of the theme shows, by its name. |
 | `regions` | table | no | — | The [widgets](#widgets) in each region of the theme, each a list of them, `[[regions.<region>]]`. |
+| `library` | table | no | — | The places outside the site where [media](media.md) are kept, each a `[library.<name>]` table; at most 32. |
+| `media.variants` | string | no | — | The name of the library that makes the variants of the pictures in `media/`. |
 | `redirects` | array of tables | no | — | At most 10,000 [redirects](#redirects), each a `[[redirects]]` table. |
 | `html.attributes` | array of strings | no | — | At most 100 attributes that every element [content may hold](#html-in-content) may have, such as `class`. |
 | `html.elements` | table | no | — | At most 100 [elements](#html-in-content) that content may also hold, or that get more attributes, each with a list of at most 100 attributes. |
@@ -237,6 +239,15 @@ production = "main"
 #   { widget = "archives" },
 # ]
 
+# The places outside the site where media are kept, each a `[library.<name>]` table; at most 32.
+# [library.photos]
+# plugin = "acme/photocloud"
+# values = { account = "regatta" }
+
+# [media]
+# The name of the library that makes the variants of the pictures in `media/`.
+# variants = "photos"
+
 # The site's own redirects, each a `[[redirects]]` table.
 # [[redirects]]
 # from = "/old-shop/"
@@ -362,7 +373,7 @@ searchable = true
 | `date` | A date and time in UTC, ending in `Z`, without quotes, such as `2026-12-17T08:30:00Z` ([Dates](content.md#dates)). |
 | `choice` | One of the field's `values`. |
 | `address` | An `https://` address. |
-| `media` | A path under `media/`, such as `2026/soup.jpg`, or an `https://` address. |
+| `media` | A path under `media/`, such as `2026/soup.jpg`, a medium of a [library](#libraries), such as `library:photos/2026/soup.jpg`, or an `https://` address; or a table with it as `file`, and `alt` or `decorative` for a picture, or `name` for anything else ([Media](media.md)). |
 | `reference` | An item of the site, `<kind>/<path>`, such as `recipes/2026/thai-soup`, of one of the field's `kinds`. |
 
 A rule the field's type does not have is refused as an unknown setting, and so is a field of a
@@ -583,6 +594,28 @@ The usual titles are *Recent posts*, *Categories*, *Tags*, *Search*, and *Archiv
 A region can also be written with a table for each widget, `[[regions.sidebar]]`. A site fills at most 16 regions, each with at most 32
 widgets, and may have the same widget twice. A widget shows only what visitors see, and one with nothing to show is left out. The theme
 says [which regions it has](extensions.md#the-manifest).
+
+## Libraries
+
+A library is a place outside the site where [media](media.md) are kept, such as a photo service. A plugin knows the addresses there:
+
+```toml
+[library.photos]
+plugin = "acme/photocloud"
+values = { account = "regatta" }
+```
+
+Content then references a file there as `library:photos/2026/start.jpg`. Each `[library.<name>]` table has these settings:
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `plugin` | string | yes | — | The plugin that makes the addresses, such as `acme/photocloud`. |
+| `values` | table of strings | no | — | What the plugin asks for, such as the name of an account. |
+
+The name of a library has lowercase letters, digits, and single hyphens. A site has at most 32, and several can have one plugin, with other values.
+The [policy](policy.md#grants-file) has to grant the plugin `serve-media`, with the hosts. If a library cannot be used, that alone does not make the site invalid,
+and `whisper library list` and `whisper validate` say why. A plugin that cannot do without a grant that it lacks is an error, as for every plugin. `variants` under `[media]` names the one that makes
+[smaller forms](media.md#smaller-pictures-for-small-screens) of the pictures in the folder `media/`.
 
 ## Redirects
 
@@ -816,6 +849,7 @@ redirect leads from, so reports are safe to share. At most 50 problems are liste
 | `duplicate-redirect` | Two redirects lead from one address. |
 | `bad-redirect` | A redirect's `from` or `to` is an address it may not have. |
 | `unknown-page` | `[front_page]` names a page that is not there. |
+| `unknown-library` | `media.variants` or a setting of an extension names a [library](#libraries) that is not there. |
 | `unknown-menu` | `[menu_locations]` or a widget names a menu that is not there. |
 | `unknown-term` | An entry of a menu or a widget names a term that is not there. |
 | `unknown-widget` | A widget is one of a plugin that is not installed, or that does not offer it. |

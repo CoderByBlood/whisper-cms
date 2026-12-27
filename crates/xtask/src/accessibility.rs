@@ -1,6 +1,7 @@
 //! The guardrail `accessibility` (specs/032-default-theme/research.md R14): Chromium without a window shows
 //! every page of the default theme's test sites, narrow and wide, light and dark, and `axe-core` checks each
-//! against WCAG 2.2, levels A and AA.
+//! against WCAG 2.2, levels A and AA. Of pictures in several widths, a narrow screen must load a small one
+//! (specs/037-media-references SC-006).
 //!
 //! The pages come from a test of `whisper`, which asks a server for them. The checker is itself checked in
 //! every run: it has to find what is wrong on purpose in one more page.
@@ -37,11 +38,18 @@ const LIMIT: Duration = Duration::from_secs(60);
 /// How long the pages may believe to have, in milliseconds: time passes at once while nothing happens.
 const BUDGET: &str = "--virtual-time-budget=600000";
 
-/// A page with faults, which the checker has to find: grey text on white, a picture without words, and
-/// more width than any screen has.
+/// A page with faults, which the checker has to find: grey text on white, a picture without words,
+/// more width than any screen has, and a picture that is said to be wider than it is shown.
 const FAULTY: &str = "<!DOCTYPE html><html lang=\"en\"><head><title>x</title></head><body><main><h1>x</h1>\
-    <p style=\"color:#999;background:#fff;width:3000px\">Hard to read</p><img src=\"data:,\"></main></body></html>";
-const FAULTS: [&str; 3] = ["color-contrast", "image-alt", "pixels wide"];
+    <p style=\"color:#999;background:#fff;width:3000px\">Hard to read</p><img src=\"data:,\">\
+    <img alt=\"x\" sizes=\"3000px\" srcset=\"https://widths.invalid/small 320w, https://widths.invalid/large 4000w\"></main></body></html>";
+/// What the checker says of these, and whether it looks for it on every screen or on narrow ones only.
+const FAULTS: [(&str, bool); 4] = [
+    ("color-contrast", true),
+    ("image-alt", true),
+    ("pixels wide", true),
+    ("a telephone loads", false),
+];
 
 /// What the checker says of one page, as it was shown once.
 #[derive(Deserialize)]
@@ -165,6 +173,7 @@ fn shown<R: ToolRunner>(program: &str, work: &Path, runner: &R) -> Result<Answer
     let args = [
         "--headless",
         "--disable-gpu",
+        "--force-device-scale-factor=3",
         "--no-first-run",
         "--disable-background-networking",
         "--host-resolver-rules=MAP * ~NOTFOUND",
@@ -197,8 +206,11 @@ fn judged(answer: &Answer) -> Outcome {
     }
     let (faulty, pages): (Vec<&View>, Vec<&View>) =
         answer.views.iter().partition(|view| view.page.is_empty());
-    for fault in FAULTS {
-        let found = |view: &&View| view.problems.iter().any(|problem| problem.contains(fault));
+    for (fault, everywhere) in FAULTS {
+        let found = |view: &&View| {
+            let told = view.problems.iter().any(|problem| problem.contains(fault));
+            told || (!everywhere && view.width >= 400)
+        };
         if faulty.is_empty() || !faulty.iter().all(found) {
             let what = "it does not find what is wrong on purpose";
             return checker(format!("{what}: {fault}"));

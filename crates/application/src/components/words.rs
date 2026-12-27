@@ -23,7 +23,7 @@ pub fn allowed(value: &ComponentValue) -> String {
         SettingType::Choice => one_of(&rules.values),
         SettingType::Date => "date and time in UTC, such as `2026-12-26T18:00:00Z`".to_owned(),
         SettingType::Address => "address, as of a link".to_owned(),
-        SettingType::Media => "file in `media/` or `https://` address, as of an image".to_owned(),
+        SettingType::Media => "file in `media/`, medium of a library such as `library:photos/a.jpg`, or `https://` address, as of an image".to_owned(),
         _ => "text".to_owned(),
     };
     let limits = |from: Option<String>, to: Option<String>, unit: &str| match (from, to) {

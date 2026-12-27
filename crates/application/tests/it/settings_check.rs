@@ -13,9 +13,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use application::configuration::{Position, Problem, ProblemCode};
+use application::content::CheckedContent;
 use application::extensions::{
-    CheckedSettings, NoticeCode, SettingsFiles, check_installed, check_settings,
+    CheckedSettings, InstalledExtensions, NoticeCode, SettingsFiles, check_installed,
+    check_settings, review_media,
 };
+use application::media::review_library;
 use domain::extension::Manifest;
 use domain::setting::{FileValues, Reading, Settings, Source};
 use testkit::fakes::FakePackageFiles;
@@ -638,4 +641,119 @@ fn no_problem_has_a_value() {
     let checked = check("[settings.notes]\ntype = \"text\"\n", &[(SHARED, &good)]);
     assert!(given(&checked, "staging").json().contains(mark));
     assert!(!format!("{checked:?}").contains(mark));
+}
+
+/// The declarations of media in each form.
+const MEDIA: &str = "
+[settings.logo]
+type = \"media\"
+default = \"never-told.svg\"
+
+[settings.signs]
+type = \"media\"
+list = true
+
+[settings.partners]
+type = \"group\"
+
+[settings.partners.fields.name]
+type = \"text\"
+
+[settings.partners.fields.mark]
+type = \"media\"
+
+[settings.partners.fields.more]
+type = \"media\"
+list = true
+";
+
+/// specs/037-media-references research R13: each file that a site names is looked for, at its place, and what an
+/// extension names is not. Nothing is listed if there is none.
+#[test]
+fn media_that_are_not_there_are_told_at_their_place() {
+    let shared = "logo = \"gone.svg\"\nsigns = [\"there.svg\", \"thre.svg\", \"https://example.com/a.svg\"]\n\
+        [[settings.partners]]\nname = \"A\"\n[[settings.partners]]\nmark = \"gone.svg\"\n\
+        more = [\"there.svg\", \"There.svg\"]\n";
+    let own = "logo = \"there.svg\"\nsigns = [\"gone.svg\"]\n";
+    let review = |settings: CheckedSettings, content: &CheckedContent| {
+        let installed = InstalledExtensions {
+            settings: vec![settings],
+            ..InstalledExtensions::default()
+        };
+        let site = crate::media_site::Site::new(&[]).with(&["there.svg"]);
+        let told = review_media(
+            (site.files(), Path::new(crate::support::abs("/site"))),
+            &installed,
+            content,
+            domain::media::Library::NONE,
+        );
+        (
+            told,
+            site.listed(Path::new(crate::support::abs("/site/media"))),
+        )
+    };
+    let content = crate::media_site::Site::new(&[]).check();
+    let (told, listed) = review(
+        check(MEDIA, &[(SHARED, &file(shared)), (STAGING, &file(own))]),
+        &content,
+    );
+    let told: Vec<_> = told
+        .iter()
+        .map(|one| {
+            assert_eq!(one.code, ProblemCode::UnknownMedia);
+            let at = one.position.unwrap();
+            let file = one.file.file_name().unwrap().to_string_lossy();
+            let setting = one.setting.as_deref().unwrap();
+            format!(
+                "{file}:{}:{} {setting} {}",
+                at.line,
+                at.column,
+                one.help.as_deref().unwrap()
+            )
+        })
+        .collect();
+    let add = "add the file to `media/`, or check the path, which starts from `media/`";
+    assert_eq!(
+        told,
+        [
+            format!("settings.toml:3:8 logo {add}"),
+            "settings.toml:4:23 signs[2] did you mean `there.svg`?".to_owned(),
+            format!("settings.toml:8:8 partners[2].mark {add}"),
+            "settings.toml:9:22 partners[2].more[2] write it as the file is named".to_owned(),
+            format!("settings.staging.toml:4:10 signs[1] {add}"),
+        ]
+    );
+    assert_eq!(listed, 1);
+    let (told, listed) = review(check(MEDIA, &[]), &content);
+    assert_eq!((told, listed), (Vec::new(), 0));
+}
+
+/// FR-012: a library that the site does not name, in a setting.
+#[test]
+fn a_library_that_the_site_does_not_name_is_told_at_the_setting() {
+    let lines = "logo = \"library:photos/a.svg\"\nsigns = [\"library:sounds/a.svg\", \"library:photo/a.svg\"]\n";
+    let installed = InstalledExtensions {
+        settings: vec![check(MEDIA, &[(SHARED, &file(lines))])],
+        ..InstalledExtensions::default()
+    };
+    let site = crate::media_site::Site::new(&[]);
+    let content = site.check();
+    let library = testkit::content::sample_library();
+    let top = Path::new(crate::support::abs("/site"));
+    let told = review_media((site.files(), top), &installed, &content, &library);
+    assert_eq!(told.len(), 1, "{told:?}");
+    let one = &told[0];
+    assert_eq!(one.code, ProblemCode::UnknownLibrary);
+    assert_eq!(one.setting.as_deref(), Some("signs[2]"));
+    let at = one.position.unwrap();
+    assert_eq!((at.line, at.column), (4, 34));
+    let help = one.help.as_deref().unwrap();
+    assert!(
+        help.starts_with("did you mean `library:photos/a.svg`?"),
+        "{help}"
+    );
+    // A source that only a setting uses is used.
+    let notices = review_library(Path::new("site.toml"), &library, &content, &installed);
+    let codes: Vec<_> = notices.iter().map(|one| one.code).collect();
+    assert_eq!(codes, [NoticeCode::LibraryNotUsable; 2]);
 }

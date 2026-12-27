@@ -8,13 +8,16 @@ use crate::markup::Rendered;
 use domain::address::Address;
 use domain::content::{ContentId, LinkTarget, PatternName, VisibleFrom};
 use domain::html::AddressUse;
+use domain::media::{PictureSize, Shown};
 use domain::repository::RepositoryPath;
 use jiff::Timestamp;
 
+use super::media::Referenced;
 use super::ports::StoredContent;
 use crate::configuration::redirects::site_path;
-use crate::content::{SiteFile, SiteRules, site_file};
+use crate::content::{ContentFiles, SiteFile, SiteRules, site_file};
 use crate::markup::{ContentMarkup, LinkAnswer, Source};
+use crate::media::PictureReader;
 
 /// What the links and patterns of an item lead to, for whoever its HTML is made.
 pub(crate) trait Known {
@@ -23,6 +26,9 @@ pub(crate) trait Known {
 
     /// The body of the pattern `name`, if there is one.
     fn body_of(&mut self, name: &PatternName) -> Option<String>;
+
+    /// The width and height of the picture in the file `path`, in `media/`, if they are known.
+    fn pixels_of(&mut self, path: &RepositoryPath) -> Option<PictureSize>;
 }
 
 /// What the body of an item asks of its site.
@@ -34,16 +40,18 @@ pub(crate) struct Asked<'a, K> {
     known: &'a mut K,
     /// How many links and other addresses were asked for.
     links: &'a mut u64,
+    /// How many pictures were asked for of which something is known.
+    pictures: &'a mut u64,
 }
 
 impl<'a, K: Known> Asked<'a, K> {
     /// What the body of `item` asks, on a site with `rules` of which `known` tells. Every address is counted in
-    /// `links`.
+    /// `links`, and every picture of the site or of a source in `pictures`.
     pub(crate) fn new(
         item: &'a ContentId,
         rules: SiteRules<'a>,
         known: &'a mut K,
-        links: &'a mut u64,
+        (links, pictures): (&'a mut u64, &'a mut u64),
     ) -> Self {
         Self {
             item,
@@ -51,6 +59,7 @@ impl<'a, K: Known> Asked<'a, K> {
             rules,
             known,
             links,
+            pictures,
         }
     }
 }
@@ -82,6 +91,33 @@ impl<K: Known> Source for Asked<'_, K> {
     fn pattern(&mut self, name: &PatternName) -> Option<String> {
         self.known.body_of(name)
     }
+
+    fn picture(&mut self, document: Option<&PatternName>, written: &str) -> Option<Shown> {
+        let file = document.map(PatternName::file);
+        let file = file.as_ref().unwrap_or(&self.file);
+        let target = LinkTarget::in_file(file, written, AddressUse::Load);
+        let SiteRules { base, library, .. } = self.rules;
+        let (shown, suffix) = match target {
+            Ok(LinkTarget::Media { path, suffix }) => {
+                let address = LinkTarget::media_address(&path, "", base);
+                let pixels = self.known.pixels_of(&path);
+                (Some(library.local(address, pixels, base)), suffix)
+            }
+            Ok(LinkTarget::Library {
+                source,
+                name,
+                suffix,
+            }) => (library.medium(&source, &name, None), suffix),
+            _ => return None,
+        };
+        shown.map(|shown| {
+            *self.pictures += 1;
+            Shown {
+                address: shown.address + &suffix,
+                ..shown
+            }
+        })
+    }
 }
 
 /// The item that `written` in `file` leads to, `None` if there is none of that name, with the rest of the address; or
@@ -95,20 +131,26 @@ fn target(
     match LinkTarget::in_file(file, written, used) {
         Err(error) => Err(LinkAnswer::Refused(error.to_string())),
         Ok(LinkTarget::ContentFile { path, suffix }) => Ok((item_at(&path, rules), suffix)),
-        Ok(target) => Err(LinkAnswer::Leads(outside(target, rules))),
+        Ok(target) => Err(outside(target, rules).map_or(LinkAnswer::Nowhere, LinkAnswer::Leads)),
     }
 }
 
-/// The address of `target`, which is no content file, on a site with `rules`.
-pub(crate) fn outside(target: LinkTarget, rules: SiteRules<'_>) -> String {
-    match target {
+/// The address of `target`, which is no content file, on a site with `rules`; `None` for a medium with a service
+/// that has no address.
+pub(crate) fn outside(target: LinkTarget, rules: SiteRules<'_>) -> Option<String> {
+    Some(match target {
         LinkTarget::Anchor(address)
         | LinkTarget::Site(address)
         | LinkTarget::Elsewhere(address) => address,
         LinkTarget::Media { path, suffix } | LinkTarget::ContentFile { path, suffix } => {
             LinkTarget::media_address(&path, &suffix, rules.base)
         }
-    }
+        LinkTarget::Library {
+            source,
+            name,
+            suffix,
+        } => rules.library.medium(&source, &name, None)?.address + &suffix,
+    })
 }
 
 /// The item whose file is at `path` on a site with `rules`.
@@ -125,13 +167,14 @@ pub(super) type Linked<'a> = BTreeMap<ContentId, (VisibleFrom, Option<&'a Addres
 
 /// What a rebuild knows of a site: all of `linked` that visitors see at some moment, and the moment from which that
 /// is what they see.
-struct Ever<'a> {
+struct Ever<'a, 'f, 'm, F, P> {
     linked: &'a Linked<'a>,
     patterns: &'a BTreeMap<PatternName, String>,
+    media: &'a mut Referenced<'f, 'm, F, P>,
     from: Option<Timestamp>,
 }
 
-impl Known for Ever<'_> {
+impl<F: ContentFiles, P: PictureReader> Known for Ever<'_, '_, '_, F, P> {
     fn address_of(&mut self, id: &ContentId) -> Option<Address> {
         let linked = self.linked.get(id);
         let seen = linked.filter(|(visible_from, _)| *visible_from != VisibleFrom::Never);
@@ -144,25 +187,32 @@ impl Known for Ever<'_> {
     fn body_of(&mut self, name: &PatternName) -> Option<String> {
         self.patterns.get(name).cloned()
     }
+
+    fn pixels_of(&mut self, path: &RepositoryPath) -> Option<PictureSize> {
+        self.media.facts(path)?.pixels
+    }
 }
 
 /// The HTML of the item `id` with the body `body`, with links to all of `linked` that visitors see at
 /// some moment, and the moment from which that is what they see; and how many mistakes it has in its components and
-/// `patterns`. `None` for a body over a limit, which the content check refuses.
+/// `patterns`. The files that it shows are added to `media`. `None` for a body over a limit, which the content check
+/// refuses.
 pub(super) fn final_content(
     markup: &impl ContentMarkup,
     rules: SiteRules<'_>,
     (linked, patterns): (&Linked<'_>, &BTreeMap<PatternName, String>),
+    media: &mut Referenced<'_, '_, impl ContentFiles, impl PictureReader>,
     id: &ContentId,
     body: &str,
 ) -> Option<(StoredContent, usize)> {
     let mut ever = Ever {
         linked,
         patterns,
+        media,
         from: None,
     };
-    let mut links = 0;
-    let asked = Asked::new(id, rules, &mut ever, &mut links);
+    let (mut links, mut pictures) = (0, 0);
+    let asked = Asked::new(id, rules, &mut ever, (&mut links, &mut pictures));
     let rendered = markup.render(body, rules.markup(), asked);
     let from = ever.from;
     { rendered.ok() }

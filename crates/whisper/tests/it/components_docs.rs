@@ -183,6 +183,8 @@ fn the_tables_of_the_guide_are_complete() {
         "pattern-loop",
         "too-many-components",
         "unknown-component",
+        "unknown-library",
+        "unknown-media",
         "unknown-pattern",
         "unknown-value",
     ];

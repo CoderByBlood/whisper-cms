@@ -84,6 +84,7 @@ impl Site {
             .collect();
         all.push(("site.toml", b"title = 1\n"));
         all.push(("README.md", b"readme\n"));
+        all.extend(testkit::content::SAMPLE_MEDIA.map(|path| (path, testkit::content::MEDIUM)));
         all.extend_from_slice(extra);
         let commit = repositories.remote(&source).commit(&main(), &all);
         let clone = repositories
@@ -129,6 +130,7 @@ impl Site {
                 html: testkit::content::default_html(),
                 language: None,
                 components: domain::component::Components::NONE,
+                library: &testkit::content::sample_library(),
             },
             None,
         )
@@ -151,6 +153,8 @@ fn earlier() -> (FakeIndexStore, Vec<IndexedItem>) {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
@@ -190,12 +194,20 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
                 .digest(testkit::content::sample_base()),
             html: domain::html::PermittedHtml::built_in().digest(),
             components: domain::component::Components::NONE.digest(),
+            library: testkit::content::sample_library().digest(),
+            from_library: rebuilt.build.from_library.clone(),
             not_shown: application::index::UsesNotShown::default(),
             language: None,
             former_page_bases: Vec::new(),
             digest: rebuilt.build.digest,
         }
     );
+    // Two samples name pictures of the one, and one a sound of the other.
+    let used = rebuilt.build.from_library.iter();
+    let used: Vec<_> = used
+        .map(|(source, files)| format!("{source} {files}"))
+        .collect();
+    assert_eq!(used, ["photos 1", "sounds 1"]);
     let unaddressed: Option<Vec<IndexedItem>> = store.committed_items().map(|items| {
         items
             .into_iter()
@@ -302,6 +314,7 @@ fn a_post_s_address_takes_its_first_category_or_the_default() {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: &testkit::content::sample_library(),
         },
         None,
     )
@@ -475,6 +488,7 @@ fn a_site_without_content_builds_an_empty_index() {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: &testkit::content::sample_library(),
         },
         None,
     )
@@ -507,6 +521,7 @@ fn a_missing_repository_is_refused_first() {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: &testkit::content::sample_library(),
         },
         None,
     );
@@ -729,27 +744,32 @@ fn a_body_that_cannot_be_read_again_fails_the_rebuild() {
     let rebuild = calls.get(before..).unwrap();
     // The first pass reads every item and every term file.
     let reads = sample_indexed_items().len() + sample_term_files(&probe.front_matter).len();
-    // The first read of the second pass.
-    let at = rebuild
+    // The reads of the second pass: of each body, and of each medium that an item names.
+    let second = rebuild
         .iter()
         .enumerate()
         .filter(|(_, call)| **call == "read")
-        .nth(reads)
-        .map(|(at, _)| at)
-        .unwrap();
-    let site = Site::new(&[]);
-    let (store, items) = earlier();
-    site.repositories.fail_after(
-        at,
-        GitError::Damaged {
-            reason: "broken".to_owned(),
-        },
-    );
-    assert!(matches!(
-        site.rebuild(&store),
-        Err(RebuildError::Git(GitError::Damaged { .. }))
-    ));
-    assert!(unchanged(&store, &items));
+        .skip(reads);
+    let second: Vec<_> = second.map(|(at, _)| at).collect();
+    assert!(second.len() > sample_indexed_items().len(), "{rebuild:?}");
+    for at in second {
+        let site = Site::new(&[]);
+        let (store, items) = earlier();
+        site.repositories.fail_after(
+            at,
+            GitError::Damaged {
+                reason: "broken".to_owned(),
+            },
+        );
+        assert!(
+            matches!(
+                site.rebuild(&store),
+                Err(RebuildError::Git(GitError::Damaged { .. }))
+            ),
+            "{at}"
+        );
+        assert!(unchanged(&store, &items));
+    }
 }
 
 #[test]
@@ -960,6 +980,7 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: &testkit::content::sample_library(),
         },
         None,
     )

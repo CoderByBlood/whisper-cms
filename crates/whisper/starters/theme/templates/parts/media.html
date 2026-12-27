@@ -1,0 +1,25 @@
+{#- The gallery of the `item`, and its attachments. A medium whose source cannot be used has no address, so that only
+    its words are left. #}
+{%- if item.gallery %}
+<ul class="gallery">
+{%- for one in item.gallery %}
+{%- with shown = one|picture(sizes="(min-width: 42rem) 20rem, calc(100vw - 2rem)", loading="lazy") %}
+{%- if shown or one.caption %}
+<li><figure>{{ shown }}{% if one.caption %}<figcaption>{{ one.caption }}</figcaption>{% endif %}</figure></li>
+{%- endif %}
+{%- endwith %}
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if item.attachments %}
+<section aria-labelledby="attachments">
+<h2 id="attachments">{% with word = "attachments" %}{% include "parts/say" %}{% endwith %}</h2>
+<ul>
+{%- for one in item.attachments %}
+<li>{% if one.address %}<a href="{{ one.address }}">{{ one.name }}</a>{% else %}{{ one.name }}{% endif %}
+{%- if one.type or one.size %} <span class="quiet">({% if one.type %}{% include "parts/sort" %}{% endif %}{% if one.type and one.size %}, {% endif %}{% if one.size %}{{ one.size|file_size }}{% endif %})</span>{% endif %}
+{%- if one.caption %}<br>{{ one.caption }}{% endif %}</li>
+{%- endfor %}
+</ul>
+</section>
+{%- endif -%}

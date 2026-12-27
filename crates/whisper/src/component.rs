@@ -7,33 +7,62 @@ use adapter_config::TomlFiles;
 use adapter_policy::CedarEngine;
 use adapter_wasm::WasmModules;
 use application::components::{allowed, site_components};
+use application::content::SiteRules;
 use application::index::UsesNotShown;
+use application::media::site_library;
 use application::policy::load_policy;
 use application::telemetry::Metrics;
 use domain::component::{Component, ComponentTag, ComponentValue, Components};
+use domain::configuration::SiteConfiguration;
 use domain::extension::{EXTENSIONS_DIRECTORY, Manifest, ShownText};
+use domain::media::Library;
 use domain::policy::PolicySet;
 use domain::setting::SettingValue;
 use serde_json::{Value, json};
 
 use crate::extension::{ports, settings};
 
-/// The components that the site in the folder `repository` has, by its policy `publishers`.
+/// What the plugins of a site offer to its content.
+#[derive(Debug)]
+pub struct Offered {
+    /// The components.
+    pub components: Components,
+    /// The sources of media that the site names.
+    pub library: Library,
+}
+
+impl Offered {
+    /// The rules for the content of `site`, whose plugins offer this.
+    pub const fn rules<'a>(&'a self, site: &'a SiteConfiguration) -> SiteRules<'a> {
+        SiteRules::of(site)
+            .with_components(&self.components)
+            .with_library(&self.library)
+    }
+}
+
+/// What the plugins of `site` in the folder `repository` offer, by its `policy`.
 pub fn of_site(
-    repository: &Path,
-    publishers: Option<&PolicySet>,
+    (repository, site): (&Path, &SiteConfiguration),
+    policy: Option<&PolicySet>,
     metrics: &impl Metrics,
-) -> Components {
+) -> Offered {
     let modules = WasmModules::default();
     let top = repository.join(EXTENSIONS_DIRECTORY);
-    site_components(&ports(&modules, metrics), &top, publishers)
+    let ports = ports(&modules, metrics);
+    Offered {
+        components: site_components(&ports, &top, policy),
+        library: site_library(&ports, &top, policy, site),
+    }
 }
 
 /// The same by the policy that is there, if it is valid.
-pub fn of_folder(repository: &Path, metrics: &impl Metrics) -> Components {
+pub fn of_folder(
+    (repository, site): (&Path, &SiteConfiguration),
+    metrics: &impl Metrics,
+) -> Offered {
     let policy = load_policy(&TomlFiles, &CedarEngine, metrics, repository).ok();
     of_site(
-        repository,
+        (repository, site),
         policy.map(|policy| policy.set).as_ref(),
         metrics,
     )

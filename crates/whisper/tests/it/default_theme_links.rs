@@ -89,7 +89,7 @@ fn a_page_of_a_list_links_the_first_the_last_and_those_beside_it() {
         ),
         (last, vec![("First page", first), ("Previous page", third)]),
     ] {
-        let page = server.get(address).text();
+        let page = server.get_by_theme(address).text();
         let words = ["First page", "Previous page", "Next page", "Last page"];
         let found: Vec<(String, String)> = elements(&page)
             .into_iter()
@@ -132,7 +132,7 @@ fn a_missing_page_keeps_its_status_and_offers_the_way_on() {
                    capabilities = [\"observe-requests\", \"propose-responses\"]\n";
     let missing = {
         let server = Serving::start(&site, &[]);
-        server.get("/nothing/")
+        server.get_by_theme("/nothing/")
     };
     commit(&site, "acme/gone", &gone);
     site.commit(
@@ -144,7 +144,7 @@ fn a_missing_page_keeps_its_status_and_offers_the_way_on() {
     );
     assert_status(&site.pull(&[]), 0);
     let server = Serving::start(&site, &[]);
-    for (reply, status) in [(missing, 404), (server.get("/about/"), 410)] {
+    for (reply, status) in [(missing, 404), (server.get_by_theme("/about/"), 410)] {
         assert_eq!(reply.status, status);
         let page = reply.text();
         assert!(page.contains("id=\"mode\""), "{page}");

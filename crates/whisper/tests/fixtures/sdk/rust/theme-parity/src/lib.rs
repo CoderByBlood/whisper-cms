@@ -5,7 +5,7 @@
 use serde::Serialize;
 use whispercms::theme::{
     Answer, Around, Feed, Feeds, FieldValue, Item, Items, Link, Listing, ListingLink, LookupError,
-    MenuEntry, PostsPage, Request, Site, SiteFacts, Term, Test,
+    Medium, MenuEntry, PostsPage, Request, Site, SiteFacts, Term, Test,
 };
 
 /// Values of each kind that a template can get.
@@ -70,6 +70,27 @@ impl Said {
         }
     }
 
+    fn medium(&mut self, name: &str, medium: &Medium) {
+        self.optional(&format!("{name}.address"), medium.address.as_deref());
+        self.optional(&format!("{name}.alt"), medium.alt.as_deref());
+        self.say(
+            &format!("{name}.decorative"),
+            medium.decorative == Some(true),
+        );
+        self.optional(&format!("{name}.caption"), medium.caption.as_deref());
+        self.say(&format!("{name}.name"), &medium.name);
+        self.optional(&format!("{name}.type"), medium.media_type.as_deref());
+        self.optional(&format!("{name}.size"), medium.size);
+        self.say(&format!("{name}.width"), medium.width.unwrap_or(0));
+        self.say(&format!("{name}.height"), medium.height.unwrap_or(0));
+        for variant in &medium.variants {
+            self.say(
+                &format!("{name}.variants.{}", variant.width),
+                &variant.address,
+            );
+        }
+    }
+
     fn item(&mut self, name: &str, item: &Item) {
         self.say(&format!("{name}.kind"), &item.kind);
         self.say(&format!("{name}.type"), &item.type_name);
@@ -85,6 +106,20 @@ impl Said {
         self.optional(&format!("{name}.excerpt"), item.excerpt.as_deref());
         self.say(&format!("{name}.sticky"), item.sticky == Some(true));
         self.optional(&format!("{name}.image"), item.image.as_deref());
+        for medium in &item.picture {
+            self.medium(&format!("{name}.picture"), medium);
+        }
+        for medium in &item.gallery {
+            self.medium(&format!("{name}.gallery"), medium);
+        }
+        for medium in &item.attachments {
+            self.medium(&format!("{name}.attachments"), medium);
+        }
+        for (field, media) in &item.media {
+            for medium in media.all() {
+                self.medium(&format!("{name}.media.{field}"), medium);
+            }
+        }
         self.link(&format!("{name}.parent"), item.parent.as_ref());
         for parent in &item.parents {
             self.link(&format!("{name}.parents"), Some(parent));

@@ -280,9 +280,10 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     pub(crate) fn completed(&self, item: &IndexedItem) -> Fields {
         let given = &item.item.details().fields;
         let types = &self.index.build().types;
-        types
-            .get(item.item.kind())
-            .map_or_else(|| given.clone(), |declared| declared.complete(given))
+        types.get(item.item.kind()).map_or_else(
+            || given.clone(),
+            |declared| declared.complete(given).into_owned(),
+        )
     }
 
     /// At most `limit` visible items of `kind` meeting `query`, from position `offset`, as

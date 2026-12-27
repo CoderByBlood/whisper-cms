@@ -355,7 +355,9 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   stay replaceable behind the `ContentMarkup` port. `ammonia` always runs last, and no other code
   decides what is safe. Approved exceptions to the maintenance rule (TD-30): `comrak` and `ammonia`
   have one principal maintainer each, and `entities` (build time only), `caseless`, and `maplit`
-  below them are finished crates that no longer see releases. Permitted HTML is in
+  below them are finished crates that no longer see releases. It also reads the width and height of pictures, from
+  their first bytes and behind the port `PictureReader`, with `imagesize` (default features off, only the formats that
+  browsers show); its single owner is an approved exception too (2026-12-26). Permitted HTML is in
   [content.md](../guide/content.md).
 - **Templates:** only `adapter-templates` renders theme templates, with `minijinja` (default features off, with
   `multi_template`, `fuel`, `std_collections`, and `debug`, which gives the spans of errors, so a rendering that stops

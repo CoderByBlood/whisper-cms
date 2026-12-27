@@ -316,6 +316,7 @@
             "services",
             "widgets",
             "components",
+            "media",
             "tells_of_visitors"
           ],
           "additionalProperties": false,
@@ -436,6 +437,41 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/component"
+              }
+            },
+            "media": {
+              "description": "The media that the plugin provides (specs/037-media-references); `null` for one that provides none, and for a theme.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "description",
+                "hosts",
+                "widths"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "description": {
+                  "description": "What it is, in the words of its author.",
+                  "type": "string"
+                },
+                "hosts": {
+                  "description": "The hosts in its addresses. A part in braces is a value that the site gives.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "widths": {
+                  "description": "The widths in pixels in which it offers pictures.",
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 8192
+                  }
+                }
               }
             },
             "tells_of_visitors": {
@@ -627,6 +663,7 @@
         "regions",
         "widgets",
         "components",
+        "media",
         "not_accepted",
         "not_accepted_in_feeds",
         "events",
@@ -839,6 +876,41 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/component"
+          }
+        },
+        "media": {
+          "description": "The media that the plugin provides (specs/037-media-references); `null` for one that provides none, and for a theme.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "description",
+            "hosts",
+            "widths"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "description": "What it is, in the words of its author.",
+              "type": "string"
+            },
+            "hosts": {
+              "description": "The hosts in its addresses. A part in braces is a value that the site gives.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "widths": {
+              "description": "The widths in pixels in which it offers pictures.",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 16,
+                "maximum": 8192
+              }
+            }
           }
         },
         "not_accepted": {

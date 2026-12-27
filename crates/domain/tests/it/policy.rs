@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::configuration::InvalidValue;
 use domain::extension::Capability;
+use domain::media::MediaHosts;
 use domain::policy::{
     Action, AdminIdentity, Condition, DEFAULT_ROLES_FILE, Decision, DisplayName, ExtensionId,
     ExtensionSelector, Grant, Grants, IdentityId, IdentityKind, IdentityName, ItemKind, Member,
@@ -1170,6 +1171,19 @@ fn the_policy_fingerprint_tells_grants_apart() -> TestResult {
     let both = of(vec![log_for("acme/map")?, log_for("acme/gallery")?])?;
     assert_eq!(before, none);
     assert_eq!(BTreeSet::from([none, one, other, both]).len(), 4);
+    let media = |host: &str| -> Result<Grants, InvalidValue> {
+        Grants::with_media(
+            ExtensionId::parse("acme/gallery")?,
+            vec![Capability::ServeMedia],
+            ScriptSources::default(),
+            ServiceGrants::default(),
+            MediaHosts::new(&[host]).map_err(|(_, error)| error)?,
+        )
+    };
+    assert_ne!(
+        of(vec![media("a.example")?])?,
+        of(vec![media("b.example")?])?
+    );
     Ok(())
 }
 

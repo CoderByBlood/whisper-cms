@@ -14,6 +14,7 @@ use crate::menu_pages::{change, serve, site_with};
 use crate::region_pages::EACH;
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site};
+use crate::variant_pages;
 
 /// The file that the guardrail wants the pages in: a list of each one's address and its HTML, which
 /// loads nothing.
@@ -113,7 +114,7 @@ pub fn pages(server: &Serving, more: &[&str]) -> BTreeMap<String, String> {
         if found.contains_key(&address) {
             continue;
         }
-        let reply = server.get(&address);
+        let reply = server.get_by_theme(&address);
         let html = reply
             .header("content-type")
             .unwrap()
@@ -295,6 +296,7 @@ fn every_page_can_be_used_without_seeing_it() {
     kept.extend(with_menus());
     kept.extend(built_in_with_menus());
     kept.extend(with_widgets());
+    kept.extend(in_widths());
     if let Some(file) = std::env::var_os(PAGES) {
         fs::write(file, serde_json::to_vec(&kept).unwrap()).unwrap();
     }
@@ -337,7 +339,7 @@ fn with_menus() -> Vec<(String, String)> {
     ];
     let mut kept = Vec::new();
     for address in addresses {
-        let page = server.get(address).text();
+        let page = server.get_by_theme(address).text();
         let all = elements(&page);
         assert_named(address, &all);
         assert_ordered(address, &all);
@@ -376,12 +378,49 @@ fn with_widgets() -> Vec<(String, String)> {
         "/nothing/",
     ];
     let pages = addresses.map(|address| {
-        let page = server.get(address).text();
+        let page = server.get_by_theme(address).text();
         let all = elements(&page);
         assert_named(address, &all);
         assert_ordered(address, &all);
         assert!(all.iter().any(|one| one.name == "aside"), "{address}");
         (format!("widgets {address}"), whole(&server, &page))
+    });
+    pages.into()
+}
+
+/// specs/037-media-references SC-006: an item with pictures in several widths, in the default theme and on the
+/// built-in pages. The guardrail looks at which of them a telephone loads. No service is asked: each address says
+/// only which width it has, on a host that cannot exist. Of `data:` addresses a browser takes the widest on every
+/// screen, as it has them already.
+fn in_widths() -> Vec<(String, String)> {
+    let pages = [("widths", true), ("built-in widths", false)].map(|(name, themed)| {
+        let site = variant_pages::site(&["regatta.photocloud.example"], themed);
+        let server = Serving::start(&site, &[]);
+        let page = if themed {
+            server.get_by_theme(variant_pages::ITEM)
+        } else {
+            server.get(variant_pages::ITEM)
+        };
+        let page = page.text();
+        let mut kept = page.clone();
+        for one in elements(&page) {
+            let widths = one.get("srcset").unwrap_or_default().split(", ");
+            for (address, width) in widths.filter_map(|width| width.rsplit_once(' ')) {
+                kept = kept.replace(
+                    &format!("{address} {width}"),
+                    &format!("https://widths.invalid/{width} {width}"),
+                );
+            }
+            let elsewhere = one.get("src").filter(|from| from.starts_with("https:"));
+            if let Some(address) = elsewhere {
+                kept = kept.replace(&format!("src=\"{address}\""), "src=\"/media/small.png\"");
+            }
+        }
+        assert!(
+            kept.contains("https://widths.invalid/4000w 4000w"),
+            "{kept}"
+        );
+        (name.to_owned(), whole(&server, &kept))
     });
     pages.into()
 }
@@ -397,6 +436,8 @@ fn built_in_with_menus() -> Vec<(String, String)> {
         "/",
         "/about/team/",
         "/recipes/",
+        // This one has a gallery and something to download.
+        "/2026/12/18/second/",
         "/search/?q=one",
         "/nothing/",
     ] {
@@ -411,7 +452,7 @@ fn built_in_with_menus() -> Vec<(String, String)> {
         assert_eq!([inside("ul"), inside("li")], [4, 9], "{address}");
         let links = all.iter().filter(|one| one.name == "a");
         assert!(links.map(Element::read).all(|name| !name.is_empty()));
-        kept.push((format!("built-in menus {address}"), page));
+        kept.push((format!("built-in menus {address}"), whole(&server, &page)));
     }
     kept
 }

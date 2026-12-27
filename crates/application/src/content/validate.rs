@@ -8,16 +8,18 @@ use domain::component::Components;
 use domain::configuration::{BaseAddress, InvalidValue, SiteConfiguration, TimeZoneName};
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
-    ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage, FieldName,
-    Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, TermPath,
+    ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FieldName, Page, Post, Slug,
+    Taxonomies, Taxonomy, TaxonomySlug, TermPath,
 };
 use domain::html::PermittedHtml;
+use domain::media::{Attachments, Gallery, Library, Medium};
 use domain::policy::IdentityName;
 use domain::redirect::Redirects;
 use domain::search::Language;
 use domain::template::TemplateName;
 
 use super::fields::{item_fields, moved_field_help};
+use super::media::{self, MediaPlace, Placed, placed};
 use super::terms::path_help;
 use super::{FrontMatter, FrontMatterFormat, PAGE_SCHEMA, POST_SCHEMA, SplitError, split};
 use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
@@ -47,6 +49,8 @@ pub(crate) struct Places {
     pub(crate) terms: Vec<(TaxonomySlug, TermPath, Position)>,
     /// Each custom field given and where its value is written.
     pub(crate) fields: Vec<(FieldName, Position)>,
+    /// Each medium given.
+    pub(crate) media: Vec<Placed>,
 }
 
 /// What a site's items are checked against: the time zone its addresses show dates in, its
@@ -72,10 +76,12 @@ pub struct SiteRules<'a> {
     pub language: Option<&'a Language>,
     /// The components of the plugins in force (specs/036-content-components).
     pub components: &'a Components,
+    /// The sources of media that it names (specs/037-media-references research R8).
+    pub library: &'a Library,
 }
 
 impl<'a> SiteRules<'a> {
-    /// The rules of `site`, as if no plugin had components.
+    /// The rules of `site`, as if it named no source of media and no plugin had components.
     #[must_use]
     pub const fn of(site: &'a SiteConfiguration) -> Self {
         Self {
@@ -88,6 +94,7 @@ impl<'a> SiteRules<'a> {
             html: site.html(),
             language: site.language(),
             components: Components::NONE,
+            library: Library::NONE,
         }
     }
 
@@ -104,6 +111,12 @@ impl<'a> SiteRules<'a> {
     #[must_use]
     pub const fn with_components(self, components: &'a Components) -> Self {
         Self { components, ..self }
+    }
+
+    /// These rules with the sources of media that the site names.
+    #[must_use]
+    pub const fn with_library(self, library: &'a Library) -> Self {
+        Self { library, ..self }
     }
 }
 
@@ -183,6 +196,12 @@ pub(crate) fn inspect<'b>(
                     .fields
                     .into_iter()
                     .map(|(name, at)| (name, moved(at, shift)))
+                    .collect(),
+                media: { places.media.into_iter() }
+                    .map(|one| Placed {
+                        at: moved(one.at, shift),
+                        ..one
+                    })
                     .collect(),
             };
             let body = Body {
@@ -277,6 +296,48 @@ fn assigned(
     (terms, places)
 }
 
+/// The media of an item besides those of its fields.
+struct GivenMedia {
+    featured_image: Option<Medium>,
+    gallery: Gallery,
+    attachments: Attachments,
+}
+
+impl GivenMedia {
+    /// Those of the front matter in `walk`, without what is a problem.
+    fn of(walk: &Walk<'_>, problems: &mut Vec<Problem>) -> Self {
+        let featured_image = walk.leaf("featured_image").map(|leaf| media::medium(leaf));
+        Self {
+            featured_image: take(featured_image, problems),
+            gallery: take(media::gallery(walk.leaf("gallery")), problems).unwrap_or_default(),
+            attachments: take(media::attachments(walk.leaf("attachments")), problems)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Where in the front matter in `walk` each of them is.
+    fn places(&self, walk: &Walk<'_>) -> Vec<Placed> {
+        let given = [
+            (
+                "featured_image",
+                MediaPlace::FeaturedImage,
+                self.featured_image.as_slice(),
+            ),
+            ("gallery", MediaPlace::Gallery, self.gallery.media()),
+            (
+                "attachments",
+                MediaPlace::Attachments,
+                self.attachments.media(),
+            ),
+        ];
+        let places = given.into_iter().filter_map(|(name, place, media)| {
+            let leaf = walk.leaf(name)?;
+            Some(placed(place, leaf.node, media))
+        });
+        places.flatten().collect()
+    }
+}
+
 /// The item described by the front matter `node`, or every problem in it.
 fn build(
     id: &ContentId,
@@ -286,7 +347,6 @@ fn build(
 ) -> Result<(ContentItem, Places), Vec<Problem>> {
     let taxonomies = rules.taxonomies;
     let (declared, schema, layer) = shape(id, path, rules.types)?;
-    let hierarchical = declared.hierarchical();
     let (node, term_fields) = taxonomy_fields(node, taxonomies);
     let file = SourceFile {
         path: path.to_path_buf(),
@@ -303,12 +363,13 @@ fn build(
         .collect();
     let (terms, term_places) = assigned(id.kind(), &term_fields, path, &mut problems);
     let leaf = |name| walk.leaf(name);
-    let (fields, field_places) = take(
+    let (fields, field_places, field_media) = take(
         Some(item_fields(path, leaf("fields"), declared, rules.types)),
         &mut problems,
     )
     .unwrap_or_default();
-    let places = Places {
+    let mut places = Places {
+        media: Vec::new(),
         slug: leaf("slug").map(|l| l.node.position),
         author: leaf("author").map(|l| l.node.position),
         parent: leaf("parent").map(|l| l.node.position),
@@ -339,10 +400,7 @@ fn build(
         _ => Some(Dates::new(date, None).unwrap_or_default()),
     };
     let excerpt = take(text(leaf("excerpt"), Excerpt::new), &mut problems);
-    let featured_image = take(
-        leaf("featured_image").map(|l| string(l).and_then(|s| checked(l, FeaturedImage::parse(s)))),
-        &mut problems,
-    );
+    let given = GivenMedia::of(&walk, &mut problems);
     let template = take(
         text(leaf("template"), |name| page_template(&name)),
         &mut problems,
@@ -363,6 +421,8 @@ fn build(
     if !problems.is_empty() {
         return Err(problems);
     }
+    places.media = given.places(&walk);
+    places.media.extend(field_media);
     let details = Details {
         fields,
         title,
@@ -371,12 +431,14 @@ fn build(
         author,
         dates,
         excerpt,
-        featured_image,
+        featured_image: given.featured_image,
+        gallery: given.gallery,
+        attachments: given.attachments,
         template,
         terms,
     };
     let path_in_kind = id.path().clone();
-    let item = if hierarchical {
+    let item = if declared.hierarchical() {
         Page::new(id.kind(), path_in_kind, details, parent).map(ContentItem::Page)
     } else {
         Post::new(id.kind(), path_in_kind, details, sticky).map(ContentItem::Post)
@@ -678,9 +740,15 @@ fn string<'a>(leaf: &'a Leaf<'_>) -> Result<&'a str, Vec<Problem>> {
 }
 
 /// The problem for a value of the wrong kind, with how to fix it.
-fn wrong_type(leaf: &Leaf<'_>, found: &Value) -> Problem {
+pub(super) fn wrong_type(leaf: &Leaf<'_>, found: &Value) -> Problem {
     let help = match (leaf.field.kind, found) {
         (_, Value::Nothing) => "give a value, or remove the field",
+        (FieldKind::StringOrTable, _) => {
+            "write its file in quotes, or a table such as `{ file = \"2026/soup.jpg\", alt = \"A bowl of soup\" }`"
+        }
+        (FieldKind::StringOrTableArray, _) => {
+            "write a list in brackets, with a comma between its media"
+        }
         (_, Value::Array(_) | Value::Table(_)) => "give a single value",
         (FieldKind::String, _) => "put the value in quotes",
         (FieldKind::DateTime, Value::String(_)) => {
@@ -693,7 +761,10 @@ fn wrong_type(leaf: &Leaf<'_>, found: &Value) -> Problem {
 }
 
 /// `result`, with a rejected value turned into a problem that quotes it and says how to fix it.
-fn checked<T>(leaf: &Leaf<'_>, result: Result<T, InvalidValue>) -> Result<T, Vec<Problem>> {
+pub(super) fn checked<T>(
+    leaf: &Leaf<'_>,
+    result: Result<T, InvalidValue>,
+) -> Result<T, Vec<Problem>> {
     result.map_err(|error| {
         let found = match &leaf.node.value {
             Value::String(text) | Value::DateTime(text) if !text.is_empty() => {
@@ -707,8 +778,25 @@ fn checked<T>(leaf: &Leaf<'_>, result: Result<T, InvalidValue>) -> Result<T, Vec
     })
 }
 
+/// How to fix the value of the `key` of a medium that has `problem`.
+fn medium_help(key: &str, problem: &InvalidValue) -> String {
+    match (key, problem) {
+        ("file", InvalidValue::Malformed { .. }) => {
+            "give `file`, such as `{ file = \"2026/soup.jpg\", alt = \"A bowl of soup\" }`".to_owned()
+        }
+        ("decorative", _) => {
+            "write `alt` for a picture that means something, or `decorative = true` for one that does not"
+                .to_owned()
+        }
+        ("width", _) => {
+            "give `width` and `height` in pixels, or neither; a file in `media/` needs none".to_owned()
+        }
+        _ => help(problem, key),
+    }
+}
+
 /// How to fix a rejected value of `field`.
-fn help(error: &InvalidValue, field: &str) -> String {
+pub(super) fn help(error: &InvalidValue, field: &str) -> String {
     let text = match error {
         InvalidValue::Slug {
             suggestion: Some(slug),
@@ -726,18 +814,30 @@ fn help(error: &InvalidValue, field: &str) -> String {
             return format!("shorten it to at most {max} characters");
         }
         InvalidValue::Empty => "give a value, or remove the field",
-        InvalidValue::ControlCharacter if field == "excerpt" => {
+        InvalidValue::ControlCharacter if matches!(field, "excerpt" | "alt" | "caption") => {
             "remove tabs and other control characters; line breaks are allowed"
         }
         InvalidValue::ControlCharacter => "remove line breaks, tabs, and other control characters",
         InvalidValue::SurroundingWhitespace => "remove the spaces at the start and end",
+        InvalidValue::MediumKey { key, problem } => return medium_help(key, problem),
+        InvalidValue::MediumKeys => {
+            "use only these: `alt` says what a picture shows, and `name` what a file is called"
+        }
+        InvalidValue::TooMany { max } => return format!("keep at most {max}"),
         InvalidValue::Malformed { .. } if field == "author" => {
             "use the name of an admin in `policy/identities.toml`, such as `ana`"
         }
         InvalidValue::Scheme { .. } => "use an `https://` address",
         InvalidValue::Credentials => "remove the user name and password from the address",
         _ if field == "parent" => "use the path of a page under `content/pages/`, without `.md`",
-        _ => "use a path inside `media/`, such as `2026/photo.jpg`, or an `https://` address",
+        InvalidValue::LibraryMedium => {
+            "write `library:`, the name of a source in `site.toml`, `/`, and the name of the medium; or without `library:` \
+             the path of a file in `media/`"
+        }
+        _ => {
+            "use a path inside `media/`, such as `2026/photo.jpg`, a medium with a service, such as \
+             `library:photos/2026/photo.jpg`, or an `https://` address"
+        }
     };
     text.to_owned()
 }

@@ -118,6 +118,8 @@ pub struct StarterSpec {
     pub id: ExtensionId,
     /// Where the project gets the SDK.
     pub sdk: SdkSource,
+    /// Whether a plugin provides media, instead of what a new one does (specs/037-media-references research R14).
+    pub media: bool,
 }
 
 impl StarterSpec {
@@ -133,6 +135,7 @@ impl StarterSpec {
     ///     language: Language::Rust,
     ///     id: ExtensionId::parse("acme/seo-tools").unwrap(),
     ///     sdk: SdkSource::Path("/src".to_owned()),
+    ///     media: false,
     /// };
     /// assert_eq!(spec.display_name(), "Seo-tools");
     /// assert_eq!(spec.package_name(), "acme-seo-tools");

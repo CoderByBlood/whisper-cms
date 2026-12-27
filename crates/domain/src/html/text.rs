@@ -13,7 +13,7 @@ const ENTITIES: [(&str, &str); 5] = [
 
 /// About how many bytes a piece of text has at most, so that who wants only the first words does not
 /// look for the end of a long paragraph.
-const LONGEST_TEXT: usize = 1_024;
+const LONGEST_TEXT: usize = 128;
 
 /// A piece of HTML, as readers see it.
 enum Piece<'a> {
@@ -40,11 +40,10 @@ fn pieces(html: &str) -> impl Iterator<Item = Piece<'_>> {
             (Piece::Text(character), name.len())
         } else {
             // An `&` that begins no entity is one.
-            let ends = |(at, byte): &(usize, u8)| {
-                matches!(byte, b'<' | b'&') || *at >= LONGEST_TEXT && rest.is_char_boundary(*at)
-            };
-            let next = rest.bytes().enumerate().skip(1).find(ends);
-            let length = next.map_or(rest.len(), |(at, _)| at);
+            let most = rest.ceil_char_boundary(LONGEST_TEXT);
+            let ahead = rest.as_bytes().get(1..most).unwrap_or_default();
+            let next = ahead.iter().position(|byte| matches!(byte, b'<' | b'&'));
+            let length = next.map_or(most, |at| at + 1);
             (Piece::Text(rest.get(..length).unwrap_or_default()), length)
         };
         rest = rest.get(length..).unwrap_or_default();

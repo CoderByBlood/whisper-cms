@@ -170,6 +170,8 @@ fn an_index_built_with_other_taxonomies_is_refused_with_65() {
                     .digest(testkit::content::sample_base()),
                 html: domain::html::PermittedHtml::built_in().digest(),
                 components: domain::component::Components::NONE.digest(),
+                library: domain::media::Library::NONE.digest(),
+                from_library: std::collections::BTreeMap::new(),
                 not_shown: application::index::UsesNotShown::default(),
                 language: None,
                 former_page_bases: Vec::new(),

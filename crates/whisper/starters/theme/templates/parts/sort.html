@@ -1,0 +1,7 @@
+{#- What sort of file the medium `one` is, in few words. #}
+{%- if "image/" in one.type %}{% with word = "a-picture" %}{% include "parts/say" %}{% endwith %}
+{%- elif "audio/" in one.type %}{% with word = "a-sound" %}{% include "parts/say" %}{% endwith %}
+{%- elif "video/" in one.type %}{% with word = "a-video" %}{% include "parts/say" %}{% endwith %}
+{%- elif one.type == "application/pdf" %}PDF
+{%- else %}{{ one.type }}
+{%- endif -%}

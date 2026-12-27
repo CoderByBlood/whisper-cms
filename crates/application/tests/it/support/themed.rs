@@ -64,6 +64,9 @@ type = \"long_text\"
 type = \"address\"
 [fields.recipes.photo]
 type = \"media\"
+[fields.recipes.more]
+type = \"media\"
+list = true
 [fields.recipes.related]
 type = \"reference\"
 kinds = [\"recipes\"]

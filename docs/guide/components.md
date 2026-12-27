@@ -86,7 +86,7 @@ It names every mistake with its file, line, and column, and what is allowed ther
 | one of a list | one of the words, as `whisper component list` shows them | `kind="warning"` |
 | date | a date and time in UTC; visitors see it in the time zone of the site | `on="2026-12-26T18:00:00Z"` |
 | address | what a [link](content.md#links-and-images) can lead to | `to="../pages/about.md"` |
-| picture or file | what an [image](content.md#links-and-images) can show | `file="../../media/soup.jpg"` |
+| picture or file | what an [image](content.md#links-and-images) can show, also of a [library](media.md#media-with-a-service) | `file="../../media/soup.jpg"`, `file="library:photos/soup.jpg"` |
 
 Values are always text, never HTML: `label="<b>Go</b>"` shows the signs as they are. An address of an item leads to it wherever it moves, as a link does.
 
@@ -131,6 +131,7 @@ These are errors of `whisper validate`. None of them stops a server, and the res
 | `component-taken` | Two plugins have components of the same name. | Use only one of the plugins. |
 | `unknown-value` | The component has no such value, or it is there twice. | Correct or delete it. |
 | `invalid-component-value` | The value does not fit. | The message says what fits. |
+| `unknown-library`, `unknown-media` | A value names a library or a file in `media/` that is not there. | Take the name that the message suggests. |
 | `missing-value` | A value that is required is not there. | Write it. |
 | `misplaced-component` | It has no end, or an end without a beginning, something stands inside where nothing may, or it stands in a sentence and must not. | Look at the four rules [above](#use-a-component). |
 | `unknown-pattern` | There is no such pattern. | Take the name that the message suggests, or make the file. |

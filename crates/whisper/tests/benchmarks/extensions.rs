@@ -483,7 +483,12 @@ fn settings(rounds: u32) -> Result<Duration, String> {
         .stating(&texts(&names));
     invoked(rounds, package, &module, |manifest| {
         let base = BaseAddress::parse("https://example.com/").map_err(text)?;
-        let settings = Settings::new(&manifest.settings, &FileValues::default(), &base);
+        let settings = Settings::new(
+            &manifest.settings,
+            &FileValues::default(),
+            &base,
+            domain::media::Library::NONE,
+        );
         let settings = settings.map_err(|problem| format!("{problem:?}"))?;
         let granted = BTreeSet::from([Capability::ReadSettings]);
         let access = Access::decide(&manifest.capabilities, &granted).map_err(text)?;

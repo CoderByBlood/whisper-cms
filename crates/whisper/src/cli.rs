@@ -93,6 +93,9 @@ pub enum Command {
     /// Works with the components that plugins offer to the site's content.
     #[command(subcommand)]
     Component(ComponentCommand),
+    /// Works with the sources of media that the site names.
+    #[command(subcommand)]
+    Library(LibraryCommand),
     /// Works with the site's redirects.
     #[command(subcommand)]
     Redirect(RedirectCommand),
@@ -135,6 +138,7 @@ impl Command {
             Self::Menu(MenuCommand::Show(_)) => "menu-show",
             Self::Region(RegionCommand::Show(_)) => "region-show",
             Self::Component(ComponentCommand::List(_)) => "component-list",
+            Self::Library(LibraryCommand::List(_)) => "library-list",
             Self::Redirect(RedirectCommand::List(_)) => "redirect-list",
             Self::Extension(ExtensionCommand::Validate(_)) => "extension-validate",
             Self::Extension(ExtensionCommand::Seal(_)) => "extension-seal",
@@ -254,6 +258,34 @@ pub struct ComponentListArgs {
     #[arg(value_name = "NAME")]
     pub name: Option<String>,
 
+    /// Which site to read.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// Read this repository, without any local settings.
+    #[arg(
+        long,
+        value_name = "REPOSITORY",
+        conflicts_with_all = ["settings", "site_dir", "repository"]
+    )]
+    pub site: Option<PathBuf>,
+
+    /// How to write the list.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// The `library` commands (specs/037-media-references/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum LibraryCommand {
+    /// Lists every source of media that `site.toml` names, with its plugin, the hosts that its media come from or why
+    /// it cannot be used, and how many items use it.
+    List(LibraryListArgs),
+}
+
+/// Options of `library list`.
+#[derive(Args)]
+pub struct LibraryListArgs {
     /// Which site to read.
     #[command(flatten)]
     pub instance: InstanceArgs,
@@ -560,7 +592,7 @@ pub struct ExtensionNewArgs {
     #[arg(
         long,
         value_name = "FOLDER or PUBLISHER/NAME",
-        conflicts_with_all = ["kind", "sdk"]
+        conflicts_with_all = ["kind", "sdk", "media"]
     )]
     pub parent: Option<PathBuf>,
 
@@ -576,6 +608,10 @@ pub struct ExtensionNewArgs {
     /// The language of the project.
     #[arg(long, value_name = "LANGUAGE")]
     pub language: Option<StarterLanguage>,
+
+    /// Make a plugin that provides media: pictures, sounds, videos, and documents that are kept with a service.
+    #[arg(long)]
+    pub media: bool,
 
     /// Where the project gets the SDK: a checkout of WhisperCMS, or `git:<tag or commit>` of its
     /// repository. The tag of this version of `whisper` if not given.

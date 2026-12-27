@@ -16,7 +16,8 @@ use domain::content::{
     Post, Taxonomies, Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath,
     TypeSlug, VisibleFrom,
 };
-use domain::repository::CommitId;
+use domain::media::{Attachments, Gallery, LibraryName, LocalFacts, PictureSize};
+use domain::repository::{CommitId, RepositoryPath};
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use testkit::content::{
@@ -116,6 +117,70 @@ fn a_value_the_domain_refuses_is_damaged_never_accepted() {
     assert!(is_damaged(&decode_item(&not_utf8, &types())));
 }
 
+/// A list in a record has at most as many media as its place can have.
+#[test]
+fn a_record_with_more_media_than_an_item_can_have_is_damaged() {
+    let items = sample_indexed_items();
+    let plain = items
+        .iter()
+        .find(|one| {
+            let details = one.item.details();
+            details.featured_image.is_none() && details.gallery.media().is_empty()
+        })
+        .unwrap();
+    let ContentItem::Post(post) = &plain.item else {
+        panic!("{plain:?}");
+    };
+    let encoded = |details: Details| {
+        let post = Post::new(post.kind(), post.path().clone(), details, post.sticky());
+        encode_item(&IndexedItem {
+            item: ContentItem::Post(post.unwrap()),
+            ..plain.clone()
+        })
+    };
+    let own = || post.details().clone();
+    let medium = testkit::content::medium("https://example.com/a.jpg", "A").unwrap();
+    let without = encoded(own());
+    for (most, with) in [
+        (
+            1,
+            Details {
+                featured_image: Some(medium.clone()),
+                ..own()
+            },
+        ),
+        (
+            200,
+            Details {
+                gallery: Gallery::new(vec![medium.clone()]).unwrap(),
+                ..own()
+            },
+        ),
+        (
+            50,
+            Details {
+                attachments: Attachments::new(vec![medium.clone()]).unwrap(),
+                ..own()
+            },
+        ),
+    ] {
+        let one = encoded(with);
+        // Where the number of media is, which their bytes follow.
+        let at = { one.iter().zip(&without) }
+            .position(|(one, other)| one != other)
+            .unwrap();
+        let bytes = one.get(at + 4..at + 4 + one.len() - without.len()).unwrap();
+        let decoded = |count: usize| {
+            let mut record = without.clone();
+            let length = u32::try_from(count).unwrap().to_le_bytes();
+            record.splice(at..at + 4, [&length[..], &bytes.repeat(count)].concat());
+            decode_item(&record, &types())
+        };
+        assert!(decoded(most).is_ok(), "{most}");
+        assert!(is_damaged(&decoded(most + 1)), "{most}");
+    }
+}
+
 #[test]
 fn a_date_that_does_not_exist_in_the_zone_is_damaged() {
     // 01:30 on the last Sunday of March 2026 does not exist in London.
@@ -199,6 +264,8 @@ fn build() -> IndexBuild {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
@@ -213,7 +280,10 @@ fn a_build_record_round_trips() {
 
 #[test]
 fn a_build_record_cut_short_or_followed_by_bytes_is_damaged() {
-    let record = encode_build(&build());
+    let record = encode_build(&IndexBuild {
+        from_library: [(LibraryName::new("photos").unwrap(), 3)].into(),
+        ..build()
+    });
     for end in 0..record.len() {
         let cut = record.get(..end).unwrap();
         assert!(
@@ -398,8 +468,8 @@ fn values_the_domain_refuses_are_damaged() {
         .featured_image
         .as_ref()
         .unwrap()
-        .as_str()
-        .to_owned();
+        .reference()
+        .to_string();
     let record = with_text(&encode_item(&pictured), &image, "ftp://example.com/a.png");
     assert!(is_damaged(&decode_item(&record, &types())));
     // An excerpt too long.
@@ -530,7 +600,71 @@ fn terms_length(item: &IndexedItem) -> usize {
         .iter()
         .map(|t| 8 + t.taxonomy().as_str().len() + t.path().as_str().len())
         .sum();
-    13 + listed + held + address
+    13 + listed + held + address + media_length(item)
+}
+
+/// The bytes of what is known of the files of `item`, which stand just before its body.
+fn media_length(item: &IndexedItem) -> usize {
+    let each = item.media.iter().map(|facts| {
+        let pixels = facts.pixels.map_or(0, |_| 4);
+        4 + facts.path.as_str().len() + 8 + 1 + pixels
+    });
+    4 + each.sum::<usize>()
+}
+
+/// What is known of the file `name` in `media/`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn facts(name: &str, bytes: u64, pixels: Option<(u64, u64)>) -> LocalFacts {
+    LocalFacts {
+        path: RepositoryPath::new(format!("media/{name}")).unwrap(),
+        bytes,
+        pixels: pixels.and_then(|(width, height)| PictureSize::new(width, height)),
+    }
+}
+
+#[test]
+fn what_is_known_of_files_round_trips_and_is_damaged_when_altered() {
+    let item = sample_indexed_items().remove(0);
+    let media = vec![
+        facts("a.jpg", u64::MAX, Some((1, 65_535))),
+        facts("b/é.pdf", 0, None),
+    ];
+    let known = IndexedItem {
+        media: media.clone(),
+        ..item.clone()
+    };
+    let record = encode_item(&known);
+    assert_eq!(decode_item(&record, &types()), Ok(known.clone()));
+    assert_eq!(known.facts(&media[1].path), media.get(1));
+    assert_eq!(known.facts(&facts("b.jpg", 0, None).path), None);
+    let start = record.len() - item.body.len() - 4 - media_length(&known);
+    for end in start..record.len() {
+        assert!(is_damaged(&decode_item(&record[..end], &types())), "{end}");
+    }
+    // The width is after the count, the path, the size, and a presence byte.
+    let width = start + 4 + 4 + "media/a.jpg".len() + 8 + 1;
+    let mut without = record.clone();
+    without[width] = 0;
+    assert!(is_damaged(&decode_item(&without, &types())));
+    without[width - 1] = 2;
+    assert!(is_damaged(&decode_item(&without, &types())));
+    assert!(is_damaged(&decode_item(
+        &with_text(&record, "media/a.jpg", "../a.jpg"),
+        &types()
+    )));
+    for media in [
+        vec![media[1].clone(), media[0].clone()],
+        vec![media[0].clone(), media[0].clone()],
+    ] {
+        let item = IndexedItem {
+            media,
+            ..item.clone()
+        };
+        assert!(is_damaged(&decode_item(&encode_item(&item), &types())));
+    }
 }
 
 #[expect(
@@ -754,7 +888,7 @@ fn permalinks_length(permalinks: &domain::address::Permalinks) -> usize {
         .flatten()
         .map(|page| 4 + page.path().as_str().len());
     let front = 2 + pages.sum::<usize>();
-    texts + 1 + date + 1 + 1 + search + 1 + feeds + front + 1 + 32 + 4 + 48
+    texts + 1 + date + 1 + 1 + search + 1 + feeds + front + 1 + 32 + 4 + 48 + 36
 }
 
 #[test]
@@ -1237,6 +1371,26 @@ fn a_build_record_whose_kinds_of_fields_are_not_slugs_is_damaged() {
     }
 }
 
+/// specs/037-media-references data-model.md: in how many files each source of media is used.
+#[test]
+fn a_build_record_keeps_which_sources_of_media_are_used() {
+    let source = |name: &str| domain::media::LibraryName::new(name).unwrap();
+    let build = IndexBuild {
+        from_library: [(source("photos"), 3), (source("sounds"), 1)].into(),
+        ..field_build()
+    };
+    let record = encode_build(&build);
+    assert_eq!(decode_build(&record), Ok(build));
+    // No name of a source, and one that is there twice.
+    for wrong in ["Photos", "sounds"] {
+        let changed = with_nth_text(&record, "photos", wrong, 0);
+        assert!(
+            matches!(decode_build(&changed), Err(IndexError::Damaged { .. })),
+            "{wrong}"
+        );
+    }
+}
+
 #[test]
 fn fields_round_trip_alone_and_bytes_they_did_not_write_are_damaged() {
     let types = field_types();
@@ -1284,7 +1438,8 @@ fn an_item_s_address_round_trips_and_an_invalid_one_is_damaged() {
         // A segment no address has, and a presence byte neither 0 nor 1.
         let dotted = with_text(&record, "über", "..");
         assert!(is_damaged(&decode_item(&dotted, &types())));
-        let at = record.len() - addressed.body.len() - 4 - (4 + 4 + 4 + 4 + 5 + 4 + slug.len());
+        let after = media_length(&addressed) + 4 + addressed.body.len();
+        let at = record.len() - after - (4 + 4 + 4 + 4 + 5 + 4 + slug.len());
         let mut flag = record.clone();
         *flag.get_mut(at - 1).unwrap() = 2;
         assert!(is_damaged(&decode_item(&flag, &types())));
@@ -1384,10 +1539,10 @@ fn a_build_record_keeps_its_permalinks_and_bases() {
     ] {
         assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
     }
-    // The number of items a page lists, before the digests of redirects, HTML, and components, what is not shown, the empty list of
+    // The number of items a page lists, before the digests of redirects, HTML, components, and sources of media, which are used nowhere, what is not shown, the empty list of
     // former page bases and the digest, out of range.
     let mut none = record.clone();
-    let at = none.len() - 32 - 4 - 48 - 32 - 32 - 1;
+    let at = none.len() - 32 - 4 - 48 - 36 - 32 - 32 - 1;
     *none.get_mut(at).unwrap() = 0;
     assert!(damaged(&none));
 }
@@ -1471,6 +1626,8 @@ fn a_build_record_keeps_its_redirects_and_former_page_bases() {
         redirects: declared.digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
+        library: domain::media::Library::NONE.digest(),
+        from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: vec![segment("seite"), segment("blatt")],

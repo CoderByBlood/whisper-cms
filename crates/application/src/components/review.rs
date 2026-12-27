@@ -12,7 +12,10 @@ use super::judge::Judge;
 use super::words::{allowed, one_of};
 use crate::configuration::walk::{shown, suggestion};
 use crate::configuration::{Position, Problem, ProblemCode};
-use crate::content::{CheckedContent, ContentFiles, Document, SiteRules, body_of, moved};
+use crate::content::{
+    CheckedContent, ContentFiles, Document, MediaFolder, Named, SiteRules, Wanted, body_of, moved,
+    not_there,
+};
 use crate::extensions::{InstalledExtensions, Notice, NoticeCode};
 use crate::markup::{Bound, ContentMarkup, UseFault, UseProblem, Used};
 
@@ -47,6 +50,8 @@ pub fn review(
         .map(|item| ContentItem::id(item).to_string())
         .chain(content.files.keys().map(ToString::to_string))
         .collect();
+    let folder = MediaFolder::new(files, top, content.media.clone());
+    let mut finder = None;
     let mut problems = Vec::new();
     for document in &content.uses {
         let own;
@@ -56,21 +61,59 @@ pub fn review(
             own = body_of(files, &document.file);
             own.as_ref()
         };
+        let mut gone = BTreeMap::new();
         let judge = Judge {
             file: document.path.clone(),
             patterns: &content.patterns,
             items: Some(&items),
+            has_media: |path: &str| folder.files().has(path),
+            library: Some(rules.library),
+            gone: &mut gone,
         };
         let rendered = body.and_then(|body| markup.render(body, rules.markup(), judge).ok());
         let found = rendered.map_or_default(|rendered| rendered.problems);
         let place = (document.file.as_path(), document.before);
-        let told = |problem| told(place, problem, rules.components, &content.patterns);
-        problems.extend(found.into_iter().map(told));
+        for problem in found {
+            let medium = medium_gone(&problem, &gone, document);
+            let missing = medium.map_or_default(|named| {
+                not_there(
+                    &folder,
+                    rules.library,
+                    &mut finder,
+                    &document.file,
+                    &[named],
+                )
+            });
+            if missing.is_empty() {
+                problems.push(told(place, problem, rules.components, &content.patterns));
+            }
+            problems.extend(missing);
+        }
     }
     let mut notices = missing(content, rules.components, installed);
     notices.extend(unformatted(content, rules.components));
     notices.extend(unused(top, content));
     (problems, notices)
+}
+
+/// The medium of `gone` that `problem`, of a use in `document`, is about, if it is about one.
+fn medium_gone(
+    problem: &UseProblem,
+    gone: &BTreeMap<String, Wanted>,
+    document: &Document,
+) -> Option<Named> {
+    let UseFault::Value(ValueProblem {
+        fault: ValueFault::Refused(reason),
+        ..
+    }) = &problem.fault
+    else {
+        return None;
+    };
+    Some(Named {
+        wanted: gone.get(reason)?.clone(),
+        at: moved(problem.position, document.before),
+        in_front: false,
+    })
 }
 
 /// `problem` of a use in the body of `file`, which has `before` lines before it, on a site with `components` and
@@ -282,6 +325,18 @@ pub(super) fn place(document: &Document, position: Position) -> String {
     format!("{}:{}:{}", document.path, position.line, position.column)
 }
 
+/// The first of `places`, and how many more there are.
+pub(crate) fn first_places(places: &[String]) -> String {
+    let first: Vec<_> = places.iter().take(PLACES).cloned().collect();
+    let more = places.len() - first.len();
+    let more = if more > 0 {
+        format!(", and {more} more")
+    } else {
+        String::new()
+    };
+    first.join(", ") + &more
+}
+
 /// A notice for each component that `content` uses and none of `components` is, with where it is used, and why if a
 /// plugin of `installed` was refused that may have it.
 fn missing(
@@ -314,13 +369,7 @@ fn missing(
             || "no plugin of the site has it".to_owned(),
             |one| format!("the plugin in `{}` cannot be loaded", one.place),
         );
-        let first: Vec<_> = places.iter().take(PLACES).cloned().collect();
-        let more = places.len() - first.len();
-        let more = if more > 0 {
-            format!(", and {more} more")
-        } else {
-            String::new()
-        };
+        let first = first_places(&places);
         let number = files.len();
         let files = if number == 1 {
             "file uses"
@@ -337,10 +386,7 @@ fn missing(
         Notice {
             code: NoticeCode::MissingComponent,
             file,
-            message: format!(
-                "{number} {files} the component `<{tag}>`, and {why}: {}{more}",
-                first.join(", ")
-            ),
+            message: format!("{number} {files} the component `<{tag}>`, and {why}: {first}"),
             help: format!(
                 "{near}{what}, or take the tags away; until then only what stands inside them is shown"
             ),

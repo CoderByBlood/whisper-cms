@@ -6,13 +6,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use application::extensions::{RawSettings, ToolchainError};
-use domain::extension::project::{Built, Language, Setting};
+use domain::extension::project::{Built, Language};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::module::{facts, sdk_section};
 use crate::run::{failed, run};
-use crate::settings::{Ordered, components};
+use crate::settings::{Ordered, Said};
 
 /// The target that plugins are built for.
 const TARGET: &str = "wasm32-unknown-unknown";
@@ -58,9 +58,12 @@ pub fn settings(cargo: &Path, project: &Path) -> Result<RawSettings, ToolchainEr
             .and_then(|metadata| metadata.get("whispercms"));
         let at = |name: &str| package.get(name);
         let ours = |name: &str| whispercms.and_then(|values| values.get(name));
-        let source = Setting::Components.source(Language::Rust);
-        let read = ours("components").map(Ordered::deserialize);
-        components(source, read).map(|components| RawSettings {
+        let said = Said {
+            components: ours("components").map(Ordered::deserialize),
+            media: ours("media").map(Ordered::deserialize),
+        };
+        let said = said.check(Language::Rust);
+        said.map(|(components, media)| RawSettings {
             id: text(ours("id")),
             version: text(at("version")),
             name: text(ours("name")),
@@ -72,6 +75,7 @@ pub fn settings(cargo: &Path, project: &Path) -> Result<RawSettings, ToolchainEr
             templates: ours("templates").cloned(),
             widgets: ours("widgets").cloned(),
             components,
+            media,
             accepts: accepted(ours("accepts")),
         })
     })

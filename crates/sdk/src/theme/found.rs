@@ -98,6 +98,89 @@ pub struct Period {
     pub day: Option<u8>,
 }
 
+/// A form of a picture with another width, as a service offers it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Variant {
+    /// Where visitors get it.
+    pub address: String,
+    /// Its width in pixels.
+    pub width: u32,
+}
+
+/// A picture, a sound, a video, or another file that an item has: one of the site, of a service, or of any address.
+/// In a template, the filter `picture` makes the whole `<img>` of it.
+///
+/// ```
+/// use whispercms::theme::Medium;
+///
+/// let map = Medium { name: "map.pdf".to_owned(), ..Medium::default() };
+/// assert_eq!(map.address, None);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Medium {
+    /// Where visitors get it; `None` while the service that has it cannot be used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// What a picture shows, for those who do not see it; empty if it is decorative, and `None` for what is no
+    /// picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
+    /// Whether a picture only decorates; `None` for what is no picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decorative: Option<bool>,
+    /// What stands below it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    /// Its name for people; that of its file if the author gave none.
+    pub name: String,
+    /// What it is, such as `image/jpeg`.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    /// Its size in bytes: only for a file of the site.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// The width of a picture in pixels, if it is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// Its height in pixels, if it is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// The same picture in other widths, the narrowest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<Variant>,
+}
+
+/// What a field of the type `media` has.
+///
+/// ```
+/// use whispercms::theme::{Media, Medium};
+///
+/// let one = Media::One(Box::default());
+/// assert_eq!(one.all(), [Medium::default()]);
+/// assert_eq!(Media::List(Vec::new()).all(), []);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Media {
+    /// Several, for a field that is a list.
+    List(Vec<Medium>),
+    /// One.
+    One(Box<Medium>),
+}
+
+impl Media {
+    /// Each of them.
+    #[must_use]
+    pub fn all(&self) -> &[Medium] {
+        match self {
+            Self::List(all) => all,
+            Self::One(one) => std::slice::from_ref(one),
+        }
+    }
+}
+
 /// A published item: a post, a page, or an item of a type that the site declares.
 ///
 /// ```
@@ -141,6 +224,18 @@ pub struct Item {
     /// The address of its image.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// Its image, with its text and all that is known of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Medium>,
+    /// Its gallery, which has pictures: only the item of its own page has it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gallery: Vec<Medium>,
+    /// Its attachments: only the item of its own page has them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Medium>,
+    /// Those of its fields that are media, with all that is known of them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub media: BTreeMap<String, Media>,
     /// The page above it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<Link>,

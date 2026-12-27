@@ -193,6 +193,18 @@ fn each_mistake_is_told_at_its_place_with_what_is_allowed() {
              of a link",
         ),
         (
+            "<acme-shop-picture file=\"../../media/gone.jpg\" alt=\"x\" />",
+            "unknown-media ",
+        ),
+        (
+            "<acme-shop-picture file=\"library:photos/a.jpg\" alt=\"x\" />",
+            "unknown-library ",
+        ),
+        (
+            "<acme-shop-picture file=\"library:photos\" alt=\"x\" />",
+            "invalid-component-value `file` of `<acme-shop-picture>` ",
+        ),
+        (
             "<acme-shop-facts />",
             "missing-value `time` of `<acme-shop-facts>` is required | it can be: whole number, from 1 to 100",
         ),

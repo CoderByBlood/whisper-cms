@@ -81,9 +81,9 @@ The building blocks map onto concentric circles of crates. Source-code dependenc
 | ------- | ------------ |
 | `adapter-telemetry` | Builds the diagnostics subscriber, implements the `Metrics` port with OpenTelemetry, and exports over OTLP (AD-043). |
 | `adapter-config` | Reads and writes the configuration files in TOML, and reads and writes content front matter in TOML and a strict subset of YAML through the `FrontMatter` port and lists and reads content files through the `ContentFiles` port (AD-050). It also reads package folders and writes their lists through `PackageFiles` and `PackageSeal`, and reads a TOML context for `whisper theme render`, and test files for `whisper extension test` (AD-089). |
-| `adapter-git` | Creates, clones, pulls, verifies, and reads site repositories with `gix`, writing the working copy itself (AD-044, AD-045, AD-048). It also implements `SiteFiles`, the media and the theme's assets of the served commit (AD-095), and `PackagePlace`, which puts an extension package in the working copy. |
+| `adapter-git` | Creates, clones, pulls, verifies, and reads site repositories with `gix`, writing the working copy itself (AD-044, AD-045, AD-048). It also implements `SiteFiles`, the media and the theme's assets of the served commit (AD-095); `PackagePlace`, which puts an extension package in the working copy, and the beginning of a file at a commit without unpacking all of it (AD-152). |
 | `adapter-policy` | Implements the `PolicyEngine` port with Cedar (AD-046). |
-| `adapter-markup` | Implements the `ContentMarkup` port: it turns a body into safe HTML with `comrak` and `ammonia`, and reports what in a body is not permitted (AD-060). It puts in components and patterns, and says where they are (AD-145, AD-148). It also cleans the HTML that plugins propose, and finds the four places of a finished page where insertions go (AD-097). With `roxmltree`, it implements the `FeedMarkup` port: it reads a finished feed strictly, says which rule it breaks and where, and finds the places in it (AD-126). |
+| `adapter-markup` | Implements the `ContentMarkup` port: it turns a body into safe HTML with `comrak` and `ammonia`, and reports what in a body is not permitted (AD-060). It puts in components and patterns, and says where they are (AD-145, AD-148). It gives pictures their size and variants, and implements the `PictureReader` port with `imagesize`, which reads the width and height from the first bytes of a picture (AD-152). It also cleans the HTML that plugins propose, and finds the four places of a finished page where insertions go (AD-097). With `roxmltree`, it implements the `FeedMarkup` port: it reads a finished feed strictly, says which rule it breaks and where, and finds the places in it (AD-126). |
 | `adapter-http` | The web server: its ingress controller admits or refuses each request (AD-068), and it asks the `Answers` trait of `application::serving` what each admitted address answers (AD-065), and takes each request through the phases of `RequestPhases`, which it is generic over (AD-081). |
 | `adapter-outbound` | The only way of plugins to other hosts: makes one attempt of a call that `application` decided on, through the port `ServiceCaller`. It looks the name up, calls only an address that it checked, encrypts, adds the key, and reads the answer within its limits (AD-110). It knows nothing of plugins but their names. |
 | `adapter-cache` | Implements the `RenderedItems` port, which keeps rendered content in memory (AD-066). |
@@ -120,7 +120,8 @@ Defines core concepts:
 - **Safe HTML**: the elements and attributes content may hold, what no site may permit, heading anchors, and an item's outline (`domain::html`).
 - **Link**: what an address written in a body leads to: an item's file, a file in `media/`, or an address (`LinkTarget`).
 - **Revision**: versions of content and their promotion between environment branches. Editorial states such as drafts and pending review are expressed through Git branches and promotion, not core content states.
-- **Media Reference**: a typed reference from content to media held by a media provider extension.
+- **Media Reference**: what content names as a medium: a file in `media/`, a medium of a library (`library:<name>/…`), or an `https://` address, with its text, caption, or name (`domain::media`).
+- **Library**: the services that a site names, and the pure rules by which a media provider's declaration turns a name into addresses (AD-149, AD-150).
 - **Policy**: authorization rules, approval policies, and capability definitions, including model access.
 - **Identity**: administrative, machine, and extension identities, plus pseudonymous identifiers that stand in for visitors in Git.
 - **Change Proposal**: a persistent change submitted by extension code, decided by policy, and applied only when approved.
@@ -304,6 +305,8 @@ The **widgets** beside the content are in the site's configuration too, and a th
 
 The text of an item can hold **components**, which plugins declare as data in their manifests, and **patterns**, which are files of the site (AD-145, AD-148). `domain::component` has the declarations, the check of values, and the plain form; `application::components` finds out which components a site has, reports what is wrong with their uses, and lists them; `adapter-markup` puts their plain forms into the HTML of an item. `application::themes::compose` puts a theme's own forms in their place when a page is made (AD-147).
 
+Content names **media** in its text, its front matter, and its fields. `domain::media` has the references, the texts, and the forms of addresses; `application::content` checks that each picture has a text and that each file and library is there; `application::media` finds out which libraries can be used, from the site's configuration, the plugins, and the grants, and lists them. The index keeps the size of each local file that an item names (AD-152), and is made again when an address of a library changes.
+
 Themes may also set the response status, and headers of a fixed list. A theme's answer is data, and HTML comes only from its templates and from content that the host cleaned (AD-092). This division of responsibility preserves safety: Plugins can never directly mutate page output, and Themes retain complete control over what actually reaches the client.
 
 Bulk and streaming work stays in the host. Extensions exchange small typed values and descriptors with the host instead of whole bodies, which keeps the cost of crossing the sandbox boundary low.
@@ -383,7 +386,7 @@ The extension host offers these services to extension code, each only with the c
 | **Extension data storage** | Host-provided per-extension storage in the extension data store, an authoritative store under the same rules as the operational store. Writes happen only through change proposals decided by policy. |
 | **Endpoint routes** | Plugin routes such as webhooks and callbacks, outside the theme's page routes, registered at startup. |
 | **Outbound network** | Time-bounded, circuit-broken outbound requests. Outside the request path by default; request-path use needs an explicit grant and a strict time budget. A grant is honored whatever the service is, one that is or uses a model included (AD-112); it is no way to the model gateway. Services such as email are provided by extensions through it. The rules are pure functions in `domain::service`; the queue, shares, repeats, and pauses are in `application::extensions::outbound`; `adapter-outbound` makes the calls (AD-109 to AD-111). Without a granted service there is no thread, runtime, or queue. |
-| **Media providers** | Extension points through which media provider extensions store, deliver, and transform media, including image derivatives, often backed by external media services. Content holds typed media references. |
+| **Media providers** | A plugin declares in its manifest how the names of media with a service become addresses, also in several widths (AD-150). None of its code runs for that. The site gives the service a name, and its policy grants the hosts with `serve-media`. |
 | **Translatable strings** | The extension SDK supports translatable strings, so extension-provided admin text follows the admin client's locale. |
 
 ### Observability and Traceability
@@ -437,7 +440,7 @@ Changes produced by extension code, including agents and themes handling visitor
 
 **Visitor personal data.** Names, email addresses, and IP addresses of visitors are never committed to Git. They are held only in the operational store and referenced from Git by pseudonymous identifiers, so erasure deletes them there without rewriting history. An approved comment, for example, is committed with only its approved text and a pseudonymous submitter identifier; display data is joined from the operational store when the page is rendered.
 
-**Media.** Media files are not part of the core's persistence: content holds typed media references, and media provider extensions store, deliver, and transform the media.
+**Media.** Files in `media/` are part of the site's repository, as content is. Media with a service are not part of the core's persistence: content holds their names, and nothing of them is stored or copied (AD-150).
 
 ## 5.7 Security and Policy Subsystem
 **Summary:** Security spans all layers — policy enforcement, secret isolation, and sandboxing.
@@ -467,6 +470,7 @@ Changes produced by extension code, including agents and themes handling visitor
 | **Menus** | `whisper menu show` lists the menus of the site at a moment, with the reason for each entry that is left out. `whisper validate` reports entries that lead to nothing and locations that the theme does not have (AD-138). |
 | **Widgets** | `whisper region show` lists the regions of the site and its theme with their widgets at a moment, with the reason for each that is left out. `whisper validate` reports widgets that cannot be shown and regions that the theme does not have (AD-141). |
 | **Components** | `whisper component list` lists the components that the plugins of the site offer to authors, with an example of each and where content uses them. `whisper validate` reports each wrong use with its line and column (AD-145). |
+| **Libraries** | `whisper library list` lists the places outside the site where media are kept, with their hosts, why one cannot be used, and where content uses it (AD-149). `whisper validate` reports each missing text, file, and library with its line and column (AD-151). |
 | **Server Control** | Starts and stops web and ingress services. |
 | **Secret Commands** | `whisper secret set`, `list`, `remove`, `rekey`, and `new-key` manage the instance's secrets store through the secrets use cases; no command prints a value. |
 

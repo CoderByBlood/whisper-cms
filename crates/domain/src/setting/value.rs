@@ -4,10 +4,8 @@ use std::fmt;
 
 use super::SettingType;
 use crate::configuration::{BaseAddress, InvalidValue};
-use crate::content::{
-    FeaturedImage, FieldName, FieldProblem, FieldValue, LinkTarget, NotOfType, Written,
-};
-use crate::repository::RepositoryPath;
+use crate::content::{FieldName, FieldProblem, FieldValue, NotOfType, Written};
+use crate::media::{Library, MediaReference};
 use crate::template::Value;
 use crate::theme::{SitePath, to_json};
 
@@ -96,8 +94,8 @@ pub(super) enum One {
     Text(String),
     /// A value of a custom field's type that is no text.
     Field(FieldValue),
-    /// A file in `media/`.
-    Media(RepositoryPath),
+    /// A medium.
+    Media(MediaReference),
     /// A path on the site.
     OnSite(SitePath),
 }
@@ -113,7 +111,6 @@ impl One {
             (SettingType::Color, Written::Text(text)) => Color::parse(text)
                 .map(|color| (Self::Text(color.0.clone()), plain(&color.0)))
                 .map_err(NotOfType::Invalid),
-            (SettingType::Color, _) => Err(NotOfType::WrongType),
             (SettingType::Address, Written::Text(text)) => SettingAddress::parse(text)
                 .map(|address| {
                     let one = match address {
@@ -123,12 +120,16 @@ impl One {
                     (one, plain(text))
                 })
                 .map_err(NotOfType::Invalid),
+            // A medium of a setting has no text of its own: the template that shows the picture gives it.
+            (SettingType::Color, _) | (SettingType::Media, Written::Table(_)) => {
+                Err(NotOfType::WrongType)
+            }
             _ => of.field_type().read(written).map(|value| {
                 let one = match &value {
                     FieldValue::Integer(_) | FieldValue::Decimal(_) | FieldValue::Boolean(_) => {
                         Self::Field(value.clone())
                     }
-                    FieldValue::Media(FeaturedImage::Media(path)) => Self::Media(path.clone()),
+                    FieldValue::Media(medium) => Self::Media(medium.reference().clone()),
                     text => Self::Text(text.to_string()),
                 };
                 (one, value)
@@ -143,25 +144,29 @@ impl One {
         })
     }
 
-    /// The value as code and templates get it, on a site at `base`; what is on the site is as written
-    /// without one.
-    fn given(&self, base: Option<&BaseAddress>) -> Value {
-        match self {
+    /// The value as code and templates get it on `site`; what leads somewhere is as written without one. `None` for a
+    /// medium that has no address.
+    fn given(&self, site: Option<OnSite<'_>>) -> Option<Value> {
+        Some(match self {
             Self::Field(FieldValue::Integer(number)) => Value::Integer(*number),
             Self::Field(FieldValue::Decimal(number)) => Value::Decimal((*number).into()),
             Self::Field(other) => Value::Bool(*other == FieldValue::Boolean(true)),
             Self::Text(text) => Value::text(text),
-            Self::Media(path) => Value::text(&base.map_or_else(
-                || path.as_str().to_owned(),
-                |base| LinkTarget::image_address(path, base),
-            )),
+            Self::Media(reference) => Value::text(&match site {
+                Some((base, library)) => library.shown(reference, None, base)?.address,
+                None => reference.to_string(),
+            }),
             Self::OnSite(path) => {
                 let below = path.as_str().trim_start_matches('/');
-                Value::text(&format!("{}{below}", base.map_or("/", BaseAddress::path)))
+                let top = site.map_or("/", |(base, _)| base.path());
+                Value::text(&format!("{top}{below}"))
             }
-        }
+        })
     }
 }
+
+/// The base address of a site, and its sources of media.
+pub(crate) type OnSite<'a> = (&'a BaseAddress, &'a Library);
 
 /// A value of a setting that keeps every rule of its declaration. Only
 /// [`SettingDeclaration::check`](super::SettingDeclaration::check) and
@@ -181,11 +186,63 @@ pub(super) enum Kept {
 }
 
 impl SettingValue {
-    /// The value as code and templates get it, on a site at `base`: paths on the site begin with its base
-    /// path, dates are text in UTC, and a field of a group without a value is left out (research R8).
+    /// The value as code and templates get it, on a site at `base` whose sources of media are `library`: paths on the
+    /// site begin with its base path, dates are text in UTC, and a field of a group without a value is left out
+    /// (research R8). A medium of a source that cannot be used is an empty text, and not there in a list.
     #[must_use]
-    pub fn given(&self, base: &BaseAddress) -> Value {
-        self.given_at(Some(base))
+    pub fn given(&self, base: &BaseAddress, library: &Library) -> Value {
+        self.given_at(Some((base, library)))
+    }
+
+    /// The media in it, each with the part that it is.
+    pub(super) fn media(&self) -> Vec<(SettingPart<'_>, &MediaReference)> {
+        const fn of(one: &One) -> Option<&MediaReference> {
+            match one {
+                One::Media(reference) => Some(reference),
+                _ => None,
+            }
+        }
+        let listed = |list| {
+            let list: &Vec<One> = list;
+            let media = list.iter().enumerate();
+            media.filter_map(move |(at, one)| of(one).map(|reference| (at, reference)))
+        };
+        match &self.0 {
+            Kept::One(one) => { of(one).into_iter() }
+                .map(|reference| (SettingPart::default(), reference))
+                .collect(),
+            Kept::List(list) => listed(list)
+                .map(|(at, reference)| {
+                    (
+                        SettingPart {
+                            entry: Some(at),
+                            ..SettingPart::default()
+                        },
+                        reference,
+                    )
+                })
+                .collect(),
+            Kept::Entries(entries) => {
+                let mut all = Vec::new();
+                for (at, fields) in entries.iter().enumerate() {
+                    for (name, value) in fields {
+                        // The value of a field is no group, so its parts are those of a list.
+                        all.extend(value.media().into_iter().map(|(part, reference)| {
+                            let field = Some(name.as_str());
+                            (
+                                SettingPart {
+                                    entry: Some(at),
+                                    field,
+                                    item: part.entry,
+                                },
+                                reference,
+                            )
+                        }));
+                    }
+                }
+                all
+            }
+        }
     }
 
     /// The value as JSON, with paths as they were written: for reports on the default of a declaration.
@@ -194,19 +251,46 @@ impl SettingValue {
         to_json(&self.given_at(None), "")
     }
 
-    /// As [`Self::given`], with what is on the site as written if there is no `base`.
-    pub(crate) fn given_at(&self, base: Option<&BaseAddress>) -> Value {
+    /// As [`Self::given`] on `site`, with what leads somewhere as written if there is none.
+    pub(crate) fn given_at(&self, site: Option<OnSite<'_>>) -> Value {
         match &self.0 {
-            Kept::One(one) => one.given(base),
-            Kept::List(list) => Value::List(list.iter().map(|one| one.given(base)).collect()),
+            Kept::One(one) => one.given(site).unwrap_or_else(|| Value::text("")),
+            Kept::List(list) => {
+                Value::List(list.iter().filter_map(|one| one.given(site)).collect())
+            }
             Kept::Entries(entries) => {
                 let entries = entries.iter().map(|entry| {
                     let fields = entry.iter();
-                    Value::fields(fields.map(|(name, value)| (name.as_str(), value.given_at(base))))
+                    Value::fields(fields.map(|(name, value)| (name.as_str(), value.given_at(site))))
                 });
                 Value::List(entries.collect())
             }
         }
+    }
+}
+
+/// Which part of the value of a setting is meant.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SettingPart<'a> {
+    /// The entry of a group, or the value of a list, from 0.
+    pub entry: Option<usize>,
+    /// The field of the entry, as written.
+    pub field: Option<&'a str>,
+    /// The value of that field's list, from 0.
+    pub item: Option<usize>,
+}
+
+impl fmt::Display for SettingPart<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let counted = |at: Option<usize>| at.map_or_else(String::new, |at| format!("[{}]", at + 1));
+        let field = self.field.map(|field| format!(".{field}"));
+        write!(
+            f,
+            "{}{}{}",
+            counted(self.entry),
+            field.unwrap_or_default(),
+            counted(self.item)
+        )
     }
 }
 
@@ -271,15 +355,12 @@ impl SettingProblem {
 
     /// Which part of the setting's value it is: nothing for all of it, `[2]`, or `[2].price`.
     #[must_use]
-    pub fn part(&self) -> String {
-        let counted = |at: Option<usize>| at.map_or_else(String::new, |at| format!("[{}]", at + 1));
-        let field = self.field.as_ref().map(|field| format!(".{field}"));
-        format!(
-            "{}{}{}",
-            counted(self.entry),
-            field.unwrap_or_default(),
-            counted(self.item)
-        )
+    pub fn part(&self) -> SettingPart<'_> {
+        SettingPart {
+            entry: self.entry,
+            field: self.field.as_deref(),
+            item: self.item,
+        }
     }
 }
 

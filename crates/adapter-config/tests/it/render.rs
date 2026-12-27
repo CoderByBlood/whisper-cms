@@ -422,6 +422,35 @@ fn widgets_of_every_kind_are_written_and_read_back_equal() {
     assert_eq!(placed.collect::<Vec<_>>(), [4]);
 }
 
+/// specs/037-media-references contracts/configuration.md.
+#[test]
+fn libraries_are_written_and_read_back_equal() {
+    let toml = "schema = 1\n[site]\ntitle = \"A\"\nbase_address = \"https://a.example/\"\n[environments]\nproduction = \"main\"\n\
+                [library.photos]\nplugin = \"acme/photocloud\"\nvalues = { account = \"regatta\", \"plan\" = \"b-2\" }\n\
+                [library.sounds]\nplugin = \"acme/sounds\"\n[media]\nvariants = \"photos\"\n";
+    let site = validate_site(&file("/s/site.toml", toml).unwrap()).unwrap();
+    assert_eq!(site.library().iter().count(), 2);
+    let text = render_site_configuration(&site);
+    let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+    assert_eq!(read, site, "{text}");
+    assert_eq!(read.fingerprint(), site.fingerprint());
+    // The examples are right once they are no comments.
+    let mut starter = render_site_configuration(&self::site(None).unwrap());
+    for line in [
+        "[library.photos]",
+        "plugin = \"acme/photocloud\"",
+        "values = { account = \"regatta\" }",
+        "[media]",
+        "variants = \"photos\"",
+    ] {
+        let comment = format!("\n# {line}\n");
+        assert_eq!(starter.matches(&comment).count(), 1, "{comment}");
+        starter = starter.replace(&comment, &format!("\n{line}\n"));
+    }
+    let read = validate_site(&file("/s/site.toml", &starter).unwrap()).unwrap();
+    assert!(read.library().variants().is_some());
+}
+
 #[test]
 fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
     use adapter_config::DocumentFrontMatter;
@@ -445,6 +474,7 @@ fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
         html: testkit::content::default_html(),
         language: None,
         components: domain::component::Components::NONE,
+        library: domain::media::Library::NONE,
     };
     for item in items {
         for format in FrontMatterFormat::ALL {

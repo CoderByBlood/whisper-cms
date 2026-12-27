@@ -294,7 +294,19 @@ impl Past {
         } else {
             self.may_leave(reader, changes, terms)?
         };
-        if ids.is_empty() && !moved && !terms {
+        // Whether visitors see the front page depends on every page above it, also on one that comes back.
+        let named = self.settings.as_ref();
+        let named = { named.and_then(|now| now.permalinks().front.as_ref()) }
+            .map(|front| front.page().kind());
+        let fronted = named.is_some_and(|kind| {
+            {
+                changes
+                    .iter()
+                    .filter_map(|change| self.item_at(&change.path))
+            }
+            .any(|id| id.kind() == kind)
+        });
+        if ids.is_empty() && !moved && !terms && !fronted {
             return Ok(Vec::new());
         }
         self.read_items(reader, &ids)?;
@@ -304,10 +316,7 @@ impl Past {
             let addresses = addresses_of(settings).at_front(front.as_ref());
             let mut found = self.seen(settings, addresses, &ids, definitions, moved || terms, time);
             // Visitors see these two whatever else there is.
-            let named = settings.permalinks().front.as_ref();
-            let named = named
-                .is_some_and(|named| { ids.iter() }.any(|id| named.is(id) || named.is_posts(id)));
-            if moved || named {
+            if moved || fronted {
                 let front = front.iter().map(|front| Target::Item(front.page.clone()));
                 found.extend(
                     front

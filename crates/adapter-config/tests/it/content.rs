@@ -94,6 +94,18 @@ pub fn link<'a>(target: &Path, link: &'a Path) -> Option<&'a Path> {
 }
 
 #[test]
+fn a_folder_has_no_beginning() {
+    let site = tempfile::tempdir().unwrap();
+    for most in [0, 1] {
+        let found = ContentDirectory.beginning(site.path(), most);
+        assert!(
+            matches!(found, Err(ReadError::Unreadable { .. })),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
 fn a_file_is_read_at_its_limit_and_refused_one_byte_over() {
     let site = tempfile::tempdir().unwrap();
     let path = site.path().join("post.md");
@@ -225,6 +237,7 @@ fn a_name_that_is_not_unicode_is_refused_by_the_content_check() {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
         None,
     );

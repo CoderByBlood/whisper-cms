@@ -33,7 +33,11 @@ impl FrontMatter for DocumentFrontMatter {
         };
         let lines = |text: &mut String, indent: &str, fields: Vec<(String, FieldValue)>| {
             for (name, value) in fields {
-                let _ = writeln!(text, "{indent}{name}{separator}{}", rendered(&value));
+                let _ = writeln!(
+                    text,
+                    "{indent}{name}{separator}{}",
+                    rendered(&value, separator)
+                );
             }
         };
         let mut text = String::new();
@@ -47,16 +51,26 @@ impl FrontMatter for DocumentFrontMatter {
     }
 }
 
-/// `value` as both formats read it: text quoted, the rest bare, lists in brackets.
-fn rendered(value: &FieldValue) -> String {
+/// `value` as both formats read it: text quoted, the rest bare, lists in brackets, and tables in braces with
+/// `separator` between a name and its value.
+fn rendered(value: &FieldValue, separator: &str) -> String {
     match value {
         FieldValue::Text(value) => quoted(value),
         FieldValue::Boolean(value) => value.to_string(),
         FieldValue::Date(date) => date.to_string(),
         FieldValue::Number(number) => number.clone(),
         FieldValue::List(values) => {
-            let rendered: Vec<String> = values.iter().map(rendered).collect();
-            format!("[{}]", rendered.join(", "))
+            let values = values.iter().map(|value| rendered(value, separator));
+            format!("[{}]", values.collect::<Vec<_>>().join(", "))
+        }
+        FieldValue::Table(entries) => {
+            let one = |(name, value): &(&str, FieldValue)| {
+                format!("{name}{separator}{}", rendered(value, separator))
+            };
+            format!(
+                "{{ {} }}",
+                entries.iter().map(one).collect::<Vec<_>>().join(", ")
+            )
         }
     }
 }

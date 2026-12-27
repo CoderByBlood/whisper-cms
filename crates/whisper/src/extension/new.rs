@@ -173,8 +173,67 @@ const TEMPLATES: [(ExtensionKind, Language, &str, &str); 24] = [
     ),
 ];
 
+/// The templates of a plugin that provides media: each language, path, and text.
+const MEDIA: [(Language, &str, &str); 11] = [
+    (
+        Language::Rust,
+        "Cargo.toml",
+        include_str!("../../starters/rust-media/Cargo.toml"),
+    ),
+    (
+        Language::Rust,
+        "src/lib.rs",
+        include_str!("../../starters/rust-media/src/lib.rs"),
+    ),
+    (
+        Language::Rust,
+        "tests/media.toml",
+        include_str!("../../starters/rust-media/tests/media.toml"),
+    ),
+    (
+        Language::Rust,
+        "README.md",
+        include_str!("../../starters/rust-media/README.md"),
+    ),
+    (
+        Language::Rust,
+        ".gitignore",
+        include_str!("../../starters/rust/.gitignore"),
+    ),
+    (
+        Language::AssemblyScript,
+        "package.json",
+        include_str!("../../starters/assemblyscript-media/package.json"),
+    ),
+    (
+        Language::AssemblyScript,
+        "assembly/index.ts",
+        include_str!("../../starters/assemblyscript-media/assembly/index.ts"),
+    ),
+    (
+        Language::AssemblyScript,
+        "assembly/tsconfig.json",
+        include_str!("../../starters/assemblyscript/assembly/tsconfig.json"),
+    ),
+    (
+        Language::AssemblyScript,
+        "tests/media.toml",
+        include_str!("../../starters/assemblyscript-media/tests/media.toml"),
+    ),
+    (
+        Language::AssemblyScript,
+        "README.md",
+        include_str!("../../starters/assemblyscript-media/README.md"),
+    ),
+    (
+        Language::AssemblyScript,
+        ".gitignore",
+        include_str!("../../starters/assemblyscript/.gitignore"),
+    ),
+];
+
 /// The templates that a theme has in every language: each path and text.
-const THEME: [(&str, &str); 63] = [
+const THEME: [(&str, &str); 66] = [
     (
         "templates/layout.html",
         include_str!("../../starters/theme/templates/layout.html"),
@@ -248,6 +307,14 @@ const THEME: [(&str, &str); 63] = [
         include_str!("../../starters/theme/templates/parts/item.html"),
     ),
     (
+        "templates/parts/media.html",
+        include_str!("../../starters/theme/templates/parts/media.html"),
+    ),
+    (
+        "templates/parts/sort.html",
+        include_str!("../../starters/theme/templates/parts/sort.html"),
+    ),
+    (
         "templates/parts/missing.html",
         include_str!("../../starters/theme/templates/parts/missing.html"),
     ),
@@ -318,6 +385,10 @@ const THEME: [(&str, &str); 63] = [
     (
         "tests/site/media/boat.svg",
         include_str!("../../starters/theme/tests/site/media/boat.svg"),
+    ),
+    (
+        "tests/site/media/tides.csv",
+        include_str!("../../starters/theme/tests/site/media/tides.csv"),
     ),
     (
         "tests/site/content/posts/first.md",
@@ -464,8 +535,14 @@ fn child_template(path: &str) -> Option<&'static str> {
     found.map(|(_, text)| *text)
 }
 
-/// The template of `path` in a project of `kind` in `language`.
-fn template(kind: ExtensionKind, language: Language, path: &str) -> Option<&'static str> {
+/// The template of `path` in the project that `spec` describes.
+fn template(spec: &StarterSpec, path: &str) -> Option<&'static str> {
+    let (kind, language) = (spec.kind, spec.language);
+    if spec.media {
+        let mut all = MEDIA.iter();
+        let found = all.find(|(by, at, _)| *by == language && *at == path);
+        return found.map(|(_, _, text)| *text);
+    }
     let own = TEMPLATES
         .iter()
         .filter(|(of, by, _, _)| *of == kind && *by == language)
@@ -513,12 +590,21 @@ pub fn run(args: &ExtensionNewArgs, metrics: &impl Metrics) -> Result<Done, Refu
         StarterKind::Plugin => ExtensionKind::Plugin,
         StarterKind::Theme => ExtensionKind::Theme,
     };
+    if args.media && kind == ExtensionKind::Theme {
+        let message = "--media: a theme provides no media; leave out --kind theme";
+        return Err(Refusal::new(
+            ExitStatus::Usage,
+            "invalid-value",
+            message.to_owned(),
+        ));
+    }
     let sdk = sdk(args.sdk.as_deref())?;
     let spec = StarterSpec {
         kind,
         language,
         id,
         sdk,
+        media: args.media,
     };
     let made = written(&folder, files(&spec, template))?;
     Ok(Done {

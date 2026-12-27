@@ -19,6 +19,9 @@ pub use answer::{Chosen, Shown, SitePage, Suggested, Wanted, WithoutTheme, answe
 pub(crate) use answer::{answer_watched, step_of};
 pub use author::{Part, Share, TakeError, listed, taken};
 pub use built_in::BuiltInPages;
-pub use check::{NotShown, check_addresses, check_order, check_site, never_accepted, unused_forms};
+pub use check::{
+    NotShown, check_addresses, check_order, check_site, media_not_shown, never_accepted,
+    unused_forms,
+};
 pub(crate) use check::{Showing, hidden_routes};
 pub use inherit::{Parts, ResolvedTheme, Unfit, inherit, named_parent, parent_of, without_parent};

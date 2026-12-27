@@ -29,7 +29,13 @@ get = "/2026/12/17/first/"
 template = "single"
 tried = ["single-post-first", "single-post", "single"]
 context = { "item.title" = "First" }
-page = ["<title>First – Sea &amp; Salt</title>", "<h1>First</h1>", "17 December 2026", "ana", "src=\"/media/boat.svg\"", "The <em>first</em> one.", "<p id=\"terms-categories\">In</p>", ">Boats</a>", ">wood</a>", "<a href=\"/author/ana/\" rel=\"author\">ana</a>", "Newer: <a href=\"/2026/12/18/second/\" rel=\"next\">Second</a>", "Older: <a href=\""]
+page = ["<title>First – Sea &amp; Salt</title>", "<h1>First</h1>", "17 December 2026", "ana", "<img src=\"/media/boat.svg\" alt=\"A small wooden boat\"", " class=\"picture\">", "The <em>first</em> one.", "<p id=\"terms-categories\">In</p>", ">Boats</a>", ">wood</a>", "<a href=\"/author/ana/\" rel=\"author\">ana</a>", "Newer: <a href=\"/2026/12/18/second/\" rel=\"next\">Second</a>", "Older: <a href=\""]
+
+# A gallery and something to download, which other pages have not.
+[[test.step]]
+get = "/2026/12/18/second/"
+[test.step.expect]
+page = ["<ul class=\"gallery\">", "<img src=\"/media/boat.svg\" alt=\"The boat before it was painted\"", "<figcaption>Before, in 2024</figcaption>", "<h2 id=\"attachments\">Files</h2>", "<li><a href=\"/media/tides.csv\">The tides of December</a> <span class=\"quiet\">(text/csv, 59 B)</span></li>"]
 
 [[test.step]]
 get = "/2026/12/11/right-to-left/"

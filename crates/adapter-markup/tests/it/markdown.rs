@@ -361,3 +361,80 @@ fn formatting_that_crosses_a_paragraph_is_closed_in_both() {
         "<div><b>a</b><p><b>b</b>c</p></div>\n"
     );
 }
+
+/// The text of each picture of `body`, and whether it is alone in a link.
+fn pictures(body: &str) -> Vec<(Option<String>, bool, (u32, u32))> {
+    let html = PermittedHtml::built_in();
+    let report = Markdown.inspect(body, MarkupRules::html(&html));
+    let pictures = report.pictures.into_iter();
+    let place = |at: application::configuration::Position| (at.line, at.column);
+    pictures
+        .map(|one| (one.alt, one.is_alone, place(one.position)))
+        .collect()
+}
+
+#[test]
+fn the_text_of_a_picture_is_what_a_reader_would_hear() {
+    let text = |text: &str| Some(text.to_owned());
+    for (body, alt) in [
+        (
+            "![A *big* `bowl`\nof soup](a.jpg)",
+            text("A big bowl of soup"),
+        ),
+        ("![A ![small](b.jpg) bowl](a.jpg)", text("A small bowl")),
+        ("![A [bowl](b.md)](a.jpg)", text("A bowl")),
+        ("![*  *](a.jpg)", text("*  *")),
+        ("![&nbsp;](a.jpg)", None),
+        ("<img alt=' a\nb ' src=a.jpg>", text("a\nb")),
+        ("<img src=a.jpg alt>", text("")),
+        ("<div>\n<img src=a.jpg alt=' '>\n</div>", None),
+        ("<img>", None),
+    ] {
+        let found: Vec<_> = { pictures(body).into_iter() }.map(|one| one.0).collect();
+        assert_eq!(found, [alt], "{body}");
+    }
+    assert_eq!(pictures("`![](a.jpg)` <button><!-- <img> -->"), []);
+    let places: Vec<_> = pictures("a ![](a.jpg)\n\n> <p>b <img></p>");
+    let places: Vec<_> = places.into_iter().map(|one| one.2).collect();
+    assert_eq!(places, [(1, 3), (3, 8)]);
+}
+
+#[test]
+fn a_decorative_picture_is_alone_in_a_link_without_words() {
+    for (body, alone) in [
+        ("[<img src=a.jpg alt=''>](b.md)", vec![true]),
+        ("[<img src=a.jpg alt=''> ](b.md \" \")", vec![true]),
+        ("[<img src=a.jpg alt=''>](b.md \"Home\")", vec![false]),
+        ("[<img src=a.jpg alt=''> Home](b.md)", vec![false]),
+        ("[`Home` <img src=a.jpg alt=''>](b.md)", vec![false]),
+        (
+            "[<img src=a.jpg alt=''><img src=b.jpg alt='B'>](b.md)",
+            vec![false; 2],
+        ),
+        (
+            "[<img src=a.jpg alt=''><img src=b.jpg alt=''>](b.md)",
+            vec![true; 2],
+        ),
+        ("[![](a.jpg)](b.md)", vec![false]),
+        ("<a href=b.md><img src=a.jpg alt=''></a> words", vec![true]),
+        ("<a href=b.md><img src=a.jpg alt=''> words</a>", vec![false]),
+        (
+            "<a href=b.md title='Home'><img src=a.jpg alt=''></a>",
+            vec![false],
+        ),
+        (
+            "<a href=b.md aria-label='Home'><img src=a.jpg alt=''></a>",
+            vec![false],
+        ),
+        (
+            "<a href=b.md>\n\n<img src=a.jpg alt=''>\n\n</a>\n\nwords",
+            vec![true],
+        ),
+        ("<a href=b.md><img src=a.jpg alt=''>", vec![true]),
+        ("<a name=b><img src=a.jpg alt=''></a>", vec![false]),
+        ("<img src=a.jpg alt=''>", vec![false]),
+    ] {
+        let found: Vec<_> = { pictures(body).into_iter() }.map(|one| one.1).collect();
+        assert_eq!(found, alone, "{body}");
+    }
+}

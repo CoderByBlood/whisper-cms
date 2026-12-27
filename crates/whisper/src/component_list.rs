@@ -2,56 +2,64 @@
 //! content uses them (specs/036-content-components/contracts/whisper-cli.md). It reads files only.
 
 use std::io::{self, Write};
+use std::path::Path;
 
 use adapter_config::{ContentDirectory, DocumentFrontMatter, TomlFiles};
 use adapter_markup::Markdown;
 use application::components::{ListedComponent, UnknownComponent, list};
 use application::configuration::{Invalid, load, load_site};
-use application::content::{Formats, SiteRules, check_content};
+use application::content::{CheckedContent, Formats, check_content};
 use application::telemetry::Metrics;
 use serde_json::{Value, json};
 
-use crate::cli::{ComponentListArgs, ReportFormat};
-use crate::component::{described, json as described_json, of_folder};
+use crate::cli::{ComponentListArgs, InstanceArgs, ReportFormat};
+use crate::component::{Offered, described, json as described_json, of_folder};
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::rebuild_index::refuse_invalid;
 use crate::report::{ExitStatus, render};
 
-/// `whisper component list`.
-pub fn run(args: &ComponentListArgs, metrics: &impl Metrics) -> ExitStatus {
+/// What the plugins of a site offer to its content, and that content: of the one in the folder `site`, or the one that
+/// `instance` names. If its configuration is not valid, that is reported in `format`.
+pub fn content_of(
+    instance: &InstanceArgs,
+    site: Option<&Path>,
+    format: ReportFormat,
+    metrics: &impl Metrics,
+) -> Result<(Offered, CheckedContent), ExitStatus> {
     let base = current_directory();
-    let site = if let Some(repository) = &args.site {
+    let site = if let Some(repository) = site {
         let repository = base.join(repository);
         load_site(&TomlFiles, metrics, &repository).map(|(site, _)| (repository, site))
     } else {
-        let location = match settings_location(args.instance.settings.as_deref(), &base) {
+        let location = match settings_location(instance.settings.as_deref(), &base) {
             Ok(location) => location,
-            Err(error) => return crate::fail(&error, ExitStatus::Usage),
+            Err(error) => return Err(crate::fail(&error, ExitStatus::Usage)),
         };
-        let given = overrides(&args.instance, base);
+        let given = overrides(instance, base);
         let loaded = load(&TomlFiles, metrics, &location, &given);
         loaded.map(|loaded| (loaded.settings.site_directory().repository(), loaded.site))
     };
-    let (repository, site) = match site {
-        Ok(site) => site,
-        Err(invalid) => return refused(args.format, &invalid),
-    };
-    let components = of_folder(&repository, metrics);
+    let (repository, site) = site.map_err(|invalid| refused(format, &invalid))?;
+    let offered = of_folder((&repository, &site), metrics);
     let formats = Formats {
         front_matter: &DocumentFrontMatter,
         markup: &Markdown,
     };
-    let rules = SiteRules::of(&site).with_components(&components);
-    let content = check_content(
-        &ContentDirectory,
-        formats,
-        metrics,
-        &repository,
-        rules,
-        None,
-    );
+    let files = &ContentDirectory;
+    let rules = offered.rules(&site);
+    let content = check_content(files, formats, metrics, &repository, rules, None);
+    Ok((offered, content))
+}
+
+/// `whisper component list`.
+pub fn run(args: &ComponentListArgs, metrics: &impl Metrics) -> ExitStatus {
+    let site = args.site.as_deref();
+    let (offered, content) = match content_of(&args.instance, site, args.format, metrics) {
+        Ok(read) => read,
+        Err(status) => return status,
+    };
     let named = args.name.is_some();
-    let listed = list(&components, &content, args.name.as_deref());
+    let listed = list(&offered.components, &content, args.name.as_deref());
     match (args.format, listed) {
         (ReportFormat::Human, Ok(all)) => print(&human(&all, named)),
         (ReportFormat::Json, Ok(all)) => {

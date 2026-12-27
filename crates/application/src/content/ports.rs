@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use domain::content::ContentItem;
 
 use crate::configuration::{Node, Position, ReadError};
+use crate::repository::Beginning;
 
 /// The format of a content file's front matter, which its first line chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -102,6 +103,14 @@ pub trait ContentFiles {
     /// [`ReadError::NotFound`], [`ReadError::IsLink`], [`ReadError::TooLarge`] when it has more
     /// than `limit` bytes, or [`ReadError::Unreadable`].
     fn read(&self, path: &Path, limit: u64) -> Result<Vec<u8>, ReadError>;
+
+    /// The first bytes of the regular file at `path`, at most `most`, and its size, refusing links. The rest of
+    /// a large file is not read, if that can be avoided.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::NotFound`], [`ReadError::IsLink`], or [`ReadError::Unreadable`].
+    fn beginning(&self, path: &Path, most: usize) -> Result<Beginning, ReadError>;
 }
 
 /// The formats a site's content files are written in: their front matter, and their bodies

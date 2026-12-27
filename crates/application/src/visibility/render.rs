@@ -4,7 +4,8 @@
 use domain::address::Address;
 use domain::content::{ContentId, PatternName};
 use domain::html::RenderedContent;
-use domain::repository::CommitId;
+use domain::media::PictureSize;
+use domain::repository::{CommitId, RepositoryPath};
 use jiff::Timestamp;
 use tracing::Span;
 
@@ -61,6 +62,8 @@ pub(crate) struct Rendering {
     pub(crate) content: Result<RenderedContent, Excess>,
     /// How many links and other addresses its body holds.
     links: u64,
+    /// How many pictures of the site or of a source of media it holds.
+    pictures: u64,
     /// When the content is the same, and visitors see the item or not as now.
     pub(crate) validity: Validity,
 }
@@ -95,13 +98,14 @@ impl<I: ContentIndex> Visitors<'_, I> {
         item: &IndexedItem,
     ) -> Result<Rendering, IndexError> {
         let id = item.item.id();
-        let mut links = 0;
+        let (mut links, mut pictures) = (0, 0);
         let mut now = Now {
             visitors: self,
+            item,
             validity: Validity::of(item.visible_from, self.moment()),
             failed: None,
         };
-        let asked = Asked::new(&id, rules, &mut now, &mut links);
+        let asked = Asked::new(&id, rules, &mut now, (&mut links, &mut pictures));
         let content = markup.render(&item.body, rules.markup(), asked);
         let Now {
             validity, failed, ..
@@ -110,6 +114,7 @@ impl<I: ContentIndex> Visitors<'_, I> {
             Ok(Rendering {
                 content: content.map(|rendered| rendered.content),
                 links,
+                pictures,
                 validity,
             }),
             Err,
@@ -120,6 +125,7 @@ impl<I: ContentIndex> Visitors<'_, I> {
 /// What visitors see at the moment, and until when.
 struct Now<'a, 'i, I> {
     visitors: &'a Visitors<'i, I>,
+    item: &'a IndexedItem,
     validity: Validity,
     /// Why the index cannot be read, if it cannot.
     failed: Option<IndexError>,
@@ -139,6 +145,10 @@ impl<I: ContentIndex> Known for Now<'_, '_, I> {
     fn body_of(&mut self, name: &PatternName) -> Option<String> {
         found(self.visitors.index.pattern(name), &mut self.failed)
     }
+
+    fn pixels_of(&mut self, path: &RepositoryPath) -> Option<PictureSize> {
+        self.item.facts(path)?.pixels
+    }
 }
 
 /// What `answer` has, or nothing, with its error in `failed`.
@@ -153,7 +163,7 @@ fn found<T>(answer: Result<Option<T>, IndexError>, failed: &mut Option<IndexErro
 /// after checking that the index was built from `checked_out` with the settings of `rules`, as
 /// [`super::list_content`] does. An item that visitors do not see is rendered too. Only the index
 /// is read. Runs in the span `whisper.content.render`, with the outcome, the item's kind, and the
-/// numbers of links and of components that are shown, never a path, an address, or text.
+/// numbers of links, of pictures, and of components that are shown, never a path, an address, or text.
 ///
 /// # Errors
 ///
@@ -180,6 +190,7 @@ pub fn render_content<S: IndexStore>(
             .map_err(ListError::from)?
             .ok_or(RenderError::NotFound)?;
         span.record("links", rendering.links);
+        span.record("pictures", rendering.pictures);
         rendering.content.map_err(RenderError::TooComplex)
     });
     record(&span, result.as_ref());
@@ -198,6 +209,7 @@ fn render_span(id: &ContentId) -> Span {
         outcome = tracing::field::Empty,
         kind = kind_label(id.kind()),
         links = tracing::field::Empty,
+        pictures = tracing::field::Empty,
         components = tracing::field::Empty,
     )
 }

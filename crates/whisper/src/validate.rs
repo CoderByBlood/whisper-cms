@@ -2,6 +2,7 @@
 //! content, and report every problem (contracts/whisper-cli.md;
 //! specs/009-posts-and-pages/contracts/whisper-cli.md).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -19,8 +20,10 @@ use application::content::{
     CheckedContent, Formats, SiteRules, check_content, review_front_page, review_templates,
 };
 use application::extensions::{
-    CheckPorts, CheckedPackage, Notice, PackagePlace, check_installed, review_events, review_grants,
+    CheckPorts, CheckedPackage, Notice, PackagePlace, check_installed, review_events,
+    review_grants, review_media,
 };
+use application::media::{review_library, site_library};
 use application::menus::review_menus;
 use application::policy::load_policy;
 use application::regions::review_regions;
@@ -28,11 +31,13 @@ use application::repository::SiteRepositories;
 use application::search::review_language;
 use application::telemetry::Metrics;
 use application::themes::{
-    ResolvedTheme, check_addresses, check_order, check_site, never_accepted, unused_forms,
+    ResolvedTheme, check_addresses, check_order, check_site, media_not_shown, never_accepted,
+    unused_forms,
 };
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfiguration};
 use domain::content::ContentKind;
 use domain::extension::EXTENSIONS_DIRECTORY;
+use domain::media::Library;
 use domain::policy::{PolicyFingerprint, PolicySet};
 use domain::setting::SETTINGS_DIRECTORY;
 use jiff::Timestamp;
@@ -159,7 +164,9 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                     front_matter: &DocumentFrontMatter,
                     markup: &Markdown,
                 };
-                let (files, rules) = (&ContentDirectory, SiteRules::of(site));
+                // Which sources there are is enough here; what they can show is told with the extensions.
+                let named = Library::new(site.library(), &BTreeMap::new());
+                let (files, rules) = (&ContentDirectory, SiteRules::of(site).with_library(&named));
                 check_content(files, formats, metrics, &repository, rules, set)
             });
             let checked = site.as_ref().zip(content.as_ref());
@@ -219,9 +226,11 @@ fn installed(
     let top = repository.join(EXTENSIONS_DIRECTORY);
     let modules = WasmModules::default();
     let folder = repository.join(SETTINGS_DIRECTORY);
+    let ports = ports(&modules, metrics);
+    let library = site_library(&ports, &top, set, site);
     let ports = CheckPorts {
-        settings: Some(settings_of(site, &folder)),
-        ..ports(&modules, metrics)
+        settings: Some(settings_of(site, &folder, &library)),
+        ..ports
     };
     let found = check_installed(&ports, &top, set);
     let (missing, mut notices) = set.map_or_default(|set| review_grants(&found, &top, set));
@@ -230,23 +239,30 @@ fn installed(
     let clashes = check_addresses((&file, repository), site, &found, content);
     notices.extend(unchosen);
     notices.extend(review_language(&file, site));
+    notices.extend(content.notices.iter().cloned());
     let front = review_front_page(&file, site.permalinks(), content, Timestamp::now());
     notices.extend(front);
     let (mut nowhere, menus) = review_menus(&file, site, &found, content, Timestamp::now());
     notices.extend(menus);
     let components = components_of(&found.loaded);
-    let rules = SiteRules::of(site).with_components(&components);
+    let rules = SiteRules::of(site)
+        .with_components(&components)
+        .with_library(&library);
     let at = (&ContentDirectory, repository);
+    nowhere.extend(review_media(at, &found, content, &library));
     let (wrong_uses, uses) = components::review(at, &Markdown, rules, content, &found);
     nowhere.extend(wrong_uses);
     notices.extend(uses);
     notices.extend(unused_forms(repository, site.theme(), &found, &components));
+    // Without a policy, nothing is granted, which says nothing of the sources.
+    notices.extend(set.map_or_default(|_| review_library(&file, &library, content, &found)));
     let plugins = (&found, set);
     let now = Timestamp::now();
     let (wrong_widgets, widgets) = review_regions(&file, site, plugins, content, &Markdown, now);
     nowhere.extend(wrong_widgets);
     notices.extend(widgets);
     notices.extend(review_templates(repository, site.theme(), &found, content));
+    notices.extend(media_not_shown(repository, site.theme(), &found, content));
     notices.extend(set.map_or_default(|set| never_accepted(&file, site.theme(), &found, set)));
     let (unfit, events) = set.map_or_default(|set| review_events(&found, &top, set));
     notices.extend(events);

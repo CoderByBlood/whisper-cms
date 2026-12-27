@@ -30,6 +30,13 @@
 <h2><a href="{{ item.address }}">{{ item.title }}</a></h2>
 <p class="quiet">
 {%- if item.date %}<time datetime="{{ item.date }}">{{ item.date|date("%-d %B %Y") }}</time> · {% endif %}{{ item.author }}</p>
+{%- if item.picture %}
+{%- with picture = item.picture|picture(loading="lazy", sizes="(min-width: 42rem) 39rem, calc(100vw - 3rem)") %}
+{%- if picture %}
+<p>{{ picture }}</p>
+{%- endif %}
+{%- endwith %}
+{%- endif %}
 <p>{{ item.excerpt }}</p>
 </article>
 {%- else %}

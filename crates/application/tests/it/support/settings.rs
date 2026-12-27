@@ -44,6 +44,7 @@ impl Site {
             serving: Some(&self.serving),
             theme: None,
             base: &self.base,
+            library: domain::media::Library::NONE,
         }
     }
 }

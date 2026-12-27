@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 use domain::content::PatternName;
 
 use super::check::{Document, Identified, Placed, read_problem};
-use super::links::{FileLinks, body_problems};
+use super::links::{FileLinks, FoundInBody, body_problems};
 use super::split::{SplitError, split};
 use super::validate::{Body, split_problem};
 use super::{ContentFiles, SiteRules};
 use crate::configuration::{Position, Problem, ProblemCode};
+use crate::extensions::Notice;
 use crate::markup::ContentMarkup;
 use crate::repository::READ_LIMIT;
 
@@ -50,9 +51,18 @@ pub(super) struct Patterns {
     pub(super) uses: Vec<Document>,
     /// The links of each pattern to content files, with its entry.
     links: Vec<(usize, PathBuf, FileLinks)>,
+    /// What is worth knowing of any file.
+    pub(super) notices: Vec<Notice>,
 }
 
 impl Patterns {
+    /// Keeps the notices and the uses that were `found` in the body of an item, and gives the rest.
+    pub(super) fn take(&mut self, found: FoundInBody) -> (FileLinks, Vec<Problem>) {
+        self.notices.extend(found.notices);
+        self.uses.extend(found.uses);
+        (found.links, found.problems)
+    }
+
     /// Reads the pattern `name` in `file`, the entry `index` of the content folder, and gives what is wrong with it.
     pub(super) fn read(
         &mut self,
@@ -77,9 +87,17 @@ impl Patterns {
             pattern: Some(name.clone()),
             ..uses
         }));
+        self.notices.extend(found.notices);
         self.links.push((index, file, found.links));
         self.bodies.insert(name, body);
         found.problems
+    }
+
+    /// The links of each pattern, with its entry and its path from the top of the repository.
+    pub(super) fn named_links(&self) -> impl Iterator<Item = (usize, String, &FileLinks)> {
+        let paths = self.bodies.keys().map(PatternName::file);
+        let links = self.links.iter().zip(paths);
+        links.map(|((entry, _, links), path)| (*entry, path, links))
     }
 
     /// The links of each pattern to content files, with its entry and its file.

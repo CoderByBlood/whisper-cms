@@ -128,6 +128,8 @@ problems.
 | `number(decimals)` | the number with `decimals` digits after `.` |
 | `urlencode` | the text encoded for the query of an address |
 | `css` | a colour or a number for a style, and nothing for a missing value; anything else stops the rendering |
+| `picture(sizes=…, class=…, loading=…)` | the `<img>` of a medium with its text, and nothing for a missing value; each argument can be left out |
+| `file_size` | a number of bytes as people say it, such as `12 KB`, and nothing for a missing value |
 | `escape` | the value unchanged: every output is escaped already |
 | `e` | the value unchanged, as `escape` |
 

@@ -610,7 +610,8 @@ fn a_plugin_calls_services_with_what_it_requests_and_a_theme_does_not() {
 fn an_extension_has_its_settings_only_with_the_capability() {
     let base = BaseAddress::parse("https://example.org/").unwrap();
     let (declared, values) = (SettingDeclarations::default(), FileValues::default());
-    let settings = Arc::new(Settings::new(&declared, &values, &base).unwrap());
+    let settings =
+        Arc::new(Settings::new(&declared, &values, &base, domain::media::Library::NONE).unwrap());
     let requests = Requests::from([(Capability::ReadSettings, Need::Optional)]);
     let decided = |grants: &[Capability]| {
         let grants = grants.iter().copied().collect();

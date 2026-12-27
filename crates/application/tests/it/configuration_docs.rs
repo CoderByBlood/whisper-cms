@@ -2,8 +2,8 @@
 //! required flag, and default (research R12).
 
 use application::configuration::{
-    CORS_SCHEMA, FIELD_SCHEMA, Field, MENU_ENTRY_SCHEMA, ProblemCode, REDIRECT_SCHEMA,
-    SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA, WIDGET_SCHEMA,
+    CORS_SCHEMA, FIELD_SCHEMA, Field, LIBRARY_SCHEMA, MENU_ENTRY_SCHEMA, ProblemCode,
+    REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA, WIDGET_SCHEMA,
 };
 use domain::content::FieldType;
 
@@ -82,6 +82,13 @@ fn the_table_of_menu_entries_matches_the_schema() {
 #[test]
 fn the_table_of_widgets_matches_the_schema() {
     check("\n## Widgets\n", WIDGET_SCHEMA);
+}
+
+#[test]
+fn the_table_of_libraries_matches_the_schema() {
+    check("\n## Libraries\n", LIBRARY_SCHEMA);
+    let code = ProblemCode::UnknownLibrary;
+    assert!(DOCS.contains(&format!("| `{code}` |")));
 }
 
 #[test]

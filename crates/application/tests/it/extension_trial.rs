@@ -18,11 +18,17 @@ use domain::extension::trial::{
 };
 use domain::extension::{
     Capability, Ending, EventName, Health, HostCall, InvocationLimits, Item, ModuleShape, Need,
-    PackageLimits, RequestBudget,
+    PackageLimits, RequestBudget, ShownText,
+};
+use domain::media::{
+    Library, LibraryName, LibrarySource, MediaProvider, ProviderValues, SourceValue, Widths,
+    WrittenVariants,
 };
 use domain::plugin_event::{Emission, EmitRefusal, PluginEventName};
+use domain::policy::ExtensionId;
 use domain::proof::SecretLabel;
 use domain::proposal::{Proposal, ProposalRefusal, ScriptSources};
+use domain::setting::SettingName;
 use testkit::fakes::{
     FakeCompiled, FakeConfigurationFiles, FakeExtensionStates, FakeMarkup, FakeMetrics,
     FakeModuleReader, FakePackageFiles, FakeSandbox, FakeTemplates, proposing, written_proposal,
@@ -1079,6 +1085,7 @@ fn a_component_is_shown_without_running_anything() {
         name: body.to_owned(),
         component: Some(ComponentUse {
             body: body.to_owned(),
+            library: None,
             html: html.map(str::to_owned),
             problems: problems.iter().map(|one| (*one).to_owned()).collect(),
         }),
@@ -1087,8 +1094,8 @@ fn a_component_is_shown_without_running_anything() {
     let notice = "<div>\n  <p><strong>Warning</strong></p>\n  <p>Tin</p>\n</div>";
     let button = "<acme-shop-button to=\"../pages/a/about.md#team\" label=\"x\" />";
     let link = "<a href=\"/about/#team\" title=\"x\">x</a>";
-    let picture = "<acme-shop-picture file=\"../../media/a/b.png?x\" />";
-    let shown = "<figure><img src=\"/media/a/b.png?x\"></figure>";
+    let picture = "<acme-shop-picture file=\"../../media/a/b.png?x\" alt=\"B\" />";
+    let shown = "<figure><img src=\"/media/a/b.png?x\" alt=\"B\"></figure>";
     let there = "<acme-shop-button to=\"https://example.org/a\" label=\"x\" />";
     let elsewhere = "<a href=\"https://example.org/a\" title=\"x\">x</a>";
     let wrong = "<acme-shop-notice kind=\"odd\">Tin</acme-shop-notice>\n<acme-shop-button to=\"javascript:x\" label=\"x\" />\n\
@@ -1143,4 +1150,70 @@ fn a_component_is_shown_without_running_anything() {
             ],
         ]
     );
+}
+
+/// specs/037-media-references contracts/sdk.md: a test shows media of the library that it has, and nothing without one.
+#[test]
+fn a_library_is_shown_as_on_a_site() {
+    let media = "[media]\ndescription = \"x\"\naddress = \"https://{account}.example/{name}\"\n\
+        [media.variants]\nwidths = [320]\naddress = \"https://{account}.example/{width}/{name}\"\n\
+        [media.local]\naddress = \"https://{account}.example/{width}/of/{address}\"\n\
+        [media.values.account]\ndescription = \"x\"\n";
+    let package = Package::plugin("acme/photocloud", "1.0.0")
+        .manifest_with("\"^0.3\"", "\"^0.3.14\"")
+        .requesting(Capability::ServeMedia, Need::Required)
+        .stating(media);
+    let bench = Bench::new(&package, FakeSandbox::default());
+    let about = |text: &str| ShownText::new(text, ShownText::DESCRIPTION).unwrap();
+    let account = SettingName::new("account").unwrap();
+    let variants = WrittenVariants {
+        widths: Widths::new(&[320]).unwrap(),
+        address: "https://{account}.example/{width}/{name}",
+        local: Some("https://{account}.example/{width}/of/{address}"),
+    };
+    let provider = MediaProvider::new(
+        about("x"),
+        ProviderValues::new(BTreeMap::from([(account.clone(), about("x"))])).unwrap(),
+        "https://{account}.example/{name}",
+        Some(variants),
+    )
+    .unwrap();
+    let source = LibrarySource {
+        plugin: ExtensionId::parse("acme/photocloud").unwrap(),
+        values: BTreeMap::from([(account, SourceValue::new("regatta").unwrap())]),
+    };
+    let library = Library::granted(LibraryName::new("test").unwrap(), &source, &provider).unwrap();
+    let using = |body: &str, library: Option<&Library>, html: &str| Trial {
+        name: body.to_owned(),
+        component: Some(ComponentUse {
+            body: body.to_owned(),
+            library: library.cloned(),
+            html: Some(html.to_owned()),
+            problems: Vec::new(),
+        }),
+        ..Trial::default()
+    };
+    let start = "![Start](library:test/2026/start.jpg)";
+    let shown = "<img src=\"https://regatta.example/2026/start.jpg\" alt=\"Start\" \
+        srcset=\"https://regatta.example/320/2026/start.jpg 320w\">";
+    let own = "<img src=\"/media/a.jpg\" alt=\"A\" \
+        srcset=\"https://regatta.example/320/of/https%3A%2F%2Fexample.com%2Fmedia%2Fa.jpg 320w\">";
+    let sheet = "<a href=\"https://regatta.example/a.pdf\">Sheet</a>";
+    let with = Some(&library);
+    let reports = bench.run(vec![
+        using(start, with, shown),
+        using("![A](../../media/a.jpg)", with, own),
+        using("[Sheet](library:test/a.pdf)", with, sheet),
+        using(
+            "![A](https://example.org/a.jpg)",
+            with,
+            "<img src=\"https://example.org/a.jpg\" alt=\"A\">",
+        ),
+        using("[Sheet](library:other/a.pdf)", with, "<p>Sheet</p>"),
+        using(start, None, "<p>Start</p>"),
+    ]);
+    let differences: Vec<_> = { reports.iter() }
+        .flat_map(|report| report.differences.iter().map(ToString::to_string))
+        .collect();
+    assert_eq!(differences, Vec::<String>::new());
 }

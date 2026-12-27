@@ -53,6 +53,7 @@ fn told(
         index: &served.index,
         site: &served.site,
         components: domain::component::Components::NONE,
+        library: domain::media::Library::NONE,
         rendered: &served.rendered,
         markup: &served.markup,
         built_in: &SOURCES,

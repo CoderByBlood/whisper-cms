@@ -59,6 +59,7 @@ fn checking_opens_one_span_and_counts_items_by_kind_and_outcome() {
                 html: testkit::content::default_html(),
                 language: None,
                 components: domain::component::Components::NONE,
+                library: domain::media::Library::NONE,
             },
             Some(&policy),
         )
@@ -127,6 +128,7 @@ fn a_valid_site_records_a_valid_outcome_and_an_empty_one_no_counts() {
                 html: testkit::content::default_html(),
                 language: None,
                 components: domain::component::Components::NONE,
+                library: domain::media::Library::NONE,
             },
             None,
         )

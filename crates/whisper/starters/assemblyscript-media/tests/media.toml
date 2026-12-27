@@ -1,0 +1,15 @@
+# Run with `whisper extension build`, then `whisper extension test`. Each test shows Markdown as an author
+# writes it, on a site that has a library `test` of this plugin with these values, and says what visitors get.
+format = 1
+
+[[test]]
+name = "shows a picture in every width"
+library = { account = "regatta" }
+component = "![The start](library:test/2026/start.jpg)"
+expect = { html = '<p><img src="https://regatta.media.example/2026/start.jpg" alt="The start" srcset="https://regatta.media.example/w320/2026/start.jpg 320w, https://regatta.media.example/w640/2026/start.jpg 640w, https://regatta.media.example/w1280/2026/start.jpg 1280w"></p>' }
+
+[[test]]
+name = "links to a document"
+library = { account = "regatta" }
+component = "[The results](library:test/2026/results.pdf)"
+expect = { html = '<p><a href="https://regatta.media.example/2026/results.pdf">The results</a></p>' }

@@ -28,8 +28,27 @@ const ASSEMBLYSCRIPT: [&str; 7] = [
     ".gitignore",
 ];
 
+/// The files of a plugin in Rust that provides media, in the order they are written.
+const RUST_MEDIA: [&str; 5] = [
+    "Cargo.toml",
+    "src/lib.rs",
+    "tests/media.toml",
+    "README.md",
+    ".gitignore",
+];
+
+/// The files of a plugin in `AssemblyScript` that provides media, in the order they are written.
+const ASSEMBLYSCRIPT_MEDIA: [&str; 6] = [
+    "package.json",
+    "assembly/index.ts",
+    "assembly/tsconfig.json",
+    "tests/media.toml",
+    "README.md",
+    ".gitignore",
+];
+
 /// The files of a theme in Rust, in the order they are written.
-const RUST_THEME: [&str; 68] = [
+const RUST_THEME: [&str; 71] = [
     "Cargo.toml",
     "src/lib.rs",
     "templates/layout.html",
@@ -50,6 +69,8 @@ const RUST_THEME: [&str; 68] = [
     "templates/parts/list.html",
     "templates/parts/pages.html",
     "templates/parts/item.html",
+    "templates/parts/media.html",
+    "templates/parts/sort.html",
     "templates/parts/menu.html",
     "templates/parts/footer-menu.html",
     "templates/parts/missing.html",
@@ -68,6 +89,7 @@ const RUST_THEME: [&str; 68] = [
     "tests/pages.toml",
     "tests/site/site.toml",
     "tests/site/media/boat.svg",
+    "tests/site/media/tides.csv",
     "tests/site/content/posts/first.md",
     "tests/site/content/posts/second.md",
     "tests/site/content/posts/third.md",
@@ -101,7 +123,7 @@ const RUST_THEME: [&str; 68] = [
 ];
 
 /// The files of a theme in `AssemblyScript`, in the order they are written.
-const ASSEMBLYSCRIPT_THEME: [&str; 68] = [
+const ASSEMBLYSCRIPT_THEME: [&str; 71] = [
     "package.json",
     "assembly/index.ts",
     "assembly/tsconfig.json",
@@ -123,6 +145,8 @@ const ASSEMBLYSCRIPT_THEME: [&str; 68] = [
     "templates/parts/list.html",
     "templates/parts/pages.html",
     "templates/parts/item.html",
+    "templates/parts/media.html",
+    "templates/parts/sort.html",
     "templates/parts/menu.html",
     "templates/parts/footer-menu.html",
     "templates/parts/missing.html",
@@ -141,6 +165,7 @@ const ASSEMBLYSCRIPT_THEME: [&str; 68] = [
     "tests/pages.toml",
     "tests/site/site.toml",
     "tests/site/media/boat.svg",
+    "tests/site/media/tides.csv",
     "tests/site/content/posts/first.md",
     "tests/site/content/posts/second.md",
     "tests/site/content/posts/third.md",
@@ -206,10 +231,12 @@ pub enum StarterError {
     },
 }
 
-/// The paths of the files of a `kind` in `language`, with `/` between folders.
+/// The paths of the files of the project that `spec` describes, with `/` between folders.
 #[must_use]
-pub const fn paths(kind: ExtensionKind, language: Language) -> &'static [&'static str] {
-    match (kind, language) {
+pub const fn paths(spec: &StarterSpec) -> &'static [&'static str] {
+    match (spec.kind, spec.language) {
+        (ExtensionKind::Plugin, Language::Rust) if spec.media => &RUST_MEDIA,
+        (ExtensionKind::Plugin, Language::AssemblyScript) if spec.media => &ASSEMBLYSCRIPT_MEDIA,
         (ExtensionKind::Plugin, Language::Rust) => &RUST,
         (ExtensionKind::Plugin, Language::AssemblyScript) => &ASSEMBLYSCRIPT,
         (ExtensionKind::Theme, Language::Rust) => &RUST_THEME,
@@ -218,7 +245,7 @@ pub const fn paths(kind: ExtensionKind, language: Language) -> &'static [&'stati
 }
 
 /// The files of the project that `spec` describes: each of [`paths`] with the text of its
-/// template, which `template` gives for the kind, the language, and the path, and its placeholders filled.
+/// template, which `template` gives for `spec` and the path, and its placeholders filled.
 ///
 /// The placeholders are `{{id}}`, `{{name}}` (the name people see), `{{package}}` (the crate's
 /// or package's name), `{{sdk}}` (the dependency on the SDK, as the language's settings write
@@ -231,7 +258,7 @@ pub const fn paths(kind: ExtensionKind, language: Language) -> &'static [&'stati
 /// [`StarterError::Unfilled`] for a placeholder that is none of those.
 pub fn files(
     spec: &StarterSpec,
-    template: fn(ExtensionKind, Language, &str) -> Option<&'static str>,
+    template: fn(&StarterSpec, &str) -> Option<&'static str>,
 ) -> Result<Vec<StarterFile>, StarterError> {
     let sdk = match spec.language {
         Language::Rust => spec.sdk.cargo("crates/sdk"),
@@ -244,8 +271,8 @@ pub fn files(
         ("sdk", sdk),
         ("sdk_test", spec.sdk.cargo("crates/sdk-test")),
     ];
-    let template = |path: &str| template(spec.kind, spec.language, path);
-    filled(paths(spec.kind, spec.language), template, &values)
+    let template = |path: &str| template(spec, path);
+    filled(paths(spec), template, &values)
 }
 
 /// The files of the project of the child theme `id`, for the version `version` of `parent` and those after it that

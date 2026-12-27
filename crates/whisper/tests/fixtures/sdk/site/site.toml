@@ -39,6 +39,13 @@ queryable = true
 type = "text"
 list = true
 
+[fields.recipes.photo]
+type = "media"
+
+[fields.recipes.signs]
+type = "media"
+list = true
+
 [fields.recipes.goes_with]
 type = "reference"
 kinds = ["recipes", "pages"]

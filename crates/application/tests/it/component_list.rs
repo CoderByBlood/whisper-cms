@@ -166,7 +166,7 @@ fn what_a_value_can_be_is_said_in_words() {
         (
             SettingType::Media,
             none(),
-            "file in `media/` or `https://` address, as of an image",
+            "file in `media/`, medium of a library such as `library:photos/a.jpg`, or `https://` address, as of an image",
         ),
     ] {
         assert_eq!(said(of, rules), expected);

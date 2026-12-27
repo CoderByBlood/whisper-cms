@@ -318,6 +318,7 @@ impl FeedSite {
             index: &index,
             site: &self.settings,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
             about: &AboutSite::default(),
             rendered: &FakeRenderedItems::new(1 << 20),
             markup: &FakeMarkup,

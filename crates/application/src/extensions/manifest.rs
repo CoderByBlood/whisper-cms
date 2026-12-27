@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use domain::configuration::{InvalidValue, SchemaVersion};
 use domain::extension::{
-    ExtensionKind, ExtensionVersion, HomePage, HostRequirement, Manifest, Requests, ShownText,
-    installed_at,
+    EventName, ExtensionKind, ExtensionVersion, HomePage, HostRequirement, Manifest, Requests,
+    ShownText, installed_at,
 };
 use domain::policy::ExtensionId;
 use domain::template::TemplateLanguage;
@@ -18,6 +18,7 @@ use super::declared_services::services;
 use super::offered::{templates, widgets};
 use super::parent::{is_child, parent};
 use super::plugin_events::{emits, listens};
+use super::provider::media;
 use super::requests::{events, requests};
 use super::routes::routes;
 use super::settings::settings;
@@ -214,6 +215,13 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         required: false,
         default: None,
         summary: "The [components](components.md) that it gives authors, each a `[components.<component>]` table; plugins only.",
+    },
+    Field {
+        name: "media",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "How it makes the addresses of [media with a service](media.md), with the settings below; plugins only.",
     },
     Field {
         name: "accepts.status",
@@ -423,9 +431,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
     );
     let (capabilities, scripts) = capabilities.unzip();
     let events = take(
-        Some(walk.leaf("events").map_or(Ok(BTreeSet::new()), |leaf| {
-            events(leaf, kind, capabilities.as_ref())
-        })),
+        Some(handled(&walk, kind, capabilities.as_ref())),
         &mut problems,
     );
     let emits = emits(&walk, kind, capabilities.as_ref(), &mut problems);
@@ -444,6 +450,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
     let templates = take(Some(templates(&walk, kind)), &mut problems);
     let widgets = widgets(&walk, kind, capabilities.as_ref(), &mut problems);
     let components = components(&walk, kind, own, &mut problems);
+    let media = media(&walk, kind, asked, &mut problems);
     let accepts = take(Some(accepts(&walk, kind)), &mut problems);
     let place = |setting| walk.leaf(setting).map(|leaf| leaf.node.position);
     let required = id
@@ -472,6 +479,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.templates = templates.unwrap_or_default();
             manifest.widgets = widgets.unwrap_or_default();
             manifest.components = components.unwrap_or_default();
+            manifest.media = media;
             manifest.accepts = accepts.unwrap_or_default();
             manifest
         });
@@ -489,6 +497,15 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         child: is_child(&walk, kind),
         problems,
     }
+}
+
+/// The events that `walk` names, of an extension of `kind` with `capabilities`.
+fn handled(
+    walk: &Walk<'_>,
+    kind: Option<ExtensionKind>,
+    capabilities: Option<&Requests>,
+) -> Result<BTreeSet<EventName>, Vec<Problem>> {
+    { walk.leaf("events") }.map_or(Ok(BTreeSet::new()), |leaf| events(leaf, kind, capabilities))
 }
 
 /// The name, description, and license.

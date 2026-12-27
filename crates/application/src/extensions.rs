@@ -33,6 +33,7 @@ pub mod outbound;
 mod parent;
 mod plugin_events;
 mod ports;
+mod provider;
 pub(crate) mod requests;
 mod review;
 mod routes;
@@ -79,6 +80,7 @@ pub use ports::{
     Entries, FolderError, ModuleError, ModuleReader, PackageFiles, PackageFolder, PackagePlace,
     PackageSeal, PlaceError,
 };
+pub use provider::{MEDIA_SCHEMA, media_declaration};
 pub use requests::CAPABILITY_SCHEMA;
 pub use review::{GrantAdvice, Notice, NoticeCode, grant_advice, review_grants};
 pub use sandbox::{
@@ -89,10 +91,11 @@ pub use sandbox::{
 pub use seal::{SealError, SealOutcome, Sealed, seal_package, try_templates};
 pub(crate) use settings::child_defaults;
 pub use settings::{
-    CheckedSettings, InEnvironment, SETTING_SCHEMA, SETTINGS_FILE_SCHEMA, SettingsFiles,
-    SettingsReview, SiteSettings, VALUE_SCHEMA, check_settings, declarations, trial_settings,
+    CheckedSettings, InEnvironment, SETTING_SCHEMA, SETTINGS_FILE_SCHEMA, SettingMedium,
+    SettingsFiles, SettingsReview, SiteSettings, VALUE_SCHEMA, check_settings, declarations,
+    review_media, trial_settings,
 };
-pub(crate) use templates::{Places, never_used, not_offered, unmatched};
+pub(crate) use templates::{MEDIA_LISTS, Places, never_used, not_offered, unmatched};
 pub use toolchain::{RawSettings, Toolchain, ToolchainError};
 pub use trial::{
     Addressed, StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,

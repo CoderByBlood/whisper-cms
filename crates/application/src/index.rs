@@ -9,6 +9,7 @@ mod codec;
 mod commit_content;
 mod digest;
 mod history;
+mod media;
 mod ports;
 mod query;
 mod rebuild;

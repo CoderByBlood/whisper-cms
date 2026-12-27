@@ -186,7 +186,11 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Approved comments are committed with only their approved text and a pseudonymous submitter identifier; display data is joined from the operational store when rendering.
 
 - **Media:**
-  - Content holds typed media references; media storage, delivery, and transformation, including image derivatives, are provided by media provider extensions.
+  - A medium is a file in the site's `media/`, a medium of a library, or an `https://` address, in the text, the front matter, a field, a component, or a setting of an extension. One rule reads them all (`domain::media`).
+  - Every picture has a text, or is said to be decorative. One that is neither is an error of `whisper validate`, with its line and column (AD-151). Themes get the text with the picture, and the filter `picture` writes both.
+  - A file in `media/` that content names must exist. A medium with a service cannot be checked, as nothing calls the service (R-45).
+  - Media with a service are loaded by visitors from its hosts, which the policy grants. Each host sees the network addresses of the visitors. No reference can lead to a host that is not granted (AD-150).
+  - A library that cannot be used costs its media, never a page. It is told of when a server starts, and by `whisper validate`.
 
 - **Extension-Originated Changes (including agents):**
   - Arrive only as change proposals, validated by the core and recorded in the operational store.

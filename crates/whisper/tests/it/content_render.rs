@@ -42,6 +42,7 @@ fn indexed() -> Site {
             ("content/posts/2026/later.md", LATER.as_bytes()),
             ("content/pages/about.md", ABOUT.as_bytes()),
             ("content/recipes/soup.md", SOUP.as_bytes()),
+            ("media/2026/soup one.jpg", b"jpeg"),
         ],
     );
     assert_status(&site.pull(&[]), 0);

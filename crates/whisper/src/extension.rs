@@ -26,6 +26,7 @@ use application::configuration::load_site;
 use application::extensions::{CheckPorts, SiteSettings};
 use application::telemetry::Metrics;
 use domain::configuration::SiteConfiguration;
+use domain::media::Library;
 
 use crate::cli::ExtensionCommand;
 use crate::extension::report::{Refusal, finish};
@@ -79,14 +80,20 @@ fn site_configuration(site: &Path, metrics: &impl Metrics) -> Option<SiteConfigu
     loaded.map(|(site, _)| site)
 }
 
-/// The settings of the extensions of `site`, whose files are in `folder`, for all of its environments.
-pub fn settings_of<'a>(site: &'a SiteConfiguration, folder: &'a Path) -> SiteSettings<'a> {
+/// The settings of the extensions of `site`, whose files are in `folder`, for all of its environments, with its
+/// sources of media, `library`.
+pub fn settings_of<'a>(
+    site: &'a SiteConfiguration,
+    folder: &'a Path,
+    library: &'a Library,
+) -> SiteSettings<'a> {
     SiteSettings {
         folder,
         environments: site.environments(),
         serving: None,
         theme: site.theme(),
         base: site.base_address(),
+        library,
     }
 }
 

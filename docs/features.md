@@ -443,13 +443,14 @@ Markdown. *(VIII, X)*
 
 ### 37. Media references and media providers
 
-**Status:** Planned
+**Status:** Implemented — specs/037-media-references/
 
 Let content reference media through typed media references (featured images, galleries,
-attachments), with alt text required for images. Storing, delivering, and transforming media is
-done by media-provider plugins, which can use local files or an external media service. The core
-defines the media-provider extension point and validates references; image variants and other
-digital asset management stay with extensions. *(IX)*
+attachments), with alt text required for images. Media are files in the site's repository, which
+the server delivers, or are kept, delivered, and transformed by an external media service, which a
+media-provider plugin connects. The core defines the media-provider extension point and validates
+references; adding media to a service, image variants, and other digital asset management stay with
+the services and extensions. *(IX)*
 
 ### 38. Sitemaps, robots.txt, and discovery metadata
 

@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use application::configuration::Position;
 use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRules};
 use application::markup::{
-    ContentMarkup, Excess, FoundLink, FoundUse, LinkAnswer, MarkupReport, MarkupRules, Refused,
-    RefusedHtml, Rendered, Source, UseFault, UseProblem, Used,
+    ContentMarkup, Excess, FoundLink, FoundPicture, FoundUse, LinkAnswer, MarkupReport,
+    MarkupRules, Refused, RefusedHtml, Rendered, Source, UseFault, UseProblem, Used,
 };
+use application::media::PictureReader;
 use application::proposals::{InsertionMarkup, PagePlaces};
 use domain::component::{Component, ComponentTag, Found, Piece, ValueFault, ValueProblem};
 use domain::configuration::TimeZoneName;
@@ -17,14 +18,15 @@ use domain::feed::FeedFormat;
 use domain::html::{
     AddressUse, Anchor, AttributeName, ElementName, KeptUse, OutlineEntry, PermittedHtml,
 };
+use domain::media::{PictureSize, Shown};
 use domain::setting::SettingType;
 use domain::template::Value;
 
-use super::{FakeFeedMarkup, FakeInsertionMarkup};
+use super::{FakeFeedMarkup, FakeInsertionMarkup, FakePictureReader};
 
 /// Reads a small part of Markdown, one thing on each line: `[text](address)`, `![text](address)`,
 /// `# heading` (one to six `#`), an element as `<name attribute="value">text</name>`, and any other
-/// text, which is a paragraph. `>` at the start of a line quotes it, and more than 100 of them are
+/// text, which is a paragraph. A link can have an image as its text, `[![text](address)](address)`. `>` at the start of a line quotes it, and more than 100 of them are
 /// over the limit on nesting.
 ///
 /// A component or a pattern starts on a line of its own, `<acme-shop-notice kind="note">`, and ends on another, by
@@ -40,6 +42,10 @@ struct Line {
     is_single: bool,
     attributes: Vec<(String, String)>,
     text: String,
+    /// The image that is the text of a link.
+    image: Option<Box<Line>>,
+    /// Whether it is an image of Markdown, whose empty text says nothing.
+    is_markdown: bool,
 }
 
 impl Line {
@@ -52,16 +58,56 @@ impl Line {
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
             text: text.to_owned(),
+            image: None,
+            is_markdown: false,
         }
+    }
+
+    /// The image `![text](address)`.
+    fn image(line: &str) -> Option<Self> {
+        let (text, address) = link(line.strip_prefix('!')?)?;
+        let image = Self::new("img", &[("src", address), ("alt", text)], "");
+        let is_markdown = true;
+        Some(Self {
+            is_markdown,
+            ..image
+        })
+    }
+
+    /// The link `[![text](address)](address)`.
+    fn linked_image(line: &str) -> Option<Self> {
+        let inside = line.strip_prefix('[')?.strip_suffix(')')?;
+        let parts = inside.rsplit_once("](");
+        let parts = parts.and_then(|(image, address)| Self::image(image).zip(Some(address)));
+        parts.map(|(image, address)| Self {
+            image: Some(Box::new(image)),
+            ..Self::new("a", &[("href", address)], "")
+        })
+    }
+
+    /// It, and the image in it.
+    fn all(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(self.image.as_deref())
+    }
+
+    /// The value of the attribute `name`.
+    fn value(&self, name: &str) -> Option<&str> {
+        let found = self.attributes.iter().find(|(own, _)| own == name);
+        found.map(|(_, value)| value.as_str())
+    }
+
+    /// What it says that it shows, if it is an image that says something.
+    fn alt(&self) -> Option<String> {
+        let alt = self.value("alt")?;
+        let is_said = !alt.trim().is_empty() || (alt.is_empty() && !self.is_markdown);
+        is_said.then(|| alt.trim().to_owned())
     }
 
     /// The element written on `line`, without the `>` before it.
     fn read(line: &str) -> Self {
         element(line)
-            .or_else(|| {
-                let (text, address) = link(line.strip_prefix('!')?)?;
-                Some(Self::new("img", &[("src", address), ("alt", text)], ""))
-            })
+            .or_else(|| Self::image(line))
+            .or_else(|| Self::linked_image(line))
             .or_else(|| {
                 link(line).map(|(text, address)| Self::new("a", &[("href", address)], text))
             })
@@ -81,7 +127,7 @@ impl Line {
         self.name.strip_prefix('h')?.parse().ok()
     }
 
-    /// The element as HTML.
+    /// The element as HTML, without an image in it.
     fn html(&self) -> String {
         let attributes = self
             .attributes
@@ -89,7 +135,8 @@ impl Line {
             .fold(String::new(), |before, (name, value)| {
                 format!("{before} {name}=\"{}\"", escaped(value))
             });
-        let (name, text) = (&self.name, escaped(&self.text));
+        let text = escaped(&self.text);
+        let name = &self.name;
         if name == "img" {
             format!("<img{attributes}>\n")
         } else {
@@ -118,7 +165,18 @@ fn element(line: &str) -> Option<Line> {
         is_single: written.ends_with('/'),
         attributes,
         text: unescaped(text),
+        image: None,
+        is_markdown: false,
     })
+}
+
+/// What is known of the picture `shown`, as attributes.
+fn known(shown: Option<Shown>) -> Vec<(String, String)> {
+    let known = shown.map(|shown| shown.attributes());
+    let known = known.into_iter().flatten();
+    known
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
 }
 
 fn escaped(text: &str) -> String {
@@ -249,7 +307,8 @@ impl ContentMarkup for FakeMarkup {
             let position = Position::new(*number, 1);
             let line = match part {
                 Part::Element(line) => line,
-                Part::Start(used, _) => {
+                Part::Start(used, values) => {
+                    let values = values.iter().map(|(_, value)| value.as_str());
                     let is_text = |(line, part): &(u32, Part)| {
                         *line == number + 1 && matches!(part, Part::Element(_))
                     };
@@ -257,6 +316,7 @@ impl ContentMarkup for FakeMarkup {
                         used: used.clone(),
                         position,
                         unformatted: next.is_some_and(is_text),
+                        library: FoundUse::sources(values),
                     });
                     open.push(used);
                     continue;
@@ -269,6 +329,7 @@ impl ContentMarkup for FakeMarkup {
                             used: used.clone(),
                             position,
                             unformatted: false,
+                            library: Vec::new(),
                         });
                     }
                     continue;
@@ -279,16 +340,27 @@ impl ContentMarkup for FakeMarkup {
                 refuse(Refused::Element(ElementName::known(&line.name)));
                 continue;
             }
-            for (name, value) in &line.attributes {
-                if !permitted.permits_attribute(&line.name, name, value) {
-                    refuse(Refused::Attribute(AttributeName::known(name)));
-                } else if let Some(used) = PermittedHtml::address_use(name) {
-                    report.links.push(FoundLink {
-                        written: value.clone(),
-                        used,
-                        position,
-                    });
+            for line in line.all() {
+                for (name, value) in &line.attributes {
+                    if !permitted.permits_attribute(&line.name, name, value) {
+                        refuse(Refused::Attribute(AttributeName::known(name)));
+                    } else if let Some(used) = PermittedHtml::address_use(name) {
+                        report.links.push(FoundLink {
+                            written: value.clone(),
+                            used,
+                            position,
+                        });
+                    }
                 }
+            }
+            for image in line.all().filter(|line| line.name == "img") {
+                let alt = image.alt();
+                report.pictures.push(FoundPicture {
+                    written: image.value("src").unwrap_or_default().to_owned(),
+                    is_alone: line.image.is_some() && alt.as_ref().is_some_and(String::is_empty),
+                    alt,
+                    position,
+                });
             }
         }
         report
@@ -550,6 +622,18 @@ impl<'a, S: Source> Show<'a, S> {
     /// Shows an element of the body, or of the pattern `document`.
     fn element(&mut self, line: &Line, document: Option<&PatternName>) {
         let permitted = self.rules.html;
+        if let Some(image) = &line.image {
+            let before = self.rendered.content.html.len();
+            self.element(image, document);
+            let html = self.rendered.content.html.split_off(before);
+            let address = line.value("href").unwrap_or_default();
+            let html = match self.source.address(document, address, AddressUse::Link) {
+                LinkAnswer::Leads(to) => format!("<a href=\"{}\">{html}</a>\n", escaped(&to)),
+                LinkAnswer::Nowhere | LinkAnswer::Refused(_) => html,
+            };
+            self.rendered.content.html.push_str(&html);
+            return;
+        }
         let mut line = if permitted.permits(&line.name) {
             line.clone()
         } else {
@@ -571,6 +655,10 @@ impl<'a, S: Source> Show<'a, S> {
             }
         });
         if leads {
+            if line.name == "img" && !Shown::is_given(led.iter().map(|(name, _)| name.as_str())) {
+                let written = line.value("src").unwrap_or_default();
+                led.extend(known(self.source.picture(document, written)));
+            }
             line.attributes = led;
         } else {
             let alternative = line.attributes.iter().find(|(name, _)| name == "alt");
@@ -604,4 +692,11 @@ fn tag_of(name: &str, attributes: &[(&str, Cow<'_, str>)]) -> String {
             format!("{before} {name}=\"{}\"", escaped(value))
         });
     format!("<{name}{attributes}>")
+}
+
+/// Knows the pictures that [`FakePictureReader`] knows.
+impl PictureReader for FakeMarkup {
+    fn size(&self, beginning: &[u8]) -> Option<PictureSize> {
+        FakePictureReader.size(beginning)
+    }
 }

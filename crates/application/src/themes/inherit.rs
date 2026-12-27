@@ -21,8 +21,9 @@ use crate::configuration::load::read_problems;
 use crate::configuration::walk::{Layer, Walk};
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode, SourceFile};
 use crate::extensions::{
-    CheckError, CheckedPackage, DEFAULTS, MANIFEST_SCHEMA, Notice, PARENT_ID, PARENT_VERSION,
-    PackageFiles, Places, RefusedPackage, at, child_defaults, never_used, not_offered, unmatched,
+    CheckError, CheckedPackage, DEFAULTS, MANIFEST_SCHEMA, MEDIA_LISTS, Notice, PARENT_ID,
+    PARENT_VERSION, PackageFiles, Places, RefusedPackage, at, child_defaults, never_used,
+    not_offered, unmatched,
 };
 use crate::templates::{TemplateEngine, TemplateSource};
 
@@ -154,6 +155,8 @@ pub struct ResolvedTheme<T> {
     pub adds: Vec<PackagePath>,
     /// What the author of the child may want to know.
     pub notices: Vec<Notice>,
+    /// The lists of media of an item, `gallery` and `attachments`, that none of its templates names.
+    pub never_named: Vec<&'static str>,
 }
 
 impl<T> ResolvedTheme<T> {
@@ -182,6 +185,7 @@ impl<T> ResolvedTheme<T> {
             overrides: self.overrides.clone(),
             adds: self.adds.clone(),
             notices: self.notices.clone(),
+            never_named: self.never_named.clone(),
         }
     }
 
@@ -217,6 +221,7 @@ impl<T> ResolvedTheme<T> {
             overrides: self.overrides,
             adds: self.adds,
             notices: self.notices,
+            never_named: self.never_named,
         }
     }
 }
@@ -358,6 +363,8 @@ pub fn inherit<E: TemplateEngine>(
     let (overrides, adds) =
         { child.presentation().cloned() }.partition(|path| theirs.contains(path));
     Ok(ResolvedTheme {
+        never_named: { templates.as_ref() }
+            .map_or_default(|templates| engine.never_named(templates, &MEDIA_LISTS)),
         notices: templates.as_ref().map_or_default(|templates| {
             let used: BTreeSet<_> = engine.parts(templates).collect();
             let own = all.iter().filter(|(name, template, origin)| {

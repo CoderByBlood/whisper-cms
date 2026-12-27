@@ -1,5 +1,5 @@
-//! What rendering an item records: its outcome, its kind, and the numbers of its links and
-//! components, and never
+//! What rendering an item records: its outcome, its kind, and the numbers of its links,
+//! pictures, and components, and never
 //! a path, an address, or text (specs/016-content-rendering research R12, FR-018).
 
 use application::content::SiteRules;
@@ -18,7 +18,7 @@ fn a_rendering_records_its_outcome_kind_and_links_only() {
     let deep = id(ContentKind::Page, "about/team");
     for item in &mut items {
         if item.item.id() == about {
-            "# Secret plans\n[words](../posts/2026/hello.md)\n[words](/private/)\n\
+            "# Secret plans\n[words](../posts/2026/hello.md)\n[words](/private/)\n![words](../../media/private.jpg)\n\
              <acme-shop-key>words</acme-shop-key>\n"
                 .clone_into(&mut item.body);
         } else if item.item.id() == deep {
@@ -38,10 +38,11 @@ fn a_rendering_records_its_outcome_kind_and_links_only() {
         html: testkit::content::default_html(),
         language: None,
         components: &shop,
+        library: domain::media::Library::NONE,
     };
     let recipe = ContentKind::Custom(domain::content::TypeSlug::new("recipes").unwrap());
     for (store, of, outcome, kind, links) in [
-        (&store, &about, "rendered", "page", Some("2")),
+        (&store, &about, "rendered", "page", Some("3")),
         (&store, &deep, "too_complex", "page", Some("0")),
         (&store, &id(recipe, "gone"), "not_found", "custom", None),
         (&FakeIndexStore::default(), &about, "no_index", "page", None),
@@ -61,6 +62,7 @@ fn a_rendering_records_its_outcome_kind_and_links_only() {
         assert_eq!(field("links"), links);
         let shown = (outcome == "rendered").then_some("1");
         assert_eq!(field("components"), shown);
+        assert_eq!(field("pictures"), links.map(|_| shown.unwrap_or("0")));
         let recorded = format!("{:?}{:?}", captured.spans, captured.events);
         for part in [
             "about", "team", "gone", "hello", "ecret", "words", "private", "acme",

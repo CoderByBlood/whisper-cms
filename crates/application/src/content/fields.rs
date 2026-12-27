@@ -10,7 +10,10 @@ use domain::content::{
     ContentId, ContentPath, ContentType, ContentTypes, FieldDeclaration, FieldName, FieldProblem,
     FieldType, FieldValue, Fields, NotOfType, Written,
 };
+use domain::media::Medium;
 
+use super::media::{MediaPlace, Placed, placed};
+use super::validate::help;
 use crate::configuration::validate::code_of;
 use crate::configuration::walk::{Leaf, shown, suggestion};
 use crate::configuration::{Key, Node, Position, Problem, ProblemCode, Value};
@@ -116,8 +119,8 @@ fn reference(text: &str, types: &ContentTypes) -> Result<FieldValue, NotAValue> 
         .map_err(NotAValue::Invalid)
 }
 
-/// The custom fields of an item, and where each value is written.
-pub(crate) type ItemFields = (Fields, Vec<(FieldName, Position)>);
+/// The custom fields of an item, where each value is written, and the media among them.
+pub(crate) type ItemFields = (Fields, Vec<(FieldName, Position)>, Vec<Placed>);
 
 /// The help of a `fields` that is not a table.
 const FIELDS_HELP: &str =
@@ -144,11 +147,11 @@ pub(crate) fn item_fields(
     let mut problems = Vec::new();
     let mut values = Vec::new();
     let mut places = Vec::new();
+    let mut media = Vec::new();
     let mut given = BTreeSet::new();
     for (key, node) in entries {
-        let field = FieldName::new(&key.name)
-            .ok()
-            .and_then(|name| declared.field(&name));
+        let mut fields = declared.fields().iter();
+        let field = fields.find(|field| field.name().as_str() == key.name);
         let Some(field) = field else {
             problems.push(unknown(path, key, declared));
             continue;
@@ -166,6 +169,7 @@ pub(crate) fn item_fields(
         match field.check(&value) {
             Ok(()) => {
                 places.push((field.name().clone(), node.position));
+                media.extend(placed(MediaPlace::Field, node, &media_of(&value)));
                 values.push((field.name().clone(), value));
             }
             Err(problem) => problems.push(refused(path, field, declared, node.position, &problem)),
@@ -179,9 +183,18 @@ pub(crate) fn item_fields(
             .map(|field| missing(path, leaf, field, declared)),
     );
     if problems.is_empty() {
-        Ok((values.into_iter().collect(), places))
+        Ok((values.into_iter().collect(), places, media))
     } else {
         Err(problems)
+    }
+}
+
+/// The media that `value` is or lists.
+fn media_of(value: &FieldValue) -> Vec<Medium> {
+    match value {
+        FieldValue::Media(medium) => vec![medium.clone()],
+        FieldValue::List(values) => values.iter().flat_map(media_of).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -227,6 +240,12 @@ fn not_a_value(
     reason: NotAValue,
 ) -> Problem {
     let setting = format!("fields.{}", field.name());
+    let help = match &reason {
+        NotAValue::Invalid(error @ InvalidValue::LibraryMedium) => {
+            help(error, field.name().as_str())
+        }
+        _ => value_help(field, declared),
+    };
     let problem = match reason {
         NotAValue::WrongType { expected, found } => Problem::new(
             ProblemCode::WrongType,
@@ -246,10 +265,7 @@ fn not_a_value(
             ),
         ),
     };
-    problem
-        .at(at)
-        .setting(setting)
-        .help(Some(value_help(field, declared)))
+    problem.at(at).setting(setting).help(Some(help))
 }
 
 /// The problem with a value of `field`, at `at`, that a rule of the field refuses.

@@ -201,7 +201,7 @@ fn a_link_or_an_image_without_its_address_shows_what_it_has() -> TestResult {
     );
     assert_eq!(
         shown(
-            "<p><img src='{{ picture }}'></p>",
+            "<p><img src='{{ picture }}' alt=''></p>",
             &[("picture", nothing())],
             BLOCK
         )?,
@@ -541,7 +541,7 @@ fn what_stands_in_the_wrong_place_is_told_at_its_place() {
             "1:4 `href` takes one value of the type `address` and nothing else",
         ),
         (
-            "<img src='{{ more }}'>",
+            "<img src='{{ more }}' alt=''>",
             "1:6 `src` takes one value of the type `media` and nothing else",
         ),
         (
@@ -553,7 +553,7 @@ fn what_stands_in_the_wrong_place_is_told_at_its_place() {
             "1:7 `class` cannot have `{{ … }}`",
         ),
         (
-            "<img srcset='{{ picture }}'>",
+            "<img srcset='{{ picture }}' alt=''>",
             "1:6 `srcset` cannot have `{{ … }}`",
         ),
         (
@@ -569,7 +569,7 @@ fn what_stands_in_the_wrong_place_is_told_at_its_place() {
             "1:4 `href` needs an address that begins with `/` or is a whole one that a body may use",
         ),
         (
-            "<img srcset='a.png 2x'>",
+            "<img srcset='a.png 2x' alt=''>",
             "1:6 `srcset` needs an address that begins with `/` or is a whole one that a body may use",
         ),
         (
@@ -667,6 +667,62 @@ fn a_value_that_no_declaration_gives_shows_nothing() -> TestResult {
         .map_err(|problems| format!("{problems:?}"))?;
     let values = Values::from([("title".to_owned(), Value::Bool(true))]);
     assert_eq!(html(&form.show(&values, &TimeZoneName::utc())), "<p></p>");
+    Ok(())
+}
+
+#[test]
+fn a_picture_in_a_form_has_a_text_that_cannot_be_left_out() -> TestResult {
+    let text = |name: &str, required, default: Option<&str>| {
+        let about = About {
+            required,
+            ..About::default()
+        };
+        let default = default.map(Written::Text);
+        let of = (SettingType::Text, false);
+        let field = GroupField::new(
+            SettingName::new(name)?,
+            about,
+            of,
+            FieldRules::default(),
+            default.as_ref(),
+        )?;
+        ComponentValue::new(field)
+    };
+    let values = [
+        text("must", true, None)?,
+        text("usual", false, Some("A tin"))?,
+        text("may", false, None)?,
+    ];
+    let wrong = |alt: &str| {
+        let form = format!("<img src='/a.png'{alt}>{{{{ must }}}}{{{{ usual }}}}{{{{ may }}}}");
+        let problems = Form::parse(&form, &values, false, false)
+            .err()
+            .unwrap_or_default();
+        let told = problems
+            .iter()
+            .map(|one| format!("{}:{} {}", one.line, one.column, one.fault));
+        told.collect::<Vec<_>>()
+    };
+    for right in [
+        " alt=''",
+        " alt='A tin'",
+        " alt='{{ must }}'",
+        " alt='{{ usual }}'",
+        " alt='A tin of {{ may }}'",
+        " alt='{{ may }}{{ must }}'",
+    ] {
+        assert_eq!(wrong(right), Vec::<String>::new(), "{right}");
+    }
+    for (alt, place) in [
+        ("", "1:1"),
+        (" alt='  '", "1:19"),
+        (" alt='{{ may }}'", "1:19"),
+        (" alt=' {{ may }}'", "1:19"),
+    ] {
+        let told = "`<img>` needs `alt` with what the picture shows, or with a value that is required or has a default; \
+                    `alt=\"\"` says that it tells a reader nothing";
+        assert_eq!(wrong(alt), [format!("{place} {told}")], "{alt}");
+    }
     Ok(())
 }
 

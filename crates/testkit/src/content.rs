@@ -9,12 +9,16 @@ use application::index::{IndexedItem, IndexedTerm};
 use domain::configuration::TimeZoneName;
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
-    ContentTitle, ContentType, ContentTypes, Dates, Decimal, Details, Excerpt, FeaturedImage,
-    FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldText, FieldType, FieldValue,
-    Fields, MAX_PAGE_LEVELS, Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, Term,
-    TermDescription, TermId, TermName, TermPath, TypeSlug, VisibleFrom, WrittenDate,
+    ContentTitle, ContentType, ContentTypes, Dates, Decimal, Details, Excerpt, FieldDeclaration,
+    FieldName, FieldOptions, FieldRules, FieldText, FieldType, FieldValue, Fields, MAX_PAGE_LEVELS,
+    Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName,
+    TermPath, TypeSlug, VisibleFrom, WrittenDate,
 };
-use domain::policy::IdentityName;
+use domain::media::{
+    Alt, Attachments, Gallery, Library, LibraryName, LibrarySource, LibrarySources, LocalFacts,
+    MediaReference, MediaText, Medium, PictureSize,
+};
+use domain::policy::{ExtensionId, IdentityName};
 use domain::template::TemplateName;
 
 /// The time zone the sample items' dates are written for.
@@ -40,7 +44,9 @@ pub fn sample_items() -> Vec<ContentItem> {
         .and_then(|(date, updated)| Dates::new(Some(date), Some(updated)).ok());
     let excerpt =
         Excerpt::new("Two \"quoted\" lines,\nwith a \\ and: a colon # not a comment").ok();
-    let image = FeaturedImage::parse("2026/photo.jpg").ok();
+    let image = medium("2026/photo.jpg", "A \"photo\",\nof: rice")
+        .zip(MediaText::new("# Rice").ok())
+        .map(|(image, caption)| image.with_caption(caption));
     let full = details("Hello: \"world\" — 'quoted' & more", "hello-world")
         .zip(dates.zip(excerpt.zip(image)))
         .map(|(details, (dates, (excerpt, image)))| Details {
@@ -48,6 +54,8 @@ pub fn sample_items() -> Vec<ContentItem> {
             dates,
             excerpt: Some(excerpt),
             featured_image: Some(image),
+            gallery: gallery(),
+            attachments: attachments(),
             template: TemplateName::new("landing").ok(),
             ..details
         });
@@ -72,6 +80,44 @@ pub fn sample_items() -> Vec<ContentItem> {
     .collect()
 }
 
+/// What the files of [`SAMPLE_MEDIA`] have, which is no picture.
+pub const MEDIUM: &[u8] = b"medium";
+
+/// The files in `media/` that the samples of this module name.
+pub const SAMPLE_MEDIA: [&str; 3] = [
+    "media/2026/soup.jpg",
+    "media/2026/photo.jpg",
+    "media/2026/route.pdf",
+];
+
+/// The medium at `file` with the text `alt`.
+#[must_use]
+pub fn medium(file: &str, alt: &str) -> Option<Medium> {
+    let reference = MediaReference::parse(file).ok();
+    let medium = reference.zip(MediaText::new(alt).ok());
+    medium.map(|(reference, alt)| Medium::new(reference).with_alt(Alt::Text(alt)))
+}
+
+/// A gallery with a picture of each sort of place.
+fn gallery() -> Gallery {
+    let decorative = MediaReference::parse("library:photos/2026/line {1}, 'é'")
+        .map(|reference| Medium::new(reference).with_alt(Alt::Decorative));
+    let sized = medium("https://example.com/a.png", "}")
+        .zip(PictureSize::new(4000, 3000))
+        .and_then(|(picture, pixels)| picture.with_pixels(pixels).ok());
+    let pictures = [medium("2026/photo.jpg", "true"), decorative.ok(), sized];
+    Gallery::new(pictures.into_iter().flatten().collect()).unwrap_or_default()
+}
+
+/// Attachments with a name and without.
+fn attachments() -> Attachments {
+    let file = |file| MediaReference::parse(file).map(Medium::new).ok();
+    let named = { file("library:sounds/talk.mp3").zip(ContentTitle::new("The talk").ok()) }
+        .map(|(file, name)| file.with_name(name));
+    let files = [file("2026/route.pdf"), named];
+    Attachments::new(files.into_iter().flatten().collect()).unwrap_or_default()
+}
+
 fn path(text: &str) -> Option<ContentPath> {
     ContentPath::new(text).ok()
 }
@@ -91,6 +137,8 @@ fn details(title: &str, slug: &str) -> Option<Details> {
             dates: Dates::default(),
             excerpt: None,
             featured_image: None,
+            gallery: Gallery::default(),
+            attachments: Attachments::default(),
             template: None,
             terms: Assignments::default(),
         })
@@ -144,24 +192,12 @@ pub fn sample_indexed_items() -> Vec<IndexedItem> {
             .and_then(|(path, details)| Page::new(ContentKind::Page, path, details, parent).ok())
             .map(ContentItem::Page)
     };
+    let same_day = Some("2026-03-01");
     let extra = [
         page(("about", "about", Published, None), None),
+        post(("same-day-b", "2026/same-day-b", Published, same_day), true),
         post(
-            (
-                "same-day-b",
-                "2026/same-day-b",
-                Published,
-                Some("2026-03-01"),
-            ),
-            true,
-        ),
-        post(
-            (
-                "same-day-a",
-                "2026/same-day-a",
-                Published,
-                Some("2026-03-01"),
-            ),
+            ("same-day-a", "2026/same-day-a", Published, same_day),
             false,
         ),
         post(("undated-z", "undated-z", Draft, None), false),
@@ -209,7 +245,10 @@ pub fn sample_indexed_items() -> Vec<IndexedItem> {
         )])
         .flatten()
         .zip(bodies.iter().cycle())
-        .map(|(item, body)| with_sample_terms(IndexedItem::new(item, (*body).to_owned())))
+        .map(|(item, body)| {
+            let indexed = IndexedItem::new(item, (*body).to_owned());
+            with_sample_media(with_sample_terms(indexed))
+        })
         .collect();
     below_their_parents(items)
 }
@@ -284,6 +323,22 @@ const DEFINED: &[(&str, &str, &str, Option<&str>)] = &[
     ("series", "intro", "Introduction", None),
     ("series", "intro/part-1", "Part 1", None),
 ];
+
+/// The sources of media that the samples reference, of a plugin that is not there.
+#[must_use]
+pub fn sample_library() -> Library {
+    let source = |name: &str| {
+        let plugin = ExtensionId::parse("acme/photocloud").ok();
+        let source = plugin.map(|plugin| LibrarySource {
+            plugin,
+            values: BTreeMap::new(),
+        });
+        LibraryName::new(name).ok().zip(source)
+    };
+    let sources = ["photos", "sounds"].into_iter().filter_map(source);
+    let sources = LibrarySources::new(sources.collect(), None).unwrap_or_default();
+    Library::new(&sources, &BTreeMap::new())
+}
 
 /// The term files of the samples' definitions, as `content/taxonomies/<taxonomy>.toml` and their
 /// TOML text, in taxonomy order; each document is registered with `front_matter`, so a check
@@ -361,6 +416,28 @@ pub(crate) fn term_id(taxonomy: &str, path: &str) -> Option<TermId> {
         .ok()
         .zip(TermPath::new(path).ok())
         .map(|(taxonomy, path)| TermId::new(taxonomy, path))
+}
+
+/// `indexed` with what is known of the files that its featured image, gallery, and attachments name, on a site where
+/// each of them has [`MEDIUM`]. No sample has a medium in a field.
+#[must_use]
+pub fn with_sample_media(indexed: IndexedItem) -> IndexedItem {
+    let details = indexed.item.details();
+    let media = { details.featured_image.iter() }
+        .chain(details.gallery.media())
+        .chain(details.attachments.media());
+    let paths: BTreeSet<_> = media
+        .filter_map(|medium| medium.reference().file())
+        .collect();
+    let facts = paths.into_iter().map(|path| LocalFacts {
+        path,
+        bytes: MEDIUM.len().try_into().unwrap_or(u64::MAX),
+        pixels: None,
+    });
+    IndexedItem {
+        media: facts.collect(),
+        ..indexed
+    }
 }
 
 /// `indexed` with the terms [`ASSIGNED`] gives it.
@@ -507,9 +584,7 @@ pub fn sample_field_items() -> Vec<ContentItem> {
         ),
         (
             "photo",
-            FeaturedImage::parse("2026/soup.jpg")
-                .ok()
-                .map(FieldValue::Media),
+            medium("2026/soup.jpg", "Soup: hot").map(FieldValue::Media),
         ),
     ]);
     let extremes = fields(vec![

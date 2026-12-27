@@ -257,11 +257,29 @@ pub enum InvalidValue {
         /// The status's name.
         status: &'static str,
     },
-    /// Not a media path or an address.
+    /// Not a reference to a medium.
     #[error(
-        "must be a path inside the `media/` folder, such as `2026/photo.jpg`, or an `https://` address"
+        "must be a path inside the `media/` folder, such as `2026/photo.jpg`, a medium of a library, such as \
+         `library:photos/2026/photo.jpg`, or an `https://` address"
     )]
-    FeaturedImage,
+    Media,
+    /// What begins with `library:` and names no medium (specs/037-media-references research R1).
+    #[error(
+        "must be `library:`, the name that `site.toml` gives a source, `/`, and the name of the medium with the \
+         service, such as `library:photos/2026/photo.jpg`"
+    )]
+    LibraryMedium,
+    /// A key that no medium written as a table has.
+    #[error("can only have `file`, `alt`, `decorative`, `caption`, `name`, `width`, and `height`")]
+    MediumKeys,
+    /// A key of a medium that is written as a table.
+    #[error("has a key `{key}` that {problem}")]
+    MediumKey {
+        /// The key.
+        key: &'static str,
+        /// What is wrong with its value.
+        problem: Box<InvalidValue>,
+    },
     /// A declared taxonomy named after a built-in taxonomy or a front-matter field.
     #[error("is the name of a built-in taxonomy or of a front-matter field")]
     ReservedTaxonomy {

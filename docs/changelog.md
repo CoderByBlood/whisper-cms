@@ -404,6 +404,19 @@
 - **Themes and child themes can show a component in their own way**, with a template `templates/components/<tag>.html`. Feeds and the built-in pages have the plain form.
 - Test files can test components, with `component`, and new plugins begin with one, `notice`.
 - The host interface is 0.3.13. Extensions made before run unchanged. The index has schema version 14: run `whisper rebuild-index`, or start the server.
+- **Pictures need a text**: every picture in content says what it shows, with `alt`, or that it tells a reader nothing. **A site with a picture that does neither is not valid any more**: `whisper validate` names each with its place. Write the
+  text between the brackets of `![…](…)`, and `featured_image = { file = "soup.jpg", alt = "…" }` or `decorative = true` in front matter. The same holds for the value of a component that shows a picture. See `docs/guide/content.md`.
+- **Files in `media/` that content names must be there**: a missing one is the problem `unknown-media`, with the nearest name.
+- **Posts, pages, and items of declared types have a `gallery` and `attachments`**, in their front matter. **Both are now reserved names**: a field or taxonomy can no longer have them. The search finds items by the texts of their media.
+- **Media with a service**: `[library.<name>]` in `site.toml` names a place outside the site, a plugin makes the addresses, and content writes `library:photos/2026/start.jpg`. Visitors load such media directly from the service, which the policy
+  must allow with `serve-media` and `media`. `whisper library list` lists the libraries and where they are used. See `docs/guide/media.md`.
+- **Plugins can provide media**, with a declaration and without code: `whisper extension new --media` begins one, and tests have `library`.
+- **Themes get media with their texts, sizes, and widths**: `item.picture`, `item.gallery`, `item.attachments`, and `item.media`, the filters `picture` and `file_size`, and `Medium` in Rust and AssemblyScript. `item.image` stays.
+- Pictures in `media/` get their width and height in the page, so the text does not jump while they load.
+- The default theme, now 0.1.3, and the built-in pages show the texts of pictures, galleries, and attachments. Run `whisper theme add` for it. **If a child of it has a copy of `templates/parts/item.html`**, it goes on without a gallery: add the line
+  `{%- include "parts/media" %}` from the new one. **If it has a copy of `templates/parts/words.html`**, add the new words `attachments`, `a-picture`, `a-sound`, and `a-video`.
+- The address that a front page had before is kept, as a redirect, also when only a page above it came or went.
+- The host interface is 0.3.14. Extensions made before run unchanged. The index has schema version 15: run `whisper rebuild-index`, or start the server.
 
 ## v0.0.1
 

@@ -109,6 +109,7 @@ fn ten_thousand_files_of_ten_kilobytes_are_checked_within_the_bound() {
             html: testkit::content::default_html(),
             language: None,
             components: domain::component::Components::NONE,
+            library: domain::media::Library::NONE,
         },
         None,
     );

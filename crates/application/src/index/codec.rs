@@ -12,7 +12,8 @@
 //! resolved, sorted and without repeats (specs/012-taxonomies research R5), then its custom
 //! fields by name, each value a tag byte and the value (specs/013-custom-content-types research
 //! R11), decoded through the declaration of its kind in the build record, then its address if it
-//! has one, as a presence byte and its segments (specs/014-permalinks-url-resolution research R8).
+//! has one, as a presence byte and its segments (specs/014-permalinks-url-resolution research R8),
+//! and what is known of the files in `media/` that it references (specs/037-media-references).
 //! A list is its length as four little-endian bytes, then its elements.
 
 use domain::address::{Address, FrontPage, PerPage, Permalinks, Segment, Structure, Target};
@@ -22,15 +23,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use domain::component::ComponentTag;
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
-    ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage,
-    FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldType, FieldValue, Fields, Page,
-    Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName,
-    TermPath, TypeSlug, VisibleFrom,
+    ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FieldDeclaration, FieldName,
+    FieldOptions, FieldRules, FieldType, FieldValue, Fields, Page, Post, Slug, Taxonomies,
+    Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath, TypeSlug,
+    VisibleFrom,
 };
 use domain::html::{Anchor, KeptUse, OutlineEntry, RenderedContent};
+use domain::media::{
+    Alt, Attachments, Gallery, LibraryName, LocalFacts, MediaText, Medium, PictureSize,
+};
 use domain::policy::IdentityName;
 use domain::redirect::{Declared, Destination, Holder, StoredRedirect};
-use domain::repository::CommitId;
+use domain::repository::{CommitId, RepositoryPath};
 use domain::search::Language;
 use domain::template::{Decimal, TemplateName, Value as Shown};
 use jiff::Timestamp;
@@ -39,11 +43,11 @@ use super::ports::{
     INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm, StoredContent,
     UsesNotShown,
 };
-use crate::configuration::{Node, Position, Value};
-use crate::content::fields::field_value;
+use crate::configuration::{Key, Node, Position, Value};
+use crate::content::fields::{field_value, written};
 
 /// The version of the record layout below; part of `INDEX_SCHEMA_VERSION`.
-const RECORD_VERSION: u8 = 6;
+const RECORD_VERSION: u8 = 7;
 const DATED: u8 = 0;
 const HIERARCHICAL: u8 = 1;
 const ALWAYS: u8 = 0;
@@ -56,6 +60,7 @@ const DECIMAL: u8 = 2;
 const BOOLEAN: u8 = 3;
 const DATE: u8 = 4;
 const LIST: u8 = 5;
+const TABLE: u8 = 6;
 // The tags of an address's target.
 const ITEM: u8 = 0;
 const TERM: u8 = 1;
@@ -81,6 +86,8 @@ const ELSEWHERE: u8 = 1;
 ///     dates: Dates::default(),
 ///     excerpt: None,
 ///     featured_image: None,
+///     gallery: domain::media::Gallery::default(),
+///     attachments: domain::media::Attachments::default(),
 ///     template: None,
 ///     terms: Assignments::default(),
 ///     fields: Fields::default(),
@@ -110,7 +117,9 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
     record.optional(written(dates.date()).as_deref());
     record.optional(written(dates.updated()).as_deref());
     record.optional(details.excerpt.as_ref().map(Excerpt::as_str));
-    record.optional(details.featured_image.as_ref().map(FeaturedImage::as_str));
+    record.media(details.featured_image.as_slice());
+    record.media(details.gallery.media());
+    record.media(details.attachments.media());
     record.optional(details.template.as_ref().map(TemplateName::as_str));
     match &item.item {
         ContentItem::Post(post) => record.byte(u8::from(post.sticky())),
@@ -140,6 +149,10 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
         record.text(term.path().as_str());
     }
     record.address(item.address.as_ref());
+    record.length(item.media.len());
+    for facts in &item.media {
+        record.facts(facts);
+    }
     record.text(&item.body);
     record.0
 }
@@ -170,11 +183,12 @@ pub fn decode_item(bytes: &[u8], types: &ContentTypes) -> Result<IndexedItem, In
         .map(Excerpt::new)
         .transpose()
         .map_err(invalid)?;
-    let featured_image = reader
-        .optional()?
-        .map(FeaturedImage::parse)
-        .transpose()
-        .map_err(invalid)?;
+    let featured_image = reader.media()?;
+    if featured_image.len() > 1 {
+        return Err(damaged("an item with more than one featured image"));
+    }
+    let gallery = Gallery::new(reader.media()?).map_err(invalid)?;
+    let attachments = Attachments::new(reader.media()?).map_err(invalid)?;
     let template = reader.optional()?.map(TemplateName::new);
     let template = template.transpose().map_err(invalid)?;
     // The assignments come after the kind-specific part and the visibility; they are read into
@@ -187,7 +201,9 @@ pub fn decode_item(bytes: &[u8], types: &ContentTypes) -> Result<IndexedItem, In
         author,
         dates,
         excerpt,
-        featured_image,
+        featured_image: featured_image.into_iter().next(),
+        gallery,
+        attachments,
         template,
         terms: Assignments::default(),
     };
@@ -234,6 +250,12 @@ pub fn decode_item(bytes: &[u8], types: &ContentTypes) -> Result<IndexedItem, In
         return Err(damaged("the terms are not sorted, or repeated"));
     }
     let address = reader.address()?;
+    let media = (0..reader.length()?)
+        .map(|_| reader.facts())
+        .collect::<Result<Vec<_>, _>>()?;
+    if !media.is_sorted_by(|a, b| a.path < b.path) {
+        return Err(damaged("the files are not sorted, or repeated"));
+    }
     let body = reader.text()?.to_owned();
     reader.end()?;
     Ok(IndexedItem {
@@ -242,6 +264,7 @@ pub fn decode_item(bytes: &[u8], types: &ContentTypes) -> Result<IndexedItem, In
         visible_from,
         terms,
         address,
+        media,
     })
 }
 
@@ -304,6 +327,8 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 ///     html: domain::html::PermittedHtml::built_in().digest(),
 ///     language: None,
 ///     components: domain::component::Components::NONE.digest(),
+///     library: domain::media::Library::NONE.digest(),
+///     from_library: std::collections::BTreeMap::new(),
 ///     not_shown: application::index::UsesNotShown::default(),
 ///     former_page_bases: Vec::new(),
 ///     digest: domain::configuration::Fingerprint::of(b"items"),
@@ -376,6 +401,12 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     record.0.extend_from_slice(build.redirects.as_bytes());
     record.0.extend_from_slice(build.html.as_bytes());
     record.0.extend_from_slice(build.components.as_bytes());
+    record.0.extend_from_slice(build.library.as_bytes());
+    record.length(build.from_library.len());
+    for (source, files) in &build.from_library {
+        record.text(source.as_str());
+        record.0.extend_from_slice(&files.to_le_bytes());
+    }
     let not_shown = build.not_shown;
     for count in [not_shown.mistakes, not_shown.missing] {
         record.0.extend_from_slice(&count.to_le_bytes());
@@ -460,6 +491,8 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     let redirects = Fingerprint::from_bytes(reader.array()?);
     let html = Fingerprint::from_bytes(reader.array()?);
     let components = Fingerprint::from_bytes(reader.array()?);
+    let library = Fingerprint::from_bytes(reader.array()?);
+    let from_library = reader.libraries()?;
     let not_shown = reader.uses_not_shown()?;
     let former_page_bases = reader.former_page_bases(&permalinks.page_base)?;
     let digest = Fingerprint::from_bytes(reader.array()?);
@@ -478,6 +511,8 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
         redirects,
         html,
         components,
+        library,
+        from_library,
         not_shown,
         former_page_bases,
         digest,
@@ -925,6 +960,7 @@ impl Record {
                 self.byte(DATE);
                 self.text(&date.to_string());
             }
+            FieldValue::Media(medium) => self.medium(medium),
             FieldValue::List(values) => {
                 self.byte(LIST);
                 self.length(values.len());
@@ -936,6 +972,62 @@ impl Record {
                 self.byte(TEXT);
                 self.text(&other.to_string());
             }
+        }
+    }
+
+    /// What is known of a file in `media/`: its path, its size, and its width and height, if they are known.
+    fn facts(&mut self, facts: &LocalFacts) {
+        self.text(facts.path.as_str());
+        self.0.extend_from_slice(&facts.bytes.to_le_bytes());
+        self.byte(u8::from(facts.pixels.is_some()));
+        if let Some(pixels) = facts.pixels {
+            for side in [pixels.width(), pixels.height()] {
+                self.0.extend_from_slice(&side.to_le_bytes());
+            }
+        }
+    }
+
+    /// `media`: their count, then each.
+    fn media(&mut self, media: &[Medium]) {
+        self.length(media.len());
+        for medium in media {
+            self.medium(medium);
+        }
+    }
+
+    /// A medium as the table that front matter can have: its keys, each with its value.
+    fn medium(&mut self, medium: &Medium) {
+        let reference = medium.reference().to_string();
+        let texts = [
+            ("file", Some(reference.as_str())),
+            ("alt", medium.alt().text()),
+            ("caption", medium.caption().map(MediaText::as_str)),
+            ("name", medium.name().map(ContentTitle::as_str)),
+        ];
+        let texts = texts
+            .into_iter()
+            .filter_map(|(key, text)| Some((key, text?)));
+        let texts: Vec<_> = texts.collect();
+        let decorative = *medium.alt() == Alt::Decorative;
+        let sizes = [("width", medium.width()), ("height", medium.height())];
+        let sizes = sizes
+            .into_iter()
+            .filter_map(|(key, size)| Some((key, size?)));
+        let sizes: Vec<_> = sizes.collect();
+        self.byte(TABLE);
+        self.length(texts.len() + usize::from(decorative) + sizes.len());
+        for (key, text) in texts {
+            self.text(key);
+            self.byte(TEXT);
+            self.text(text);
+        }
+        if decorative {
+            self.text("decorative");
+            self.value(&FieldValue::Boolean(true));
+        }
+        for (key, size) in sizes {
+            self.text(key);
+            self.value(&FieldValue::Integer(size.into()));
         }
     }
 
@@ -1098,6 +1190,19 @@ impl<'a> Reader<'a> {
             ));
         }
         Ok(custom)
+    }
+
+    /// In how many files each source of media is used.
+    fn libraries(&mut self) -> Result<BTreeMap<LibraryName, u64>, IndexError> {
+        let mut found = BTreeMap::new();
+        for _ in 0..self.length()? {
+            let source = LibraryName::new(self.text()?).map_err(invalid)?;
+            let files = u64::from_le_bytes(self.array()?);
+            if found.insert(source, files).is_some() {
+                return Err(damaged("a source of media is repeated"));
+            }
+        }
+        Ok(found)
     }
 
     fn uses_not_shown(&mut self) -> Result<UsesNotShown, IndexError> {
@@ -1336,8 +1441,49 @@ impl<'a> Reader<'a> {
                 })
                 .collect::<Result<Vec<_>, _>>()
                 .map(Value::Array),
+            TABLE => (0..self.length()?)
+                .map(|_| {
+                    let position = Position::new(1, 1);
+                    let name = self.text()?.to_owned();
+                    let value = self.value()?;
+                    Ok((Key { name, position }, Node { position, value }))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(Value::Table),
             _ => Err(damaged("an unknown kind of field value")),
         }
+    }
+
+    /// What [`Record::facts`] wrote.
+    fn facts(&mut self) -> Result<LocalFacts, IndexError> {
+        let path = RepositoryPath::new(self.text()?).map_err(invalid)?;
+        let bytes = u64::from_le_bytes(self.array()?);
+        let pixels = if self.flag()? {
+            let mut side = || self.array().map(|side| u64::from(u16::from_le_bytes(side)));
+            let pixels = PictureSize::new(side()?, side()?);
+            Some(pixels.ok_or_else(|| damaged("a picture without a width or height"))?)
+        } else {
+            None
+        };
+        Ok(LocalFacts {
+            path,
+            bytes,
+            pixels,
+        })
+    }
+
+    /// The media [`Record::media`] wrote.
+    fn media(&mut self) -> Result<Vec<Medium>, IndexError> {
+        (0..self.length()?)
+            .map(|_| {
+                let node = Node {
+                    position: Position::new(1, 1),
+                    value: self.value()?,
+                };
+                Medium::read(&written(&node))
+                    .map_err(|_| damaged("a record holds an invalid medium"))
+            })
+            .collect()
     }
 
     /// A value of a field of `field_type`, a list when `list`, under `rules`.

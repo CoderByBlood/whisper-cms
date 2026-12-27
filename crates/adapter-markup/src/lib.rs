@@ -1,7 +1,7 @@
 //! The markup adapter: turns the Markdown of an item's body into safe HTML behind the
 //! `ContentMarkup` port (specs/016-content-rendering research R4), and says what of a plugin's HTML
 //! may be put into a page, and where, behind the `InsertionMarkup` port. It also checks finished feeds, behind the
-//! `FeedMarkup` port.
+//! `FeedMarkup` port, and reads the width and height of pictures, behind the `PictureReader` port.
 //!
 //! 1. `markdown` converts Markdown to HTML. Only this step knows Markdown.
 //! 2. `limits` refuses HTML that takes out of proportion long to read, and `finish` resolves its
@@ -17,6 +17,7 @@ mod finish;
 mod insertion;
 mod limits;
 mod markdown;
+mod pictures;
 mod sanitize;
 mod tags;
 
@@ -121,8 +122,11 @@ impl ContentMarkup for Markdown {
             }
             Read::Plain(tokens) => tokens,
         };
-        let mut asked = |written: &str, used| source.address(None, written, used);
-        let resolved = finish::resolve(tokens, permitted, &mut asked);
+        let mut answers = finish::Answers {
+            document: None,
+            source: &mut source,
+        };
+        let resolved = finish::resolve(tokens, permitted, &mut answers);
         let (html, outline) = sanitize::sanitize(&resolved, permitted);
         Ok(Rendered {
             content: RenderedContent {

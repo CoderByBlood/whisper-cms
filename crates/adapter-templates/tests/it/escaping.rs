@@ -25,12 +25,12 @@ fn render(text: &str) -> Result<String, Vec<ProblemCode>> {
 }
 
 /// The same with the value `x`. A rendering that stops has no codes.
-fn render_with(text: &str, x: &Value) -> Result<String, Vec<ProblemCode>> {
+pub fn render_with(text: &str, x: &Value) -> Result<String, Vec<ProblemCode>> {
     render_as("page", text, x)
 }
 
 /// The same for the template called `name`.
-fn render_as(name: &str, text: &str, x: &Value) -> Result<String, Vec<ProblemCode>> {
+pub fn render_as(name: &str, text: &str, x: &Value) -> Result<String, Vec<ProblemCode>> {
     let name = TemplateName::new(name).map_err(|_| Vec::new())?;
     let file = name.file();
     let sources = [TemplateSource {

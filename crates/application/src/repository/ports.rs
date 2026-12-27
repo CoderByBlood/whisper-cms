@@ -80,6 +80,32 @@ pub enum ChangedPath {
     Refused(String),
 }
 
+/// The first bytes of a file, and how many it has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Beginning {
+    /// The first bytes: as many as were asked for, or all of a shorter file.
+    pub bytes: Vec<u8>,
+    /// The size of the whole file in bytes.
+    pub whole: u64,
+}
+
+impl Beginning {
+    /// The beginning of the file with `bytes`, of at most `most` bytes.
+    ///
+    /// ```
+    /// use application::repository::Beginning;
+    ///
+    /// let beginning = Beginning::of(b"soup".to_vec(), 2);
+    /// assert_eq!((beginning.bytes, beginning.whole), (b"so".to_vec(), 4));
+    /// ```
+    #[must_use]
+    pub fn of(mut bytes: Vec<u8>, most: usize) -> Self {
+        let whole = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        bytes.truncate(most);
+        Self { bytes, whole }
+    }
+}
+
 /// One site repository.
 pub trait SiteRepository {
     /// The commit `branch` points to, if the branch exists.
@@ -240,6 +266,20 @@ pub trait SiteRepository {
         path: &RepositoryPath,
         limit: u64,
     ) -> Result<Vec<u8>, TreeReadError>;
+
+    /// The first bytes of the file at `path` in `commit`'s tree, at most `most`, and its size. They are the
+    /// same however the repository keeps the file, and only one that Git keeps as its difference from another
+    /// is unpacked whole. Links, directories, and submodules are refused.
+    ///
+    /// # Errors
+    ///
+    /// [`TreeReadError::NotFound`], [`TreeReadError::NotAFile`], and [`TreeReadError::Git`].
+    fn beginning(
+        &self,
+        commit: &CommitId,
+        path: &RepositoryPath,
+        most: usize,
+    ) -> Result<Beginning, TreeReadError>;
 
     /// The commits of `tip`'s own line, oldest first: the commit its first parents lead back to,
     /// and so on to `tip`. A merged branch is not part of it (specs/015-redirects research R3).

@@ -30,7 +30,7 @@ use domain::extension::{
     Access, Capability, Ending, EntryPoint, EventName, InvocationLimits, Manifest, PackageLimits,
     PackagePath, RequestBudget,
 };
-use domain::media::{MediaPath, same_name};
+use domain::media::{Library, MediaPath, same_name};
 use domain::proposal::{Decision, Detour};
 use domain::setting::{FileValues, Settings};
 use domain::template::Value;
@@ -108,6 +108,8 @@ pub struct TrialSite<'a, E, I, K, P> {
     pub site: &'a SiteConfiguration,
     /// The components of its content.
     pub components: &'a Components,
+    /// The sources of media that it names.
+    pub library: &'a Library,
     /// Keeps what was rendered.
     pub rendered: &'a K,
     /// Reads the bodies of its items.
@@ -137,6 +139,7 @@ impl<E, I, K, P> TrialSite<'_, E, I, K, P> {
             index: self.index,
             site: self.site,
             components: self.components,
+            library: self.library,
             about,
             rendered: self.rendered,
             markup: self.markup,
@@ -738,7 +741,7 @@ fn access<L, T>(
         // The code of a parent knows nothing of the settings of a child.
         Some(theme) => {
             let values = trial.settings.values.over(&theme.defaults);
-            Settings::new(&manifest.settings, &values, base).ok()
+            Settings::new(&manifest.settings, &values, base, Library::NONE).ok()
         }
     };
     Some(match settings.filter(|_| !manifest.settings.is_empty()) {

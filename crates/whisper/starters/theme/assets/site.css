@@ -264,6 +264,18 @@ aside .text ul {
   flex: 1 1 12rem;
 }
 
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+.gallery figure {
+  margin: 0;
+}
+
 img,
 video {
   max-width: 100%;

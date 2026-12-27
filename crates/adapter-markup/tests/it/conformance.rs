@@ -2,7 +2,7 @@
 //! `Feeds` the `FeedMarkup` contract.
 
 use adapter_markup::{Feeds, Insertions, Markdown};
-use testkit::conformance::{feed_markup, insertion_markup, markup};
+use testkit::conformance::{feed_markup, insertion_markup, markup, picture_reader};
 
 #[test]
 fn markdown_honors_the_contract() {
@@ -14,6 +14,11 @@ fn insertions_honor_the_contract() {
     assert_eq!(insertion_markup::check(&Insertions), Ok(()));
     // What makes pages checks HTML in the same way.
     assert_eq!(insertion_markup::check(&Markdown), Ok(()));
+}
+
+#[test]
+fn pictures_honor_the_contract() {
+    assert_eq!(picture_reader::check(&Markdown), Ok(()));
 }
 
 #[test]

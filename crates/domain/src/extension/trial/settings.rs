@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use super::{Difference, Trial};
 use crate::configuration::BaseAddress;
+use crate::media::Library;
 use crate::setting::{FileValues, SettingDeclarations, Settings, Unresolved};
 
 /// The settings of a test, checked against the manifest.
@@ -53,7 +54,12 @@ impl Trial {
         base: &BaseAddress,
     ) -> Result<Settings, Unsettled> {
         let mut refused = self.settings.refused.clone();
-        let settled = Settings::new(declared, &self.settings.values.over(child), base);
+        let settled = Settings::new(
+            declared,
+            &self.settings.values.over(child),
+            base,
+            Library::NONE,
+        );
         // What is refused has no value either, which is no news.
         let known: BTreeSet<_> = refused.iter().map(|one| root(&one.setting)).collect();
         let more: Vec<_> = match &settled {

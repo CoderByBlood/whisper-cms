@@ -22,6 +22,7 @@ use crate::children;
 use crate::cli::ExtensionBuildArgs;
 use crate::component;
 use crate::instance::current_directory;
+use crate::library;
 use crate::parent::{self, Found};
 use crate::report::ExitStatus;
 use crate::validate::notices_json;
@@ -116,6 +117,7 @@ fn text(report: &BuildReport, parent: Option<&Found>) -> String {
     text.push_str(&services::lines_of(manifest, None));
     text.push_str(&places::widgets_of([manifest]));
     text.push_str(&component::lines_of([manifest]));
+    text.push_str(&library::lines_of(manifest));
     text.push_str(&routes_of(manifest));
     text.push_str(&refusals(manifest));
     if manifest.kind == ExtensionKind::Theme {
@@ -158,6 +160,7 @@ fn manifest_json(manifest: &Manifest) -> Value {
         "services": services::json_of(manifest, None),
         "widgets": places::json_of(manifest.widgets.all()),
         "components": component::json_of(manifest),
+        "media": library::json_of(manifest),
         "tells_of_visitors": manifest.tells_of_visitors(),
         "routes": manifest.routes.as_ref().map_or_default(|routes| {
             routes.all().iter().map(ToString::to_string).collect::<Vec<_>>()

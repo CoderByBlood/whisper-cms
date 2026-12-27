@@ -9,11 +9,13 @@ use std::path::Path;
 use application::configuration::ProblemCode;
 use application::extensions::{Notice, NoticeCode, check_installed, grant_advice, review_grants};
 use domain::extension::{
-    Capability, ExtensionKind, ExtensionVersion, HostRequirement, Manifest, Need,
+    Capability, ExtensionKind, ExtensionVersion, HostRequirement, Manifest, Need, ShownText,
 };
+use domain::media::{MediaHosts, MediaProvider, ProviderValues};
 use domain::policy::{Grants, PolicySet};
 use domain::proposal::ScriptSources;
 use domain::service::{Service, ServiceGrant, ServiceGrants, ServiceHost, Services};
+use domain::setting::SettingName;
 use testkit::fakes::FakePackageFiles;
 use testkit::packages::Package;
 
@@ -203,6 +205,46 @@ fn the_lines_that_grant_scripts_name_their_addresses() {
         lines(&some, &wanted),
         format!("{all}scripts = [\"https://own.example/\"]")
     );
+}
+
+/// specs/037-media-references research R14: the lines name the hosts of media that the site grants already, else those
+/// of the plugin, with what to do about a value in one.
+#[test]
+fn the_lines_that_grant_media_name_their_hosts() {
+    let lines = |policy: &PolicySet, address: &str| {
+        let about = |text: &str| ShownText::new(text, ShownText::DESCRIPTION).unwrap();
+        let account = SettingName::new("account").unwrap();
+        let values = address.contains("{account}").then(|| (account, about("x")));
+        let values = ProviderValues::new(values.into_iter().collect()).unwrap();
+        let requests = [
+            (Capability::Log, Need::Required),
+            (Capability::ServeMedia, Need::Required),
+        ];
+        let mut manifest = requesting(&requests, &[]);
+        manifest.media = Some(MediaProvider::new(about("x"), values, address, None).unwrap());
+        let advice = grant_advice(policy, &manifest).unwrap();
+        let (_, lines) = advice.lines.split_once("\"serve-media\"]\n").unwrap();
+        lines.to_owned()
+    };
+    let own = "https://{account}.a.example/{name}";
+    assert_eq!(
+        lines(&granting(&[]), own),
+        "# Write what your site gives in `site.toml` in place of each name in braces.\n\
+         media = [\"{account}.a.example\"]"
+    );
+    assert_eq!(
+        lines(&granting(&[]), "https://a.example/{name}"),
+        "media = [\"a.example\"]"
+    );
+    let some = Grants::with_media(
+        extension("acme/a"),
+        vec![Capability::ServeMedia],
+        ScriptSources::default(),
+        ServiceGrants::default(),
+        MediaHosts::new(&["b.a.example"]).unwrap(),
+    );
+    let some = granting(&[]).with_grants(vec![some.unwrap()]).unwrap();
+    assert_eq!(lines(&some, own), "media = [\"b.a.example\"]");
 }
 
 /// A policy that grants `acme/a` the services at `hosts`, the second of each with whether it may be

@@ -5,8 +5,12 @@ use std::fmt;
 use std::path::Path;
 
 use application::configuration::{Key, Node, Position, Problem, Value};
-use application::extensions::{ToolchainError, component_declarations, declarations};
+use application::extensions::{
+    ToolchainError, component_declarations, declarations, media_declaration,
+};
 use domain::component::OfferedComponents;
+use domain::extension::project::{Language, Setting};
+use domain::media::MediaProvider;
 use domain::setting::SettingDeclarations;
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Unexpected, Visitor};
 
@@ -101,23 +105,48 @@ pub fn declared(all: Vec<(Key, Node)>) -> Result<SettingDeclarations, String> {
     })
 }
 
-/// The components that were `read`, which the project has as `setting`, or what is wrong with them.
-pub fn components(
+/// What a project says about its components and media, each as it was read, if it is there.
+#[derive(Default)]
+pub struct Said {
+    /// The components.
+    pub components: Option<serde_json::Result<Ordered>>,
+    /// The media.
+    pub media: Option<serde_json::Result<Ordered>>,
+}
+
+impl Said {
+    /// Both as a project in `language` has them, or what is wrong with one.
+    pub fn check(
+        self,
+        language: Language,
+    ) -> Result<(OfferedComponents, Option<MediaProvider>), ToolchainError> {
+        let source = |setting: Setting| setting.source(language);
+        let components = source(Setting::Components);
+        let components = said(components, self.components, component_declarations)?;
+        let media = said(source(Setting::Media), self.media, media_declaration)?;
+        Ok((components.unwrap_or_default(), media))
+    }
+}
+
+/// What `check` makes of what was `read`, which the project has as `setting`, or what is wrong with it.
+fn said<T>(
     setting: &str,
     read: Option<serde_json::Result<Ordered>>,
-) -> Result<OfferedComponents, ToolchainError> {
+    check: impl FnOnce(&Path, &str, &Node) -> Result<T, Vec<Problem>>,
+) -> Result<Option<T>, ToolchainError> {
     let refused = |reason: String| ToolchainError::Refused { reason };
     let Some(read) = read else {
-        return Ok(OfferedComponents::default());
+        return Ok(None);
     };
     let Ordered(value) = read.map_err(|error| refused(format!("`{setting}`: {error}")))?;
-    component_declarations(Path::new(""), setting, &node(value)).map_err(|problems| {
+    let checked = check(Path::new(""), setting, &node(value));
+    checked.map(Some).map_err(|problems| {
         let problems: Vec<_> = problems.iter().map(told).collect();
         refused(problems.join("\n"))
     })
 }
 
-/// A `package.json`, as far as it is about components, in its order.
+/// A `package.json`, as far as it is about components and media, in its order.
 #[derive(serde::Deserialize)]
 struct Package {
     whispercms: Ours,
@@ -127,14 +156,22 @@ struct Package {
 #[derive(serde::Deserialize)]
 struct Ours {
     components: Option<Ordered>,
+    media: Option<Ordered>,
 }
 
-/// The components in the `package.json` with `text`, in its order, if it has any.
-pub fn in_package(text: &[u8]) -> Option<serde_json::Result<Ordered>> {
+/// What the `package.json` with `text` says about components and media, in its order.
+pub fn in_package(text: &[u8]) -> Said {
     let package: serde_json::Result<Package> = serde_json::from_slice(text);
-    package
-        .map(|package| package.whispercms.components)
-        .transpose()
+    match package {
+        Ok(Package { whispercms }) => Said {
+            components: whispercms.components.map(Ok),
+            media: whispercms.media.map(Ok),
+        },
+        Err(error) => Said {
+            components: Some(Err(error)),
+            media: None,
+        },
+    }
 }
 
 /// `problem` in a line.

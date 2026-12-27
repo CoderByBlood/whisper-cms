@@ -6,6 +6,7 @@ use domain::content::{
     FieldDeclaration, FieldName, FieldOptions, FieldProblem, FieldRules, FieldType, FieldValue,
     NotOfType, Written,
 };
+use domain::media::Library;
 use domain::setting::{
     About, Color, FileValues, GroupField, Reading, Refusal, SettingAddress, SettingDeclaration,
     SettingDeclarations, SettingName, SettingType, Settings, Source, Unresolved,
@@ -193,7 +194,7 @@ fn given(of: SettingType, list: bool, written: &Written<'_>) -> Result<String, I
     Ok(match declared.check(written) {
         Ok(value) => value.map_or_else(
             || "nothing".to_owned(),
-            |value| domain::theme::to_json(&value.given(&base), ""),
+            |value| domain::theme::to_json(&value.given(&base, Library::NONE), ""),
         ),
         Err(problems) => {
             let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
@@ -480,7 +481,8 @@ fn an_entry_of_a_group_has_the_defaults_of_its_fields() -> TestResult {
     ]);
     let (values, problems) = shop()?.read(&[("currency", text("EUR")), ("rates", entries)]);
     assert_eq!(problems, []);
-    let settings = Settings::new(&shop()?, &values, &base()?).map_err(|_| InvalidValue::Empty)?;
+    let settings = Settings::new(&shop()?, &values, &base()?, Library::NONE)
+        .map_err(|_| InvalidValue::Empty)?;
     assert_eq!(
         settings.read("rates"),
         Reading::Value(
@@ -592,7 +594,7 @@ fn the_value_of_the_environment_comes_first_then_the_shared_one_then_the_default
     let own = file(&[("days", Written::Integer(1)), countries(&["US", "CA"])]);
     let empty = file(&[("rates", Written::List(vec![]))]);
     let settings = |values: &FileValues| {
-        Settings::new(&shop, values, &base()?).map_err(|_| InvalidValue::Empty)
+        Settings::new(&shop, values, &base()?, Library::NONE).map_err(|_| InvalidValue::Empty)
     };
     let days = |values: &FileValues| -> Result<String, InvalidValue> {
         Ok(format!("{:?}", settings(values)?.read("days")))
@@ -639,12 +641,13 @@ fn the_value_of_the_environment_comes_first_then_the_shared_one_then_the_default
 fn settings_are_read_by_name() -> TestResult {
     let shop = shop()?;
     let base = base()?;
-    let missing = Settings::new(&shop, &FileValues::default(), &base);
+    let missing = Settings::new(&shop, &FileValues::default(), &base, Library::NONE);
     let currency = SettingName::new("currency")?;
     assert_eq!(missing, Err(Unresolved::Missing(vec![currency])));
 
     let (values, _) = shop.read(&[("currency", text("EUR"))]);
-    let settings = Settings::new(&shop, &values, &base).map_err(|_| InvalidValue::Empty)?;
+    let settings =
+        Settings::new(&shop, &values, &base, Library::NONE).map_err(|_| InvalidValue::Empty)?;
     assert_eq!(settings.read("currency"), Reading::Value("\"EUR\""));
     assert_eq!(settings.read("note"), Reading::NoValue);
     assert_eq!(settings.read("curency"), Reading::Unknown);
@@ -664,7 +667,8 @@ fn settings_are_read_by_name() -> TestResult {
     );
 
     let (other, _) = shop.read(&[("currency", text("USD"))]);
-    let other = Settings::new(&shop, &other, &base).map_err(|_| InvalidValue::Empty)?;
+    let other =
+        Settings::new(&shop, &other, &base, Library::NONE).map_err(|_| InvalidValue::Empty)?;
     assert_ne!(settings, other);
     assert_eq!(settings, settings.clone());
     Ok(())
@@ -694,7 +698,7 @@ fn all_values_together_take_at_most_64_kib() -> TestResult {
             .collect();
         let (values, problems) = declared.read(&given);
         assert_eq!(problems, []);
-        Ok(Settings::new(&declared, &values, &base()?).map(|all| all.json().len()))
+        Ok(Settings::new(&declared, &values, &base()?, Library::NONE).map(|all| all.json().len()))
     };
     assert_eq!(sized(65_536)?, Ok(65_536));
     assert_eq!(sized(65_537)?, Err(Unresolved::TooLarge(65_537)));

@@ -23,7 +23,7 @@ const fn entry_kind(kind: GixKind) -> EntryKind {
 }
 
 /// A failure to read the repository.
-fn git(error: impl ToString) -> TreeReadError {
+pub fn git(error: impl ToString) -> TreeReadError {
     TreeReadError::Git(damaged(error))
 }
 
@@ -165,11 +165,22 @@ pub fn read(
     path: &RepositoryPath,
     limit: u64,
 ) -> Result<Vec<u8>, TreeReadError> {
+    file(repository, last, commit, path).and_then(|id| content(repository, id, limit))
+}
+
+/// The file `path` in `commit`; what is something else is refused.
+pub fn file(
+    repository: &gix::Repository,
+    last: &RefCell<Option<LastDirectory>>,
+    commit: &CommitId,
+    path: &RepositoryPath,
+) -> Result<gix::ObjectId, TreeReadError> {
     let (id, kind) = LastDirectory::locate(last, repository, commit, path)?;
-    if !matches!(kind, GixKind::Blob | GixKind::BlobExecutable) {
-        return Err(TreeReadError::NotAFile(entry_kind(kind)));
+    if matches!(kind, GixKind::Blob | GixKind::BlobExecutable) {
+        Ok(id)
+    } else {
+        Err(TreeReadError::NotAFile(entry_kind(kind)))
     }
-    content(repository, id, limit)
 }
 
 /// The bytes of the file `blob`, refusing one over `limit` bytes as [`read`] does.

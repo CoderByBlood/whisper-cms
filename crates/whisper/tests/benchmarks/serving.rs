@@ -183,6 +183,7 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
         index: site.index().open().map_err(text)?,
         site: site.configuration()?,
         components: domain::component::Components::default(),
+        library: domain::media::Library::default(),
         about: AboutSite::default(),
         files: CommitFiles::open(&path, &commit, &folder.join("media")).map_err(text)?,
         rendered: MemoryItems::new(RENDERED_BYTES),

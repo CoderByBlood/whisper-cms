@@ -259,7 +259,7 @@ fn push_sort_bytes(bytes: &mut Vec<u8>, value: &FieldValue) {
         }
         FieldValue::Choice(value) => text(bytes, 7, value),
         FieldValue::Address(value) => text(bytes, 8, value),
-        FieldValue::Media(media) => text(bytes, 9, media.as_str()),
+        FieldValue::Media(media) => text(bytes, 9, &media.reference().to_string()),
         FieldValue::Reference(id) => {
             bytes.push(10);
             match id.kind() {

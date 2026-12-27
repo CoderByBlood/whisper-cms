@@ -20,6 +20,25 @@
     return dark === (mode === "dark") ? [] : ["the browser does not show it in " + mode + " mode"];
   }
 
+  // What a telephone loads of each picture that `page` offers in several widths: at most a third of the pixels of
+  // the widest. The pages are shown with the three dots to a pixel that telephones have.
+  function heavy(page) {
+    const problems = [];
+    for (const image of page.images) {
+      const all = image.srcset.split(", ").map(function (one) {
+        const at = one.lastIndexOf(" ");
+        return { address: one.slice(0, at), width: parseInt(one.slice(at + 1), 10) };
+      });
+      const widest = Math.max(...all.map((one) => one.width));
+      const taken = all.find((one) => one.address === image.currentSrc);
+      if (!image.srcset || widest < 2000) continue;
+      if (!taken) problems.push("none of the widths of the picture is loaded: " + image.outerHTML);
+      else if (3 * taken.width * taken.width > widest * widest)
+        problems.push("a telephone loads the picture with " + taken.width + " pixels: " + image.outerHTML);
+    }
+    return problems;
+  }
+
   async function look(name, html, width, mode) {
     const builtIn = name.startsWith("built-in ");
     const frame = document.createElement("iframe");
@@ -37,6 +56,7 @@
     const within = frame.contentWindow.innerWidth;
     const needed = page.documentElement.scrollWidth;
     if (needed > within) problems.push("the page is " + needed + " pixels wide in a frame of " + within);
+    if (width < 400) problems.push(...heavy(page));
     const script = page.createElement("script");
     script.textContent = checker;
     page.head.append(script);

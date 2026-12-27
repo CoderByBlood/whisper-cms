@@ -96,6 +96,15 @@ pub(crate) fn fields<'s>(items: &[Item<'s>], value: &str) -> Vec<(usize, &'s str
     read.collect()
 }
 
+/// Whether an output or a tag of `items` has `word` as a name or as a whole text.
+pub(crate) fn names(items: &[Item<'_>], word: &str) -> bool {
+    { inside(items).flatten() }.any(|token| match token.kind {
+        Kind::Name(name) => name == word,
+        Kind::Text { text, .. } => text == word,
+        _ => false,
+    })
+}
+
 /// Whether the tag with `tokens` gives a value the name `value`.
 fn gives(tokens: &[Token<'_>], value: &str) -> bool {
     let mut kinds = tokens.iter().map(|token| token.kind);
@@ -851,6 +860,9 @@ fn expression(tokens: &[Token<'_>], used: Use, at: usize, found: &mut Vec<Found>
             found.push(Found::new(code, token.at, message, help));
         }
         match token.kind {
+            Kind::Op("(") if follows(tokens, index, &[Kind::Op("|"), Kind::Name("picture")]) => {
+                brackets.push(PICTURE);
+            }
             Kind::Op(open @ ("(" | "[" | "{")) => brackets.push(open),
             Kind::Op(")" | "]" | "}") => {
                 brackets.pop();
@@ -874,6 +886,19 @@ fn unfinished<'s>(kind: Kind<'s>, next: Option<Kind<'s>>) -> Option<&'s str> {
     let closes = matches!(next, Some(Kind::Op(")" | "]" | "}")));
     let left = next.is_none() || (closes && !matches!(operator, "," | "(" | "["));
     left.then_some(operator)
+}
+
+/// The bracket of the arguments of the filter `picture`, the only one whose arguments have names.
+const PICTURE: &str = "|picture(";
+
+/// Whether the tokens just before `index` are `kinds`.
+fn follows(tokens: &[Token<'_>], index: usize, kinds: &[Kind<'_>]) -> bool {
+    let before = tokens.get(..index).unwrap_or_default().iter();
+    before
+        .map(|token| token.kind)
+        .rev()
+        .take(kinds.len())
+        .eq(kinds.iter().rev().copied())
 }
 
 type Rule = Option<(ProblemCode, String, &'static str)>;
@@ -925,6 +950,21 @@ fn rule(
             "slices are not offered in templates".to_owned(),
             "use `first`, `last`, or `truncate`",
         ),
+        Kind::Op("=") if brackets.last() == Some(&PICTURE) => {
+            let named = |name: &&str| {
+                let name = Kind::Name(name);
+                follows(tokens, index, &[Kind::Op("("), name])
+                    || follows(tokens, index, &[Kind::Op(","), name])
+            };
+            if ["sizes", "class", "loading"].iter().any(named) {
+                None
+            } else {
+                unknown(
+                    "`picture` has no such argument".to_owned(),
+                    "it has `sizes`, `class`, and `loading`, as in `{{ item.picture|picture(class=\"wide\") }}`",
+                )
+            }
+        }
         Kind::Op("=") => unknown(
             "named arguments are not offered in templates".to_owned(),
             "give arguments in order",

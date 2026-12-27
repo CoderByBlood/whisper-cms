@@ -22,7 +22,13 @@ pub(super) struct Compiled<T> {
     pub(super) problems: Vec<Problem>,
     /// What the theme's author may want to know.
     pub(super) notices: Vec<Notice>,
+    /// Those of [`MEDIA_LISTS`] that no template names.
+    pub(super) never_named: Vec<&'static str>,
 }
+
+/// The lists of media that an item has on its own page, as templates find them
+/// (specs/037-media-references/contracts/host-interface.md).
+pub(crate) const MEDIA_LISTS: [&str; 2] = ["gallery", "attachments"];
 
 impl<T> Compiled<T> {
     const fn nothing(problems: Vec<Problem>) -> Self {
@@ -30,6 +36,7 @@ impl<T> Compiled<T> {
             templates: None,
             problems,
             notices: Vec::new(),
+            never_named: Vec::new(),
         }
     }
 }
@@ -112,6 +119,7 @@ pub(super) fn compile_templates<E: TemplateEngine>(
             }
             Compiled {
                 notices,
+                never_named: engine.never_named(&compiled, &MEDIA_LISTS),
                 templates: Some(compiled),
                 problems,
             }

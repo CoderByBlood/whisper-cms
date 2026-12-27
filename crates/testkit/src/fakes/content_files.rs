@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use application::configuration::ReadError;
 use application::content::{ContentEntry, ContentFiles, EntryKind};
+use application::repository::Beginning;
 
 /// What the fake holds at a path.
 #[derive(Clone, Debug)]
@@ -145,5 +146,10 @@ impl ContentFiles for FakeContentFiles {
                 reason: "it is not a file".to_owned(),
             }),
         }
+    }
+
+    fn beginning(&self, path: &Path, most: usize) -> Result<Beginning, ReadError> {
+        let bytes = self.read(path, u64::MAX)?;
+        Ok(Beginning::of(bytes, most))
     }
 }

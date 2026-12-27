@@ -256,7 +256,7 @@ fn written(value: &SettingValue, dates: &[&str], name: &str) -> String {
         One::Text(text) if dates.contains(&name) => text.clone(),
         One::Text(text) => quoted(text),
         One::Field(value) => bound(value),
-        One::Media(path) => quoted(path.as_str()),
+        One::Media(reference) => quoted(&reference.to_string()),
         One::OnSite(path) => quoted(path.as_str()),
     };
     match &value.0 {

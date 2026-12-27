@@ -7,7 +7,7 @@ use domain::address::{Malformed, RequestPath, Resolution, Target};
 use domain::component::Components;
 use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::feed::{Feed, FeedFormat, FeedOf};
-use domain::media::MediaPath;
+use domain::media::{Library, MediaPath};
 use domain::proposal::Detour;
 use domain::redirect::Destination;
 use domain::search::Typed;
@@ -40,6 +40,8 @@ pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> {
     pub site: SiteConfiguration,
     /// The components of its plugins.
     pub components: Components,
+    /// The sources of media that it names.
+    pub library: Library,
     /// What is told of the site as a whole.
     pub about: AboutSite,
     /// The media files and assets of the commit.
@@ -64,6 +66,7 @@ impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> ServedSite<I, F, K, P, M, 
             index: &self.index,
             site: &self.site,
             components: &self.components,
+            library: &self.library,
             about: &self.about,
             rendered: &self.rendered,
             markup: &self.markup,

@@ -9,6 +9,7 @@ use domain::component::Components;
 use domain::configuration::SiteConfiguration;
 use domain::content::{ContentId, ContentKind, VisibleFrom};
 use domain::html::RenderedContent;
+use domain::media::Library;
 use domain::search::{SearchTerms, Typed};
 use domain::template::Value;
 use jiff::Timestamp;
@@ -71,6 +72,8 @@ pub struct SiteView<'a, I, K, P, M> {
     pub site: &'a SiteConfiguration,
     /// The components of the plugins that are loaded.
     pub components: &'a Components,
+    /// The sources of media that the site names.
+    pub library: &'a Library,
     /// What is told of it as a whole.
     pub about: &'a AboutSite,
     /// What was rendered and counted before.
@@ -233,7 +236,9 @@ where
         self.visitors()
             .render_noting(
                 self.markup,
-                SiteRules::of(self.site).with_components(self.components),
+                SiteRules::of(self.site)
+                    .with_components(self.components)
+                    .with_library(self.library),
                 item,
             )
             .map_err(AnswerError::from)

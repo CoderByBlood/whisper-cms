@@ -1,7 +1,8 @@
 //! Values as a file has them, before they are checked against a declaration.
 
-use super::{ContentDate, Decimal, FeaturedImage, FieldText, FieldType, FieldValue};
+use super::{ContentDate, Decimal, FieldText, FieldType, FieldValue};
 use crate::configuration::InvalidValue;
+use crate::media::Medium;
 
 /// A value as TOML, YAML, or JSON writes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,7 +85,7 @@ impl FieldType {
             (Self::Date, Written::Date(text)) => ContentDate::parse(text).map(FieldValue::Date),
             (Self::Choice, Written::Text(text)) => Ok(FieldValue::Choice((*text).to_owned())),
             (Self::Address, Written::Text(text)) => FieldValue::address(text),
-            (Self::Media, Written::Text(text)) => FeaturedImage::parse(text).map(FieldValue::Media),
+            (Self::Media, _) => return Medium::read(written).map(FieldValue::Media),
             _ => return Err(NotOfType::WrongType),
         }
         .map_err(NotOfType::Invalid)

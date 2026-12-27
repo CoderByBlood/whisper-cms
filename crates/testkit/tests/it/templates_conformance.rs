@@ -123,6 +123,13 @@ impl TemplateEngine for Broken {
         };
         FakeTemplates::default().fields_read(&templates.0, value)
     }
+
+    fn never_named<'w>(&self, templates: &Self::Templates, words: &[&'w str]) -> Vec<&'w str> {
+        if self.rule == Rule::Fields {
+            return words.to_vec();
+        }
+        FakeTemplates::default().never_named(&templates.0, words)
+    }
 }
 
 impl Broken {

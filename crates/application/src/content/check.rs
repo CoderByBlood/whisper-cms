@@ -5,6 +5,7 @@ use super::front_page::unknown_pages;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use domain::component::{Components, Found};
 use domain::content::{
@@ -12,17 +13,21 @@ use domain::content::{
     ContentType, ContentTypes, MAX_PAGE_LEVELS, PatternName, Taxonomies, Taxonomy, TaxonomySlug,
     Term, TermConflict, TermPath, TermPlace, TermReason, TermSet,
 };
+use domain::media::{Library, LibraryName};
 use domain::policy::{IdentityName, PolicySet};
 
 use super::links::{FileLinks, FoundInBody, body_problems, unknown_links};
+use super::media::{Wanted, in_front, not_there};
+use super::media_files::{MediaFiles, MediaFolder};
 use super::patterns::{PATTERNS_DIRECTORY, Patterns, identify_pattern};
 use super::split::split;
 use super::terms::{TAXONOMIES_DIRECTORY, term_file};
-use super::validate::{Places, SiteRules, inspect};
+use super::validate::{Places, SiteRules, inspect, moved};
 use super::{ContentEntry, ContentFiles, EntryKind, Formats, FrontMatter};
 use super::{KIND_LABELS, kind_label};
 use crate::configuration::walk::{shown, suggestion};
 use crate::configuration::{Invalid, Position, Problem, ProblemCode, ReadError};
+use crate::extensions::Notice;
 use crate::markup::{ContentMarkup, FoundUse, Used};
 use crate::repository::READ_LIMIT;
 use crate::telemetry::catalogue::CONTENT_ITEMS;
@@ -56,8 +61,34 @@ pub struct CheckedContent {
     /// The bodies that use components or patterns, and what they use, in path order. A mistake in it is no problem
     /// here, as it must never keep a site from being served.
     pub uses: Vec<Document>,
+    /// What is worth knowing of the media.
+    pub notices: Vec<Notice>,
+    /// The files in `media/`, if the content names one of them (specs/037-media-references research R4).
+    pub media: Option<Arc<MediaFiles>>,
+    /// Every use of a source of media, in path order (specs/037-media-references research R8).
+    pub from_library: Vec<FromLibrary>,
     /// Every problem, grouped by file in path order, if there is any.
     pub invalid: Option<Invalid>,
+}
+
+/// A use of a source of media.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FromLibrary {
+    /// The source.
+    pub source: LibraryName,
+    /// The file that names it, from the top of the repository.
+    pub path: String,
+    /// Where it does.
+    pub position: Position,
+}
+
+impl FromLibrary {
+    /// Where it is, as `content/posts/hello.md:14:1`.
+    #[must_use]
+    pub fn place(&self) -> String {
+        let Position { line, column } = self.position;
+        format!("{}:{line}:{column}", self.path)
+    }
 }
 
 /// A body that uses components or patterns.
@@ -184,9 +215,7 @@ pub fn check_content(
             }
             Identified::Item(id) => match read_item(files, formats, &id, &file, rules) {
                 Ok((item, places, found)) => {
-                    let links = found.links;
-                    patterns.uses.extend(found.uses);
-                    let found = found.problems;
+                    let (links, found) = patterns.take(found);
                     problems.extend(found.into_iter().map(|problem| (index, problem)));
                     read.push(Read {
                         entry: index,
@@ -204,12 +233,11 @@ pub fn check_content(
             },
         }
     }
-    let links = read
-        .iter()
-        .map(|read| (read.entry, &read.file, &read.links))
-        .chain(patterns.links());
-    let known = read.iter().map(|read| &read.id).chain(&others);
-    problems.extend(unknown_links(links, known));
+    let folder = MediaFolder::new(files, repository, None);
+    let there = (&folder, rules.library);
+    problems.extend(lead_nowhere(there, &read, &others, &patterns));
+    let media = folder.known();
+    let from_library = from_library(&read, &patterns);
     let authors: Option<BTreeSet<IdentityName>> =
         policy.map(|set| set.admins().map(|admin| admin.name().clone()).collect());
     let pages = page_paths(&items, &others);
@@ -254,8 +282,77 @@ pub fn check_content(
         files: read.into_iter().map(|read| (read.id, read.file)).collect(),
         patterns: patterns.bodies,
         uses: patterns.uses,
+        notices: patterns.notices,
+        media,
+        from_library,
         invalid: (!valid).then(|| Invalid::new(problems)),
     }
+}
+
+/// The problems of what the items `read` and `patterns` name and is not there: neither among those read and the
+/// `others`, nor in `folder`, nor of `library`.
+fn lead_nowhere(
+    (folder, library): (&MediaFolder<'_, impl ContentFiles>, &Library),
+    read: &[Read],
+    others: &[ContentId],
+    patterns: &Patterns,
+) -> Vec<(usize, Problem)> {
+    let links = { read.iter() }.map(|read| (read.entry, &read.file, &read.links));
+    let links: Vec<_> = links.chain(patterns.links()).collect();
+    let known = read.iter().map(|read| &read.id).chain(others);
+    let mut problems = unknown_links(links.iter().copied(), known);
+    problems.extend(unknown_media(folder, library, &links));
+    problems
+}
+
+/// Every use of a source of media in the items `read` and in `patterns`: in front matter, in bodies, and in the values of
+/// components.
+fn from_library(read: &[Read], patterns: &Patterns) -> Vec<FromLibrary> {
+    let items = { read.iter() }.map(|read| (read.entry, read.id.to_string(), &read.links));
+    let bodies = patterns.named_links();
+    let named = items.chain(bodies).flat_map(|(_, path, links)| {
+        let from = links.media.iter().filter_map(move |one| match &one.wanted {
+            Wanted::Library(source, _) => Some(FromLibrary {
+                source: source.clone(),
+                path: path.clone(),
+                position: one.at,
+            }),
+            Wanted::File(_) => None,
+        });
+        from.collect::<Vec<_>>()
+    });
+    let in_values = patterns.uses.iter().flat_map(|document| {
+        let uses = document.uses.iter();
+        uses.flat_map(move |one| {
+            one.library.iter().map(move |source| FromLibrary {
+                source: source.clone(),
+                path: document.path.clone(),
+                position: moved(one.position, document.before),
+            })
+        })
+    });
+    let mut all: Vec<_> = named.chain(in_values).collect();
+    all.sort_by(|one, other| {
+        let place = |of: &FromLibrary| (of.position.line, of.position.column);
+        { one.path.cmp(&other.path) }.then_with(|| place(one).cmp(&place(other)))
+    });
+    all
+}
+
+/// The problem of each medium that `links`, each with its entry and file, name and that is neither a file in `folder`
+/// that visitors get nor of `library`.
+fn unknown_media(
+    folder: &MediaFolder<'_, impl ContentFiles>,
+    library: &Library,
+    links: &[(usize, &PathBuf, &FileLinks)],
+) -> Vec<(usize, Problem)> {
+    let mut finder = None;
+    let some = links.iter().filter(|(_, _, links)| !links.media.is_empty());
+    let wrong = some.flat_map(|(entry, file, links)| {
+        let problems = not_there(folder, library, &mut finder, file, &links.media);
+        problems.into_iter().map(|problem| (*entry, problem))
+    });
+    wrong.collect()
 }
 
 /// The problem of each of `conflicts` between the items `read`, with its entry. `authors` are those that the site has,
@@ -299,10 +396,21 @@ fn read_item(
         .read(file, READ_LIMIT)
         .map_err(|error| vec![read_problem(file, error)])
         .and_then(|bytes| {
-            inspect(id, file, &bytes, formats.front_matter, rules).map(|(_, item, places, body)| {
-                let found = body_problems(formats.markup, (&id.to_string(), file), body, rules);
-                (item, places, found)
-            })
+            let read = inspect(id, file, &bytes, formats.front_matter, rules)?;
+            let (format, item, places, body) = read;
+            let place = (&*id.to_string(), file);
+            let media = in_front(place, format, &places.media);
+            let body = body_problems(formats.markup, place, body, rules);
+            let found = FoundInBody {
+                problems: [media.problems, body.problems].concat(),
+                notices: [media.notices, body.notices].concat(),
+                links: FileLinks {
+                    media: [media.named, body.links.media].concat(),
+                    ..body.links
+                },
+                ..body
+            };
+            Ok((item, places, found))
         })
 }
 

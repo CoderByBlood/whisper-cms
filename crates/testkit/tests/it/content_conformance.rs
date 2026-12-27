@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use application::configuration::{Key, Node, Position, ReadError, Value};
 use application::content::{ContentEntry, ContentFiles, EntryKind, FrontMatter, FrontMatterFormat};
+use application::repository::Beginning;
 use domain::content::ContentItem;
 use testkit::conformance::content_files::{self, Tree};
 use testkit::conformance::front_matter::{self, Samples};
@@ -95,6 +96,8 @@ enum Broken {
     FollowsLinks,
     NoLimit,
     LinkedRootListed,
+    Whole,
+    BeginsLinks,
 }
 
 struct BrokenFiles(Broken, FakeContentFiles);
@@ -118,6 +121,16 @@ impl ContentFiles for BrokenFiles {
             _ => self.1.read(path, limit),
         }
     }
+
+    fn beginning(&self, path: &Path, most: usize) -> Result<Beginning, ReadError> {
+        match self.0 {
+            Broken::Whole => self.1.beginning(path, usize::MAX),
+            Broken::BeginsLinks if path.ends_with("linked.md") => {
+                Ok(Beginning::of(Vec::new(), most))
+            }
+            _ => self.1.beginning(path, most),
+        }
+    }
 }
 
 #[test]
@@ -127,6 +140,8 @@ fn content_files_that_break_a_rule_are_rejected() {
         (Broken::FollowsLinks, "reading a link"),
         (Broken::NoLimit, "TooLarge"),
         (Broken::LinkedRootListed, "linked folder"),
+        (Broken::Whole, "must be its first bytes"),
+        (Broken::BeginsLinks, "the beginning of a link"),
     ] {
         let error = content_files::check(&BrokenFiles(broken, fake()), &tree()).unwrap_err();
         assert!(error.contains(rule), "{error}");

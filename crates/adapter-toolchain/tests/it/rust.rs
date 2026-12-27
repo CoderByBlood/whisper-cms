@@ -124,6 +124,32 @@ fn components_come_from_the_cargo_manifest() -> Result<(), String> {
     Ok(())
 }
 
+/// specs/037-media-references contracts/sdk.md: so do media.
+#[test]
+fn media_come_from_the_cargo_manifest() -> Result<(), String> {
+    let compilers = Compilers::default();
+    let root = scratch()?;
+    let read = |media: &str| -> Result<_, String> {
+        let text = format!("[package.metadata.whispercms]\n{media}");
+        package(root.path(), &text, "")?;
+        Ok(compilers.settings(root.path(), Language::Rust))
+    };
+    let good = "media = { description = \"Photos\", address = \"https://a.example/{name}\" }\n";
+    let settings = read(good)?.map_err(|error| format!("{error:?}"))?;
+    let hosts = settings
+        .media
+        .as_ref()
+        .map(domain::media::MediaProvider::hosts);
+    assert_eq!(hosts, Some(["a.example"].into()));
+    let reason =
+        "`package.metadata.whispercms.media` must be a table, but is an integer; expected a table";
+    let refused = ToolchainError::Refused {
+        reason: reason.to_owned(),
+    };
+    assert_eq!(read("media = 1\n")?, Err(refused));
+    Ok(())
+}
+
 #[test]
 fn a_plugin_compiles_to_a_module_that_the_host_accepts() -> Result<(), ToolchainError> {
     let built = compile(&fixture("rust", "two"))?;

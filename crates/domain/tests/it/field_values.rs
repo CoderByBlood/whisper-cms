@@ -6,9 +6,10 @@ use std::collections::BTreeMap;
 use domain::configuration::{InvalidValue, TimeZoneName};
 use domain::content::{
     ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentType, ContentTypes,
-    Decimal, FeaturedImage, FieldDeclaration, FieldName, FieldOptions, FieldProblem, FieldRules,
-    FieldText, FieldType, FieldValue, Fields, Post, TermName, TypeSlug, WrittenDate,
+    Decimal, FieldDeclaration, FieldName, FieldOptions, FieldProblem, FieldRules, FieldText,
+    FieldType, FieldValue, Fields, Post, TermName, TypeSlug, WrittenDate,
 };
+use domain::media::{MediaReference, Medium};
 
 type TestResult = Result<(), InvalidValue>;
 
@@ -146,7 +147,10 @@ fn every_value_shows_as_front_matter_writes_it() -> TestResult {
             FieldValue::address("https://example.com/")?,
             "https://example.com/",
         ),
-        (FieldValue::Media(FeaturedImage::parse("a.jpg")?), "a.jpg"),
+        (
+            FieldValue::Media(Medium::new(MediaReference::parse("a.jpg")?)),
+            "a.jpg",
+        ),
         (FieldValue::Reference(target), "recipes/2026/soup"),
         (
             FieldValue::List(vec![FieldValue::Integer(1), FieldValue::Integer(2)]),
@@ -388,6 +392,8 @@ fn an_item_takes_its_fields_and_keeps_everything_else() -> TestResult {
         dates: domain::content::Dates::default(),
         excerpt: None,
         featured_image: None,
+        gallery: domain::media::Gallery::default(),
+        attachments: domain::media::Attachments::default(),
         template: None,
         terms: domain::content::Assignments::default(),
         fields: Fields::default(),

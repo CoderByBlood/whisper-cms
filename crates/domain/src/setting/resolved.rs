@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use super::{SettingDeclaration, SettingDeclarations, SettingName, SettingValue};
+use super::{SettingDeclaration, SettingDeclarations, SettingName, SettingPart, SettingValue};
 use crate::configuration::BaseAddress;
+use crate::media::{Library, MediaReference};
 use crate::template::Value;
 use crate::theme::to_json;
 
@@ -28,6 +29,14 @@ impl FileValues {
             all.map(|(name, value)| (name.clone(), value.clone()))
                 .collect(),
         )
+    }
+
+    /// The media in it, each with its setting and the part of the value that it is.
+    pub fn media(&self) -> impl Iterator<Item = (&SettingName, SettingPart<'_>, &MediaReference)> {
+        self.0.iter().flat_map(|(name, value)| {
+            let media = value.media().into_iter();
+            media.map(move |(part, reference)| (name, part, reference))
+        })
     }
 
     /// Whether it gives `name` a value.
@@ -149,7 +158,8 @@ impl Settings {
     /// The most bytes that the values of an extension take together with their names, as JSON.
     pub const MAX: usize = 64 << 10;
 
-    /// The settings that `declared` and the `values` of the files give, on a site at `base`.
+    /// The settings that `declared` and the `values` of the files give, on a site at `base` whose
+    /// sources of media are `library`.
     ///
     /// # Errors
     ///
@@ -158,6 +168,7 @@ impl Settings {
         declared: &SettingDeclarations,
         values: &FileValues,
         base: &BaseAddress,
+        library: &Library,
     ) -> Result<Self, Unresolved> {
         let of = |one: &SettingDeclaration| values.0.get(one.name()).or(one.default()).cloned();
         let all: Vec<_> = declared.all().iter().map(|one| (one, of(one))).collect();
@@ -170,7 +181,7 @@ impl Settings {
             return Err(Unresolved::Missing(missing));
         }
         let given = all.iter().map(|(one, value)| {
-            let value = value.as_ref().map(|value| value.given(base));
+            let value = value.as_ref().map(|value| value.given(base, library));
             (one.name().as_str(), value)
         });
         let given: Vec<_> = given.collect();

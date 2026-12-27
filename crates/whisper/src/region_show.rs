@@ -50,11 +50,11 @@ pub fn run(args: &RegionShowArgs, metrics: &impl Metrics) -> ExitStatus {
         args.list.at.as_deref(),
         args.list.format,
         metrics,
-        |folder, store, commit, (site, components), moment| {
+        |folder, store, commit, (site, rules), moment| {
             let (installed, policy) = plugins(folder, metrics);
             let plugins = (&installed, policy.as_ref());
             let asked = (moment, only);
-            list_regions(store, commit, (site, components), plugins, &Markdown, asked)
+            list_regions(store, commit, (site, rules), plugins, &Markdown, asked)
                 .map(|regions| Shown {
                     commit: commit.clone(),
                     moment,

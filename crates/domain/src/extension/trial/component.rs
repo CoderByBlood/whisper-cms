@@ -2,12 +2,15 @@
 //! (specs/036-content-components contracts/sdk.md).
 
 use super::Difference;
+use crate::media::Library;
 
 /// Markdown that uses components, and what must come of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ComponentUse {
     /// The Markdown, as in the body of an item.
     pub body: String,
+    /// The library that the site has, if it has one (specs/037-media-references contracts/sdk.md).
+    pub library: Option<Library>,
     /// The HTML that visitors must get, if the test says so.
     pub html: Option<String>,
     /// The codes of the mistakes that must be found in it, in order.

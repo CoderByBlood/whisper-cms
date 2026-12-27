@@ -85,6 +85,12 @@ pub enum FormFault {
     /// An `input` that is not the box of a task.
     #[error("an `<input>` can only be `type=\"checkbox\"` with `disabled`")]
     Input,
+    /// A picture whose text is not there, or can be left out.
+    #[error(
+        "`<img>` needs `alt` with what the picture shows, or with a value that is required or has a default; `alt=\"\"` \
+         says that it tells a reader nothing"
+    )]
+    NoAlt,
     /// An attribute whose values are limited, and can therefore not hold a value of the component.
     #[error("`{0}` cannot have `{{{{ … }}}}`")]
     Limited(String),

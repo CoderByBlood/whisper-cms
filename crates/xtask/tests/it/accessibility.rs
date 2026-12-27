@@ -21,7 +21,7 @@ const PROGRAM: &str = "chrome-linux/chrome";
 
 /// What the checker says of the page that is wrong on purpose, and of one page in one view.
 const FAULTY: &str = r#"{"page":"","width":320,"mode":"light","passed":1,
-    "problems":["color-contrast: a","image-alt: b","the page is 3000 pixels wide in a frame of 320"]}"#;
+    "problems":["color-contrast: a","image-alt: b","the page is 3000 pixels wide in a frame of 320","a telephone loads the picture with 4000 pixels"]}"#;
 const GOOD: &str = r#"{"page":"site /","width":320,"mode":"light","problems":[],"passed":9}"#;
 
 /// Does what `curl`, `shasum`, `unzip`, `npm`, the test of `whisper`, and Chromium do.
@@ -357,8 +357,11 @@ fn what_is_wrong_with_a_page_is_told_with_where_it_is() {
     let root = workspace("accessibility-finds");
     let bad = r#"{"page":"site /a/","width":1280,"mode":"dark","passed":9,
         "problems":["image-alt: Images need words: \u003cimg>","the page is 400 pixels wide"]}"#;
+    let wide = FAULTY.replace("\"width\":320", "\"width\":1280");
+    let wide = wide.replace("a telephone loads", "it loads");
     let programs = Programs {
-        shown: Some(page(&[GOOD, bad, FAULTY])),
+        // What is wrong only for telephones is not missed in a wide frame.
+        shown: Some(page(&[GOOD, bad, FAULTY, &wide])),
         ..Programs::default()
     };
     let outcome = accessibility_guardrail(&root, &linux(&root), &programs);

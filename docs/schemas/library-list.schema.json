@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper library list --format json",
+  "description": "The sources of media that a site names, as `whisper library list --format json` writes them (specs/037-media-references contracts/whisper-cli.md). A refusal is written as every command writes one: `outcome` `refused`, with `reason` and `message`.",
+  "type": "object",
+  "required": [
+    "outcome",
+    "sources"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "outcome": {
+      "const": "listed"
+    },
+    "sources": {
+      "description": "Each source in the order of the names.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "required": [
+        "name",
+        "plugin",
+        "hosts",
+        "not_usable",
+        "items",
+        "places"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Its name in `site.toml`, which content writes after `library:`.",
+          "type": "string"
+        },
+        "plugin": {
+          "description": "The plugin that makes its addresses, `<publisher>/<name>`.",
+          "type": "string"
+        },
+        "hosts": {
+          "description": "The hosts that visitors load its media from; `null` if it cannot be used.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "not_usable": {
+          "description": "Why it cannot be used; `null` if it can.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "How many files of the content use it.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "places": {
+          "description": "Each place in the content that does, as `content/posts/hello.md:14:1`, with the line and the column.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

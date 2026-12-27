@@ -164,6 +164,7 @@ impl SiteConfiguration {
                     .chain(self.cors().lines())
                     .chain(self.menus().lines())
                     .chain(self.regions().lines())
+                    .chain(self.library().lines())
                     .map(|(key, value)| (key, Some(value))),
             )
             .collect();

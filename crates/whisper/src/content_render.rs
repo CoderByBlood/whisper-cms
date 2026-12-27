@@ -2,7 +2,6 @@
 //! (specs/016-content-rendering/contracts/whisper-cli.md).
 
 use adapter_markup::Markdown;
-use application::content::SiteRules;
 use application::telemetry::Metrics;
 use application::visibility::{ContentReport, RenderError, render_content};
 use domain::content::{ContentId, ContentPath, ContentTypes};
@@ -18,8 +17,7 @@ pub fn run(args: &ContentRenderArgs, metrics: &impl Metrics) -> ExitStatus {
         args.at.as_deref(),
         args.format,
         metrics,
-        |store, commit, (site, components), moment| {
-            let rules = SiteRules::of(site).with_components(components);
+        |store, commit, (_, rules), moment| {
             item_named(&args.item, rules.types)
                 .ok_or(RenderError::NotFound)
                 .and_then(|id| render_content(store, &Markdown, commit, rules, &id, moment))

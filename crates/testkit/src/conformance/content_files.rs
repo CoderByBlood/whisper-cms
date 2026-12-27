@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use application::configuration::ReadError;
 use application::content::{ContentEntry, ContentFiles, EntryKind};
+use application::repository::Beginning;
 
 use super::verdict;
 
@@ -27,7 +28,8 @@ pub struct Tree<'a> {
 /// of path component by component; that a missing root, a linked root, and a file root are
 /// refused with `NotFound`, `IsLink`, and `Unreadable`; that each file reads back as its bytes,
 /// within a limit of exactly its size and not one byte less; that links and missing files are
-/// refused when read; and that listing and reading change nothing.
+/// refused when read; that the beginning of each file is that of its bytes, with the size of the whole, and
+/// links and missing files have none; and that listing and reading change nothing.
 ///
 /// # Errors
 ///
@@ -58,6 +60,20 @@ pub fn check(files: &impl ContentFiles, tree: &Tree<'_>) -> Result<(), String> {
         .iter()
         .filter(|entry| entry.kind == EntryKind::Link)
         .all(|entry| files.read(&tree.root.join(&entry.path), u64::MAX) == Err(ReadError::IsLink));
+    let beginning = |(path, bytes): &(PathBuf, Vec<u8>)| {
+        let path = tree.root.join(path);
+        [0, 1, bytes.len(), bytes.len() + 1]
+            .iter()
+            .all(|most| files.beginning(&path, *most) == Ok(Beginning::of(bytes.clone(), *most)))
+    };
+    let begins = tree.files.iter().all(beginning);
+    let no_beginning =
+        |path: &Path, error: &ReadError| files.beginning(path, 1).as_ref() == Err(error);
+    let refused = no_beginning(tree.missing, &ReadError::NotFound)
+        && tree.entries.iter().all(|entry| {
+            entry.kind != EntryKind::Link
+                || no_beginning(&tree.root.join(&entry.path), &ReadError::IsLink)
+        });
     let unchanged = files.entries(tree.root) == listed;
     verdict(
         "ContentFiles",
@@ -77,6 +93,14 @@ pub fn check(files: &impl ContentFiles, tree: &Tree<'_>) -> Result<(), String> {
                 "a file must read back as its bytes, and be refused with TooLarge over the limit",
             ),
             (links, "reading a link must fail with IsLink"),
+            (
+                begins,
+                "the beginning of a file must be its first bytes, with the size of the whole file",
+            ),
+            (
+                refused,
+                "the beginning of a link must fail with IsLink, and that of a missing file with NotFound",
+            ),
             (unchanged, "listing and reading must change nothing"),
         ],
     )

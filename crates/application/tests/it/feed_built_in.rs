@@ -75,7 +75,7 @@ const BODY: &str = "Hello & welcome\n[About](/about/)\n![A cat](/media/cat.png)\
 
 #[test]
 fn a_feed_of_the_site_has_its_newest_posts_with_whole_addresses() {
-    let cat = "featured_image = \"2026/cat.png\"";
+    let cat = "featured_image = { file = \"2026/cat.png\", decorative = true }";
     let served = site_at(
         "https://example.com/blog/",
         &[
@@ -90,6 +90,7 @@ fn a_feed_of_the_site_has_its_newest_posts_with_whole_addresses() {
                 ),
             ),
             ("content/pages/about.md", &post("About", 4, "", "x\n")),
+            ("media/2026/cat.png", "picture"),
         ],
     );
     let (about, found) = given(&served, "/blog/feed/");

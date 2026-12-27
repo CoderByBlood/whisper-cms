@@ -220,6 +220,8 @@ fn details(status: ContentStatus, dates: Dates) -> Result<Details, InvalidValue>
         dates,
         excerpt: None,
         featured_image: None,
+        gallery: domain::media::Gallery::default(),
+        attachments: domain::media::Attachments::default(),
         template: None,
         terms: Assignments::default(),
     })

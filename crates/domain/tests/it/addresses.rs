@@ -67,6 +67,8 @@ fn details(slug: &str, date: Option<&str>, zone: &TimeZoneName) -> Result<Detail
         dates: Dates::new(date, None)?,
         excerpt: None,
         featured_image: None,
+        gallery: domain::media::Gallery::default(),
+        attachments: domain::media::Attachments::default(),
         template: None,
         terms: Assignments::default(),
     })

@@ -244,6 +244,55 @@ fn every_problem_of_granted_scripts_is_reported_where_it_is() {
     );
 }
 
+/// specs/037-media-references contracts/configuration.md, *Grants*.
+#[test]
+fn a_grant_of_media_names_the_hosts_that_they_may_come_from() {
+    let of = |names: &[&str], list: Option<Value>| {
+        let list = list.map(|list| entry(6, "media", list));
+        let entries = Some(capabilities(5, names)).into_iter().chain(list);
+        let one = entry(4, "a/b", table(entries.collect()));
+        vec![grants("g.toml", vec![one])]
+    };
+    let serve = ["serve-media"];
+    let hosts = |all: &[&str]| {
+        let all = (7..).zip(all).map(|(line, one)| node(line, text(one)));
+        Some(Value::Array(all.collect()))
+    };
+    let set = validate(of(&serve, hosts(&["b.example", "a.example"]))).unwrap();
+    let granted = set.grants_for(&ExtensionId::parse("a/b").unwrap()).unwrap();
+    let all: Vec<_> = granted.media().iter().collect();
+    assert_eq!(all, ["a.example", "b.example"]);
+    let other = validate(of(&serve, hosts(&["a.example"]))).unwrap();
+    assert_ne!(set.fingerprint(&[]), other.fingerprint(&[]));
+    let value = ProblemCode::InvalidValue;
+    let many: Vec<String> = (0..21).map(|n| format!("h{n}.example")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let (names, list) = ("grants.a/b.capabilities", "grants.a/b.media");
+    for (asked, given, expected) in [
+        (&serve[..], None, problem(names, 5, value)),
+        (&["log"], hosts(&["a.example"]), problem(names, 5, value)),
+        (&serve, hosts(&[]), problem(list, 6, value)),
+        (
+            &serve,
+            hosts(&["a.example", "*.example"]),
+            problem(list, 8, value),
+        ),
+        (
+            &serve,
+            hosts(&["a.example", "a.example"]),
+            problem(list, 8, value),
+        ),
+        (&serve, hosts(&many), problem(list, 27, value)),
+        (
+            &serve,
+            Some(text("a.example")),
+            problem(list, 6, ProblemCode::WrongType),
+        ),
+    ] {
+        assert_eq!(found(of(asked, given.clone())), [expected], "{given:?}");
+    }
+}
+
 /// `services = [...]` on `line`, with each service on the next lines.
 fn services(line: u32, list: Vec<Value>) -> (Key, Node) {
     let items = (line + 1..).zip(list).map(|(line, one)| node(line, one));

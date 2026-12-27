@@ -22,4 +22,4 @@ pub use kind::SettingType;
 pub use place::{SETTINGS_DIRECTORY, SETTINGS_FILE_SCHEMA, SettingsPlace};
 pub use resolved::{FileValues, Reading, Settings, Source, Unresolved};
 pub(crate) use toml::table;
-pub use value::{Color, Refusal, SettingAddress, SettingProblem, SettingValue};
+pub use value::{Color, Refusal, SettingAddress, SettingPart, SettingProblem, SettingValue};

@@ -56,7 +56,7 @@ author = "ana"
 date = 2026-12-17T09:30:00Z
 updated = 2026-12-18T00:00:00Z
 excerpt = "The first post of the site."
-featured_image = "2026/hello.jpg"
+featured_image = { file = "2026/hello.jpg", alt = "A hand that waves" }
 sticky = true
 +++
 # Hello
@@ -77,7 +77,9 @@ updated: 2026-12-18T00:00:00Z
 excerpt: |-
   The first post of the site,
   on two lines.
-featured_image: https://example.com/hello.jpg
+featured_image:
+  file: https://example.com/hello.jpg
+  alt: A hand that waves
 sticky: true
 ---
 # Hello
@@ -106,7 +108,9 @@ levels deep.
 | `date` | date-time | no | — | When it is published: a date and time in UTC; required unless `status` is `draft`. |
 | `updated` | date-time | no | — | When it was last changed: a date and time in UTC, not before `date`, which it needs. |
 | `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
-| `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
+| `featured_image` | string or table | no | — | Its picture: a medium, as a table with `file`, and `alt` or `decorative`. |
+| `gallery` | array of strings or tables | no | — | Its pictures, in order: at most 200 media, each as `featured_image`. |
+| `attachments` | array of strings or tables | no | — | What it offers for download, in order: at most 50 media, each a path in `media/`, `library:…`, or an `https://` address, or a table with `file` and `name`. |
 | `template` | string | no | — | The template to show it with: one that the site's theme offers for its kind, such as `landing`. |
 | `sticky` | boolean | no | `false` | Whether it is kept at the top of lists: `true` or `false`. |
 | `categories` | array of strings | no | `site.default_category`, if set | The categories it is filed under: each a defined category's path, such as `guides/rust`, or its last slug when no other category ends with it; at most 100. |
@@ -124,7 +128,9 @@ levels deep.
 | `date` | date-time | no | — | When it is published: a date and time in UTC; required when `status` is `scheduled`. |
 | `updated` | date-time | no | — | When it was last changed: a date and time in UTC, not before `date`, which it needs. |
 | `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
-| `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
+| `featured_image` | string or table | no | — | Its picture: a medium, as a table with `file`, and `alt` or `decorative`. |
+| `gallery` | array of strings or tables | no | — | Its pictures, in order: at most 200 media, each as `featured_image`. |
+| `attachments` | array of strings or tables | no | — | What it offers for download, in order: at most 50 media, each a path in `media/`, `library:…`, or an `https://` address, or a table with `file` and `name`. |
 | `template` | string | no | — | The template to show it with: one that the site's theme offers for its kind, such as `landing`. |
 | `parent` | string | no | — | The page it is below: that page's path under `content/pages/`, without `.md`. |
 | `fields` | table | no | — | The values of the custom fields its kind declares in `site.toml`, keyed by name. |
@@ -374,16 +380,34 @@ link's text without a link, so nothing tells that the item exists.
 | Written | Leads to |
 | ------- | -------- |
 | `../pages/about.md#team` | The item of that file, and the section in it. The file must exist, and be named exactly so, capitals included. |
-| `../../media/2026/soup.jpg` | The file in `media/`, at `/media/2026/soup.jpg` below the base address. Whether it exists is not checked yet. |
+| `../../media/2026/soup.jpg` | The file in `media/`, at `/media/2026/soup.jpg` below the base address. It must exist, and be named exactly so, capitals included. |
 | `/shop/` | That address on the site, the base address's path included. It is kept as written, and not checked, since something other than content may answer it. |
+| `library:photos/2026/start.jpg` | That medium of the [library](media.md#media-with-a-service) `photos`, which `site.toml` must name. |
 | `https://…`, `http://…`, `mailto:…`, `tel:…` | There. |
 | `#team` | A section of the item itself. |
 
 - Write a space in a path as `%20`, and `%` as `%25`.
-- Images, and anything else the page loads by itself, must be a file in `media/` or an `https://`
-  address.
+- Images, and anything else the page loads by itself, must be a file in `media/`, a medium of a library, or an
+  `https://` address.
 - Anything else is refused: other schemes, such as `javascript:`, a user name or password in the
   address, and a path that leaves `content/` and `media/`.
+
+### Pictures need a text
+
+Somebody who cannot see a picture hears or reads its text instead, and so does everybody when it does not load. So each
+picture says what it shows, or that it tells a reader nothing. A picture that says neither is the problem `missing-alt`.
+
+| Where | With a text | Without meaning for the reader |
+| ----- | ----------- | ------------------------------ |
+| In a body | `![A bowl of soup](../../../media/2026/soup.jpg)` | `<img src="../../../media/2026/line.svg" alt="">` |
+| In front matter | `featured_image = { file = "2026/soup.jpg", alt = "A bowl of soup" }` | `featured_image = { file = "2026/line.svg", decorative = true }` |
+
+- `![](soup.jpg)` is a problem too, since nothing tells whether the text was left out on purpose.
+- Say what the picture tells a reader at this place, in at most 1,000 characters. "Picture of" adds nothing.
+- `whisper validate` warns with `alt-is-file-name` when the text is only the name of the file, and with `link-without-name`
+  when a picture without a text is all there is in a link: nobody could tell where that link leads.
+- A picture in `media/` gets its width and height in the page, so the text below it stays where it is while the picture
+  loads. If you write a `width` or `height` yourself, yours stay.
 
 ### Sections
 
@@ -445,7 +469,10 @@ problems they have.
 | Title | 200 characters |
 | Slug | 100 characters |
 | Excerpt | 1,000 characters |
-| Image address | 2,048 characters |
+| Address of a medium | 2,048 characters |
+| Text or caption of a picture | 1,000 characters |
+| Pictures in a gallery | 200 |
+| Attachments | 50 |
 | Elements inside each other in a body | 100 |
 | Attributes on one HTML tag | 100 |
 | Unclosed formatting, such as `<b>` | What a browser would repeat in each later paragraph may make the HTML 4 times as long, plus 1 MiB. |
@@ -486,9 +513,13 @@ characters escaped, and the body is never quoted.
 | `duplicate-term` | A term file defines a path twice, or an item lists one term twice. |
 | `wrong-kind` | A taxonomy's field on a kind it does not classify, a path of more than one slug in a flat taxonomy, or a reference to an item of a kind its field does not take. |
 | `unknown-reference` | A reference field names no item of the site. |
+| `unknown-library` | A medium is said to be in a [library](media.md#media-with-a-service) that `site.toml` does not name. |
 | `address-collision` | Two items, or an item and a term's archive or a type's listing, have one address, compared without capitals or how accents are stored; reported at each item. |
 | `reserved-address` | An item's address has the shape of a date archive or a numbered page, or lies under the author base or a taxonomy's base, whether or not such an archive exists; or is below `/media/`, where the site's media is. |
 | `no-address` | A post that is not a draft has no category while the site has no default category, so a structure with `{category}` gives it no address. |
+| `missing-alt` | A picture has neither a text nor says that it needs none ([Pictures need a text](#pictures-need-a-text)). |
+| `unknown-media` | A file in `media/` that an item names does not exist, has other capitals, or is one that visitors cannot get, such as a link. The nearest name is suggested. |
+| `wrong-media` | A medium of a sort that its place does not take, such as a sound as the featured image. |
 | `unknown-link` | A link in the body to a content file that does not exist, or whose name has other capitals. |
 | `bad-link` | A link or image in the body whose address is not one of [those that may be written](#links-and-images). |
 | `insecure-address` | An image, or something else the page loads by itself, from an `http://` address. |

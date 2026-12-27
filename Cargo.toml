@@ -96,6 +96,8 @@ tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4
 comrak = { version = "1.4", default-features = false }
 ammonia = "4.2"
 html5ever = "0.40"
+# Width and height of pictures (specs/037-media-references/plan.md, Dependency Register).
+imagesize = { version = "0.15", default-features = false, features = ["bmp", "gif", "heif", "ico", "jpeg", "png", "webp"] }
 # Feeds: the strict reader of finished ones (specs/031-feeds/plan.md, Dependency Register).
 roxmltree = "0.21"
 # Templates (specs/023-template-engine/plan.md, Dependency Register). Pinned to one minor release: an

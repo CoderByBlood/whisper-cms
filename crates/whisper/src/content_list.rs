@@ -15,7 +15,6 @@ use application::repository::{GitError, SiteRepositories, SiteRepository};
 use application::search::SiteSearchError;
 use application::telemetry::Metrics;
 use application::visibility::{ContentListing, ListError, ListedItem, RenderError, list_content};
-use domain::component::Components;
 use domain::configuration::{BaseAddress, InvalidValue, SiteConfiguration, TimeZoneName};
 use domain::content::{ContentDate, ContentKind, ContentTypes, WrittenDate};
 use jiff::Timestamp;
@@ -108,19 +107,13 @@ pub fn run(args: &ContentKindArgs, metrics: &impl Metrics) -> ExitStatus {
         args.list.at.as_deref(),
         args.list.format,
         metrics,
-        |store, commit, (site, components), moment| {
+        |store, commit, (site, rules), moment| {
             only.map(|text| kind_named(text, site.content_types()))
                 .transpose()
                 .and_then(|kind| {
-                    list_content(
-                        store,
-                        commit,
-                        SiteRules::of(site).with_components(components),
-                        moment,
-                        kind,
-                    )
-                    .map(|listing| (listing, site.base_address().clone()))
-                    .map_err(Refusal::from)
+                    list_content(store, commit, rules, moment, kind)
+                        .map(|listing| (listing, site.base_address().clone()))
+                        .map_err(Refusal::from)
                 })
         },
         |(listing, base), zone| human(listing, base, zone, only),
@@ -158,7 +151,7 @@ pub(crate) fn listed<T>(
     list: impl FnOnce(
         &SiteIndex,
         &domain::repository::CommitId,
-        (&SiteConfiguration, &Components),
+        (&SiteConfiguration, SiteRules<'_>),
         Timestamp,
     ) -> Result<T, Refusal>,
     human: impl FnOnce(&T, &TimeZoneName) -> String,
@@ -185,7 +178,7 @@ pub(crate) fn listed_beside<T>(
         &Path,
         &SiteIndex,
         &domain::repository::CommitId,
-        (&SiteConfiguration, &Components),
+        (&SiteConfiguration, SiteRules<'_>),
         Timestamp,
     ) -> Result<T, Refusal>,
     human: impl FnOnce(&T, &TimeZoneName) -> String,
@@ -209,12 +202,12 @@ pub(crate) fn listed_beside<T>(
     let directory = loaded.settings.site_directory();
     let listed = checked_out(&directory.repository()).and_then(|commit| {
         let store = SiteIndex::new(directory.index());
-        let components = component::of_folder(&directory.repository(), metrics);
+        let offered = component::of_folder((&directory.repository(), &loaded.site), metrics);
         list(
             &directory.repository(),
             &store,
             &commit,
-            (&loaded.site, &components),
+            (&loaded.site, offered.rules(&loaded.site)),
             moment,
         )
     });

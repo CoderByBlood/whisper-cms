@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use domain::component::Components;
 use domain::configuration::SiteConfiguration;
 use domain::content::{ContentStatus, Details, VisibleFrom};
 use domain::menu::{Entry, EntryPlace, LocationName, Menu, MenuName, MenuTarget, Seen};
@@ -183,7 +182,7 @@ pub enum MenuError {
 pub fn list_menus<S: IndexStore>(
     store: &S,
     checked_out: &CommitId,
-    (site, components): (&SiteConfiguration, &Components),
+    (site, rules): (&SiteConfiguration, SiteRules<'_>),
     moment: Timestamp,
     only: Option<&str>,
 ) -> Result<Vec<ListedMenu>, MenuError> {
@@ -197,11 +196,7 @@ pub fn list_menus<S: IndexStore>(
         });
     }
     let index = store.open().map_err(ListError::from)?;
-    same_site(
-        index.build(),
-        checked_out,
-        SiteRules::of(site).with_components(components),
-    )?;
+    same_site(index.build(), checked_out, rules)?;
     let visitors = Visitors::new(&index, moment);
     let menus = menus
         .iter()

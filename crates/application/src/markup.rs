@@ -3,8 +3,9 @@
 
 use domain::component::{ComponentTag, Components, ValueProblem};
 use domain::configuration::TimeZoneName;
-use domain::content::PatternName;
+use domain::content::{LinkTarget, PatternName};
 use domain::html::{AddressUse, PermittedHtml, RenderedContent};
+use domain::media::{LibraryName, Shown};
 
 use crate::configuration::Position;
 
@@ -69,6 +70,12 @@ pub trait Source {
 
     /// The body of the pattern `name`; `None` if there is none.
     fn pattern(&mut self, name: &PatternName) -> Option<String>;
+
+    /// What is known of the picture at `written`, an address in the pattern `document`, or in the body itself
+    /// without one, that leads somewhere. `None` if nothing is, or if it does not matter.
+    fn picture(&mut self, _document: Option<&PatternName>, _written: &str) -> Option<Shown> {
+        None
+    }
 }
 
 /// A function that answers addresses is a source without patterns.
@@ -115,6 +122,21 @@ pub struct FoundUse {
     pub position: Position,
     /// Whether its inside is text that is not read as Markdown, for want of an empty line before it.
     pub unformatted: bool,
+    /// The source of media of each value that begins with `library:`, in the order of the values.
+    pub library: Vec<LibraryName>,
+}
+
+impl FoundUse {
+    /// The sources that the `values` of a tag name, as [`Self::library`] has them.
+    pub fn sources<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<LibraryName> {
+        let sources = values.into_iter().filter_map(|value| {
+            match LinkTarget::in_file("", value, AddressUse::Load) {
+                Ok(LinkTarget::Library { source, .. }) => Some(source),
+                _ => None,
+            }
+        });
+        sources.collect()
+    }
 }
 
 /// A bound of what one body can show (specs/036-content-components FR-029).
@@ -205,6 +227,20 @@ pub struct FoundLink {
     pub position: Position,
 }
 
+/// A picture found in a body.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FoundPicture {
+    /// Its address, as written.
+    pub written: String,
+    /// What its author says that it shows, without the spaces around: `None` if nothing is said, which `![](…)`
+    /// and a text of nothing but spaces are too, and an empty text for one that HTML says is decorative.
+    pub alt: Option<String>,
+    /// Whether it is decorative and there are no words beside it in the link around it.
+    pub is_alone: bool,
+    /// Where it starts.
+    pub position: Position,
+}
+
 /// Something in a body that is not permitted. It holds only names HTML has, never text of the
 /// body (FR-018).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -236,6 +272,8 @@ pub struct MarkupReport {
     pub links: Vec<FoundLink>,
     /// Everything that is not permitted, in order.
     pub refused: Vec<RefusedHtml>,
+    /// Every picture, in order. Those of components are not among them.
+    pub pictures: Vec<FoundPicture>,
     /// The limit it is over, for which [`ContentMarkup::render`] refuses it.
     pub excess: Option<Excess>,
     /// Every component and pattern that is used, in order. Values that are addresses are not among the links:
@@ -257,6 +295,9 @@ pub trait ContentMarkup {
     /// written or percent-encoded, once for each place it is used. Every heading has an
     /// identifier that is unique in the result. Rendering the result again as HTML changes
     /// nothing, and an empty body gives an empty result.
+    ///
+    /// For each picture whose address leads somewhere, `source` is asked what is known of it. Its `srcset`, `width`,
+    /// and `height` are added, unless the body gives one of the three (specs/037-media-references).
     ///
     /// Components and patterns are shown in their place. The result says where each component is. One with a mistake
     /// is left out, and what stands between its tags stays. A value of a component is never read as HTML. A body

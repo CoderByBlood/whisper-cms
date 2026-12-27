@@ -34,6 +34,8 @@ const PAGES: [(&str, &str); 12] = [
 ];
 
 /// The files with the `<body>` of each, which were made with the release before this feature, `39428e53`.
+/// Since then the picture of an item has got its text, and the second post a gallery and a file, whose words count in
+/// searches, so that it comes after the first there (specs/037-media-references).
 fn before(name: &str) -> PathBuf {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/region-none");
     folder.join(format!("{name}.html"))
