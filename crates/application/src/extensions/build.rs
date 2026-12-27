@@ -248,6 +248,9 @@ where
     }
     let compiled = compile_templates(ports.templates, Some(manifest), &contents, project);
     problems.extend(compiled.problems);
+    if !compiled.later.is_empty() {
+        manifest.host = manifest.host.with_discovery();
+    }
     if problems.is_empty() {
         Ok((files, compiled.notices))
     } else {

@@ -67,7 +67,8 @@ mod toml;
 
 pub use process::{Error, Whisper};
 pub use report::{
-    Answer, Called, Difference, Level, Line, Outcome, RefusedSetting, Reply, Report, StepResult,
+    Answer, Called, Difference, Level, Line, NotAdded, Outcome, RefusedSetting, Reply, Report,
+    Sitemap, StepResult,
 };
 pub use service::Service;
 pub use test::{Expect, Given, Plugin, Step, Test};

@@ -95,6 +95,7 @@ fn ran(
         secrets: [(label, secret)].into(),
         grants: Some(granted.collect()),
         steps: vec![Step {
+            shows: None,
             sent,
             services,
             expect: Expectation::default(),
@@ -181,6 +182,7 @@ fn a_key_is_needed_and_must_not_come_back() {
 
     let bench = Bench::new(&caller(), sandbox());
     let step = Step {
+        shows: None,
         sent: requested(),
         services: Vec::new(),
         expect: Expectation::default(),

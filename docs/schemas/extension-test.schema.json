@@ -136,7 +136,9 @@
         "call",
         "reply",
         "refused_calls",
-        "calls"
+        "calls",
+        "sitemap",
+        "robots"
       ],
       "additionalProperties": false,
       "properties": {
@@ -146,13 +148,15 @@
           "minimum": 0
         },
         "send": {
-          "description": "The event sent, one of another plugin by its full name, `get` for an address that a theme is asked for, `call` for a request to an endpoint, or `start`.",
+          "description": "The event sent, one of another plugin by its full name, `get` for an address that a theme is asked for, `call` for a request to an endpoint, `sitemap` for the questions about the sitemap, `robots` for what robots.txt says, or `start`.",
           "anyOf": [
             {
               "enum": [
                 "start",
                 "get",
                 "call",
+                "sitemap",
+                "robots",
                 "request.received",
                 "content.resolved",
                 "response.answering",
@@ -173,6 +177,7 @@
             "fault",
             "out-of-work",
             "out-of-time",
+            "overdue",
             "bad-answer",
             "busy",
             "used-up",
@@ -514,6 +519,74 @@
                   "no-key",
                   "paused"
                 ]
+              }
+            }
+          }
+        },
+        "robots": {
+          "description": "The lines that robots.txt has because of the extension: first those for all crawlers, and then for each crawler with a name its `User-agent` and its own; null for any other step.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "sitemap": {
+          "description": "What the extension decided about the sitemap: addresses from the `/` after the host; null for any other step.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "adds",
+            "leaves_out",
+            "not_added"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "adds": {
+              "description": "The addresses that are in the sitemap because of it.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "leaves_out": {
+              "description": "The addresses that are not in the sitemap because of it.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "not_added": {
+              "description": "The addresses that it wanted to add, and why they are not in the sitemap.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "address",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "description": "The address, as the extension wrote it.",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "no-address",
+                      "too-long",
+                      "nothing",
+                      "own",
+                      "unfit",
+                      "twice",
+                      "too-many"
+                    ]
+                  }
+                }
               }
             }
           }

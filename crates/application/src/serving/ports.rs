@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use domain::address::{Address, Paged, RequestPath, Target};
 use domain::content::{ContentId, ContentKind, VisibleFrom};
+use domain::discovery::SitemapFile;
 use domain::feed::FeedFormat;
 use domain::html::RenderedContent;
 use domain::media::{MediaType, ServedPath};
@@ -16,7 +17,8 @@ use domain::redirect::Destination;
 use domain::repository::BlobId;
 use jiff::Timestamp;
 
-use crate::extensions::RequestFacts;
+use crate::discovery::{RobotsFile, StoredFile};
+use crate::extensions::{Reading, RequestFacts};
 use crate::index::IndexError;
 use crate::markup::Excess;
 use crate::menus::PreparedMenus;
@@ -236,6 +238,24 @@ pub struct Finding {
     pub place: Place,
 }
 
+impl Finding {
+    /// The item that is shown there, if it is one.
+    #[must_use]
+    pub fn shown(&self) -> Option<&ContentId> {
+        match &self.place {
+            Place::Shown {
+                target:
+                    Paged {
+                        target: Target::Item(id),
+                        ..
+                    },
+                ..
+            } => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// What is at an address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -274,11 +294,32 @@ pub enum Place {
         /// The version of it that an address may name, for an asset.
         version: Option<String>,
     },
+    /// A file for crawlers, as [`Answer::Text`].
+    Text(TextFile),
+    /// A file of the sitemap, while the sitemap is written.
+    Unwritten,
     /// It is not below the site's base address.
     Outside,
     /// It is not one a site can have.
     Malformed,
 }
+
+/// A file for crawlers (specs/038-sitemaps-discovery contracts/http.md).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextFile {
+    /// One of the sitemap, to be opened.
+    Sitemap {
+        /// Which it is.
+        file: SitemapFile,
+        /// How long it is, and by what a crawler can tell whether it changed.
+        stored: StoredFile,
+    },
+    /// `robots.txt`.
+    Robots(RobotsFile),
+}
+
+/// How long a crawler is asked to wait while the sitemap is written.
+pub const UNTIL_WRITTEN: Duration = Duration::from_secs(10);
 
 /// What a visitor gets at an address.
 #[derive(Clone, Debug, PartialEq)]
@@ -338,6 +379,13 @@ pub enum Answer {
         /// Whether the address names this version of the file, so that it never gives another.
         lasting: bool,
     },
+    /// A file for crawlers.
+    Text(TextFile),
+    /// A file of the sitemap, while the sitemap is written.
+    Unwritten {
+        /// How long to wait before asking again.
+        retry: Duration,
+    },
     /// Nothing that visitors see: never why.
     NotFound,
     /// The address is not one a site can have.
@@ -360,8 +408,8 @@ pub enum AnswerError {
 
 /// What a server asks for each request.
 pub trait Answers: Send + Sync + 'static {
-    /// An open media file.
-    type File: Read + Seek + Send + 'static;
+    /// An open file: a media file, or one of the sitemap.
+    type File: Read + Send + 'static;
 
     /// What is at `path` with `query`, as the request wrote them, at `moment`.
     ///
@@ -377,7 +425,7 @@ pub trait Answers: Send + Sync + 'static {
 
     /// What visitors get who found `finding` at `moment`, which is that of [`Self::find`]. `asked`
     /// gives the request, if it is needed. What plugins proposed `before` the page, instead of it or for its
-    /// menus, is ignored where there would be no page: at files, redirects of the site, and addresses
+    /// menus, is ignored where there would be no page: at files, those for crawlers, redirects of the site, and addresses
     /// that a site cannot have.
     ///
     /// # Errors
@@ -391,10 +439,26 @@ pub trait Answers: Send + Sync + 'static {
         moment: Timestamp,
     ) -> Result<Answer, AnswerError>;
 
-    /// Opens the file of an [`Answer::Media`].
+    /// What visitors see at `moment`, for the plugins of a request for a page that shows the item `shown`, if it
+    /// shows one. It is asked for nothing unless a plugin asks.
+    fn reading(&self, shown: Option<ContentId>, moment: Timestamp) -> impl Reading;
+
+    /// Opens the file of an [`Answer::Media`], to be read from its byte `from` on.
     ///
     /// # Errors
     ///
     /// [`AnswerError::Media`].
-    fn open(&self, file: &MediaFile) -> Result<Self::File, AnswerError>;
+    fn open(&self, file: &MediaFile, from: u64) -> Result<Self::File, AnswerError>;
+
+    /// Opens the `file` of a [`TextFile::Sitemap`] that is `stored`; `None` when there is another sitemap by
+    /// now, so that whoever asked must ask again.
+    ///
+    /// # Errors
+    ///
+    /// [`AnswerError::Index`].
+    fn open_sitemap(
+        &self,
+        file: &SitemapFile,
+        stored: &StoredFile,
+    ) -> Result<Option<Self::File>, AnswerError>;
 }

@@ -42,5 +42,6 @@ mod secrets_conformance;
 mod services_conformance;
 mod signatures_conformance;
 mod site_files_conformance;
+mod sitemap_conformance;
 mod templates_conformance;
 mod toolchain;

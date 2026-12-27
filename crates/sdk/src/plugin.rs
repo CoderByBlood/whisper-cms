@@ -25,6 +25,9 @@
 /// those that the plugin calls, and the handler that is told what came of each call, `fn(&Outcome, &impl
 /// Host)`.
 ///
+/// `sitemap: keep` and `sitemap_additions: more` decide about [the sitemap](crate::sitemap): `fn(&Entry, &impl
+/// Host) -> bool`, which gives `false` for an address to leave out, and `fn(&impl Host) -> Vec<Addition>`.
+///
 /// `settings: [Currency, Days]` lists the [settings](crate::setting) that a site can give values, which every
 /// handler can [read](crate::Host::setting).
 ///
@@ -140,6 +143,23 @@ macro_rules! __whispercms_plugin {
         $crate::__whispercms_plugin!(
             $handlers $emits $listens $endpoints $services [$($settings)* $(($setting))*]
             $($($rest)*)?
+        );
+    };
+    ([$($handlers:tt)*] $emits:tt $listens:tt $endpoints:tt $services:tt $settings:tt
+        sitemap: $handler:expr $(, $($rest:tt)*)?
+    ) => {
+        $crate::__whispercms_plugin!(
+            [$($handlers)* (sitemap |host, data| $crate::__private::decide(host, data, $handler))]
+            $emits $listens $endpoints $services $settings $($($rest)*)?
+        );
+    };
+    ([$($handlers:tt)*] $emits:tt $listens:tt $endpoints:tt $services:tt $settings:tt
+        sitemap_additions: $handler:expr $(, $($rest:tt)*)?
+    ) => {
+        $crate::__whispercms_plugin!(
+            [$($handlers)*
+                (sitemap_additions |host, data| $crate::__private::gather(host, data, $handler))]
+            $emits $listens $endpoints $services $settings $($($rest)*)?
         );
     };
     ([$($handlers:tt)*] $emits:tt $listens:tt $endpoints:tt $services:tt $settings:tt

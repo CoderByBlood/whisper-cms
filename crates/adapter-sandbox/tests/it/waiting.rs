@@ -3,6 +3,7 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -64,6 +65,66 @@ fn run(
 }
 
 const LONG: Duration = Duration::from_mins(1);
+
+/// Surroundings in which asking for a service takes until `free`, with the place still taken.
+struct Holding<'a> {
+    held: &'a Barrier,
+    free: &'a Barrier,
+}
+
+impl Surroundings for Holding<'_> {
+    fn wait_for_service(&mut self, _: &[u8], _: &[u8]) -> Result<(), CallRefusal> {
+        self.held.wait();
+        self.free.wait();
+        Ok(())
+    }
+}
+
+/// Nothing around it but this much time by the clock.
+struct Until(Duration);
+
+impl Surroundings for Until {
+    fn clock(&self) -> Duration {
+        self.0
+    }
+}
+
+/// specs/025-theme-runtime FR-021: who got its place late, and then had too little time, did nothing wrong.
+#[test]
+fn a_late_place_is_not_the_fault_of_who_waited_for_it() {
+    let time = Duration::from_secs(1);
+    let limits = InvocationLimits {
+        at_once: 1,
+        work: u64::MAX,
+        portion: 1_000_000,
+        time,
+        ..PATIENT
+    };
+    let sandbox = WasmSandbox::new(limits);
+    let holder = sandbox.prepare(&endpoint("(call $pause)")).unwrap();
+    let endless = sandbox.prepare(&Samples::default().endless).unwrap();
+    let all = [Capability::CallServices, Capability::WaitForServices];
+    let requests = all.map(|one| (one, Need::Required)).into();
+    let access = Access::decide(&requests, &all.into()).unwrap();
+    let asked = testkit::conformance::answering::asked();
+    let slow = Call::endpoint(asked.endpoint.unwrap(), &limits);
+    let start = Call::start(&limits);
+    let (held, free) = (Barrier::new(2), Barrier::new(2));
+    let ending = thread::scope(|scope| {
+        let (held, free) = (&held, &free);
+        let (sandbox, access) = (&sandbox, &access);
+        scope.spawn(move || sandbox.run(&holder, &slow, access, &mut Holding { held, free }));
+        held.wait();
+        let late = scope.spawn(|| sandbox.run(&endless, &start, access, &mut Until(time)));
+        thread::sleep(time * 4 / 5);
+        free.wait();
+        late.join().unwrap().ending
+    });
+    assert_eq!(ending, Ending::Overdue);
+    // It is its own fault when it used up its time, however long that took.
+    let alone = sandbox.run(&endless, &start, &access, &mut NoSurroundings);
+    assert_eq!(alone.ending, Ending::OutOfTime);
+}
 
 /// FR-016.
 #[test]
@@ -136,6 +197,7 @@ fn a_handler_whose_place_is_not_free_in_time_ends_as_busy() {
     let limits = InvocationLimits {
         at_once: 1,
         time: Duration::from_secs(2),
+        clock: LONG,
         work: u64::MAX / 2,
         ..InvocationLimits::STANDARD
     };

@@ -67,6 +67,8 @@ fn rules(zone: &TimeZoneName) -> SiteRules<'_> {
         language: None,
         components: domain::component::Components::NONE,
         library: domain::media::Library::NONE,
+        files: domain::discovery::DiscoveryFiles::default(),
+        icon: None,
     }
 }
 
@@ -337,6 +339,8 @@ fn custom_kinds_follow_pages_by_slug_each_in_its_shape_s_order() {
         language: None,
         components: domain::component::Components::NONE,
         library: domain::media::Library::NONE,
+        files: domain::discovery::DiscoveryFiles::default(),
+        icon: None,
     };
     let moment = at("2026-12-17T12:00:00Z");
     let commit = CommitId::from_bytes(COMMIT);

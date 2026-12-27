@@ -81,10 +81,13 @@ where
     if site.has_media(&request) {
         return Ok(Addressed::File);
     }
-    let resolution = Visitors::new(site.index, moment).resolve(&request)?;
+    let resolution = Visitors::new(site.index, moment)
+        .with_files(site.site.discovery_files())
+        .resolve(&request)?;
     let page = searched(&view, &resolution, query)?;
     match (&resolution, &page) {
         (Resolution::Redirect { to, .. }, _) => Ok(Addressed::Elsewhere(to.written(base))),
+        (Resolution::File(_), _) => Ok(Addressed::File),
         (_, Some(Searching::Page(page))) => shown(&Wanted::Search(page)),
         (_, Some(_)) => shown(&Wanted::Page(None)),
         (Resolution::Found { target, .. }, None) => shown(&Wanted::Page(Some(target))),

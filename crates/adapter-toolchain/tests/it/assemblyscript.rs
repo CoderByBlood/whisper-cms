@@ -10,7 +10,7 @@ use application::extensions::{Toolchain, ToolchainError};
 use domain::extension::EventName;
 use domain::extension::project::{Built, Language};
 
-use crate::support::{fixture, host_functions, scratch, shape, write};
+use crate::support::{decides_about_the_sitemap, fixture, host_functions, scratch, shape, write};
 
 fn compile(project: &Path) -> Result<Built, ToolchainError> {
     Compilers::new().compile(project, Language::AssemblyScript)
@@ -80,6 +80,12 @@ fn a_plugin_compiles_through_the_generated_entry_without_a_start() -> Result<(),
         (BTreeSet::new(), vec!["memory".to_owned()])
     );
     Ok(())
+}
+
+/// specs/038-sitemaps-discovery contracts/sdk.md: only a module with these handlers can answer about the sitemap.
+#[test]
+fn plugins_and_themes_decide_about_the_sitemap() -> Result<(), ToolchainError> {
+    decides_about_the_sitemap("assemblyscript", compile)
 }
 
 #[test]
@@ -179,6 +185,30 @@ fn media_come_from_package_json() -> Result<(), String> {
         "{reason}"
     );
     assert!(reason.ends_with("did you mean `{name}`?"), "{reason}");
+    Ok(())
+}
+
+/// specs/038-sitemaps-discovery contracts/configuration.md: rules for crawlers, alone.
+#[test]
+fn rules_for_crawlers_come_from_package_json() -> Result<(), String> {
+    let root = scratch()?;
+    let read = |rules: &str| -> Result<_, String> {
+        let package =
+            format!("{{\"version\": \"1.0.0\", \"whispercms\": {{\"discovery\": {rules}}}}}");
+        write(root.path(), &[("package.json", &package)])?;
+        Ok(Compilers::default().settings(root.path(), Language::AssemblyScript))
+    };
+    let good = "{\"disallow\": [\"/cart/\"], \"crawlers\": {\"GPTBot\": {\"disallow\": [\"/\"]}}}";
+    let settings = read(good)?.map_err(|error| format!("{error:?}"))?;
+    assert_eq!(settings.crawlers.all().disallow().len(), 1);
+    assert_eq!(settings.crawlers.named().len(), 1);
+    let Err(ToolchainError::Refused { reason }) = read("{\"disallow\": [\"a\"]}")? else {
+        return Err("a wrong path was read".to_owned());
+    };
+    assert!(
+        reason.contains("`whispercms.discovery.disallow`"),
+        "{reason}"
+    );
     Ok(())
 }
 

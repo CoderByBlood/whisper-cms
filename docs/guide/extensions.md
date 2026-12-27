@@ -134,6 +134,7 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 | `widgets` | `package.metadata.whispercms.widgets` | `whispercms.widgets` |
 | `components` | `package.metadata.whispercms.components` | `whispercms.components` |
 | `media` | `package.metadata.whispercms.media` | `whispercms.media` |
+| `discovery` | `package.metadata.whispercms.discovery` | `whispercms.discovery` |
 | `accepts` | `package.metadata.whispercms.accepts` | `whispercms.accepts` |
 
 What a site can choose, the extension's own [`settings`](#settings) in the manifest, come from `setting!` and from `plugin!` or `theme!` in Rust, and
@@ -215,10 +216,12 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `grants` | array of capabilities | what the manifest requests | What the site grants. |
 | `scripts` | array of texts | what the manifest wants | The addresses that the site lets [scripts](#proposals) come from. |
 | `settings` | table | none | Values for the [settings](#settings) that the extension declares, as a settings file has them below `[settings]`. Before the first `[[test]]`, a table `[settings]` has values for all tests of the file, and a value of the test takes the place of that. |
+| `kept_out` | boolean | `false` | For a theme: that the site asks search engines to stay away, as the [templates](discovery.md#for-authors-of-themes) then say. |
 | `component` | text | none | Markdown with the plugin's [components](components.md#offer-components-in-a-plugin), as an author writes it. Such a test has no `start` and no steps, only `expect.html` and `expect.problems`. |
 | `library` | table of texts | none | The values that a site gives a plugin which [provides media](media.md#write-a-provider), for a test with `component`: the text can then show `library:test/…`. |
 | `refused_settings` | array of texts | none | The places that the check of the settings must refuse, such as `"rates[2].country"`, and no others. Such a test has no `start` and no steps. |
 | `moment` | date and time in UTC | none | The moment of every call, without quotes, such as `2026-12-23T10:00:00Z`; required in a test with a `call`. |
+| `site` | text | none | Before the first `[[test]]`: the folder of a site, relative to the test file, with `site.toml`, `content/`, and perhaps `media/`. A plugin that reads [published content](#published-content) reads that of this site, as visitors see it at `moment`, which is then required. Without it the plugin finds nothing. |
 | `secrets` | table of texts | none | [Secrets](#prove-who-sent-a-message) made up for the test, each by what the plugin calls it. No report shows them. |
 | `[test.start]` | expectations | none | What `start` must give, when the plugin has one. |
 | `[[test.step]]` `send` | event | required | The event to send, such as `request.received`. |
@@ -226,8 +229,11 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `feed` | `rss` or `atom` | none | That the request is for a [feed](themes.md#feeds) of this format, for `request.received`, `response.answering`, and `response.sent`. |
 | `kind`, `address` | text, text | `"post"`, `"/"` | The content, for `content.resolved`: `post`, `page`, or a declared type. |
 | `status`, `headers` | integer, table of texts | `200`, none | The answer, for `response.answering`. |
+| `shows` | path | none | The address of the item of `site` that the page shows, for `content.resolved`, `response.answering`, and an event of another plugin during these. |
 | `status`, `bytes`, `complete`, `milliseconds` | integer, integer, boolean, integer | `200`, `0`, `true`, `0` | What was sent, for `response.sent`. |
 | `commit` | text | 40 zeroes | The commit, for `system.started` and `system.stopping`. |
+| `sitemap` | `true` | — | In the place of `send`: ask what the extension [decides about the sitemap](#deciding-about-the-sitemap) of `site`. |
+| `robots` | `true` | — | In the place of `send`: look at what the extension [declares for crawlers](#tell-crawlers-what-not-to-read). |
 | `values` | table | none | The values, for an [event of another plugin](#events-of-plugins), whose full name `send` has. They must be those that the manifest names. |
 | `during` | event | `content.resolved`, or `system.started` without `observe-requests` | The event of WhisperCMS during which the other plugin emitted it. |
 | `call` | path | — | In the place of `send`: the [endpoint](#endpoints) to call, by its path below the plugin's address, with a query if need be, such as `/orders/17/paid?from=shop`. |
@@ -235,7 +241,7 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `message`, `message_file` | text, path | none | The message, for `call`: a text, or a file, below the folder of the test file. |
 | `sign` | text | none | The secret, one of `secrets`, with which the message gets a right proof of the form that the endpoint needs. Headers that `headers` gives take the place of those of the proof. |
 | `signed_at` | date and time in UTC | `moment` | When `sign` signs it. |
-| `expect.outcome` | text | any | `completed`, `fault`, `bad-answer`, `out-of-work`, `out-of-time`, `over-budget`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, or for a `call` also `not-called` (404 or 405), `no-secret`, `too-large`, or `unproven`. |
+| `expect.outcome` | text | any | `completed`, `fault`, `bad-answer`, `out-of-work`, `out-of-time`, `overdue`, `over-budget`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, or for a `call` also `not-called` (404 or 405), `no-secret`, `too-large`, or `unproven`. |
 | `expect.status`, `expect.type`, `expect.headers`, `expect.redirect` | integer, text, table of texts, path | any | What the caller of an endpoint gets, for `call`. |
 | `expect.content`, `expect.content_file` | text, path | any | The content that the caller gets: a text, or what a file has. |
 | `expect.fault` | text | any | Text that the reason of a fault contains. |
@@ -247,6 +253,9 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `expect.refused` | table of reasons to integers | any | The proposals refused for each [reason](#proposals), such as `source`; those not named, none. |
 | `expect.emitted` | array of `{ event, values }` | any | Every [event](#events-of-plugins) that the plugin emits and that is taken, in order. |
 | `expect.not_emitted` | table of reasons to integers | any | The events refused for each [reason](#refused-events), such as `values`; those not named, none. |
+| `expect.adds`, `expect.leaves_out` | arrays of paths | any | For `sitemap`: every address that is in the sitemap because of the extension, and every one that is not. |
+| `expect.not_added` | table of paths to reasons | any | For `sitemap`: every address that it wanted to add and that is not there, with the [reason](#deciding-about-the-sitemap). |
+| `expect.robots` | array of texts | any | For `robots`: every line that robots.txt has because of the extension. |
 
 An expectation that is not given is not compared. A key that is not in the table, or does not belong to
 the step's event, a value of the wrong type, and two tests with the same name are refused before anything
@@ -345,6 +354,7 @@ a capability only if both say so, and there is no grant for every extension.
 | `add-scripts` | add scripts to pages; it, and whoever controls the scripts' addresses, can change what visitors see and read what they enter on the page |
 | `call-services` | send what it knows to the services named in the grant, and get their answers |
 | `emit-events` | send events to other plugins, which can tell them about visitors' requests |
+| `guide-crawlers` | add addresses to the sitemap, leave addresses out of it, and tell crawlers what not to read, which decides what search engines find |
 | `log` | write lines to the site's log |
 | `observe-requests` | receive the method, path, query, and some headers of each visitor request, and what other plugins tell about requests |
 | `propose-responses` | suggest changes to pages: a status, a redirect, headers, how long pages are kept, and HTML |
@@ -393,11 +403,14 @@ one that requests it as optional receives only the events of the system.
 | `needless-service` | A grant of a service that the plugin does not declare. | Delete it, or correct the host. |
 | `settings-not-installed` | There are settings for an extension that is not installed. | Delete them, or install the extension. |
 | `search-without-rules` | The site has a search, and names no [language](configuration.md#search), or one without rules here, so words are found only as they are written. | Write `language` under `[site]`, or leave it. |
+| `discovery-not-used` | Rules of an extension [for crawlers](#tell-crawlers-what-not-to-read) are not in robots.txt; the message says why: they could take away what the site allows, they would shut out all crawlers, the policy does not grant `guide-crawlers`, the site is below a path, or the file would become too long. | Nothing, if the site is as you want it; else do as the notice says. |
+| `robots-elsewhere` | The site is below a path, and crawlers look for [robots.txt](configuration.md#crawlers) at the top of a host only. | Add the line that the notice gives, with the address of the sitemap, to the robots.txt of the host. |
 | `hidden-front-page` | The site names a page for its [front page](configuration.md#the-front-page) that visitors do not see: it, or one above it, is a draft, private, or has a date in the future. | Publish it, or name another page. |
 | `template-never-used` | A theme leaves the choice of its templates to WhisperCMS, and the name of this one looks like one that WhisperCMS chooses, but is none, such as `categry-news` or `category-Boats`. | Rename it as the notice says. If your code names the template, nothing is wrong. |
 | `template-not-offered` | An item asks for a [template](content.md#fields-of-a-post) that the active theme does not offer, or not for items of its kind. It is shown without it. | Name one that the notice lists, or delete `template`. |
 | `hidden-menu-entry` | An entry of a [menu](configuration.md#menus) leads to what visitors do not see now, and is left out: a draft, something private, an item whose date has not come or that is below a hidden one, or a list with nothing in it. | Nothing, or publish it: the entry comes with it. |
 | `menu-not-shown` | A menu is assigned to no location that the site shows, and no widget shows it. | Assign it to one that the notice lists, or delete it. |
+| `later-value` | A template reads `discovery`, and the theme says that it also works with versions of WhisperCMS that do not have it. The message says where. | Write `host_interface = "^0.3.15"` in the manifest, or leave it: an older version writes nothing there. If your code gives the page a value `discovery` of its own, nothing is wrong. |
 | `undeclared-location` | A template reads `menus.<name>`, and the theme declares no location of that name. The message says where. | Declare it, or correct the name. If your code gives the page a value `menus` of its own, nothing is wrong. |
 | `hidden-widget` | Visitors do not see a [widget](configuration.md#widgets) now: there is nothing that it could list, the site has no search, its menu is empty, or the plugin that gives it may not propose, or is refused by the theme. | Nothing, if it is to come with the content. Otherwise do what the notice says. |
 | `region-not-in-theme` | Widgets are placed in a region that the active theme does not have. The built-in pages have none. | Place them in one that the notice lists. |
@@ -748,6 +761,51 @@ A theme's templates have the values without any code ([themes](themes.md#setting
 | Characters of a `text` or `long_text` | 10,000 |
 | Size of a settings file | 1 MiB |
 | Values of an extension, as JSON | 64 KiB |
+
+## Published content
+
+A plugin can read what visitors can read: the item that a page shows, any other item by its address, lists of items, and the listings of the
+site. A plugin that describes pages to search engines, lists related posts, or answers at an [endpoint](#endpoints) with the newest
+recipes needs this. Such a plugin requests `read-content`, which the build writes into the manifest, and asks for host interface
+`^0.3.15`.
+
+| Rust: `let site = host.site();` | AssemblyScript: `site` | What it gives |
+| ------------------------------- | ---------------------- | ------------- |
+| `site.shown()` | `site.shown()` | the item that the page of this request shows; nothing for a listing, an archive, or an endpoint |
+| `site.shown_text()` | `site.shownText()` | the same, with its text |
+| `site.item("/about/")` | `site.item("/about/")` | the item at an address |
+| `site.item_text("/about/")` | `site.itemText("/about/")` | the same, with its text |
+| `site.items(&Items::of("post"))` | `site.items(Items.of("post"))` | a page of items, chosen and ordered as [themes](themes.md#lookups) do |
+| `.with_text()` | `.withText()` | with the text of each |
+| `site.around("/2026/12/17/first/")` | the same | the items published before and after one |
+| `site.listings()` | the same | the listings of the site |
+
+An item has the title, address, dates, author, terms, fields, and media that themes get. A plugin never gets the HTML of a body. It gets
+the **text**: the words of the body, one space apart, as plain text without markup, cut after 64 KiB (`text_cut`, `textCut`). Escape it
+wherever you put it into HTML or XML.
+
+- What visitors do not see, such as a draft, is not found, as if it did not exist. A plugin cannot find out that it is there.
+- Handlers of `request.received`, `content.resolved`, and `response.answering`, and of endpoints can look content up while they run. Before
+  `content.resolved` nobody knows what the page shows, so `shown` gives nothing. Other handlers get `LookupError::NotHere`, or `null` with the reason in
+  `site.lastError`.
+- A handler may ask 20 times, and gets at most 8 MiB. The time for a lookup is part of the handler's own time.
+- A site that does not grant `read-content` says so: `LookupError::Denied`. Do without it, if your settings name it in `optional`.
+
+A [test file](#test) names the folder of a site, and each step the item that the page shows:
+
+```toml
+format = 1
+site = "site"
+
+[[test]]
+name = "describes a post"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+send = "content.resolved"
+shows = "/2026/12/first/"
+expect.proposals = [{ insert = "head-end", meta = { name = "description", content = "First words" } }]
+```
 
 ## Proposals
 
@@ -1205,6 +1263,69 @@ from that: no code runs. [Media](media.md#write-a-provider) shows how a project 
 
 Such a plugin requests `serve-media`, and asks for host interface `^0.3.14`. The site names it for a
 [library](configuration.md#libraries), and its policy grants the hosts.
+
+### Deciding about the sitemap
+
+A theme or a plugin can leave entries out of the site's sitemap, and add addresses to it. [Filter the sitemap](discovery.md#filter-the-sitemap) shows how, with a whole plugin in both
+languages. It exports one of these functions, or both:
+
+| Rust | AssemblyScript | What it answers |
+| ---- | -------------- | --------------- |
+| `sitemap` | `sitemap` | for each entry, whether it stays |
+| `sitemap_additions` | `sitemapAdditions` | the addresses to add |
+
+An address that an extension adds is not in the sitemap for one of these reasons, which the log and `whisper extension test` tell:
+
+| Reason | What it means |
+| ------ | ------------- |
+| `no-address` | It is no path from the `/` after the host, or has a query. |
+| `too-long` | It has 2,048 characters or more. |
+| `nothing` | Visitors find nothing there, or only what they may not see. |
+| `own` | The sitemap has it by itself, or the site or another extension left it out. |
+| `unfit` | It leads elsewhere, or is no page that the sitemap can have. |
+| `twice` | It was added before. |
+| `too-many` | The extension added 10,000 already. |
+
+### Tell crawlers what not to read
+
+An extension can add rules to the site's [robots.txt](configuration.md#crawlers), such as a plugin that knows the crawlers that collect texts for AI.
+It declares them, so no code runs when a crawler asks, and they hold also while the plugin is in quarantine. A plugin that keeps one
+such crawler out, and all of them away from its search, has this in `Cargo.toml`:
+
+```toml
+[package.metadata.whispercms.discovery]
+disallow = ["/search/"]
+
+[package.metadata.whispercms.discovery.crawlers.GPTBot]
+disallow = ["/"]
+```
+
+In `package.json` it is:
+
+```json
+"whispercms": {
+  "discovery": {
+    "disallow": ["/search/"],
+    "crawlers": { "GPTBot": { "disallow": ["/"] } }
+  }
+}
+```
+
+In the manifest it is the table `[discovery]`:
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `disallow` | array of strings | no | — | What no crawler may read, each a path such as `/cart/`. Not `/`: only the owner can shut out all crawlers. |
+| `crawlers` | table | no | — | What single crawlers may not read beside that, each a `[discovery.crawlers.<name>]` table with `disallow`; `/` for everything. |
+
+- Paths and names are as those in [`site.toml`](configuration.md#crawlers), also with `*` and `$`.
+- An extension can only forbid. A rule that could take away what the owner allows is left out, and so is one that does not fit into the file any more:
+  `whisper validate` tells of each with the notice `discovery-not-used`.
+- Such an extension requests `guide-crawlers`, and asks for host interface `^0.3.15`. The build writes both. Of themes, only the one that shows the site counts, and a
+  [child theme](child-themes.md) has the rules of its parent.
+- A rule asks crawlers not to read a page. It hides nothing, and search engines may still list the address. To keep a page out of search results, leave
+  it readable and propose [`<meta name="robots" content="noindex">`](#what-can-be-proposed) for it.
+- In a [test file](#test), the step `robots = true` with `expect.robots` checks the lines that robots.txt has because of the extension.
 
 ### Additions to feeds
 
@@ -2502,12 +2623,13 @@ tables are as the module defines them, whatever happened before. Nothing stays a
 | What | At most |
 | ---- | ------- |
 | Work | 20,000,000 units |
-| Time, with the wait for a free place | 100 milliseconds |
+| Processor time | 100 milliseconds |
+| Time by the clock, with the wait for a free place | 1 second |
 | Memory | 16 MiB (256 pages), in one memory |
 | Entries of all tables together | 50,000, in 10 tables |
 | Calls within calls | 1,000 |
 | Values and locals on the stack | 1 MiB |
-| Invocations at the same moment, of all extensions | 16 |
+| Invocations at the same moment, of all extensions | 16, or as many as there are processors |
 | A line for the log | 1,000 bytes; a longer one is cut |
 | Lines for the log in an invocation | 20 |
 | Lines for the log in a minute, of one extension | 100 |
@@ -2518,12 +2640,18 @@ are 100 units and what they fill. A call to WhisperCMS is 100 units, and 1 more 
 reads.
 
 `memory.grow` and `table.grow` give −1 for more than there may be, and the module can go on. An
-invocation that reaches the limit of work or time, or does what WebAssembly does not allow, **fails**:
-it ends at once, and what it did is ignored. The server is not affected. The log says which extension
-it was and why.
+invocation that reaches the limit of work or processor time, or does what WebAssembly does not allow,
+**fails**: it ends at once, and what it did is ignored. The server is not affected. The log says which
+extension it was and why.
 
-An invocation that uses more than half of its work or time is told in the log as slow, at most once a
-minute for each extension.
+Processor time is only that in which a processor works on the invocation. When the computer is busy with
+something else, the invocation is paused, goes on later, and is not to blame. One that is still not done
+after 1 second by the clock is ended all the same, so that no visitor waits longer. It is `overdue`, which
+is no failure. The time in which it [waits for a service](#calling-services) counts for neither.
+
+An invocation that uses more than half of its work or processor time is told in the log as slow, and one
+that took long by the clock because the computer was busy as delayed, each at most once a minute for each
+extension.
 
 ### Quarantine
 
@@ -2618,6 +2746,7 @@ homepage = "https://acme.example/gallery"
 | `widgets` | table | no | — | The widgets that it offers to owners, each a `[widgets.<widget>]` table; plugins only. |
 | `components` | table | no | — | The [components](components.md) that it gives authors, each a `[components.<component>]` table; plugins only. |
 | `media` | table | no | — | How it makes the addresses of [media with a service](media.md), with the settings below; plugins only. |
+| `discovery` | table | no | — | What [crawlers may not read](#tell-crawlers-what-not-to-read) because of it, with the settings below. |
 | `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
 | `accepts.redirect` | boolean | no | true | Whether the theme accepts the redirects that plugins suggest. |
 | `accepts.headers` | boolean | no | true | Whether the theme accepts the headers that plugins add, but for content policies. |
@@ -2732,7 +2861,7 @@ support it.
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.14` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.15` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -2745,7 +2874,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.14. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.15. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -2785,6 +2914,7 @@ Any other import is refused. A module that imports one of these also exports its
 | `whispercms:services` | `outcome` | `(i32, i32) -> (i32)` | `call-services` |
 | `whispercms:services` | `content` | `(i32, i32) -> (i32)` | `call-services` |
 | `whispercms:services-wait` | `wait` | `(i32, i32, i32, i32) -> (i32)` | `wait-for-services` |
+| `whispercms:sitemap` | `answer` | `(i32, i32) -> (i32)` | `guide-crawlers` |
 
 `write(level, address, length)` writes a line to the site's log, with the extension's name. `level` is
 0 for debug, 1 for information, 2 for a warning, and 3 for an error. `address` and `length` say where
@@ -2848,6 +2978,19 @@ extension is not granted `serve-endpoints`.
 not granted `emit-events`, and otherwise the number of [the reason](#refused-events). A whole number is written without a fraction or an exponent.
 Text that is not UTF-8 is a fault.
 
+`answer(address, length)` of `whispercms:sitemap` says what a theme or a plugin decides about the sitemap. It returns `0` when the answer was
+taken, and `-2` when the extension is not granted `guide-crawlers`. A handler answers once; a second answer is a fault, and so is one that is not
+as below, or larger than 3 MiB. For `sitemap.entries` it has the numbers of the entries to leave out, from 0; without an answer all of them stay.
+For `sitemap.additions` it has at most 1,000 addresses, each with the moment of its last change if that is known, and says whether there are more:
+
+```json
+{"leave_out":[1]}
+```
+
+```json
+{"add":[{"address":"/shop/","changed":"2026-12-01T00:00:00Z"}],"more":false}
+```
+
 The functions of `whispercms:services` and `whispercms:services-wait` are for plugins only. `whispercms_outcome(service, length)` gets the number of
 the service, from 0 in the order of the names in the manifest, and the length of the outcome.
 
@@ -2907,8 +3050,10 @@ event, and `length` the length of its data, which `read` gives.
 | 4 | `response.sent` | The answer was sent, or the visitor went away. | `observe-requests` |
 | 5 | `system.started` | The server has started, before it listens. | — |
 | 6 | `system.stopping` | The server was told to stop, before it closes. | — |
+| 8 | `sitemap.entries` | The sitemap is about to be written, and some of its entries can be left out. | `guide-crawlers` |
+| 9 | `sitemap.additions` | The sitemap is about to be written, and addresses can be added. | `guide-crawlers` |
 
-The number 7 is an [event of another plugin](#events-of-plugins), one that `listens` names. Its data has its name.
+A theme can list the two events of the sitemap, and no others. The number 7 is an [event of another plugin](#events-of-plugins), one that `listens` names. Its data has its name.
 
 A server that stops gives requests, and the handlers of `response.sent` and `system.stopping`, up to
 30 seconds together. They run side by side, so the last `response.sent` can come after
@@ -2927,6 +3072,8 @@ The data is JSON in UTF-8, without spaces, with the keys in the order below:
 | `response.answering` | `status`, `feed`, `headers`, `cut` |
 | `response.sent` | `status`, `feed`, `bytes` (of the body that was sent), `complete` (whether it was sent to its end), `milliseconds` (from the request to the end), `cut` |
 | `system.started`, `system.stopping` | `commit` (the commit that the site is served from) |
+| `sitemap.entries` | `entries`, at most 20 and as many as fit: of each its `kind` (`front`, `item`, `listing`, `term`, `author`, or `added`), `type` (the type of the items, or the taxonomy), `address`, `changed`, and `items` (how many a list has), but only what there is |
+| `sitemap.additions` | `number` (0, and then one more each time that the last answer said that there are more) |
 
 For example:
 
@@ -2964,13 +3111,14 @@ only what that phase allows:
 | ----- | --------- | ------------- |
 | start | `whispercms_start` | `log.write`, `settings.read` |
 | observe | WhisperCMS gathers the request and finds its content | — |
-| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `settings.read`, `events.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `services.call` |
+| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `settings.read`, `events.read`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `services.call` |
 | answer | the theme's handler answers its route; then handlers of `response.answering`, with what propose allows but for `services.call` | `log.write`, `settings.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read` |
-| endpoint | instead of a theme's route, the handler of a plugin's endpoint; what it emits is handled before the answer is sent, and those handlers may only call `log.write`, `settings.read`, `events.read`, and `services.call` | `log.write`, `settings.read`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, `services-wait.wait` |
+| endpoint | instead of a theme's route, the handler of a plugin's endpoint; what it emits is handled before the answer is sent, and those handlers may only call `log.write`, `settings.read`, `events.read`, and `services.call` | `log.write`, `settings.read`, `content.find`, `content.read`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, `services-wait.wait` |
 | outcome | outside any request, `whispercms_outcome`, and then handlers of what it emitted, which may only call `log.write`, `settings.read`, `events.read`, and `services.call` | `log.write`, `settings.read`, `plugin-events.emit`, `services.call`, `services.outcome`, `services.content` |
 | apply | WhisperCMS applies to the page what plugins proposed and the theme accepts | — |
 | finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `settings.read`, `events.read`, `plugin-events.emit`, `services.call` |
 | system | handlers of `system.started` and `system.stopping` | `log.write`, `settings.read`, `events.read`, `plugin-events.emit`, `services.call` |
+| sitemap | outside any request, handlers of `sitemap.entries` and `sitemap.additions` | `log.write`, `settings.read`, `events.read`, `content.find`, `content.read`, `sitemap.answer` |
 
 The handlers of one event run one after another, in the [order of the plugins](#the-order-of-plugins). Then, before the next event, come the [events of plugins](#events-of-plugins) that they emitted. Their handlers
 can call what the phase allows, but for `plugin-events.emit`.
@@ -2978,8 +3126,9 @@ can call what the phase allows, but for `plugin-events.emit`.
 ### Budgets
 
 The handlers of `request.received`, `content.resolved`, and `response.answering` share a budget of
-40,000,000 units of work and 50 milliseconds for each request. Each handler gets an equal share, and at
-most what an invocation may take: with 4 handlers, each gets 10,000,000 units and 12.5 milliseconds. The
+40,000,000 units of work and 50 milliseconds of processor time for each request. Each handler gets an equal share,
+and at most what an invocation may take: with 4 handlers, each gets 10,000,000 units and 12.5 milliseconds. One that uses up
+its share takes nothing from the others. The
 handler of an [endpoint](#endpoints) gets what an invocation may take, beside this budget. The
 handlers of `response.sent` have a budget of the same size of their own, and handlers of the system's
 events get what an invocation may take. A handler that does not run, because its extension is in
@@ -2988,6 +3137,10 @@ what it left of its share.
 
 A handler that fails, or runs out of its share, counts as a failure towards
 [quarantine](#quarantine). The answer is as it would be without this handler.
+
+By the clock, everything can take longer when the computer is busy. If the handlers of a request together take more than 50
+milliseconds that way, they go on, and the log warns once a minute that visitors wait for them. All plugins that a request
+calls have 1 second together. What is not done by then is `overdue`, without being a failure.
 
 ### An example
 
@@ -3129,7 +3282,7 @@ A package is refused with every problem that can be found, each with its file an
 | `unknown-capability` | The manifest or the policy names a capability that does not exist. | Correct its name, or update WhisperCMS. |
 | `unknown-event` | The manifest subscribes to an event that does not exist. | Correct its name, or update WhisperCMS. |
 | `duplicate-event` | The manifest lists an event twice. | Delete one of them. |
-| `theme-events` | A theme subscribes to events. | Delete `events`, or make it a plugin. |
+| `theme-events` | A theme subscribes to events that only plugins can have. | Leave only `sitemap.entries` and `sitemap.additions` in `events`, or make it a plugin. |
 | `plugin-event` | An event in `[emits]` or `[listens]` has a bad name or type, there are too many, a plugin listens to itself, a theme has either table, or `emit-events` is requested and nothing is declared. | Correct the event at the place that is shown. |
 | `endpoint` | An endpoint in `[endpoints]` has a bad name, method, path, header, size, or proof, two have some of the same addresses, there are too many, a theme has the table, or `serve-endpoints` is requested and nothing is declared. | Correct the endpoint at the place that is shown. |
 | `template-language` | A theme has templates and names no language, or one that this version does not have; or a plugin names one. | Name `jinja`, or delete `template_language` from a plugin. |

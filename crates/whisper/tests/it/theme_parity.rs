@@ -9,6 +9,7 @@ use adapter_wasm::WasmModules;
 use application::extensions::ModuleReader as _;
 use domain::extension::{Capability, ExtensionKind, HostInterface, Need};
 use serde_json::Value;
+use testkit::git::Signer;
 use testkit::packages::Package;
 
 use crate::extension_load::commit;
@@ -27,16 +28,42 @@ pub fn example() -> PathBuf {
 
 /// The site in `folder`, shown through the theme `id`, which is `package` and is granted `grants`.
 pub fn site_of(folder: &Path, id: &str, package: &Package, grants: &str) -> Site {
+    site_with(folder, id, &[(id, package, grants)])
+}
+
+/// The site in `folder`, shown through `theme`, with `extensions`, each of another publisher, with its package,
+/// which is signed again by a key of that publisher, and with what it is granted.
+pub fn site_with(folder: &Path, theme: &str, extensions: &[(&str, &Package, &str)]) -> Site {
     let site = Site::new(ONE);
-    let publisher = id.split_once('/').unwrap().0;
-    let trusted = publishers(&[(publisher, &acme())]);
-    let grants =
-        format!("schema = 1\nkind = \"grants\"\n\n[grants.\"{id}\"]\ncapabilities = [{grants}]\n");
-    let mut files = files_of(folder);
+    extend(&site, files_of(folder), theme, extensions);
+    site
+}
+
+/// Commits `files`, `site.toml` among them, to `site`, shown through the theme `theme`, with `extensions`.
+pub fn extend(
+    site: &Site,
+    mut files: Vec<(String, Vec<u8>)>,
+    theme: &str,
+    extensions: &[(&str, &Package, &str)],
+) {
+    // A key is of one publisher only.
+    let keys = (7..).map(|seed| Signer::new(seed).unwrap());
+    let keys: Vec<_> = keys.take(extensions.len()).collect();
+    let owners = extensions
+        .iter()
+        .map(|(id, ..)| id.split_once('/').unwrap().0);
+    let trusted = publishers(&owners.zip(&keys).collect::<Vec<_>>());
+    let grants = extensions
+        .iter()
+        .map(|(id, _, grants)| format!("\n[grants.\"{id}\"]\ncapabilities = [{grants}]\n"));
+    let grants = format!(
+        "schema = 1\nkind = \"grants\"\n{}",
+        grants.collect::<String>()
+    );
     for (path, bytes) in &mut files {
         if path == "site.toml" {
             let text = String::from_utf8(bytes.clone()).unwrap();
-            let named = format!("[site]\ntheme = \"{id}\"\n");
+            let named = format!("[site]\ntheme = \"{theme}\"\n");
             *bytes = text.replace("[site]\n", &named).into_bytes();
         }
     }
@@ -47,8 +74,9 @@ pub fn site_of(folder: &Path, id: &str, package: &Package, grants: &str) -> Site
         .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
         .collect();
     site.commit("main", &files);
-    commit(&site, id, package);
-    site
+    for ((id, package, _), key) in extensions.iter().zip(&keys) {
+        commit(site, id, &(*package).clone().signed(key).unwrap());
+    }
 }
 
 const PARITY: &str = "fixtures/theme-parity";

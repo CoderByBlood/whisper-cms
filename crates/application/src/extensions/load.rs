@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use domain::component::Components;
-use domain::configuration::{EnvironmentName, Fingerprint};
+use domain::configuration::{CrawlerRules, EnvironmentName, Fingerprint};
 use domain::extension::{
     Access, Capability, EXTENSIONS_DIRECTORY, Ending, EntryPoint, ExtensionKind, ExtensionVersion,
     InvocationLimits, Manifest, ModuleLimits, Need, PackagePath, PluginOrder,
@@ -160,6 +160,19 @@ impl<L, T> LoadedExtensions<L, T> {
         let child = child.filter(|child| child.child.0 == *theme);
         let code = child.map_or(theme, |child| &child.code.0);
         self.loaded.iter().find(|one| one.id() == code)
+    }
+
+    /// What those that are loaded say that crawlers may not read, as far as the site lets them, in the order of
+    /// their names (specs/038-sitemaps-discovery FR-036).
+    #[must_use]
+    pub fn crawler_rules(&self) -> Vec<(&ExtensionId, &CrawlerRules)> {
+        let granted = |one: &&LoadedExtension<L, T>| {
+            let granted = one.access.granted();
+            granted.contains(&Capability::GuideCrawlers)
+        };
+        let loaded = self.loaded.iter().filter(granted);
+        let declared = loaded.map(|one| (one.id(), &one.package.manifest().crawlers));
+        declared.filter(|(_, rules)| !rules.is_empty()).collect()
     }
 
     /// Whether a plugin that is loaded offers `widget`.
@@ -713,7 +726,7 @@ pub(super) fn failed_start(folder: &Path, what: &str) -> Problem {
 /// Writes to the log and counts what the `trial` of the extension `id` came to, if there was one.
 fn tell_trial(id: &ExtensionId, trial: Option<&(Invocation, Duration)>, metrics: &impl Metrics) {
     if let Some((trial, time)) = trial {
-        let (_, told) = Told::decide(ExtensionState::default(), Duration::ZERO, trial, *time);
+        let (_, told) = Told::decide(ExtensionState::default(), Duration::ZERO, trial);
         told.write(metrics, id, EntryPoint::Start, trial);
         let ending = trial.ending.as_str();
         count(metrics, EntryPoint::Start, ending, Some(*time));

@@ -280,7 +280,7 @@ Left out on purpose:
 ## Assumptions
 
 - `GET` and `POST` cover webhooks, callbacks, and addresses for reading. Other methods are for changing things, which nothing can do before change proposals (58).
-- Plugins cannot read the site's published content yet: `read-content` is for themes. Endpoints that serve content come with the features that need them (31, 74).
+- Plugins cannot read the site's published content yet: `read-content` is for themes. Endpoints that serve content come with the features that need them (31, 74). *Since feature 38 they can, also at endpoints, if the site grants `read-content`.*
 - "Media URLs" are pictures that an endpoint makes, and redirects to the site's media. Delivering stored files comes with media providers (37), which also decides about parts of files and content above 1 MiB.
 - Without a network (28), an endpoint cannot ask a service back, for example whether a payment is real.
 - Settings of a plugin (29), such as which currency a shop uses, are not available to endpoints yet.

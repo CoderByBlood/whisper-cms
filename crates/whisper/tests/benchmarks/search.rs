@@ -19,7 +19,7 @@ use crate::{Benchmark, Discarded, expect, text, timed};
 pub const BENCHMARKS: &[Benchmark] = &[
     Benchmark {
         name: "search/words",
-        rounds: 40,
+        rounds: 50,
         tolerance: None,
         at_most: None,
         site: Some(Which::Searched),

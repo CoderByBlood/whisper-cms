@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use application::configuration::{Field, ProblemCode};
+use application::configuration::{DISCOVERY_SCHEMA, Field, ProblemCode};
 use application::extensions::{
     COMPONENT_SCHEMA, MANIFEST_SCHEMA, MEDIA_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS,
     SETTING_SCHEMA, SETTINGS_FILE_SCHEMA, VALUE_SCHEMA, WIDGET_SCHEMA,
@@ -73,6 +73,13 @@ fn the_tables_of_a_component_are_what_is_read() {
 fn the_table_of_a_provider_is_what_is_read() {
     let declared = rows("\n### Media with a service\n");
     assert_eq!(declared, documented(MEDIA_SCHEMA));
+}
+
+/// specs/038-sitemaps-discovery FR-036.
+#[test]
+fn the_table_of_rules_for_crawlers_is_what_is_read() {
+    let declared = rows("\n### Tell crawlers what not to read\n");
+    assert_eq!(declared, documented(DISCOVERY_SCHEMA));
 }
 
 /// specs/029-extension-configuration FR-024.
@@ -307,6 +314,7 @@ fn the_limits_of_an_invocation_are_those_that_are_applied() {
     let expected = [
         format!("{} units", number(limits.work)),
         format!("{} milliseconds", limits.time.as_millis()),
+        format!("{} second", limits.clock.as_secs()),
         format!(
             "{} MiB ({} pages), in one memory",
             limits.memory >> 20,
@@ -319,7 +327,7 @@ fn the_limits_of_an_invocation_are_those_that_are_applied() {
         ),
         count(limits.depth),
         format!("{} MiB", limits.stack >> 20),
-        count(limits.at_once),
+        format!("{}, or as many as there are processors", limits.at_once),
         format!("{} bytes; a longer one is cut", count(limits.line)),
         count(limits.lines),
         count(Voice::LINES),
@@ -424,8 +432,8 @@ fn the_events_phases_and_budgets_are_documented_as_they_are() {
     let budget = RequestBudget::STANDARD;
     let (work, time) = budget.share(4, &InvocationLimits::STANDARD);
     let sentence = format!(
-        "share a budget of\n{} units of work and {} milliseconds for each request. Each handler gets \
-         an equal share, and at\nmost what an invocation may take: with 4 handlers, each gets {} \
+        "share a budget of\n{} units of work and {} milliseconds of processor time for each request. Each handler \
+         gets an equal share,\nand at most what an invocation may take: with 4 handlers, each gets {} \
          units and {} milliseconds.",
         number(budget.work),
         budget.time.as_millis(),
@@ -687,7 +695,7 @@ fn each_event_has_its_data_and_handler_in_both_languages() {
         .map(str::to_owned)
         .to_vec();
     let expected: Vec<Vec<String>> = std::iter::once(start)
-        .chain(EventName::ALL.iter().map(|event| {
+        .chain(EventName::SENT.iter().map(|event| {
             let name = event.as_str();
             vec![
                 format!("`{name}`"),

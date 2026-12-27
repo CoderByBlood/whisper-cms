@@ -5,8 +5,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use domain::extension::{
-    Digest, ExtensionKind, FileList, FileRole, HostInterface, HostRequirement, Incompatible,
-    Manifest, ModuleShape, PackageFingerprint, PackagePath,
+    Capability, Digest, ExtensionKind, FileList, FileRole, HostInterface, HostRequirement,
+    Incompatible, Manifest, ModuleShape, PackageFingerprint, PackagePath,
 };
 use domain::policy::{ExtensionId, KeyFingerprint, PolicySet, SigningKey};
 use domain::proposal::AcceptanceRule;
@@ -579,7 +579,7 @@ where
     Ok(Prepared {
         module: contents.take_module(),
         templates: compiled.templates,
-        notices: compiled.notices,
+        notices: [compiled.notices, compiled.later].concat(),
         never_named: compiled.never_named,
         module_path: at(folder, PackagePath::MODULE),
         wanted,
@@ -766,17 +766,33 @@ fn too_early(
         "provides media, which came with host interface 0.3.14",
         HostRequirement::with_media,
     );
-    let needs = provides
-        .then_some(media)
+    let reads = { manifest.into_iter() }.any(|manifest| {
+        let requested = manifest.capabilities.contains_key(&Capability::ReadContent);
+        manifest.kind == ExtensionKind::Plugin && requested
+    });
+    let guides = { manifest.into_iter() }.any(|manifest| {
+        let requested = &manifest.capabilities;
+        requested.contains_key(&Capability::GuideCrawlers)
+    });
+    let content: (_, fn(&HostRequirement) -> HostRequirement) = (
+        if guides {
+            "guides crawlers, which came with host interface 0.3.15"
+        } else {
+            "reads published content, which plugins can since host interface 0.3.15"
+        },
+        HostRequirement::with_discovery,
+    );
+    let needs = (reads || guides)
+        .then_some(content)
+        .or(provides.then_some(media))
         .or(has.then_some(components))
         .or((regions || offers).then_some(widgets))
         .or(places.then_some(menus));
     let needs = needs.or(child.then_some(parent));
     let needs = needs.or(chooses.then_some(templates)).or(feeds);
-    let what = if offers || has || provides {
-        "plugin"
-    } else {
-        "theme"
+    let what = match manifest.map(|manifest| manifest.kind) {
+        Some(ExtensionKind::Plugin) => "plugin",
+        _ => "theme",
     };
     let early = host.zip(needs);
     let early = early.and_then(|((range, position), (why, since))| {

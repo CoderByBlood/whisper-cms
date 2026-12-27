@@ -186,7 +186,7 @@ fn places_are_given_in_the_order_in_which_searches_came() {
 
 #[test]
 fn a_search_gives_up_waiting() {
-    let (served, places) = (gated(), CostlyPlaces::with(0, 1, Duration::ZERO));
+    let (served, places) = (gated(), CostlyPlaces::with(1, 1, Duration::ZERO));
     let [entered, leave] = served.index.gates.as_ref().unwrap();
     thread::scope(|scope| {
         let first = scope.spawn(|| page(&served, "boat", 1, &places));

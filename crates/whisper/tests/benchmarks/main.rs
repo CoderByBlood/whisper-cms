@@ -9,6 +9,7 @@
 mod contract;
 mod extensions;
 mod ingestion;
+mod plugins;
 mod policy;
 mod proposals;
 mod rendering;
@@ -60,6 +61,7 @@ fn benchmarks() -> Vec<Benchmark> {
         templates::BENCHMARKS,
         themes::BENCHMARKS,
         proposals::BENCHMARKS,
+        plugins::BENCHMARKS,
         search::BENCHMARKS,
     ]
     .concat()

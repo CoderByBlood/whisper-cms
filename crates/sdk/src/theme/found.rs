@@ -257,6 +257,13 @@ pub struct Item {
     /// For a feed, it is missing if the owner of the site chose summaries, or if the feed would be too large.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<Html>,
+    /// The text of its body without markup, its words one space apart, up to 64 KiB: only of what was looked up
+    /// with it. It is plain text, and has to be escaped wherever it is shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Whether its text is longer than that.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub text_cut: bool,
 }
 
 /// The page that the owner of the site chose for the latest posts.

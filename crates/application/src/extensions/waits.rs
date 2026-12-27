@@ -88,11 +88,6 @@ impl<'a, 'p, V: ServiceCaller, P: HandlerPlace> Waits<'a, 'p, V, P> {
         })
     }
 
-    /// The time that the handler waited.
-    pub(super) const fn used(&self) -> Duration {
-        self.used
-    }
-
     /// What came of the last call, also as JSON.
     pub(super) const fn last(&self) -> Option<&(Outcome, String)> {
         self.last.as_ref()

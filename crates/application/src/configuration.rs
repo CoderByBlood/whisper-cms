@@ -6,6 +6,7 @@
 //! values (research R2).
 
 mod add_theme;
+mod discovery;
 mod document;
 mod feeds;
 pub(crate) mod fields;
@@ -22,6 +23,7 @@ mod ports;
 mod problem;
 pub(crate) mod redirects;
 mod regions;
+pub(crate) mod robots;
 mod schema;
 mod search;
 mod serving;
@@ -43,8 +45,9 @@ pub use ports::{
     RepositoryInitializer, ThemeSettingFile, WriteError, WriteErrorKind,
 };
 pub use problem::{COMMAND_LINE, Invalid, MAX_PROBLEMS_PER_FILE, Problem, ProblemCode, Problems};
+pub use robots::DISCOVERY_SCHEMA;
 pub use schema::{
-    CORS_SCHEMA, FIELD_SCHEMA, Field, FieldKind, LIBRARY_SCHEMA, MENU_ENTRY_SCHEMA,
+    CORS_SCHEMA, CRAWLER_SCHEMA, FIELD_SCHEMA, Field, FieldKind, LIBRARY_SCHEMA, MENU_ENTRY_SCHEMA,
     REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA, WIDGET_SCHEMA,
 };
 pub use validate::{validate_settings, validate_site};

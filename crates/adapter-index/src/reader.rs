@@ -59,6 +59,19 @@ impl SiteReader {
             .map(|build| Self { lists, build })
     }
 
+    /// Another reader of the same state, for one who reads much of it: readers wait for each other at the records
+    /// that they keep unpacked, and these two have their own.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    pub fn apart(&self) -> Result<Self, IndexError> {
+        self.lists.apart().map_err(damaged).map(|lists| Self {
+            lists,
+            build: self.build.clone(),
+        })
+    }
+
     /// Whether `kind` is one of the index's dated kinds.
     fn dated(&self, kind: ContentKind) -> bool {
         self.build.types.is_hierarchical(kind) == Some(false)

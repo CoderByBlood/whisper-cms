@@ -7,6 +7,8 @@
 //! server runs, so it works alike on every platform. It is pure Rust and builds for every server and
 //! admin client platform.
 
+mod clock;
+mod content;
 mod endpoint;
 mod engine;
 mod events;
@@ -16,6 +18,7 @@ mod places;
 mod proposals;
 mod services;
 mod settings;
+mod sitemap;
 mod states;
 mod theme;
 

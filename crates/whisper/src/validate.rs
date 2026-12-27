@@ -19,6 +19,7 @@ use application::configuration::{
 use application::content::{
     CheckedContent, Formats, SiteRules, check_content, review_front_page, review_templates,
 };
+use application::discovery::{review_declared, review_robots};
 use application::extensions::{
     CheckPorts, CheckedPackage, Notice, PackagePlace, check_installed, review_events,
     review_grants, review_media,
@@ -234,11 +235,13 @@ fn installed(
     };
     let found = check_installed(&ports, &top, set);
     let (missing, mut notices) = set.map_or_default(|set| review_grants(&found, &top, set));
+    notices.extend(set.map_or_default(|set| review_declared(&top, site, &found, set)));
     let file = repository.join(SITE_CONFIGURATION_FILE);
     let (wrong, unchosen) = check_site(&file, site.theme(), &found);
     let clashes = check_addresses((&file, repository), site, &found, content);
     notices.extend(unchosen);
     notices.extend(review_language(&file, site));
+    notices.extend(review_robots(&file, site));
     notices.extend(content.notices.iter().cloned());
     let front = review_front_page(&file, site.permalinks(), content, Timestamp::now());
     notices.extend(front);

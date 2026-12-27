@@ -6,9 +6,11 @@
 //! (research R3). Problems never contain body text (FR-016).
 
 mod addresses;
+mod asking;
 mod check;
 pub(crate) mod fields;
 mod front_page;
+mod icon;
 mod links;
 mod media;
 mod media_files;
@@ -23,9 +25,13 @@ mod validate;
 mod write;
 
 pub(crate) use addresses::{Pages, item_context, named_addresses, pages_of, reserved_words};
+pub use asking::Asked;
+pub(crate) use asking::{Asker, Asking, ShownItems, look_up_for_plugin};
 pub use check::{CONTENT_DIRECTORY, CheckedContent, Document, FromLibrary, check_content};
 pub(crate) use check::{SiteFile, body_of, site_file};
 pub use front_page::review_front_page;
+pub use icon::site_icon;
+pub(crate) use media::meant;
 pub(crate) use media::{Named, Wanted, not_there};
 pub use media_files::MediaFiles;
 pub(crate) use media_files::MediaFolder;

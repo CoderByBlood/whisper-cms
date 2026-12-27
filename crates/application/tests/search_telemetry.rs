@@ -20,6 +20,7 @@ use testkit::telemetry::{Captured, capture};
 #[path = "it/support/history.rs"]
 mod history;
 #[path = "it/support/nth.rs"]
+#[expect(dead_code, reason = "this test needs no reading that fails")]
 mod nth;
 #[expect(dead_code, reason = "this test uses only part of the served site")]
 #[path = "it/support/served.rs"]

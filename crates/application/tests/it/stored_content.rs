@@ -119,6 +119,8 @@ fn shown(
         turn: places.turn(),
         moment,
         reader: Reader::Visitor,
+        kept_out: false,
+        icon: None,
     };
     let content = view.rendered(of).map(|found| found.as_deref().cloned());
     (content, markup.0.into_inner())

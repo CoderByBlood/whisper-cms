@@ -29,6 +29,7 @@ enum Rule {
     PermitsAll,
     BuiltInOnly,
     SearchesText,
+    NoLinks,
 }
 
 struct BrokenMarkup(Rule);
@@ -51,7 +52,7 @@ impl InsertionMarkup for BrokenMarkup {
             Rule::Grows => clean(permitted).map(|clean| clean + " "),
             Rule::PermitsAll => clean(permitted).or_else(|| Some(html.to_owned())),
             Rule::BuiltInOnly => clean(&PermittedHtml::built_in()),
-            Rule::SearchesText => clean(permitted),
+            Rule::SearchesText | Rule::NoLinks => clean(permitted),
         }
     }
 
@@ -62,7 +63,11 @@ impl InsertionMarkup for BrokenMarkup {
                 ..FakeInsertionMarkup.places(page)
             };
         }
-        FakeInsertionMarkup.places(page)
+        let mut places = FakeInsertionMarkup.places(page);
+        if matches!(self.0, Rule::NoLinks) {
+            places.canonical.clear();
+        }
+        places
     }
 }
 
@@ -74,6 +79,7 @@ fn markup_that_breaks_a_rule_fails_with_a_message() {
         (Rule::PermitsAll, "must be refused"),
         (Rule::BuiltInOnly, "a site permits by itself"),
         (Rule::SearchesText, "not of what looks like them"),
+        (Rule::NoLinks, "only `canonical` must be found"),
     ] {
         let found = insertion_markup::check(&BrokenMarkup(rule));
         let found = found.err().unwrap_or_default();

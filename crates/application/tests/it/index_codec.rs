@@ -6,17 +6,20 @@
 
 use std::collections::BTreeSet;
 
+use application::discovery::{Made, StoredFile};
 use application::index::{
     INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm, decode_build,
-    decode_item, decode_term, encode_build, encode_item, encode_term,
+    decode_item, decode_made, decode_sitemap_file, decode_term, encode_build, encode_item,
+    encode_made, encode_sitemap_file, encode_term,
 };
-use domain::configuration::TimeZoneName;
+use domain::configuration::{Fingerprint, TimeZoneName};
 use domain::content::{
     Assignments, ContentItem, ContentKind, ContentTitle, ContentType, ContentTypes, Details, Page,
     Post, Taxonomies, Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath,
     TypeSlug, VisibleFrom,
 };
 use domain::media::{Attachments, Gallery, LibraryName, LocalFacts, PictureSize};
+use domain::policy::ExtensionId;
 use domain::repository::{CommitId, RepositoryPath};
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
@@ -1879,4 +1882,40 @@ fn stored_components_round_trip_and_are_damaged_when_cut_or_out_of_place() {
     let mut within = stored;
     within.content.html = within.content.html.replace("<b", "é");
     assert!(damaged(&encode_content(&within)));
+}
+
+/// Whether `bytes` are read by `decode`, and are damaged when one is missing or more, or of another version.
+fn is_read_only_whole<T>(bytes: &[u8], decode: impl Fn(&[u8]) -> Result<T, IndexError>) -> bool {
+    let is_damaged = |bytes: &[u8]| matches!(decode(bytes), Err(IndexError::Damaged { .. }));
+    let more = [bytes, b"x"].concat();
+    let other = [&[0], bytes.get(1..).unwrap_or_default()].concat();
+    decode(bytes).is_ok()
+        && (0..bytes.len()).all(|length| bytes.get(..length).is_some_and(is_damaged))
+        && is_damaged(&more)
+        && is_damaged(&other)
+}
+
+#[test]
+fn the_records_of_a_sitemap_are_damaged_unless_they_are_whole() {
+    let file = encode_sitemap_file(&StoredFile {
+        tag: Fingerprint::of(b"<urlset/>"),
+        length: 9,
+    });
+    assert!(is_read_only_whole(&file, decode_sitemap_file));
+    let extension = ExtensionId::parse("acme/seo").unwrap();
+    let made = Made {
+        key: Fingerprint::of(b"a site"),
+        at: Timestamp::UNIX_EPOCH,
+        until: Some(Timestamp::UNIX_EPOCH),
+        entries: 3,
+        without: vec![(extension, "it took too long".to_owned())],
+    };
+    let record = encode_made(&made);
+    assert_eq!(decode_made(&record), Ok(made));
+    assert!(is_read_only_whole(&record, decode_made));
+    let other = with_text(&record, "acme/seo", "acme-seo");
+    assert!(matches!(
+        decode_made(&other),
+        Err(IndexError::Damaged { .. })
+    ));
 }

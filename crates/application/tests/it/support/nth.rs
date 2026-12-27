@@ -37,6 +37,15 @@ impl<I> Nth<I> {
             .map_err(|_| Self::failure())
     }
 
+    /// `index`, whose reads succeed `left` times.
+    pub const fn failing(index: I, left: usize) -> Self {
+        Self {
+            index,
+            left: AtomicUsize::new(left),
+            gates: None,
+        }
+    }
+
     /// `index`, whose reads all succeed.
     pub const fn never(index: I) -> Self {
         Self {

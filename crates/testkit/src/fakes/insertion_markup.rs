@@ -105,6 +105,15 @@ fn permits(permitted: &PermittedHtml, name: &str, tag: &str) -> bool {
             })
 }
 
+/// Whether the only relation of the link `tag` is `canonical`.
+fn is_canonical(tag: &str) -> bool {
+    let tag = tag.to_ascii_lowercase();
+    let relation = tag
+        .split_once(" rel=\"")
+        .and_then(|(_, after)| after.split_once('"'));
+    relation.is_some_and(|(relation, _)| relation.trim().eq_ignore_ascii_case("canonical"))
+}
+
 /// What is put into feeds, as [`FakeFeedMarkup`] does it.
 impl FeedMarkup for FakeInsertionMarkup {
     fn check(&self, text: String, rules: &FeedRules<'_>) -> Result<CheckedFeed, FeedFault> {
@@ -151,13 +160,20 @@ impl InsertionMarkup for FakeInsertionMarkup {
 
     fn places(&self, page: &str) -> PagePlaces {
         let mut places = PagePlaces::default();
+        let mut in_head = false;
         for piece in pieces(page) {
             if let Piece::Tag { start, end, text } = piece {
                 match name(text).as_str() {
+                    "link" if in_head && is_canonical(text) => places.canonical.push(start..end),
                     "head" => places.head_start = places.head_start.or(Some(end)),
                     "/head" => places.head_end = places.head_end.or(Some(start)),
                     "body" => places.body_start = places.body_start.or(Some(end)),
                     "/body" => places.body_end = Some(start),
+                    _ => {}
+                }
+                match name(text).as_str() {
+                    "head" => in_head = true,
+                    "/head" | "body" => in_head = false,
                     _ => {}
                 }
             }

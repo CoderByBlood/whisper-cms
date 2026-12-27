@@ -1,0 +1,66 @@
+format = 1
+site = "../../../site-seo"
+
+[settings]
+origin = "https://example.com"
+
+[[test]]
+name = "describes a post by its text"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+send = "content.resolved"
+shows = "/2026/12/01/boats/"
+expect.proposals = [
+  { insert = "head-end", meta = { property = "og:title", content = "Boats" } },
+  { insert = "head-end", meta = { name = "description", content = "All about boats." } },
+  { insert = "head-end", meta = { property = "og:description", content = "All about boats." } },
+  { insert = "head-end", meta = { property = "og:url", content = "https://example.com/2026/12/01/boats/" } },
+]
+
+[[test]]
+name = "describes a post by its excerpt"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+send = "content.resolved"
+shows = "/2026/12/02/nets/"
+expect.proposals = [
+  { insert = "head-end", meta = { property = "og:title", content = "Nets" } },
+  { insert = "head-end", meta = { name = "description", content = "What holds fish" } },
+  { insert = "head-end", meta = { property = "og:description", content = "What holds fish" } },
+  { insert = "head-end", meta = { property = "og:url", content = "https://example.com/2026/12/02/nets/" } },
+]
+
+[[test]]
+name = "asks search engines not to list an unlisted page"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+send = "content.resolved"
+shows = "/thanks/"
+expect.proposals = [
+  { insert = "head-end", meta = { property = "og:title", content = "Thanks" } },
+  { insert = "head-end", meta = { name = "description", content = "Thank you." } },
+  { insert = "head-end", meta = { property = "og:description", content = "Thank you." } },
+  { insert = "head-end", meta = { property = "og:url", content = "https://example.com/thanks/" } },
+  { insert = "head-end", meta = { name = "robots", content = "noindex" } },
+]
+
+[[test]]
+name = "keeps out of the sitemap what nobody should find"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+sitemap = true
+expect.outcome = "completed"
+expect.adds = []
+expect.leaves_out = ["/2026/12/03/secret/", "/2026/12/04/empty/", "/tag/rare/", "/thanks/"]
+
+[[test]]
+name = "keeps crawlers for AI out"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+robots = true
+expect.robots = ["Disallow: /search/", "User-agent: GPTBot", "Disallow: /"]

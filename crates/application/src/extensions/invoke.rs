@@ -211,7 +211,7 @@ where
         let (change, told) = ports.states.update(id, |state| {
             let (health, change) = state.health.after(admission, &result.ending, end);
             let state = ExtensionState { health, ..state };
-            let (state, told) = Told::decide(state, end, &result, time);
+            let (state, told) = Told::decide(state, end, &result);
             (state, (change, told))
         });
         told.write(ports.metrics, id, entry, &result);
@@ -312,24 +312,25 @@ pub(super) struct Told {
     say_left_out: bool,
     /// The warnings that are said now, and not left out because one like it was.
     say: Vec<Warning>,
-    time: Duration,
 }
 
 impl Told {
-    /// What of `result`, which took `time` and ended at `end`, goes to the log, with the `state`
+    /// What of `result`, which ended at `end`, goes to the log, with the `state`
     /// that remembers it.
     pub(super) fn decide(
         state: ExtensionState,
         end: Duration,
         result: &Invocation,
-        time: Duration,
     ) -> (ExtensionState, Self) {
         let wanted = result.denied.len() + result.lines.len();
         let (voice, allowance) = state.voice.allow(end, wanted, result.lines_left_out > 0);
         let limits = InvocationLimits::STANDARD;
-        let much = result.work > limits.work / 2 || time > limits.time / 2;
+        let much = result.work > limits.work / 2 || result.spent.processor > limits.time / 2;
+        let completed = result.ending == Ending::Completed;
+        let late = completed && result.spent.clock > limits.time;
         let warnings = [
-            (Warning::Slow, much && result.ending == Ending::Completed),
+            (Warning::Slow, much && completed),
+            (Warning::Delayed, late || result.ending == Ending::Overdue),
             (Warning::OutOfPhase, !result.out_of_phase.is_empty()),
             (Warning::Refused, !result.refused.is_empty()),
             (Warning::NotEmitted, !result.not_emitted.is_empty()),
@@ -346,13 +347,28 @@ impl Told {
             lines: allowance.lines,
             say_left_out: allowance.say_left_out,
             say,
-            time,
         };
         (ExtensionState { voice, ..state }, told)
     }
 
     fn says(&self, warning: Warning) -> bool {
         self.say.contains(&warning)
+    }
+
+    /// Writes that the computer was too busy for the extension, if that is to be said.
+    fn write_delayed(&self, id: &ExtensionId, entry: &str, result: &Invocation) {
+        if self.says(Warning::Delayed) {
+            tracing::warn!(
+                extension = %id,
+                entry,
+                outcome = result.ending.as_str(),
+                milliseconds = milliseconds(result.spent.clock),
+                processor_milliseconds = milliseconds(result.spent.processor),
+                help = "the computer was busy with other things; a visitor may have waited for this",
+                "an extension took long by the clock, which is not its fault; for a minute this is \
+                 not said again"
+            );
+        }
     }
 
     /// Writes that the extension used up its part, if that is to be said.
@@ -471,21 +487,30 @@ impl Told {
                 extension = %id,
                 entry,
                 work = result.work,
-                milliseconds = self.time.as_secs_f64() * 1_000.0,
+                milliseconds = milliseconds(result.spent.processor),
                 "an extension is slow: it used more than half of what it may"
             );
         }
+        self.write_delayed(id, entry, result);
         self.write_used_up(id, entry, result.work);
         if result.ending.is_failure() {
             tracing::warn!(
                 extension = %id,
                 entry,
                 outcome = result.ending.as_str(),
+                work = result.work,
+                milliseconds = milliseconds(result.spent.clock),
+                processor_milliseconds = milliseconds(result.spent.processor),
                 reason = shown_up_to(&result.ending.to_string(), REASON),
                 "an invocation of an extension failed"
             );
         }
     }
+}
+
+/// `time` in milliseconds.
+pub(super) fn milliseconds(time: Duration) -> f64 {
+    time.as_secs_f64() * 1_000.0
 }
 
 /// Writes one `line` of the extension `id` to the log.

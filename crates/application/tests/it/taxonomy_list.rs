@@ -67,6 +67,8 @@ fn list(store: &FakeIndexStore, moment: Timestamp) -> Result<TermListing, ListEr
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         moment,
     )
@@ -174,6 +176,8 @@ fn an_index_of_other_taxonomies_is_refused() {
                 language: None,
                 components: domain::component::Components::NONE,
                 library: domain::media::Library::NONE,
+                files: domain::discovery::DiscoveryFiles::default(),
+                icon: None,
             },
             today(),
         )
@@ -205,6 +209,8 @@ fn an_index_of_other_taxonomies_is_refused() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         today(),
     );
@@ -227,6 +233,8 @@ fn an_index_of_another_commit_or_time_zone_or_none_is_refused() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         today(),
     );
@@ -245,6 +253,8 @@ fn an_index_of_another_commit_or_time_zone_or_none_is_refused() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         today(),
     );
@@ -284,6 +294,8 @@ fn each_term_counts_the_items_of_each_custom_kind_holding_it() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         today(),
     )

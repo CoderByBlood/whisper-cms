@@ -9,6 +9,7 @@ mod examples;
 mod insertion;
 mod limits;
 mod markdown;
+mod plain_text;
 mod proposals_timing;
 mod random_components;
 mod random_components_timing;

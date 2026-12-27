@@ -141,7 +141,7 @@ fn some_of(parts: &'static [&'static str]) -> impl Strategy<Value = String> {
 }
 
 /// `page` with a comment at each of its places, which has the name of the place.
-fn marked(page: &str, places: PagePlaces) -> String {
+fn marked(page: &str, places: &PagePlaces) -> String {
     let mut marked = String::new();
     let mut from = 0;
     for place in Place::ALL {
@@ -168,7 +168,7 @@ proptest! {
         let page = format!("<!DOCTYPE html><html><head lang=a>{head}</head>\n{opens}{body}{closes}");
         let places = Insertions.places(&page);
         prop_assert!(Place::ALL.iter().all(|place| places.at(*place).is_some()), "{places:?}");
-        let tree = read(&marked(&page, places));
+        let tree = read(&marked(&page, &places));
         let ends = |name: &str| {
             let parts = element(&tree, name).map_or(&[][..], Part::parts);
             (parts.first().cloned(), parts.last().cloned())
@@ -198,5 +198,46 @@ proptest! {
             prop_assert_eq!(parts.iter().rev().nth(1), Some(&Part::Comment("end".to_owned())));
             prop_assert_eq!(snippet(&whole), Some(whole));
         }
+    }
+}
+
+/// specs/038-sitemaps-discovery research R13.
+#[test]
+fn the_links_that_say_the_address_of_a_page_are_those_a_browser_sees_in_its_head() {
+    let link = "<link rel=canonical href=/a/>";
+    let found = |page: &str| {
+        let places = Insertions.places(page).canonical;
+        let links = places.into_iter().map(|at| page.get(at).map(str::to_owned));
+        links.collect::<Option<Vec<_>>>().unwrap_or_default()
+    };
+    for page in [
+        format!("<head>{link}</head>"),
+        // The head ends where the body begins, or never.
+        format!("<head>{link}<body>{link}</body>"),
+        format!("<head>{link}"),
+        format!("<head><script>'{link}'</script>{link}</head><!-- {link} -->"),
+        format!("<HEAD\n>{link}</hEad >{link}"),
+        format!("<head><svg><title></svg></title>{link}</head>"),
+    ] {
+        assert_eq!(found(&page), [link], "{page}");
+    }
+    let odd = "<link rel='canonical' rel='next' href='>'>";
+    assert_eq!(found(&format!("<head>{odd}{link}</head>")), [odd, link]);
+    for page in [
+        // Without its end it is no tag, and what looks like the head is none.
+        "<head><link rel=canonical href=/a/".to_owned(),
+        format!("<header>{link}</header>"),
+        format!("<head><links rel=canonical></head>{link}"),
+        format!(
+            "<head><link{} rel=canonical></head>",
+            many_attributes(1_001)
+        ),
+    ] {
+        assert_eq!(
+            found(&page),
+            Vec::<String>::new(),
+            "{}",
+            page.get(..60).unwrap_or(&page)
+        );
     }
 }

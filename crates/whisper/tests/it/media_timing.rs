@@ -68,6 +68,8 @@ fn checked(top: &Path) -> Duration {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     );

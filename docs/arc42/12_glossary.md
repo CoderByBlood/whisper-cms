@@ -83,6 +83,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Media Provider** | A plugin that declares how the names of media with a service become addresses (AD-150). |
 | **Variant** | A picture in another width, which a service offers, so that a small screen loads fewer bytes. |
 | **Decorative** | Said of a picture that tells a reader nothing and therefore has no text (AD-151). |
+| **Sitemap** | The files at `/sitemap.xml` that list the address of everything that visitors can read, for search engines (AD-153). |
+| **Public Environment** | The one environment of a site that search engines may list (AD-154). |
+| **Canonical Address** | The one complete address of a page, by which search engines know it, whatever address led there. |
+| **Filter of the Sitemap** | A function of a theme or a plugin that is asked about each entry before the sitemap is written, and that can add addresses (AD-155). |
 | **System-of-Record** | The authoritative data source. For content, configuration, and extension state it is always Git, and changes are durable only once committed. Operational data that cannot live in Git is held in the authoritative operational store. |
 | **Commit** | A verifiable change recorded in Git that captures a snapshot of content and configuration state. |
 | **Branch** | A named timeline of commits (e.g., *main*, *staging*, *preview*) representing different environments or lifecycles. |
@@ -126,7 +130,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **WebAssembly (WASM)** | A portable binary format executed in a sandbox with isolated memory and no ambient access to the host. WhisperCMS uses it to isolate all extension code. |
 | **WebAssembly Module** | The compiled unit containing an extension's executable logic. |
 | **Host Interface** | What the core offers to extension modules across the sandbox boundary: functions, each available only with the corresponding capability. It has a semantic version of its own, `0.3.0` today, and each manifest says which versions its extension works with. |
-| **Execution Budget** | Host-enforced limits on the memory and execution time of an extension invocation. The handlers of a request share one budget of 40 million units and 50 ms (AD-081). |
+| **Execution Budget** | Host-enforced limits on the memory and execution time of an extension invocation. The handlers of a request share one budget of 40 million units and 50 ms of processor time (AD-081). By the clock there is only a limit of 1 s, which is nobody's failure (AD-158). |
 
 ## 12.4 Extensions and Event System
 

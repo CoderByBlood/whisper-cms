@@ -249,6 +249,18 @@ pub(crate) fn feed_busy(wait: Duration) -> Page {
     after(page, wait)
 }
 
+/// The answer to a crawler that asks for the sitemap while it is written, which may ask again after
+/// `wait`.
+pub(crate) fn unwritten(wait: Duration) -> Page {
+    let page = short(
+        StatusCode::SERVICE_UNAVAILABLE,
+        NO_STORE,
+        "Not ready",
+        "The sitemap is being written. Please try again in a moment.",
+    );
+    after(page, wait)
+}
+
 /// The answer where a plugin says that a feed has only this `status`, which readers understand by it.
 pub(crate) fn no_feed(status: ErrorStatus) -> Page {
     let status = StatusCode::from_u16(status.get()).unwrap_or(StatusCode::NOT_FOUND);

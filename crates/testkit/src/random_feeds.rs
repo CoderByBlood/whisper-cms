@@ -326,6 +326,8 @@ impl FeedSite {
             turn: places.turn(),
             moment,
             reader: Reader::default(),
+            kept_out: false,
+            icon: None,
         };
         let wanted = Paged {
             target,

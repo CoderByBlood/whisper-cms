@@ -133,16 +133,23 @@ fn a_trial_without_a_place_is_none() {
     assert_eq!(change, Ok(Some(QuarantineChange::Extended { wait })));
 }
 
-/// What uses up a part that another plugin left it is not to blame (specs/081-plugin-events FR-019).
+/// What uses up a part that another plugin left it is not to blame (specs/081-plugin-events FR-019), nor is what the clock
+/// stopped (specs/021-extension-sandbox-host FR-023).
 #[test]
-fn a_part_that_was_used_up_counts_neither_way() {
+fn what_is_nobodys_fault_counts_neither_way() {
+    for ending in [Ending::UsedUp, Ending::Overdue] {
+        counts_neither_way(&ending);
+    }
+}
+
+fn counts_neither_way(ending: &Ending) {
     let working = (0..100).fold(Health::default(), |health, second| {
-        let (health, change) = once(health, &Ending::UsedUp, at(second));
+        let (health, change) = once(health, ending, at(second));
         assert_eq!(change, Ok(None));
         health
     });
     assert_eq!(working, Health::default());
-    let (health, change) = once(resting(Duration::ZERO), &Ending::UsedUp, MINUTE);
+    let (health, change) = once(resting(Duration::ZERO), ending, MINUTE);
     assert_eq!(change, Ok(None));
     let (_, change) = once(health, &Ending::Completed, MINUTE);
     assert_eq!(change, Ok(Some(QuarantineChange::Ended)));

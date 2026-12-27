@@ -222,6 +222,15 @@ pub const EXTENSION_DISPATCH_DURATION: Histogram = Histogram::new(
     &["event"],
 );
 
+/// Requests whose handlers took longer by the clock than the processor time that they have together, as the
+/// computer was busy.
+pub const EXTENSION_DELAYS: Counter = Counter::new(
+    "whisper.extension.delays",
+    Unit::Count,
+    "Requests that waited long for their handlers, as the computer was busy.",
+    &[],
+);
+
 /// Changes of quarantine; `change` is `began`, `extended`, or `ended`.
 pub const EXTENSION_QUARANTINES: Counter = Counter::new(
     "whisper.extension.quarantines",
@@ -331,6 +340,14 @@ pub const CONTENT_RENDERS: Counter = Counter::new(
     &["outcome"],
 );
 
+/// Writings of the sitemap; `outcome` is `stored` or `failed`.
+pub const SITEMAP_WRITTEN: Counter = Counter::new(
+    "whisper.sitemap.written",
+    Unit::Count,
+    "Writings of the sitemap.",
+    &["outcome"],
+);
+
 /// Renderings of templates; `outcome` is `rendered` or `failed`, and `reason` is `none` or why it
 /// failed: `no-template`, `wrong-kind`, `too-much-work`, or `too-large`.
 pub const TEMPLATE_RENDERINGS: Counter = Counter::new(
@@ -366,12 +383,13 @@ pub const THEME_ANSWER_DURATION: Histogram = Histogram::new(
     &["outcome"],
 );
 
-/// What handlers of themes asked of the site; `outcome` is `found`, `nothing`, `refused`, or `failed`.
-pub const THEME_LOOKUPS: Counter = Counter::new(
-    "whisper.theme.lookups",
+/// What handlers of themes and plugins asked of the site; `asker` is `theme`, `plugin`, or `sitemap` (a
+/// handler of either that is asked about the sitemap), and `outcome` is `found`, `nothing`, `refused`, or `failed`.
+pub const EXTENSION_LOOKUPS: Counter = Counter::new(
+    "whisper.extension.lookups",
     Unit::Count,
-    "What handlers of themes asked of the site.",
-    &["outcome"],
+    "What handlers of themes and plugins asked of the site.",
+    &["asker", "outcome"],
 );
 
 /// Searches of the site; `outcome` is `found`, `nothing`, `busy` (too many others searched), or `failed`
@@ -452,6 +470,7 @@ pub const CATALOGUE: &[Metric] = &[
     SERVICE_HELD.metric(),
     EXTENSION_HANDLED.metric(),
     EXTENSION_DISPATCH_DURATION.metric(),
+    EXTENSION_DELAYS.metric(),
     CONTENT_ITEMS.metric(),
     INDEX_ITEMS.metric(),
     INDEX_REBUILD_DURATION.metric(),
@@ -463,11 +482,12 @@ pub const CATALOGUE: &[Metric] = &[
     CERTIFICATE_IN_USE.metric(),
     CERTIFICATE_ATTEMPTS.metric(),
     CONTENT_RENDERS.metric(),
+    SITEMAP_WRITTEN.metric(),
     TEMPLATE_RENDERINGS.metric(),
     TEMPLATE_RENDER_DURATION.metric(),
     THEME_ANSWERS.metric(),
     THEME_ANSWER_DURATION.metric(),
-    THEME_LOOKUPS.metric(),
+    EXTENSION_LOOKUPS.metric(),
     SEARCHES.metric(),
     SEARCH_DURATION.metric(),
     ENDPOINT_REQUESTS.metric(),

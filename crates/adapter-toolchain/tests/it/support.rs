@@ -1,9 +1,12 @@
 //! Where the fixtures are, and projects made for one test.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use domain::extension::HostInterface;
+use application::extensions::ToolchainError;
+use domain::extension::project::Built;
+use domain::extension::{EventName, HostInterface};
 use wasmparser::{Parser, Payload};
 
 /// The fixture project `name` of `language`, `rust` or `assemblyscript`.
@@ -63,10 +66,43 @@ pub fn shape(module: &[u8]) -> (Vec<String>, Vec<String>, bool) {
 pub fn host_functions() -> Vec<String> {
     let all = HostInterface::FUNCTIONS
         .iter()
-        .filter(|one| one.only.is_none() && one.module != "whispercms:settings");
+        .filter(|one| one.only.is_none())
+        .filter(|one| {
+            !matches!(
+                one.module,
+                "whispercms:settings" | "whispercms:content" | "whispercms:sitemap"
+            )
+        });
     let mut names: Vec<String> = all
         .map(|one| format!("{}.{}", one.module, one.name))
         .collect();
     names.sort();
     names
+}
+
+/// Builds the fixtures of `language` that decide about the sitemap, and looks at what they handle.
+pub fn decides_about_the_sitemap(
+    language: &str,
+    compile: impl Fn(&Path) -> Result<Built, ToolchainError>,
+) -> Result<(), ToolchainError> {
+    for (name, more) in [
+        ("seo", Some(EventName::ContentResolved)),
+        ("theme-seo", None),
+    ] {
+        let built = compile(&fixture(language, name))?;
+        let handled: BTreeSet<_> = EventName::OF_THEMES.into_iter().chain(more).collect();
+        let expected = if name == "seo" {
+            // It leaves out only.
+            &handled - &[EventName::SitemapAdditions].into()
+        } else {
+            handled
+        };
+        assert_eq!(built.handled, expected, "{name}");
+        let (imports, exports, _) = shape(&built.module);
+        let answers = "whispercms:sitemap.answer".to_owned();
+        assert!(imports.contains(&answers), "{name}: {imports:?}");
+        let entry = "whispercms_event".to_owned();
+        assert!(exports.contains(&entry), "{name}: {exports:?}");
+    }
+    Ok(())
 }

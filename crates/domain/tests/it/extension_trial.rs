@@ -43,6 +43,7 @@ fn headers(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 #[test]
 fn a_test_file_holds_its_tests_in_order_in_format_one() {
     let step = Step {
+        shows: None,
         services: Vec::new(),
         sent: Sent::Event(Inputs::defaults(EventName::SystemStarted)),
         expect: Expectation::default(),
@@ -311,6 +312,7 @@ fn outcomes_have_names_and_over_budget_admits_either_limit() {
             "fault",
             "out-of-work",
             "out-of-time",
+            "overdue",
             "over-budget",
             "bad-answer",
             "busy",
@@ -334,6 +336,7 @@ fn outcomes_have_names_and_over_budget_admits_either_limit() {
         (Ending::Fault { reason: text("x") }, Outcome::Fault),
         (Ending::OutOfWork, Outcome::OutOfWork),
         (Ending::OutOfTime, Outcome::OutOfTime),
+        (Ending::Overdue, Outcome::Overdue),
         (Ending::UsedUp, Outcome::UsedUp),
         (Ending::BadAnswer { reason: text("x") }, Outcome::BadAnswer),
         (Ending::Busy, Outcome::Busy),
@@ -386,6 +389,7 @@ fn emission(event: &str, data: &str) -> Emission {
 /// What a step found: a fault, two lines, one left out, a denial, and a call out of phase.
 fn found() -> StepResult {
     StepResult {
+        robots: None,
         outcome: Outcome::Fault,
         fault: Some(text("panicked at src/lib.rs:4: boom")),
         lines: vec![
@@ -414,6 +418,7 @@ fn found() -> StepResult {
         work: 41,
         answer: None,
         reply: None,
+        sitemap: None,
     }
 }
 
@@ -722,6 +727,7 @@ fn an_address_is_asked_for_by_its_path_and_its_query() {
     assert_eq!(get("/a/").parts(), ("/a/", None));
     let trial = |sent: Sent| Trial {
         steps: vec![Step {
+            shows: None,
             services: Vec::new(),
             sent,
             expect: Expectation::default(),
@@ -825,6 +831,7 @@ fn a_request_to_an_endpoint_has_a_path_and_a_query() {
     assert_eq!(sent("/a?b=1").parts(), ("/a", Some("b=1")));
     assert_eq!(sent("/a").parts(), ("/a", None));
     let step = Step {
+        shows: None,
         services: Vec::new(),
         sent: Sent::Endpoint(sent("/a")),
         expect: Expectation::default(),
@@ -877,6 +884,7 @@ fn any(service: &str) -> MadeUpAnswer {
 /// What the `services` of a step say of the calls that were `made`.
 fn called(services: Vec<MadeUpAnswer>, made: Vec<MadeCall>) -> Vec<Difference> {
     let step = Step {
+        shows: None,
         sent: Sent::Event(Inputs::defaults(EventName::RequestReceived)),
         services,
         expect: Expectation::default(),

@@ -9,6 +9,7 @@ use domain::content::{
     ContentDate, ContentId, ContentKind, ContentPath, Fields, Slug, Sticky, Taxonomy, TaxonomySlug,
     TermId, TermPath,
 };
+use domain::discovery::DiscoveryFiles;
 use domain::feed::FeedOf;
 use jiff::Timestamp;
 
@@ -68,13 +69,29 @@ pub enum FilterError {
 pub struct Visitors<'a, I> {
     index: &'a I,
     moment: Timestamp,
+    files: DiscoveryFiles,
 }
 
 impl<'a, I: ContentIndex> Visitors<'a, I> {
     /// What visitors see in `index` at `moment`.
     #[must_use]
     pub const fn new(index: &'a I, moment: Timestamp) -> Self {
-        Self { index, moment }
+        let files = DiscoveryFiles {
+            sitemap: false,
+            top_of_host: false,
+            icon: false,
+        };
+        Self {
+            index,
+            moment,
+            files,
+        }
+    }
+
+    /// The same visitors, on a site that also has `files` for crawlers, which are not in the index.
+    #[must_use]
+    pub const fn with_files(self, files: DiscoveryFiles) -> Self {
+        Self { files, ..self }
     }
 
     /// The index they are found in.
@@ -353,6 +370,33 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     /// [`IndexError::Damaged`].
     pub fn next_change(&self) -> Result<Option<Timestamp>, IndexError> {
         self.index.next_change(self.moment)
+    }
+
+    /// The last instant, at or before the moment, at which an item became visible; `None` when there is
+    /// none. What visitors see has been the same since.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    pub fn last_change(&self) -> Result<Option<Timestamp>, IndexError> {
+        // The index says what comes after an instant, so the last one is found by halves.
+        let next = |after| {
+            let next = self.index.next_change(after);
+            next.map(|next| next.filter(|next| *next <= self.moment))
+        };
+        let mut last = next(Timestamp::MIN)?;
+        let mut none_after = self.moment;
+        while let Some(known) = last.filter(|known| *known < none_after) {
+            let between =
+                known.as_nanosecond() + (none_after.as_nanosecond() - known.as_nanosecond()) / 2;
+            // Between two instants of the range there is one of the range.
+            let middle = Timestamp::from_nanosecond(between).unwrap_or(known);
+            match next(middle)? {
+                Some(later) => last = Some(later),
+                None => none_after = middle,
+            }
+        }
+        Ok(last)
     }
 
     /// The term of `taxonomy` that `reference` names: its whole path, or the last slug of only one

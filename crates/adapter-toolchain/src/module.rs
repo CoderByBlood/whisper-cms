@@ -126,10 +126,16 @@ pub fn sdk_section(crate_name: &str, section: Option<&[u8]>) -> Result<Section, 
     };
     let settings = declared_by(&configured).map_err(|reason| ToolchainError::Refused { reason })?;
     if lines.next_if_eq(&THEME).is_some() {
+        // The events that a theme handles come before its routes.
+        let mut handled = BTreeSet::new();
+        while let Some(event) = lines.peek().and_then(|line| EventName::named(line)) {
+            handled.insert(event);
+            lines.next();
+        }
         let texts: Vec<String> = lines.map(str::to_owned).collect();
         return routes(&texts).map(|routes| Section {
             host_interface,
-            handled: BTreeSet::new(),
+            handled,
             declared: Declared::default(),
             endpoints: Endpoints::default(),
             services: Services::default(),

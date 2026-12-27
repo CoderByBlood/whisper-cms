@@ -228,12 +228,13 @@ fn reading_events_and_handling_them_need_no_capability() {
     assert_eq!(names, ["whispercms:events.read", "whispercms_event"]);
 }
 
-/// A module that imports every function of `whispercms:theme` and `whispercms:content`.
+/// A module that imports every function of `whispercms:theme`, and `find` and `read` of
+/// `whispercms:content`.
 fn answering() -> ModuleShape {
     let functions = HostInterface::FUNCTIONS.iter();
     ModuleShape {
         imports: functions
-            .filter(|one| one.only == Some(ExtensionKind::Theme))
+            .filter(|one| matches!(one.module, "whispercms:theme" | "whispercms:content"))
             .map(|one| import(one.module, one.name, function(one.signature)))
             .collect(),
         exports: vec![
@@ -268,7 +269,7 @@ fn a_theme_answers_routes_and_reads_content_that_it_requests() {
 }
 
 #[test]
-fn a_plugin_answers_no_routes_and_reads_no_content() {
+fn a_plugin_answers_no_routes() {
     let requested = BTreeMap::from([(Capability::ReadContent, Need::Required)]);
     let shape = answering();
     let expected: BTreeSet<_> = [
@@ -276,8 +277,6 @@ fn a_plugin_answers_no_routes_and_reads_no_content() {
         "whispercms:theme.found",
         "whispercms:theme.asset",
         "whispercms:theme.answer",
-        "whispercms:content.find",
-        "whispercms:content.read",
         "whispercms_route",
     ]
     .map(|name| Misuse::NotForKind {
@@ -286,9 +285,7 @@ fn a_plugin_answers_no_routes_and_reads_no_content() {
     })
     .into();
     let plugin = Some(ExtensionKind::Plugin);
-    for requests in [&requested, &Requests::new()] {
-        assert_eq!(HostInterface::misuses(&shape, plugin, requests), expected);
-    }
+    assert_eq!(HostInterface::misuses(&shape, plugin, &requested), expected);
     // Of a kind that is not known, nothing is said.
     assert_eq!(
         HostInterface::misuses(&shape, None, &requested),
@@ -297,6 +294,29 @@ fn a_plugin_answers_no_routes_and_reads_no_content() {
     let empty = ModuleShape::default();
     let none = HostInterface::misuses(&empty, None, &Requests::new());
     assert_eq!(none, BTreeSet::new());
+}
+
+/// Published content may be read by plugins too, if they request it (specs/038-sitemaps-discovery FR-034).
+#[test]
+fn a_plugin_reads_content_that_it_requests() {
+    let functions = HostInterface::FUNCTIONS.iter();
+    let shape = ModuleShape {
+        imports: functions
+            .filter(|one| one.module == "whispercms:content")
+            .map(|one| import(one.module, one.name, function(one.signature)))
+            .collect(),
+        exports: vec![("memory".to_owned(), Item::Memory)],
+    };
+    assert_eq!(shape.imports.len(), 2);
+    let plugin = Some(ExtensionKind::Plugin);
+    let requested = BTreeMap::from([(Capability::ReadContent, Need::Optional)]);
+    let none = HostInterface::misuses(&shape, plugin, &requested);
+    assert_eq!(none, BTreeSet::new());
+    let capability = Capability::ReadContent;
+    assert_eq!(
+        HostInterface::misuses(&shape, plugin, &Requests::new()),
+        BTreeSet::from([Misuse::NotRequested { capability }])
+    );
 }
 
 #[test]
@@ -319,14 +339,19 @@ fn only_what_the_extension_did_is_a_failure() {
         reason: "there is none".to_owned(),
     };
     let failures = [fault, answer, Ending::OutOfWork, Ending::OutOfTime];
-    let others = [Ending::Completed, Ending::Busy, Ending::UsedUp];
+    let others = [
+        Ending::Completed,
+        Ending::Busy,
+        Ending::UsedUp,
+        Ending::Overdue,
+    ];
     assert!(failures.iter().all(Ending::is_failure));
     assert!(!others.iter().any(Ending::is_failure));
     let all = failures.iter().chain(&others);
     let names: BTreeSet<_> = all.clone().map(Ending::as_str).collect();
-    assert_eq!(names.len(), 7);
+    assert_eq!(names.len(), 8);
     let texts: BTreeSet<_> = all.map(ToString::to_string).collect();
-    assert_eq!(texts.len(), 7);
+    assert_eq!(texts.len(), 8);
     assert!(texts.contains("failed: unreachable"));
 }
 

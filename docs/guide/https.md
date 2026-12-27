@@ -56,6 +56,7 @@ it when a third of its life is left or when Let's Encrypt advises to.
    …
    waiting     for a certificate from https://acme-v02.api.letsencrypt.org/directory
    certificate example.com, www.example.com, by C=US, O=Let's Encrypt, CN=E7, until 2027-03-19T01:02:16Z
+   search engines  may list this site
    serving     https://example.com/  fingerprint sha256:4be1…
    ```
 

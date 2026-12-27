@@ -1,4 +1,4 @@
-//! The bridge to the host on `wasm32`: the imports of host interface 0.3.14, and what the exports of
+//! The bridge to the host on `wasm32`: the imports of host interface 0.3.15, and what the exports of
 //! `plugin!` and `theme!` call (specs/024-extension-sdk research R3, R9; specs/025-theme-runtime). It is the only code of the
 //! SDK that is not safe Rust, because calling an import is reachable only through FFI.
 
@@ -100,6 +100,12 @@ unsafe extern "C" {
     /// `answer(address, length) -> result`.
     #[link_name = "answer"]
     fn theme_answer(address: *const u8, length: i32) -> i32;
+}
+
+#[link(wasm_import_module = "whispercms:sitemap")]
+unsafe extern "C" {
+    #[link_name = "answer"]
+    fn sitemap_answer(address: *const u8, length: i32) -> i32;
 }
 
 #[link(wasm_import_module = "whispercms:content")]
@@ -227,6 +233,21 @@ impl Host for Wasm {
         // them, and writes into `into` as in `read_endpoint` (host interface 0.3.6).
         unsafe { settings_read(name.as_ptr(), length(name), into.as_mut_ptr(), length(into)) }
     }
+
+    fn write_lookup(&self, lookup: &[u8]) -> i32 {
+        // SAFETY: as in `write_proposal` (host interface 0.3.1).
+        unsafe { content_find(lookup.as_ptr(), length(lookup)) }
+    }
+
+    fn read_lookup(&self, into: &mut [u8]) -> i32 {
+        // SAFETY: as in `read_endpoint` (host interface 0.3.1).
+        unsafe { content_read(into.as_mut_ptr(), length(into)) }
+    }
+
+    fn write_sitemap(&self, answer: &[u8]) -> i32 {
+        // SAFETY: as in `write_proposal` (host interface 0.3.15).
+        unsafe { sitemap_answer(answer.as_ptr(), length(answer)) }
+    }
 }
 
 impl Site for Wasm {
@@ -260,16 +281,6 @@ impl Site for Wasm {
         // SAFETY: the host reads only the bytes of `answer`, which are borrowed here, and keeps no
         // reference to them.
         unsafe { theme_answer(answer.as_ptr(), length(answer)) }
-    }
-
-    fn find(&self, lookup: &[u8]) -> i32 {
-        // SAFETY: as in `answer`.
-        unsafe { content_find(lookup.as_ptr(), length(lookup)) }
-    }
-
-    fn read_lookup(&self, into: &mut [u8]) -> i32 {
-        // SAFETY: as in `read_request`.
-        unsafe { content_read(into.as_mut_ptr(), length(into)) }
     }
 }
 

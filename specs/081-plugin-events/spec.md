@@ -224,7 +224,7 @@ A developer writes an emitter or a subscriber in Rust or AssemblyScript, with ty
 
 - **SC-001**: A site whose plugins declare no events answers as fast as before this feature: its 95th percentile is within 2 % of the previous version's.
 - **SC-002**: With a plugin that emits one event of 1 KB for each request and 20 subscribers that do nothing with it, 95 % of requests take at most 3 milliseconds longer than without them.
-- **SC-003**: With plugins that emit as much as they may and subscribers that use all they get, no request waits more than 50 milliseconds for handlers, and every request is answered.
+- **SC-003**: With plugins that emit as much as they may and subscribers that use all they get, no request spends more than 50 milliseconds of processor time on handlers or waits more than 1 second for them, and every request is answered.
 - **SC-004**: The same 1,000 requests to the same commit, on macOS, Windows, and Linux, run the same handlers in the same order with the same data.
 - **SC-005**: Of a million random emissions by a hostile plugin, none reaches a subscriber with data that does not fit the declaration, none starts a handler inside another, and none causes a second level of events.
 - **SC-006**: In every combination of grants for an emitter and a subscriber, no plugin receives an event that the documented rules do not permit.

@@ -199,6 +199,8 @@ fn stored(folder: &Path, rounds: u32) -> Result<Duration, String> {
         turn: places.turn(),
         moment: MOMENT.parse().map_err(text)?,
         reader: Reader::Visitor,
+        kept_out: false,
+        icon: None,
     };
     let path = ContentPath::new("special/ordinary").map_err(text)?;
     let id = ContentId::new(ContentKind::Post, path);

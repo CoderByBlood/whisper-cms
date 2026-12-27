@@ -128,7 +128,13 @@ pub fn check_addresses(
         problem(ProblemCode::AssetsTaken, message)
     });
     let taken = own(routes).filter_map(|(route, pattern)| {
-        let (address, why) = taken(pattern, rules, &named)?;
+        let written = { pattern.fixed() }
+            .and_then(|address| Some((site.discovery_files().at(address.segments())?, address)));
+        let written = written.map(|(file, address)| {
+            let why = format!("is a file that WhisperCMS writes, `{}`", file.path());
+            (address, why)
+        });
+        let (address, why) = written.or_else(|| taken(pattern, rules, &named))?;
         let message = format!("the theme's route `{route}` could match `{address}`, which {why}");
         Some(problem(ProblemCode::RouteTaken, message))
     });
@@ -173,9 +179,11 @@ pub fn hidden_routes(
     index: &impl ContentIndex,
     site: &SiteConfiguration,
 ) -> Result<Vec<Route>, IndexError> {
-    let fixed = own(routes).filter_map(|(route, pattern)| Some((route, pattern.fixed()?.key())));
-    let hidden = fixed.map(|(route, key)| {
-        let declared = site.redirects().covering(&key).is_some();
+    let fixed = own(routes).filter_map(|(route, pattern)| Some((route, pattern.fixed()?)));
+    let hidden = fixed.map(|(route, address)| {
+        let key = address.key();
+        let written = site.discovery_files().at(address.segments()).is_some();
+        let declared = written || site.redirects().covering(&key).is_some();
         let target = index.by_address(&key);
         target.and_then(|target| {
             let redirect = index.redirect(&key);

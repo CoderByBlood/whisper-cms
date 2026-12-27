@@ -120,6 +120,8 @@ fn page_of(served: &Served, path: &str) -> (Vec<(TemplateName, Value)>, Value) {
     let mut rendered = served.themes.engine.rendered();
     let (template, context) = rendered.pop().unwrap();
     assert_eq!(template, name("post"));
+    // What the page tells search engines is HTML of the host as well, and has no components.
+    let context = context.and(&Value::fields([("discovery", Value::Bool(true))]));
     (rendered, context)
 }
 

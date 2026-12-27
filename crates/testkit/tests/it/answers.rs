@@ -70,13 +70,16 @@ fn each_path_gets_what_was_set_and_is_remembered() {
     assert_eq!((file.size, media_type), (5, MediaType::UNKNOWN));
     let mut text = String::new();
     answers
-        .open(&file)
+        .open(&file, 0)
         .unwrap()
         .read_to_string(&mut text)
         .unwrap();
     assert_eq!(text, "bytes");
     let unknown = MediaFile { size: 9, ..file };
-    assert!(matches!(answers.open(&unknown), Err(AnswerError::Media(_))));
+    assert!(matches!(
+        answers.open(&unknown, 0),
+        Err(AnswerError::Media(_))
+    ));
     let asked = answers.asked();
     // The one that failed was not answered.
     assert_eq!(asked.len(), 4);

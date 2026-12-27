@@ -17,6 +17,7 @@ use testkit::telemetry::{Captured, capture};
 #[path = "it/support/history.rs"]
 mod history;
 #[path = "it/support/nth.rs"]
+#[expect(dead_code, reason = "this test needs no reading that fails")]
 mod nth;
 #[expect(dead_code, reason = "this test uses only part of the served site")]
 #[path = "it/support/served.rs"]
@@ -110,7 +111,7 @@ fn each_answer_is_traced_counted_and_timed() {
     assert_eq!(answers, sums([("page", 2.0), ("redirect", 1.0)]));
     let timed = counted(&captured, "whisper.theme.answer.duration");
     assert_eq!(timed.len(), 2);
-    let found = counted(&captured, "whisper.theme.lookups");
+    let found = counted(&captured, "whisper.extension.lookups");
     assert_eq!(found, sums([("found", 3.0), ("nothing", 3.0)]));
     let parents: Vec<_> = captured
         .spans
@@ -206,7 +207,7 @@ fn every_other_outcome_has_a_name() {
     assert_eq!(answers, sums([("no-theme", 1.0)]));
     assert_eq!(spans(&captured)[0][0], "");
     let served = shown(&["nonsense"], vec![Invocation::ended(Ending::Completed)]);
-    let refused = counted(&recorded(&served, &["/"]), "whisper.theme.lookups");
+    let refused = counted(&recorded(&served, &["/"]), "whisper.extension.lookups");
     assert_eq!(refused, sums([("refused", 1.0)]));
     let served = shown(&[], vec![Invocation::ended(Ending::Busy)]);
     let busy = counted(&recorded(&served, &["/"]), "whisper.theme.answers");

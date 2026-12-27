@@ -12,11 +12,15 @@ use domain::content::{
     ContentKind, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermName, TermPath,
 };
 use domain::extension::PluginOrder;
+use domain::media::MediaReference;
 use domain::menu::Menus;
 use domain::policy::ExtensionId;
 use domain::repository::CommitId;
 use domain::widget::Regions;
 
+use crate::content::meant;
+
+use super::discovery::{site_discovery, sitemap_settings};
 use super::feeds::feed_settings;
 use super::fields::site_fields;
 use super::html::site_html;
@@ -25,8 +29,9 @@ use super::library::site_library;
 use super::menus::{Known, site_menus};
 use super::outbound::outbound;
 use super::permalinks::{base_of, same_base, site_permalinks};
-use super::redirects::site_redirects;
+use super::redirects::{from_crawler_files, site_redirects};
 use super::regions::site_regions;
+use super::robots::crawler_rules;
 use super::search::{left_out, site_language};
 use super::serving;
 use super::types::{keys_of, site_types, type_names};
@@ -53,16 +58,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
         walk.leaf("schema").map(|l| l.integer().map(drop)),
         &mut problems,
     );
-    let title = take(
-        walk.leaf("site.title")
-            .map(|l| l.string().and_then(|s| l.check(SiteTitle::new(s)))),
-        &mut problems,
-    );
-    let description = take(
-        walk.leaf("site.description")
-            .map(|l| l.string().and_then(|s| l.check(SiteDescription::new(s)))),
-        &mut problems,
-    );
+    let (title, description) = named(&walk, &mut problems);
     let base_address = take(
         walk.leaf("site.base_address")
             .map(|l| l.string().and_then(|s| l.check(BaseAddress::parse(s)))),
@@ -77,15 +73,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
         ),
         &mut problems,
     );
-    let theme = take(
-        walk.leaf("site.theme")
-            .map(|l| l.string().and_then(|s| l.check(ExtensionId::parse(s)))),
-        &mut problems,
-    );
-    let plugin_order = take(
-        walk.leaf("site.plugin_order").map(plugin_order),
-        &mut problems,
-    );
+    let (theme, plugin_order) = extensions(&walk, &mut problems);
     let environments = take(
         walk.leaf("environments")
             .map(|l| l.table().and_then(|entries| environments(l, entries))),
@@ -103,9 +91,13 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
         problems.extend(same_base(&walk, permalinks, types, taxonomies));
     }
     let language = site_language(&walk, &mut problems);
-    let left_out = left_out(&walk, types.as_ref(), &mut problems);
+    let left_out = left_out(&walk, "search.leave_out", types.as_ref(), &mut problems);
     let feeds = feed_settings(&walk, &mut problems);
+    let discovery = site_discovery(&walk, environments.as_ref(), &mut problems);
     let known = (types.as_ref(), taxonomies.as_ref());
+    let sitemap = sitemap_settings(&walk, known, &mut problems);
+    let icon = take(walk.leaf("site.icon").map(icon), &mut problems);
+    let crawlers = crawler_rules(&walk, &mut problems);
     let (menus, regions) = placed(&walk, known, &mut problems);
     let library = site_library(&walk, &mut problems);
     // The types are checked against the taxonomies above, so the configuration takes them.
@@ -132,10 +124,14 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .with_rate_limit(rate_limit)
             .with_cors(cors)
             .with_theme(theme)
-            .with_plugin_order(plugin_order.unwrap_or_default())
+            .with_plugin_order(plugin_order)
             .with_language(language)
             .with_search_leaving_out(left_out)
             .with_feeds(feeds)
+            .with_discovery(discovery)
+            .with_sitemap(sitemap)
+            .with_icon(icon)
+            .with_crawlers(crawlers)
             .with_menus(menus)
             .with_regions(regions)
             .with_library(library)
@@ -144,7 +140,31 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .ok(),
         _ => None,
     };
+    problems.extend(site.iter().flat_map(|site| from_crawler_files(&walk, site)));
+    let site = site.filter(|_| problems.is_empty());
     site.ok_or_else(|| Invalid::new(problems))
+}
+
+/// The theme and the order of plugins of the site that `walk` describes; their problems go into `problems`.
+fn extensions(walk: &Walk<'_>, problems: &mut Vec<Problem>) -> (Option<ExtensionId>, PluginOrder) {
+    let theme = walk.leaf("site.theme");
+    let theme = theme.map(|l| l.string().and_then(|s| l.check(ExtensionId::parse(s))));
+    let order = walk.leaf("site.plugin_order").map(plugin_order);
+    let theme = take(theme, problems);
+    (theme, take(order, problems).unwrap_or_default())
+}
+
+/// The title and the description of the site that `walk` describes; their problems go into `problems`.
+fn named(
+    walk: &Walk<'_>,
+    problems: &mut Vec<Problem>,
+) -> (Option<SiteTitle>, Option<SiteDescription>) {
+    let title = walk.leaf("site.title");
+    let title = title.map(|l| l.string().and_then(|s| l.check(SiteTitle::new(s))));
+    let description = walk.leaf("site.description");
+    let description =
+        description.map(|l| l.string().and_then(|s| l.check(SiteDescription::new(s))));
+    (take(title, problems), take(description, problems))
 }
 
 /// What the site, which has `types` and `taxonomies`, shows on every page: its menus, and the widgets in its
@@ -158,6 +178,21 @@ fn placed(
     let menus = site_menus(walk, &known, problems);
     let regions = site_regions(walk, &known, &keys_of(walk, "menus"), problems);
     (menus, regions)
+}
+
+/// The picture that `leaf` names as the icon of the site.
+fn icon(leaf: &Leaf<'_>) -> Result<MediaReference, Vec<Problem>> {
+    let named = leaf
+        .string()
+        .and_then(|text| leaf.check(MediaReference::parse(text)));
+    named.map_err(|problems| {
+        let meant = meant(leaf.node);
+        let help = |problem: Problem| {
+            let help = meant.clone().or_else(|| problem.help.clone());
+            problem.help(help)
+        };
+        problems.into_iter().map(help).collect()
+    })
 }
 
 /// The order of plugins in the list `leaf`, or every name in it that is none.

@@ -143,7 +143,12 @@ fn damage_to_any_file_is_reported_and_replaced() {
     built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
     let whole = snapshot(&index.open().unwrap()).unwrap();
     // These are locks, and hold nothing.
-    let unread = [".tantivy-meta.lock", ".tantivy-writer.lock", "rebuild.lock"];
+    let unread = [
+        ".tantivy-meta.lock",
+        ".tantivy-writer.lock",
+        "rebuild.lock",
+        "sitemap.lock",
+    ];
     let files: Vec<String> = names(scratch.path())
         .into_iter()
         .filter(|name| !unread.contains(&name.as_str()))
@@ -316,4 +321,17 @@ fn a_reader_and_a_rebuild_describe_themselves_without_their_items() {
     let described = format!("{reader:?}");
     assert!(described.starts_with("SiteReader"), "{described}");
     assert!(described.contains("schema_version"), "{described}");
+}
+
+/// specs/038-sitemaps-discovery research R4: a filter reads every item apart from the visitors.
+#[test]
+fn a_reader_apart_has_the_same_and_stays_as_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let index = SiteIndex::new(folder.path().join("index"));
+    built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
+    let reader = index.open().unwrap();
+    let all = snapshot(&reader).unwrap();
+    let apart = reader.apart().unwrap();
+    drop(reader);
+    assert_eq!(snapshot(&apart).unwrap(), all);
 }

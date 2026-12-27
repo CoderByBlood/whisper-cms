@@ -102,12 +102,9 @@ fn manifest() -> impl Strategy<Value = Manifest> {
                     manifest.routes = Routes::new(routes.collect()).ok();
                 } else {
                     manifest.events = events.into_iter().collect::<BTreeSet<_>>();
-                    let needed = manifest.events.iter().any(|event| event.needs().is_some());
-                    if needed {
-                        manifest
-                            .capabilities
-                            .insert(Capability::ObserveRequests, need(observe));
-                    }
+                    let needed = manifest.events.iter().filter_map(|event| event.needs());
+                    let needed = needed.map(|capability| (capability, need(observe)));
+                    manifest.capabilities.extend(needed);
                 }
                 Some(manifest)
             },
@@ -142,6 +139,23 @@ fn a_written_manifest_with_components_reads_back_as_the_same() {
             |text: &str| parse_manifest(&TomlFiles, Path::new("extension.toml"), text.as_bytes());
         let first = read(&table).unwrap();
         assert_eq!(first.components.all().len(), 1);
+        let written = first.to_toml();
+        assert_eq!(read(&written).as_ref(), Ok(&first), "{written}");
+    }
+}
+
+/// Rules for crawlers, alone and by name (specs/038-sitemaps-discovery).
+#[test]
+fn a_written_manifest_with_rules_for_crawlers_reads_back_as_the_same() {
+    let head = "schema = 1\nid = \"acme/seo\"\nversion = \"1.0.0\"\nkind = \"plugin\"\nhost_interface = \"^0.3.15\"\n\
+                [capabilities.guide-crawlers]\nneed = \"required\"\n";
+    let read =
+        |text: &str| parse_manifest(&TomlFiles, Path::new("extension.toml"), text.as_bytes());
+    let all = "[discovery]\ndisallow = [\"/a\\\"b\\\\\", \"/*.pdf$\"]\n";
+    let named = "[discovery.crawlers.GPTBot]\ndisallow = [\"/\"]\n[discovery.crawlers.x-y_z]\ndisallow = [\"/z/\"]\n";
+    for more in [all.to_owned(), named.to_owned(), format!("{all}{named}")] {
+        let first = read(&format!("{head}{more}")).unwrap();
+        assert!(!first.crawlers.is_empty());
         let written = first.to_toml();
         assert_eq!(read(&written).as_ref(), Ok(&first), "{written}");
     }

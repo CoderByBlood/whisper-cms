@@ -14,7 +14,7 @@ use adapter_cache::{MemoryItems, MemorySnippets};
 use adapter_config::{DocumentFrontMatter, TomlFiles};
 use adapter_git::CommitFiles;
 use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates, Stopped};
-use adapter_index::SiteIndex;
+use adapter_index::{SiteIndex, SiteSitemap};
 use adapter_markup::{Insertions, Markdown};
 use adapter_outbound::OutboundServices;
 use adapter_policy::CedarEngine;
@@ -28,12 +28,13 @@ use application::certificates::Step;
 use application::configuration::ProblemCode;
 use application::configuration::{OutboundProxy, Overrides, load_settings};
 use application::content::Formats;
+use application::discovery::{ServedDiscovery, Sources};
 use application::extensions::outbound::{ServiceKeys, service_table};
 use application::extensions::{
     CheckedSettings, EventBus, LoadedExtensions, Registered, SecretProblem, SecretWarning,
     endpoint_table, subscriptions, take_secrets,
 };
-use application::index::{IndexStore, RebuildError};
+use application::index::{ContentIndex as _, IndexStore, RebuildError};
 use application::places::CostlyPlaces;
 use application::proposals::{Mode, Proposing};
 use application::regions::WhyNotShown;
@@ -45,7 +46,11 @@ use application::serving::{
 };
 use application::themes::{ActiveTheme, BuiltInPages, NotShown, Themes};
 use domain::certificate::CertificateFacts;
-use domain::configuration::{EnvironmentName, Environments, InstanceSettings, SiteConfiguration};
+use domain::configuration::{
+    EnvironmentName, Environments, Fingerprint, InstanceSettings, KeptOut, SiteConfiguration,
+    SiteDirectory,
+};
+use domain::discovery::SiteIcon;
 use domain::extension::{
     Capability, EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, FileRole, Manifest, Subscriber,
     Templates as Said,
@@ -53,7 +58,7 @@ use domain::extension::{
 use domain::ingress::TrustedProxies;
 use domain::plugin_event::PluginEventName;
 use domain::policy::ExtensionId;
-use domain::repository::{BranchUpdate, IntegrityReport};
+use domain::repository::{BranchUpdate, CommitId, IntegrityReport};
 use domain::serving_way::{CertificateSource, ServingWay, WayProblem};
 use domain::theme::{Locations, Routes};
 use jiff::Timestamp;
@@ -72,6 +77,7 @@ use crate::rebuild_index::{items, rebuild_status, refuse_invalid};
 use crate::report::{ExitStatus, render};
 use crate::repository::{git_status, problem_lines, repositories, token_environment};
 use crate::secret::key_source;
+use crate::sitemap;
 use crate::validate::detail;
 
 /// The most memory that rendered content is kept in, in bytes. More would take an idle server over its
@@ -111,7 +117,7 @@ pub type Bus = EventBus<
 >;
 
 /// The site as this server answers from it.
-type Site = ServedSite<
+pub type Site = ServedSite<
     Index,
     CommitFiles,
     MemoryItems,
@@ -120,6 +126,7 @@ type Site = ServedSite<
     WasmSandbox,
     MemoryStates,
     Templates,
+    SiteSitemap,
 >;
 
 /// `whisper serve`.
@@ -213,6 +220,8 @@ struct Ready {
     keeper: Option<(Keeper, Step)>,
     /// The loaded extensions, which stay loaded for as long as the server runs.
     events: Bus,
+    /// Where the sitemap is written, and what it is made for.
+    sitemap: (SiteSitemap, Fingerprint),
 }
 
 /// What is told once the site is served.
@@ -230,6 +239,9 @@ pub struct Announcement {
     theme: Value,
     proxy: Value,
     extensions: Value,
+    /// Why search engines are asked not to list the site, and which environment they may list.
+    kept_out: Option<KeptOut>,
+    public: String,
 }
 
 impl Announcement {
@@ -255,10 +267,26 @@ impl Announcement {
                         "development dry run: answers show what plugins would do\n"
                     }
                 };
-                format!("{certificate}{mode}serving     {url}  fingerprint {fingerprint}\n")
+                let engines = self.search_engines();
+                format!(
+                    "{certificate}{mode}{engines}serving     {url}  fingerprint {fingerprint}\n"
+                )
             }
             ReportFormat::Json => format!("{}\n", self.json(certificate)),
         });
+    }
+
+    /// The line that says whether search engines may list the site.
+    fn search_engines(&self) -> String {
+        let (public, environment) = (&self.public, &self.state.environment);
+        let reason = match self.kept_out {
+            None => return "search engines  may list this site\n".to_owned(),
+            Some(KeptOut::Setting) => "`discovery.search_engines` is `false`".to_owned(),
+            Some(KeptOut::Environment) => {
+                format!("this is `{environment}`, and the public environment is `{public}`")
+            }
+        };
+        format!("search engines  are asked not to list this site: {reason}\n")
     }
 
     /// Says that the site is not served yet. The log tells why when it takes long.
@@ -292,6 +320,7 @@ impl Announcement {
             "theme": self.theme,
             "proxy": self.proxy,
             "extensions": self.extensions,
+            "kept_out": self.kept_out.map(KeptOut::as_str),
         })
     }
 }
@@ -315,6 +344,7 @@ fn prepare(
         state,
         mut extensions,
         library,
+        icon,
         ..
     } = start(
         &StartPorts {
@@ -328,7 +358,9 @@ fn prepare(
             },
             modules: &WasmModules::default(),
             sandbox: &WasmSandbox::default(),
-            store: &SiteIndex::new(directory.index()),
+            store: &SiteIndex::new(directory.index())
+                .keeping_sitemap()
+                .waiting_for_sitemap(),
             metrics,
             templates: &Templates,
         },
@@ -349,12 +381,7 @@ fn prepare(
         },
     )
     .map_err(|error| refuse_start(format, &error))?;
-    let folders = (&directory.repository(), &directory.media_cache());
-    let files = CommitFiles::open(folders.0, &state.commit, folders.1).map_err(|error| {
-        // The repository was read a moment ago, so it is the folder that cannot be used.
-        refuse(format, "unwritable", &render(&error), &error.to_string());
-        ExitStatus::CannotCreate
-    })?;
+    let files = media_files(format, directory, &state.commit)?;
     let named = site.theme().cloned();
     let registered = endpoints(&extensions, &state.environment, (&store, &keys), metrics);
     let origin = site.base_address().origin();
@@ -366,10 +393,9 @@ fn prepare(
         print(&(proxy::line(proxy.as_ref()) + &endpoints_lines(&registered, &origin)));
         print(&(services_lines(&extensions, &service_keys) + &settings_lines(&extensions)));
     }
-    let told = (
-        theme_json(named.as_ref(), &extensions),
-        extensions_json(&extensions, &registered, &origin, &service_keys),
-    );
+    let extensions_told = extensions_json(&extensions, &registered, &origin, &service_keys);
+    let told = (theme_json(named.as_ref(), &extensions), extensions_told);
+    let (discovery, sitemap) = discovery(directory, (&site, icon), &state, (&index, &extensions));
     let themes = themes(named.as_ref(), &mut extensions, site.base_address());
     let proposing = proposing(mode, &site, themes.active.as_ref());
     let site = ServedSite {
@@ -384,6 +410,7 @@ fn prepare(
         metrics: metrics.clone(),
         places: CostlyPlaces::new(available_parallelism().unwrap_or(NonZero::<usize>::MIN)),
         themes,
+        discovery,
     };
     let events = EventBus::new(
         WasmSandbox::default(),
@@ -394,6 +421,7 @@ fn prepare(
         proposing,
     )
     .with_endpoints(WasmSandbox::default(), registered)
+    .with_sitemap(WasmSandbox::default())
     .with_services(services);
     open(
         (format, mode),
@@ -401,7 +429,49 @@ fn prepare(
         site,
         ((state, used, told), events),
         (store, keys, proxy),
+        sitemap,
     )
+}
+
+/// The media files and assets of `commit` in the site's `directory`.
+fn media_files(
+    format: ReportFormat,
+    directory: &SiteDirectory,
+    commit: &CommitId,
+) -> Result<CommitFiles, ExitStatus> {
+    let folders = (&directory.repository(), &directory.media_cache());
+    CommitFiles::open(folders.0, commit, folders.1).map_err(|error| {
+        // The repository was read a moment ago, so it is the folder that cannot be used.
+        refuse(format, "unwritable", &render(&error), &error.to_string());
+        ExitStatus::CannotCreate
+    })
+}
+
+/// What crawlers and browsers get of `site` with its `icon` in its environment, and what the sitemap in its `directory` is written with. The
+/// site has the content of this `index` and these `extensions`.
+fn discovery(
+    directory: &SiteDirectory,
+    (site, icon): (&SiteConfiguration, Option<SiteIcon>),
+    ServedState { environment, .. }: &ServedState,
+    (index, extensions): (&Index, &Extensions),
+) -> (ServedDiscovery<SiteSitemap>, (SiteSitemap, Fingerprint)) {
+    let sources = Sources {
+        site,
+        environment,
+        extensions: &extensions.fingerprint(),
+        content: &index.build().digest,
+        version: env!("CARGO_PKG_VERSION"),
+    };
+    let (key, sitemap) = (sources.key(), || {
+        SiteSitemap::new(SiteIndex::new(directory.index()))
+    });
+    let served = ServedDiscovery::new(
+        sitemap(),
+        key,
+        (site, &extensions.crawler_rules()),
+        environment,
+    );
+    (served.with_icon(icon), (sitemap(), key))
 }
 
 /// What shows the site at `base`: the theme that it `named`, taken from its `extensions`, or the
@@ -593,6 +663,7 @@ fn open(
     site: Site,
     ((state, index, (theme, extensions)), events): ((ServedState, IndexUse, (Value, Value)), Bus),
     (store, keys, proxy): (FileSecretsStore, AnyKeySource, Option<OutboundProxy>),
+    sitemap: (SiteSitemap, Fingerprint),
 ) -> Result<Ready, ExitStatus> {
     let base_address = site.site.base_address();
     let way = ServingWay::of(settings.server(), base_address)
@@ -642,6 +713,9 @@ fn open(
     } else {
         format!("http://{address}/")
     };
+    let kept_out = site.discovery.kept_out();
+    let public = site.site.public_environment();
+    let public = public.map_or_default(ToString::to_string);
     Ok(Ready {
         server,
         site,
@@ -658,9 +732,12 @@ fn open(
             theme,
             proxy: proxy::report(proxy.as_ref()),
             extensions,
+            kept_out,
+            public,
         },
         keeper,
         events,
+        sitemap,
     })
 }
 
@@ -724,6 +801,7 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
         announcement,
         keeper,
         events,
+        sitemap,
     } = ready;
     let events = Arc::new(events);
     let calling = Calling::start(&events);
@@ -747,11 +825,14 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
         rate_limit: site.site.rate_limit(),
         cors: site.site.cors().clone(),
         base_address: site.site.base_address().clone(),
+        kept_out: site.discovery.kept_out().is_some(),
     };
+    let site = Arc::new(site);
+    sitemap::keep((&site, &events), sitemap, metrics.clone());
     let stopped = server.run(
         Limits::default(),
         rules,
-        Arc::new(site),
+        site,
         events,
         Timestamp::now,
         metrics.clone(),

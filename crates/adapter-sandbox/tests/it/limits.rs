@@ -3,7 +3,7 @@
 
 use std::sync::{Barrier, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adapter_sandbox::{PreparedModule, WasmSandbox};
 use application::extensions::{
@@ -16,7 +16,8 @@ use domain::proposal::ProposalRefusal;
 use testkit::attackers::attackers;
 use testkit::conformance::sandbox::{Samples, log_access};
 use testkit::conformance::surroundings::{content_access, route};
-use testkit::packages::modules::{answering, proposing};
+use testkit::fakes::FakeSurroundings;
+use testkit::packages::modules::{self, answering, proposing};
 
 use crate::support::{PATIENT, is_fault, module, run, run_within, texts};
 
@@ -262,12 +263,12 @@ fn a_long_line_is_cut_at_a_character() {
 #[test]
 fn only_so_many_run_at_once_and_one_more_waits_for_its_time() {
     let samples = Samples::default();
-    // One portion takes far longer than the time, so that the place is not free within it.
+    // One portion takes far longer than anyone waits, so that the place is not free within that.
     let limits = InvocationLimits {
         at_once: 1,
         work: 1_000_000_000,
         portion: 1_000_000_000,
-        time: Duration::from_millis(10),
+        clock: Duration::from_millis(10),
         ..PATIENT
     };
     let sandbox = WasmSandbox::new(limits);
@@ -305,7 +306,7 @@ fn only_so_many_run_at_once_and_one_more_waits_for_its_time() {
 fn without_a_place_nothing_is_run() {
     let limits = InvocationLimits {
         at_once: 0,
-        time: Duration::ZERO,
+        clock: Duration::from_millis(1),
         ..PATIENT
     };
     let result = run_within(limits, &Samples::default().writing);
@@ -328,12 +329,91 @@ fn a_server_stops_every_attacker_within_its_limits() {
     }
 }
 
-/// Answers a lookup only when the time of the call is over.
-struct Slow(Duration);
+/// Takes this long to answer a lookup, or to take a proposal.
+#[derive(Clone, Copy)]
+enum Slow {
+    /// While the processor does something else.
+    Asleep(Duration),
+    /// Of the processor's time.
+    Working(Duration),
+}
+
+impl Slow {
+    fn take(self) {
+        match self {
+            Self::Asleep(time) => thread::sleep(time),
+            Self::Working(time) => {
+                let mut worked = Duration::ZERO;
+                // Pauses are far longer than this loop takes, and are not counted.
+                while worked < time {
+                    let began = Instant::now();
+                    while began.elapsed() < Duration::from_micros(20) {}
+                    worked += Duration::from_micros(20);
+                }
+            }
+        }
+    }
+}
+
+/// As the second one says, with this much time left by the clock.
+struct Left(Duration, Slow);
+
+impl Surroundings for Left {
+    fn clock(&self) -> Duration {
+        self.0
+    }
+
+    fn propose(&mut self, call: HostCall, proposal: &[u8]) -> Result<(), ProposalRefusal> {
+        self.1.propose(call, proposal)
+    }
+}
+
+/// specs/021-extension-sandbox-host FR-007: a pause is not the time of who is paused.
+#[test]
+fn only_the_time_of_a_processor_is_that_of_an_invocation() {
+    let limits = InvocationLimits {
+        time: Duration::from_millis(100),
+        ..PATIENT
+    };
+    let sandbox = WasmSandbox::new(limits);
+    let module = sandbox
+        .prepare(&answering(&["{}", "{}"], &["", "{}"]))
+        .unwrap();
+    let (access, call) = (content_access(true), Call::route(route(), &limits));
+    let pause = Duration::from_millis(150);
+    let paused = sandbox.run(&module, &call, &access, &mut Slow::Asleep(pause));
+    assert_eq!(paused.ending, Ending::Completed);
+    assert!(paused.spent.clock >= pause * 2, "{:?}", paused.spent);
+    assert!(paused.spent.processor < limits.time, "{:?}", paused.spent);
+    let worked = sandbox.run(&module, &call, &access, &mut Slow::Working(pause));
+    assert_eq!(worked.ending, Ending::OutOfTime);
+    assert!(worked.spent.processor >= limits.time, "{:?}", worked.spent);
+}
+
+/// FR-007a: nor is an invocation to blame that the clock stops, whatever is left of its own time.
+#[test]
+fn an_invocation_that_is_not_done_in_time_by_the_clock_is_overdue() {
+    let limits = InvocationLimits {
+        clock: Duration::from_millis(50),
+        work: u64::MAX,
+        ..PATIENT
+    };
+    assert_eq!(run_within(limits, &module(ENDLESS)).ending, Ending::Overdue);
+    let sandbox = WasmSandbox::new(PATIENT);
+    let module = sandbox.prepare(&proposing_twice()).unwrap();
+    let access = propose_access(&[Capability::ProposeResponses]);
+    let mut none = Left(Duration::ZERO, Slow::Asleep(Duration::ZERO));
+    let nothing = sandbox.run(&module, &received(&PATIENT), &access, &mut none);
+    assert_eq!(
+        nothing,
+        Invocation::ended(Ending::Overdue),
+        "it did not begin"
+    );
+}
 
 impl Surroundings for Slow {
     fn find(&mut self, _: &[u8]) -> Result<&str, LookupRefusal> {
-        thread::sleep(self.0);
+        self.take();
         Ok("null")
     }
 
@@ -342,7 +422,7 @@ impl Surroundings for Slow {
     }
 
     fn propose(&mut self, _: HostCall, _: &[u8]) -> Result<(), ProposalRefusal> {
-        thread::sleep(self.0);
+        self.take();
         Ok(())
     }
 }
@@ -365,13 +445,14 @@ fn a_proposal_that_takes_too_long_is_the_last_one() {
     let sandbox = WasmSandbox::new(PATIENT);
     let module = sandbox.prepare(&proposing_twice()).unwrap();
     let access = propose_access(&[Capability::ProposeResponses]);
-    let run = |time: Duration, slow: Duration| {
-        let call = received(&InvocationLimits { time, ..PATIENT });
-        sandbox.run(&module, &call, &access, &mut Slow(slow)).ending
+    let run = |clock: Duration, slow: Slow| {
+        let mut around = Left(clock, slow);
+        let call = received(&PATIENT);
+        sandbox.run(&module, &call, &access, &mut around).ending
     };
-    let late = run(Duration::from_millis(200), Duration::from_millis(250));
-    assert_eq!(late, Ending::OutOfTime);
-    assert_eq!(run(PATIENT.time, Duration::ZERO), Ending::Completed);
+    let (little, much) = (Duration::from_millis(200), Duration::from_millis(250));
+    assert_eq!(run(little, Slow::Asleep(much)), Ending::Overdue);
+    assert_eq!(run(PATIENT.clock, Slow::Asleep(much)), Ending::Completed);
 }
 
 /// The time is looked at after each lookup, not only at the end of a portion of the work.
@@ -385,7 +466,7 @@ fn a_lookup_that_takes_too_long_is_the_last_one() {
     let run = |time: Duration, slow: Duration| {
         let limits = InvocationLimits { time, ..PATIENT };
         let call = Call::route(route(), &limits);
-        sandbox.run(&module, &call, &access, &mut Slow(slow))
+        sandbox.run(&module, &call, &access, &mut Slow::Working(slow))
     };
     let late = run(Duration::from_millis(200), Duration::from_millis(250));
     assert_eq!((late.ending, late.answer), (Ending::OutOfTime, None));
@@ -426,5 +507,45 @@ fn a_function_that_was_not_asked_for_is_missing() {
         } else {
             assert!(is_fault(&result.ending, "propose"), "{:?}", result.ending);
         }
+    }
+}
+
+/// Others took all of the time that the request may take.
+#[test]
+fn without_any_time_nothing_is_run() {
+    struct Late;
+    impl Surroundings for Late {
+        fn clock(&self) -> Duration {
+            Duration::ZERO
+        }
+    }
+    let sandbox = WasmSandbox::new(PATIENT);
+    let endless = sandbox.prepare(&module(ENDLESS)).unwrap();
+    let call = Call::start(&PATIENT);
+    let ran = sandbox.run(&endless, &call, &log_access(true), &mut Late);
+    assert_eq!((ran.ending, ran.work), (Ending::Overdue, 0));
+}
+
+/// A module that uses what its manifest does not request is not started.
+#[test]
+fn what_was_not_requested_is_not_offered() {
+    for (of, function) in [
+        ("whispercms:content", "find"),
+        ("whispercms:sitemap", "answer"),
+    ] {
+        let text = format!(
+            r#"(module (import "{of}" "{function}" (func (param i32 i32) (result i32)))
+                (func (export "whispercms_start")))"#
+        );
+        let module = modules::text(&text);
+        let ran = run_within(PATIENT, &module);
+        assert!(is_fault(&ran.ending, of), "{ran:?}");
+        // Nor when there is something to read.
+        let sandbox = WasmSandbox::new(PATIENT);
+        let module = sandbox.prepare(&module).unwrap();
+        let mut around = FakeSurroundings::default();
+        let call = Call::start(&PATIENT);
+        let same = sandbox.run(&module, &call, &log_access(true), &mut around);
+        assert_eq!(same.ending, ran.ending);
     }
 }

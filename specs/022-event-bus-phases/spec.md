@@ -214,11 +214,18 @@ install it, and see its lines when requests arrive.
 **Budgets**
 
 - **FR-014**: Every handler MUST run under the limits of feature 21. In addition, the handlers of one request together MUST have a budget
-  of counted work that an ordinary machine does in about 20 milliseconds, and in any case at most 50 milliseconds. Each handler's share
-  MUST be the request's budget divided by the number of handlers it has, and at most the limit of one invocation.
+  of counted work that an ordinary machine does in about 20 milliseconds, and in any case at most 50 milliseconds of processor time
+  (feature 21, FR-007). Each handler's share MUST be the request's budget divided by the number of handlers it has, and at most the
+  limit of one invocation, so a handler that uses up its share MUST NOT take anything from those after it.
+- **FR-014a**: When the handlers of one request together take longer than 50 milliseconds by the clock, without any of them using more
+  than its share, they MUST go on, and the delay MUST be counted and reported in the log as a warning, at most once a minute.
+- **FR-014b**: The plugins that a request calls, its endpoint included, MUST together take at most 1 second by the clock, the time in
+  which they wait for a service aside. What is not done by then MUST be stopped, logged as a warning, and MUST NOT count towards
+  quarantine.
 - **FR-015**: Handlers of *sent* MUST have a budget of their own, of the same size, so that they never take from the handlers the
   visitor waits for, and the visitor MUST NOT wait for them.
-- **FR-016**: A handler that fails MUST end only its own invocation, and MUST count towards its extension's quarantine (feature 21).
+- **FR-016**: A handler that fails MUST end only its own invocation, and MUST count towards its extension's quarantine (feature 21). One
+  that the clock stopped (FR-014b) has not failed.
   The other handlers and the request MUST go on.
 - **FR-017**: A handler that is skipped, because its extension is in quarantine or no memory was free, MUST be logged and counted,
   and MUST NOT count as a failure.
@@ -250,7 +257,8 @@ install it, and see its lines when requests arrive.
 - **SC-001**: A site whose extensions subscribe to nothing answers requests as fast as before this feature: its 95th percentile is
   within 2 % of the previous version's.
 - **SC-002**: With 20 plugins whose request handlers do nothing, 95 % of requests take at most 2 milliseconds longer than without them.
-- **SC-003**: With 20 plugins whose request handlers use every bit of work they may, no request waits more than 50 milliseconds for
+- **SC-003**: With 20 plugins whose request handlers use every bit of work they may, no request spends more than 50 milliseconds of
+  processor time, or waits more than 1 second by the clock, for
   handlers, and the server answers every request.
 - **SC-004**: The same 1,000 requests sent twice to the same commit, on macOS and on Linux, invoke the same handlers in the same order
   with the same data, except the time that *sent* reports.

@@ -949,6 +949,8 @@ fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
         language: None,
         components: domain::component::Components::NONE,
         library: domain::media::Library::NONE,
+        files: domain::discovery::DiscoveryFiles::default(),
+        icon: None,
     };
     let mut times: Vec<Duration> = (0..200)
         .map(|at| {
@@ -998,6 +1000,8 @@ fn stored_html_is_quick(index: &impl ContentIndex, site: &SiteConfiguration, ren
         turn: places.turn(),
         moment: "2028-01-01T00:00:00Z".parse().unwrap(),
         reader: Reader::Visitor,
+        kept_out: false,
+        icon: None,
     };
     let mut times: Vec<Duration> = (0..POSTS)
         .filter(|at| at % 6 != 0)

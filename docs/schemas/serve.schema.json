@@ -176,10 +176,14 @@
     },
     "serving": {
       "type": "object",
-      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "mode", "theme", "proxy", "extensions"],
+      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "mode", "theme", "proxy", "extensions", "kept_out"],
       "additionalProperties": false,
       "properties": {
         "outcome": { "const": "serving" },
+        "kept_out": {
+          "description": "Why search engines are asked not to list the site (specs/038-sitemaps-discovery): `setting` when `discovery.search_engines` is `false`, `environment` when another environment is the public one. `null` when they may list it.",
+          "enum": ["setting", "environment", null]
+        },
         "way": {
           "description": "How visitors reach the site: in plain HTTP from the same machine only, over HTTPS with a certificate of the operator's own or one that the server obtained, or through a proxy that encrypts.",
           "enum": ["same_machine", "own_certificate", "automatic_certificate", "behind_proxy"]

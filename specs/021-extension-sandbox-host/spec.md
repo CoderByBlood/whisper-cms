@@ -164,12 +164,15 @@ log. The line appears when the server starts.
 - **A grant for an extension that is not installed**: reported by `whisper validate` as a warning, as it may come later.
 - **A new version of an extension that requests more**: the new part is not granted by what was granted before.
 - **An extension that fails already when the server starts**: it is not loaded, with the reason; the site is served without it.
-- **Many invocations at once**: their memory together is limited. One beyond the limit waits at most its time budget, and is
-  then given up as busy. That is no failure of the extension.
-- **The server is ending while extensions run**: each ends within its time limit, which is far shorter than the time that requests get
+- **Many invocations at once**: their memory together is limited. No more run at once than the computer has
+  processors. One beyond that waits as long as the clock allows it (FR-007a), and is then given up as busy. That is no failure of the extension.
+- **The server is ending while extensions run**: each ends within a second by the clock, which is far shorter than the time that requests get
   to finish.
-- **The machine is much slower, or busy**: limits that are counted decide alike everywhere. The limit in time is a second one for
+- **The machine is much slower**: limits that are counted decide alike everywhere. The limit in processor time is a second one for
   when the machine cannot keep up, and the log says which of them was reached.
+- **The machine is busy with other things**: the time in which an invocation is paused is not its own. It goes on when the processor
+  is free again, and is not held responsible for the delay. Only if it is not done after a second by the clock is it given up, as
+  overdue. That is no failure of the extension either.
 - **A platform that forbids making machine code at run time**, such as iOS: extensions run there with the same results,
   though slower.
 - **A package whose manifest has no capabilities**: runs, and can use nothing but its own memory.
@@ -197,7 +200,11 @@ log. The line appears when the server starts.
 - **FR-006**: An instance MUST have at most one memory of at most 16 MB, and at most 50,000 table entries. All instances at one time
   MUST have at most 256 MB.
 - **FR-007**: An invocation MUST be stopped at its limit of counted work, which an ordinary machine does in about 10 milliseconds,
-  and in any case after 100 milliseconds. Work that the host does for an extension MUST count too.
+  and in any case after 100 milliseconds of processor time. Processor time is the time in which a processor works on that invocation;
+  the time in which it is paused, waits for a place, or waits for a service MUST NOT count. Work that the host does for an extension
+  MUST count too.
+- **FR-007a**: So that no visitor waits without end, an invocation MUST also be stopped after 1 second by the clock, the time in which it
+  waits for a service aside. That MUST be logged as a warning with its own outcome, and MUST NOT count as a failure.
 - **FR-008**: A fault, or a limit that is reached, MUST end only that invocation. Its result MUST be discarded, the caller MUST
   learn the reason, and the server MUST go on.
 
@@ -236,7 +243,8 @@ log. The line appears when the server starts.
   failure MUST start it again with twice the wait, up to one hour. After a success the first wait is one minute again.
 - **FR-022**: Quarantine MUST affect only that extension. Its beginning, with the reason and the wait, and its end MUST be logged and
   counted, the beginning as an error. A new start of the server MUST end it.
-- **FR-023**: Denied calls, and invocations that found no free memory, MUST NOT count as failures.
+- **FR-023**: Denied calls, invocations that found no free memory, and those that were stopped by the clock (FR-007a) MUST NOT count as
+  failures. Whether an extension took too long MUST be decided by its processor time and its counted work, never by the clock.
 
 **Reports and documentation**
 
@@ -246,7 +254,9 @@ log. The line appears when the server starts.
   grants that are not requested, requests that are not granted, and grants for extensions that are not installed.
 - **FR-026**: Invocations MUST be traced, and counted with their outcome and duration. Data passed to or from an extension MUST
   NOT be in logs or metrics, except the lines that it writes itself. Metrics do not name extensions, so an invocation that uses more
-  than half of its work or time MUST be logged with the extension's name, at most once a minute for each extension.
+  than half of its work or processor time MUST be logged with the extension's name, at most once a minute for each extension. One that
+  completes, but takes longer by the clock than the processor time it may use, MUST be reported as a warning of its own, as often at
+  most, which says that the extension is not to blame.
 - **FR-027**: What an extension may write to the log MUST be limited to 1,000 bytes for a line, 20 lines for an invocation, and 100
   lines for a minute. Longer lines are cut. What is left out MUST be counted, and the log MUST say that something was.
 - **FR-028**: The documentation MUST describe the host interface completely, with every limit and capability, and an example that tests
@@ -270,7 +280,8 @@ log. The line appears when the server starts.
 - **SC-001**: In penetration tests with modules made to break out, there are 0 accesses outside the sandbox, and 0 calls without a
   granted capability have an effect.
 - **SC-002**: A million random valid modules and host calls never end the server, hang it, or take more memory than allowed.
-- **SC-003**: No invocation runs longer than 100 milliseconds and the moment it takes to stop it, at most 10 more. An extension that
+- **SC-003**: No invocation uses more than 100 milliseconds of processor time and the moment it takes to stop it, at most 10 more, and
+  none takes longer than 1 second by the clock and that moment. An extension that
   always fails is invoked at most 10 times in an hour after its first failure, besides those already running when quarantine begins.
 - **SC-004**: While extensions loop, fault, and take memory all the time, 95 % of requests are still answered in under 50
   milliseconds.

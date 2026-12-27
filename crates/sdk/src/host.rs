@@ -1,8 +1,9 @@
-//! The commands of host interface 0.3.14 and their results (docs/guide/extensions.md, *Functions*).
+//! The commands of host interface 0.3.15 and their results (docs/guide/extensions.md, *Functions*).
 
 use std::fmt;
 
 use crate::plugin_event::message;
+use crate::site::Content;
 use crate::{
     Awaited, CallFailure, CallRefusal, EmitError, Emits, Event, Insert, Listed, Outcome, Proposal,
     Propose, ProposeError, Script, Service, ServiceAnswer, ServiceRequest, Setting, SettingError,
@@ -229,6 +230,54 @@ pub trait Host {
     fn read_content(&self, into: &mut [u8]) -> i32 {
         let _ = into;
         -1
+    }
+
+    /// `whispercms:content.find`: asks a lookup, and returns the length of what it gives; `-1` where nothing can
+    /// be looked up, `-2` when the site does not grant `read-content`, `-3` after too many, and for a lookup by
+    /// words `-4` when the site has no search, and `-5` when too many others are searching. A host that does
+    /// not have the function grants nothing.
+    fn write_lookup(&self, lookup: &[u8]) -> i32 {
+        let _ = lookup;
+        -2
+    }
+
+    /// `whispercms:content.read`: copies what the last lookup gave into `into`, if it is large enough, and
+    /// returns its length either way.
+    fn read_lookup(&self, into: &mut [u8]) -> i32 {
+        let _ = into;
+        -1
+    }
+
+    /// `whispercms:sitemap.answer`: takes what is decided about the sitemap, and returns 0, or `-2` when nothing is
+    /// asked. A host that does not have the function asks nothing.
+    fn write_sitemap(&self, answer: &[u8]) -> i32 {
+        let _ = answer;
+        -2
+    }
+
+    /// The published content of the site, as its visitors see it while this request is handled. It needs the
+    /// capability `read-content`.
+    ///
+    /// ```
+    /// use whispercms::site::Item;
+    /// use whispercms::{Header, Host, Recorder};
+    ///
+    /// /// Keeps pages with less than ten words out of search engines.
+    /// fn describe(host: &impl Host) {
+    ///     let Ok(Some(item)) = host.site().shown_text() else { return };
+    ///     let words = item.text.unwrap_or_default().split(' ').count();
+    ///     if words < 10 {
+    ///         let _ = host.propose(Header::new("x-robots-tag", "noindex"));
+    ///     }
+    /// }
+    ///
+    /// let short = Item { text: Some("Soon.".to_owned()), ..Item::default() };
+    /// let host = Recorder::new().with_shown(short);
+    /// describe(&host);
+    /// assert_eq!(host.proposals().len(), 1);
+    /// ```
+    fn site(&self) -> Content<'_, Self> {
+        Content::of(self)
     }
 
     /// `whispercms:settings.read`: copies the value of the extension's setting `name` as JSON into `into`, if

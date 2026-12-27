@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b699050ca4376aefa4918b8bab37ebbed272cac73bef2fc747501a9dc0c61f6d # shrinks to values = Values { title: "A0", description: None, host: "a.example", time_zone: "UTC", environments: ["a0", "a1"] }, first = Spelling { style: 0, literal_strings: false, trailing_slash: false, upper_host: false, spaces: 0, comments: false, order: [0, 1, 2, 3] }, second = Spelling { style: 0, literal_strings: false, trailing_slash: false, upper_host: false, spaces: 0, comments: false, order: [0, 1, 2, 3] }

@@ -63,6 +63,43 @@ const PAGES: [(&str, [bool; 4]); 7] = [
     ("", [false; 4]),
 ];
 
+/// Pages, and the links in each that say what its address is.
+const CANONICAL: [(&str, &[&str]); 6] = [
+    (
+        "<html><head><link rel=\"canonical\" href=\"/a/\"></head><body></body></html>",
+        &["<link rel=\"canonical\" href=\"/a/\">"],
+    ),
+    (
+        "<head><LINK href=\"/a>/\" REL=\" Canonical \"><title>a</title><link rel=\"canonical\" href=\"/b/\"/></head>",
+        &[
+            "<LINK href=\"/a>/\" REL=\" Canonical \">",
+            "<link rel=\"canonical\" href=\"/b/\"/>",
+        ],
+    ),
+    (
+        "<head><link rel=\"alternate\" href=\"/a/\"><link rel=\"canonical next\" href=\"/a/\"><link href=\"/a/\"></head>",
+        &[],
+    ),
+    (
+        "<head><title><link rel=\"canonical\"></title><!-- <link rel=\"canonical\"> --><meta name=\"a\" content=\"<link rel=canonical>\"></head>",
+        &[],
+    ),
+    (
+        "<head></head><body><link rel=\"canonical\" href=\"/a/\"></body>",
+        &[],
+    ),
+    ("<link rel=\"canonical\" href=\"/a/\">", &[]),
+];
+
+/// Whether `markup` finds the links that say what the address of each page is, whole.
+fn finds_canonical(markup: &impl InsertionMarkup) -> bool {
+    CANONICAL.iter().all(|(page, expected)| {
+        let found = markup.places(page).canonical;
+        let found = found.into_iter().map(|place| page.get(place));
+        found.eq(expected.iter().map(|link| Some(*link)))
+    })
+}
+
 /// The page of `marked` without its marks, and where they were.
 fn page(marked: &str, has: [bool; 4]) -> (String, PagePlaces) {
     let mut parts = marked.split('|');
@@ -79,6 +116,7 @@ fn page(marked: &str, has: [bool; 4]) -> (String, PagePlaces) {
         head_end: at[1].take(),
         body_start: at[2].take(),
         body_end: at[3].take(),
+        canonical: Vec::new(),
     };
     (page, places)
 }
@@ -134,6 +172,10 @@ pub fn check(markup: &impl InsertionMarkup) -> Result<(), String> {
             (
                 finds(markup),
                 "the places must be those of the document, and not of what looks like them",
+            ),
+            (
+                finds_canonical(markup),
+                "each link of the head that is only `canonical` must be found, whole",
             ),
         ],
     )

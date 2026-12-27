@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use application::extensions::outbound::{NoServices, ServiceCaller};
 use application::extensions::{
-    AnswerFacts, EventBus, LoadPorts, LoadedExtensions, Occurrence, RequestEvents, RequestFacts,
-    RequestPhases, Sandbox, SentFacts, load_installed,
+    AnswerFacts, EventBus, LoadPorts, LoadedExtensions, NoReading, Occurrence, RequestEvents,
+    RequestFacts, RequestPhases, Sandbox, SentFacts, load_installed,
 };
 use application::proposals::Made;
 use application::serving::FoundItem;
@@ -232,12 +232,12 @@ pub fn facts() -> (RequestFacts, Option<FoundItem>) {
 
 /// All phases of one request.
 pub fn request<S: Sandbox + 'static, V: ServiceCaller>(bus: &Bus<S, V>) {
-    let (proposed, _) = bus.propose(bus.observe(None, facts));
+    let (proposed, _) = bus.propose(bus.observe(None, facts), &NoReading);
     let answer = |(): &()| AnswerFacts {
         status: 200,
         headers: vec![],
     };
-    let (answered, ()) = bus.answer(proposed, || (), answer);
+    let (answered, ()) = bus.answer(proposed, || (), answer, &NoReading);
     let applied: application::extensions::Applied<RequestEvents> =
         bus.apply(answered, Made::Other).0;
     let sent = SentFacts {

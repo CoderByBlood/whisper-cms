@@ -17,11 +17,12 @@ import { log } from "./log";
 import { Answer } from "./answer";
 import { Answer as EndpointAnswer, EndpointRequest, readEndpoint } from "./endpoint";
 import { Request, readRequest } from "./theme";
-import { themeAnswer } from "./host";
+import { sitemapAnswer, themeAnswer } from "./host";
+import { Addition, Entry } from "./sitemap";
 import { Outcome, readOutcome } from "./service";
 import { PluginValues } from "./plugin-events";
-import { Kind, MAX_DATA } from "./json";
-import { utf8 } from "./text";
+import { Json, Kind, MAX_DATA } from "./json";
+import { quoted, utf8 } from "./text";
 
 /** The version of the generated entry that this SDK works with. */
 export const ENTRY_VERSION: i32 = 1;
@@ -134,6 +135,83 @@ export function pluginEvent(length: i32): PluginEvent {
 function unhandled(event: string, why: string): void {
   log.error("`" + event + "` could not be handled: " + why);
   unreachable();
+}
+
+/** The number by which the host asks about entries of the sitemap. */
+export const SITEMAP_ENTRIES: i32 = 8;
+
+/** The number by which the host asks what to add to the sitemap. */
+export const SITEMAP_ADDITIONS: i32 = 9;
+
+/** The most addresses that are given at once. */
+const AT_ONCE: i32 = 1000;
+
+/** The text `name` of `object`, or `null` when there is none. */
+function optional(object: Json, name: string): string | null {
+  const value = object.get(name);
+  return value != null && value.kind == Kind.String ? value.text : null;
+}
+
+/** The number `name` of `object`, or 0 when there is none. */
+function count(object: Json, name: string): u64 {
+  const value = object.get(name);
+  return value != null && value.kind == Kind.Number && value.whole ? value.integer : 0;
+}
+
+/** Tells the host what is decided about the sitemap. */
+function decided(answer: string): void {
+  const bytes = utf8(answer);
+  sitemapAnswer(changetype<usize>(bytes), bytes.byteLength);
+}
+
+/**
+ * Asks `keep` about each entry in the question of `length` bytes, and tells the host which to leave out. A
+ * question that cannot be read is written to the log, and the invocation traps.
+ */
+export function sitemapEntries(length: i32, keep: (entry: Entry) => bool): void {
+  const asked = readObject(length);
+  let entries: Json | null = null;
+  if (asked != null) entries = asked.get("entries");
+  if (entries == null || entries.kind != Kind.Array) {
+    return unhandled("sitemap.entries", "the event's data is malformed: it tells of no entries");
+  }
+  const out: string[] = [];
+  for (let number = 0; number < entries.items.length; number++) {
+    const told = entries.items[number];
+    const kind = optional(told, "kind");
+    const type = optional(told, "type");
+    const address = optional(told, "address");
+    if (kind == null || address == null) {
+      return unhandled("sitemap.entries", "the event's data is malformed: it tells of no entries");
+    }
+    const entry = new Entry(kind, type == null ? "" : type, address, number);
+    entry.changed = optional(told, "changed");
+    entry.items = count(told, "items");
+    if (!keep(entry)) out.push(number.toString());
+  }
+  if (out.length > 0) decided("{\"leave_out\":[" + out.join(",") + "]}");
+}
+
+/**
+ * Tells the host the part of what `more` adds that the question of `length` bytes asks for. A question that
+ * cannot be read is written to the log, and the invocation traps.
+ */
+export function sitemapAdditions(length: i32, more: () => Addition[]): void {
+  const asked = readObject(length);
+  if (asked == null || asked.get("number") == null) {
+    return unhandled("sitemap.additions", "the event's data is malformed: it asks for no part");
+  }
+  const all = more();
+  const first = <i32>count(asked, "number") * AT_ONCE;
+  const end = min(first + AT_ONCE, all.length);
+  if (first >= end) return;
+  const out: string[] = [];
+  for (let index = first; index < end; index++) {
+    const changed = all[index].changed;
+    const told = changed == null ? "" : ",\"changed\":" + quoted(changed);
+    out.push("{\"address\":" + quoted(all[index].address) + told + "}");
+  }
+  decided("{\"add\":[" + out.join(",") + "],\"more\":" + (end < all.length).toString() + "}");
 }
 
 /** The function of a theme that answers a route. */

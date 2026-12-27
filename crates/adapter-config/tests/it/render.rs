@@ -285,6 +285,59 @@ fn a_site_s_theme_reads_back_equal() {
 }
 
 #[test]
+fn a_site_s_icon_and_rules_for_crawlers_read_back_equal() {
+    use domain::configuration::{CrawlerName, CrawlerPath, CrawlerRules, Rules};
+    use domain::media::MediaReference;
+    let rules = |allow: &[&str], disallow: &[&str]| {
+        let paths = |all: &[&str]| {
+            all.iter()
+                .map(|one| CrawlerPath::new(one).unwrap())
+                .collect()
+        };
+        Rules::new(paths(allow), paths(disallow)).unwrap()
+    };
+    let named = |name: &str, own: Rules| (CrawlerName::new(name).unwrap(), own);
+    let plain = site(None).unwrap();
+    for (all, crawlers) in [
+        (rules(&["/a/\"b\"/"], &["/a/", "/*.pdf$"]), vec![]),
+        (
+            rules(&[], &["/a/"]),
+            vec![named("GPTBot", rules(&["/b/"], &["/"]))],
+        ),
+        (
+            rules(&[], &[]),
+            vec![named("a", rules(&[], &[])), named("-_", rules(&["/"], &[]))],
+        ),
+    ] {
+        let crawlers = CrawlerRules::new(all, crawlers.into_iter().collect()).unwrap();
+        let icon = MediaReference::parse("brand/icon.png").unwrap();
+        let with = plain.clone().with_crawlers(crawlers).with_icon(Some(icon));
+        let text = render_site_configuration(&with);
+        let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+        assert_eq!(read, with, "{text}");
+        assert_eq!(read.fingerprint(), with.fingerprint());
+        assert_ne!(with.fingerprint(), plain.fingerprint());
+    }
+    // The starter file's examples are valid once their marks are removed.
+    let starter = render_site_configuration(&plain);
+    let lines = [
+        "icon = \"icon.png\"",
+        "[robots]",
+        "disallow = [\"/drafts/\"]",
+        "allow = [\"/drafts/open/\"]",
+        "[robots.crawlers.GPTBot]",
+        "disallow = [\"/\"]",
+    ];
+    let example = lines.iter().fold(starter, |text, line| {
+        let marked = format!("\n# {line}\n");
+        assert!(text.contains(&marked), "{text}");
+        text.replace(&marked, &format!("\n{line}\n"))
+    });
+    let read = validate_site(&file("/s/site.toml", &example).unwrap()).unwrap();
+    assert_eq!(read.crawlers().named().len(), 1);
+}
+
+#[test]
 fn a_site_s_order_of_plugins_reads_back_equal() {
     let ids = ["beta/b", "acme/a"].map(|id| domain::policy::ExtensionId::parse(id).unwrap());
     let order = domain::extension::PluginOrder::new(ids.to_vec()).unwrap();
@@ -475,6 +528,8 @@ fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
         language: None,
         components: domain::component::Components::NONE,
         library: domain::media::Library::NONE,
+        files: domain::discovery::DiscoveryFiles::default(),
+        icon: None,
     };
     for item in items {
         for format in FrontMatterFormat::ALL {
@@ -898,6 +953,56 @@ fn a_site_s_feeds_read_back_equal() {
         with_base(None),
         with_settings(100, FeedText::Full),
         with_settings(10, FeedText::Summary),
+    ] {
+        let text = render_site_configuration(&site);
+        let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+        assert_eq!(read, site, "{text}");
+        assert!(!fingerprints.contains(&site.fingerprint()), "{text}");
+        fingerprints.push(site.fingerprint());
+    }
+}
+
+/// Each setting of `[discovery]` and `[sitemap]` is written as it is read, and changes the fingerprint
+/// (specs/038-sitemaps-discovery contracts/configuration.md).
+#[test]
+fn what_crawlers_are_told_reads_back_equal() {
+    use domain::configuration::{Discovery, EnvironmentName, SitemapSettings};
+    use domain::content::{ContentKind, TaxonomySlug};
+
+    let plain = site(None).unwrap();
+    let discovery = |search_engines, public: Option<&str>| {
+        let public = public.map(|name| EnvironmentName::new(name).unwrap());
+        plain.clone().with_discovery(Discovery {
+            search_engines,
+            public,
+        })
+    };
+    let sitemap = |sitemap| plain.clone().with_sitemap(sitemap);
+    let all = SitemapSettings::default;
+    let written = render_site_configuration(&plain);
+    for table in ["# [discovery]\n", "# [sitemap]\n"] {
+        assert!(written.contains(table), "{written}");
+    }
+    let mut fingerprints = vec![plain.fingerprint()];
+    for site in [
+        discovery(false, None),
+        discovery(true, Some("production")),
+        sitemap(SitemapSettings {
+            enabled: false,
+            ..all()
+        }),
+        sitemap(SitemapSettings {
+            without_types: [ContentKind::Post, ContentKind::Page].into(),
+            ..all()
+        }),
+        sitemap(SitemapSettings {
+            without_taxonomies: [TaxonomySlug::categories(), TaxonomySlug::tags()].into(),
+            ..all()
+        }),
+        sitemap(SitemapSettings {
+            authors: false,
+            ..all()
+        }),
     ] {
         let text = render_site_configuration(&site);
         let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();

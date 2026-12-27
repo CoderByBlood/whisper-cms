@@ -289,8 +289,8 @@ fn the_section_has_what_the_manifest_says_of_settings() {
 fn a_themes_section_has_them_after_its_routes() {
     const ROUTES: &[(&str, &str)] = &[("post", "")];
     const ALL: &[DeclaredSetting] = &[Note::DECLARED];
-    const LENGTH: usize = whispercms::theme::section_len(ROUTES, ALL);
-    let written = whispercms::theme::section::<LENGTH>(ROUTES, black_box(ALL));
+    const LENGTH: usize = whispercms::theme::section_len(&[], ROUTES, ALL);
+    let written = whispercms::theme::section::<LENGTH>(&[], ROUTES, black_box(ALL));
     assert_eq!(
         String::from_utf8_lossy(&written),
         "host-interface=^0.3.1\nkind=theme\nGET post\nsetting note\nis {\"type\":\"text\"}\n"

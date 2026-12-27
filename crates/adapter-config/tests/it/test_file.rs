@@ -16,10 +16,11 @@ use application::configuration::Position;
 use application::extensions::parse_manifest;
 use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
+use domain::discovery::NotAdded;
 use domain::extension::trial::{
-    ComponentUse, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, GivenSettings,
-    Inputs, Level, Line, MadeUpAnswer, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile,
-    Trial,
+    ComponentUse, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, ExpectedSitemap, Get,
+    GivenSettings, Inputs, Level, Line, MadeUpAnswer, MadeUpSecret, Outcome, Sent, SignedBy, Step,
+    TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, HostCall, Manifest};
 use domain::feed::FeedFormat;
@@ -57,7 +58,7 @@ fn checked(written: &WrittenProposal<'_>) -> Option<Result<Proposal, ProposalRef
         let rules = ProposalRules {
             base: &base,
             path: written.path,
-            made: false,
+            made: written.made,
         };
         Proposal::of_a_test(written.json, &rules, |html| Some(html.to_owned()))
     })
@@ -159,6 +160,7 @@ expect.outcome = "not-subscribed"
             component: None,
             name: "everything".to_owned(),
             moment: None,
+            kept_out: false,
             secrets: BTreeMap::new(),
             scripts: None,
             settings: GivenSettings::default(),
@@ -171,6 +173,7 @@ expect.outcome = "not-subscribed"
             }),
             steps: vec![
                 Step {
+                    shows: None,
                     services: Vec::new(),
                     sent: Sent::Event(Inputs::Request {
                         feed: Some(FeedFormat::Rss),
@@ -192,6 +195,7 @@ expect.outcome = "not-subscribed"
                     },
                 },
                 Step {
+                    shows: None,
                     services: Vec::new(),
                     sent: Sent::Event(Inputs::Content {
                         kind: ContentKind::Custom(TypeSlug::new("gallery").unwrap()),
@@ -200,6 +204,7 @@ expect.outcome = "not-subscribed"
                     expect: Expectation::default(),
                 },
                 Step {
+                    shows: None,
                     services: Vec::new(),
                     sent: Sent::Event(Inputs::Answering {
                         feed: Some(FeedFormat::Atom),
@@ -212,6 +217,7 @@ expect.outcome = "not-subscribed"
                     },
                 },
                 Step {
+                    shows: None,
                     services: Vec::new(),
                     sent: Sent::Event(Inputs::Sent {
                         feed: Some(FeedFormat::Rss),
@@ -223,6 +229,7 @@ expect.outcome = "not-subscribed"
                     expect: Expectation::default(),
                 },
                 Step {
+                    shows: None,
                     services: Vec::new(),
                     sent: Sent::Event(Inputs::Started {
                         commit: commit.clone(),
@@ -230,6 +237,7 @@ expect.outcome = "not-subscribed"
                     expect: Expectation::default(),
                 },
                 Step {
+                    shows: None,
                     services: Vec::new(),
                     sent: Sent::Event(Inputs::Stopping { commit }),
                     expect: Expectation {
@@ -246,14 +254,15 @@ expect.outcome = "not-subscribed"
 #[test]
 fn what_is_not_given_is_its_default() {
     let mut text = "format = 1\n\n[[test]]\nname = \"defaults\"\n".to_owned();
-    for name in EventName::ALL {
+    for name in EventName::SENT {
         text = format!("{text}\n[[test.step]]\nsend = \"{}\"\n", name.as_str());
     }
     text.push_str("\n[[test]]\nname = \"no steps\"\n");
     let file = read(&text);
-    let steps: Vec<Step> = EventName::ALL
+    let steps: Vec<Step> = EventName::SENT
         .iter()
         .map(|name| Step {
+            shows: None,
             services: Vec::new(),
             sent: Sent::Event(Inputs::defaults(*name)),
             expect: Expectation::default(),
@@ -307,7 +316,7 @@ fn each_refusal_has_its_line_and_column() {
         // Line 4 is the first after the name.
         (
             "color = 1\n",
-            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `settings`, `refused_settings`, `start`, `step`, and `component`",
+            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `kept_out`, `secrets`, `grants`, `scripts`, `settings`, `refused_settings`, `start`, `step`, and `component`",
         ),
         (
             "[[test.step]]\nsend = \"request.received\"\nstatus = 200\n",
@@ -323,7 +332,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "grants = [\"network\"]\n",
-            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
+            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `call-services`, `emit-events`, `guide-crawlers`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
         ),
         (
             "[[test.step]]\nsend = \"response.sent\"\nbytes = -1\ncomplete = \"yes\"\n",
@@ -351,7 +360,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "[[test.step]]\nmethod = \"GET\"\n",
-            "4:1: a step must name the event it sends with `send`, the address that a theme answers with `get`, or that of an endpoint with `call`",
+            "4:1: a step must name the event it sends with `send`, the address that a theme answers with `get`, or that of an endpoint with `call`, or say `sitemap = true` or `robots = true`",
         ),
         (
             "[[test.step]]\nsend = 1\n",
@@ -367,7 +376,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "name2 = 1\nstart = 3\n",
-            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `settings`, `refused_settings`, `start`, `step`, and `component`",
+            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `kept_out`, `secrets`, `grants`, `scripts`, `settings`, `refused_settings`, `start`, `step`, and `component`",
         ),
     ];
     for (test, expected) in cases {
@@ -477,8 +486,8 @@ step = 2
 "#;
     let problems = refused(text, &hello());
     let expected = [
-        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
-        "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `bad-answer`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, `not-called`, `no-secret`, `too-large`, and `unproven`",
+        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `call-services`, `emit-events`, `guide-crawlers`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
+        "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `overdue`, `over-budget`, `bad-answer`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, `not-called`, `no-secret`, `too-large`, and `unproven`",
         "5:37: `fault` must be a string, not an integer",
         "5:49: a line must have a `text`",
         "5:59: `level` cannot be `loud`; it is one of `debug`, `info`, `warning`, and `error`",
@@ -489,9 +498,9 @@ step = 2
         "9:1: `path` is not a key of a `system.started` step; its keys are `send`, `services`, `expect`, and `commit`",
         "11:16: `fault` is only for `outcome = \"fault\"` and `outcome = \"bad-answer\"`",
         "12:25: `lines-left-out` must be an integer, not a string",
-        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
+        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `call-services`, `emit-events`, `guide-crawlers`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
         "14:39: `log.write` must be at least 0, not -1",
-        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `settings.read`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, and `services-wait.wait`",
+        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `settings.read`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, `services-wait.wait`, and `sitemap.answer`",
         "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, `not_emitted`, and `refused_calls`",
         "19:22: the header `accept` must be a string, not an integer",
         "20:10: `expect` must be a table, not an integer",
@@ -516,6 +525,24 @@ fn plain() -> Manifest {
                 host_interface = \"^0.3\"\nroutes = [\"GET fallback\"]\n\
                 [capabilities.read-content]\nneed = \"required\"\n";
     parse_manifest(&TomlFiles, Path::new("extension.toml"), text.as_bytes()).unwrap()
+}
+
+/// specs/038-sitemaps-discovery contracts/sdk.md, *Test files*.
+#[test]
+fn a_test_of_a_theme_says_whether_search_engines_are_kept_out() {
+    let text = |value: &str| format!("format = 1\n[[test]]\nname = \"t\"\nkept_out = {value}\n");
+    for value in [true, false] {
+        let file = test_file(&text(&value.to_string()), &plain(), load, checked).unwrap();
+        assert_eq!(file.tests[0].kept_out, value);
+    }
+    assert_eq!(
+        refused(&text("\"yes\""), &plain()),
+        ["4:12: `kept_out` must be a boolean, not a string"]
+    );
+    assert_eq!(
+        refused(&text("true"), &hello()),
+        ["4:12: `kept_out` is for tests of themes: a plugin is not told of it"]
+    );
 }
 
 /// specs/025-theme-runtime/contracts/test-file.md.
@@ -568,6 +595,7 @@ entries = ["/recipes/soup/"]
             name: "a page".to_owned(),
             moment: Some("2026-12-21T09:00:00Z".parse().unwrap()),
             steps: vec![Step {
+                shows: None,
                 services: Vec::new(),
                 sent: Sent::Get(Get {
                     address: "/recipes/soup/?big=1".to_owned(),
@@ -698,11 +726,138 @@ fn what_a_theme_is_asked_is_refused_at_its_place() {
             &hello()
         ),
         [
-            "2:8: `site` is only for the tests of a theme",
             "3:1: a test with a `get` step must say when it is asked with `moment`, such as `moment = 2026-12-21T09:00:00Z`",
             "6:7: only a theme answers addresses; send an event with `send`",
         ]
     );
+}
+
+/// specs/038-sitemaps-discovery contracts/sdk.md, *Test files*.
+#[test]
+fn a_plugin_reads_a_site() {
+    let head = "format = 1\nsite = \"s\"\n[[test]]\nname = \"t\"\n";
+    let timed = format!("{head}moment = 2026-12-21T09:00:00Z\n[[test.step]]\n");
+    let read = |step: &str| test_file(&format!("{timed}{step}"), &adds(), load, checked);
+    let file = read("send = \"content.resolved\"\nshows = \"/soup/\"\n").unwrap();
+    assert_eq!(file.site.as_deref(), Some("s"));
+    assert_eq!(file.tests[0].steps[0].shows.as_deref(), Some("/soup/"));
+    let answering = read("send = \"response.answering\"\nshows = \"/soup/\"\n").unwrap();
+    assert!(answering.tests[0].steps[0].shows.is_some());
+    // What it proposes is as the host of that site has it.
+    let proposing = |event: &str, json: &str| {
+        let step = format!("send = \"{event}\"\nexpect.proposals = [{json}]\n");
+        read(&step).map(|mut file| file.tests.remove(0).steps.remove(0).expect.proposals)
+    };
+    let gone = proposing("content.resolved", "{ status = 410 }").unwrap();
+    assert_eq!(gone.map(|all| all.len()), Some(1));
+    let late = proposing("response.answering", "{ status = 410 }").unwrap_err();
+    assert!(
+        late[0].message.contains("refused as `too-late`"),
+        "{late:?}"
+    );
+    // That its site cannot be read, the run tells.
+    let unread = timed.replace("\"s\"", "\"none\"");
+    let step = "send = \"content.resolved\"\nexpect.proposals = [{ status = 410 }]\n";
+    let unread = test_file(&format!("{unread}{step}"), &adds(), load, checked).unwrap();
+    assert_eq!(unread.tests[0].steps[0].expect.proposals, Some(Vec::new()));
+
+    let wrong = [
+        (format!("{head}[[test.step]]\nsend = \"content.resolved\"\n"), "3:1: a test with a `site` must say when it is asked with `moment`, such as `moment = 2026-12-21T09:00:00Z`"),
+        (format!("{timed}send = \"content.resolved\"\nshows = \"soup\"\n"), "8:9: `shows` must be the address of an item that begins with `/`, not `soup`"),
+        (format!("{timed}send = \"content.resolved\"\nshows = 5\n"), "8:9: `shows` must be a string, not an integer"),
+        (format!("{timed}send = \"response.sent\"\nshows = \"/soup/\"\n"), "8:1: `shows` is not a key of a `response.sent` step; its keys are `send`, `services`, `expect`, `status`, `feed`, `bytes`, `complete`, and `milliseconds`"),
+        ("format = 1\n[[test]]\nname = \"t\"\n[[test.step]]\nsend = \"content.resolved\"\nshows = \"/\"\n".to_owned(), "6:9: a file with `shows` must name the folder of its site with `site`"),
+    ];
+    for (text, expected) in wrong {
+        assert_eq!(refused(&text, &adds())[0], expected);
+    }
+}
+
+/// specs/038-sitemaps-discovery contracts/sdk.md, *Test files*: the same for a plugin and a theme.
+#[test]
+fn a_step_writes_the_sitemap() {
+    let head = "format = 1\nsite = \"s\"\n[[test]]\nname = \"t\"\n";
+    let timed = format!("{head}moment = 2026-12-21T09:00:00Z\n[[test.step]]\n");
+    let addresses = |all: &[&str]| Some(all.iter().map(|one| (*one).to_owned()).collect());
+    for manifest in [hello(), plain()] {
+        let read = |step: &str| {
+            let file = test_file(&format!("{timed}{step}"), &manifest, load, checked);
+            file.unwrap().tests.remove(0).steps.remove(0)
+        };
+        let bare = read("sitemap = true\n");
+        assert_eq!(bare.sent, Sent::Sitemap);
+        assert_eq!(bare.expect, Expectation::default());
+        let full = read(
+            "sitemap = true\nexpect.outcome = \"completed\"\nexpect.adds = [\"/shop/\"]\n\
+             expect.leaves_out = []\nexpect.not_added = { nothing = 1, too-many = 2 }\n",
+        );
+        assert_eq!(full.expect.outcome, Some(Outcome::Completed));
+        let expected = ExpectedSitemap {
+            adds: addresses(&["/shop/"]),
+            leaves_out: addresses(&[]),
+            not_added: Some([(NotAdded::Nothing, 1), (NotAdded::TooMany, 2)].into()),
+        };
+        assert_eq!(full.expect.sitemap, expected);
+    }
+    let keys = "`outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `adds`, \
+                `leaves_out`, and `not_added`";
+    let reasons = "`no-address`, `too-long`, `nothing`, `own`, `unfit`, `twice`, and `too-many`";
+    let step = |step: &str| format!("{timed}sitemap = true\n{step}\n");
+    let wrong = [
+        (format!("{timed}sitemap = false\n"), "7:11: `sitemap` must be `true`".to_owned()),
+        (format!("{timed}sitemap = 1\n"), "7:11: `sitemap` must be a boolean, not an integer".to_owned()),
+        (step("send = \"request.received\""), "8:1: `send` is not a key of a `sitemap` step; its keys are `sitemap`, and `expect`".to_owned()),
+        (step("expect.status = 200"), format!("8:8: `status` is not a key of `expect`; its keys are {keys}")),
+        (step("expect.adds = [\"shop\"]"), "8:16: an address of `adds` must begin with `/`, not `shop`".to_owned()),
+        (step("expect.leaves_out = [1]"), "8:22: an address of `leaves_out` must be a string, not an integer".to_owned()),
+        (step("expect.not_added = { bad = 1 }"), format!("8:22: `bad` is not a key of `not_added`; its keys are {reasons}")),
+        (format!("{head}[[test.step]]\nsitemap = true\n"), "3:1: a test with a `sitemap` step must say when it is asked with `moment`, such as `moment = 2026-12-21T09:00:00Z`".to_owned()),
+        ("format = 1\n[[test]]\nname = \"t\"\nmoment = 2026-12-21T09:00:00Z\n[[test.step]]\nsitemap = true\n".to_owned(), "1:1: a file with a `sitemap` step must name the folder of its site with `site`".to_owned()),
+    ];
+    for (text, expected) in wrong {
+        assert_eq!(refused(&text, &hello()), [expected]);
+    }
+}
+
+/// specs/038-sitemaps-discovery contracts/sdk.md, *Test files*: it needs neither a site nor a moment.
+#[test]
+fn a_step_asks_for_robots_txt() {
+    let head = "format = 1\n[[test]]\nname = \"t\"\n[[test.step]]\n";
+    for manifest in [hello(), plain()] {
+        let read = |step: &str| {
+            let file = test_file(&format!("{head}{step}"), &manifest, load, checked);
+            file.unwrap().tests.remove(0).steps.remove(0)
+        };
+        let bare = read("robots = true\n");
+        assert_eq!(bare.sent, Sent::Robots);
+        assert_eq!(bare.expect, Expectation::default());
+        let full = read(
+            "robots = true\nexpect.outcome = \"completed\"\nexpect.robots = [\"Disallow: /a/\"]\n",
+        );
+        assert_eq!(full.expect.outcome, Some(Outcome::Completed));
+        assert_eq!(full.expect.robots, Some(vec!["Disallow: /a/".to_owned()]));
+    }
+    for (step, expected) in [
+        ("robots = false\n", "5:10: `robots` must be `true`"),
+        (
+            "robots = 1\n",
+            "5:10: `robots` must be a boolean, not an integer",
+        ),
+        (
+            "robots = true\nsend = \"request.received\"\n",
+            "6:1: `send` is not a key of a `robots` step; its keys are `robots`, and `expect`",
+        ),
+        (
+            "robots = true\nexpect.adds = []\n",
+            "6:8: `adds` is not a key of `expect`; its keys are `outcome`, and `robots`",
+        ),
+        (
+            "robots = true\nexpect.robots = [1]\n",
+            "6:18: a line of `robots` must be a string, not an integer",
+        ),
+    ] {
+        assert_eq!(refused(&format!("{head}{step}"), &hello()), [expected]);
+    }
 }
 
 /// A plugin that may propose everything.
@@ -1010,7 +1165,7 @@ fn an_event_of_plugins_that_does_not_fit_is_refused_at_its_place() {
         ),
         (
             viewed("values = { product = \"A\" }\npath = \"/\""),
-            "8:1: `path` is not a key of a step with an event of another plugin; its keys are `send`, `values`, `during`, `services`, and `expect`",
+            "8:1: `path` is not a key of a step with an event of another plugin; its keys are `send`, `values`, `during`, `shows`, `services`, and `expect`",
         ),
         (
             emitted("{ event = \"cart.lost\" }"),
@@ -1084,6 +1239,7 @@ expect = { content_file = "messages/paid.bin" }"#;
     assert_eq!(trial.secrets, [(signing.clone(), secret)].into());
     let header = |name: &str, value: &str| [(name.to_owned(), value.to_owned())].into();
     let paid = Step {
+        shows: None,
         services: Vec::new(),
         sent: Sent::Endpoint(EndpointSent {
             address: "/orders/17/paid?source=shop".to_owned(),
@@ -1108,6 +1264,7 @@ expect = { content_file = "messages/paid.bin" }"#;
         },
     };
     let calendar = Step {
+        shows: None,
         services: Vec::new(),
         sent: Sent::Endpoint(EndpointSent {
             address: "/events.ics".to_owned(),

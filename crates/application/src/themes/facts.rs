@@ -14,8 +14,8 @@ use domain::content::{
 use domain::feed::{Feed, FeedFormat, FeedLimits, FeedOf, Identity, xml_length};
 use domain::media::{Alt, MediaReference, Medium, PictureSize, Shown, Variant};
 use domain::template::{CleanedHtml, Decimal, Value};
-use domain::theme::PageKind;
 use domain::theme::hierarchy::Step;
+use domain::theme::{Contents, LookupLimits, PageKind};
 
 use crate::configuration::redirects::site_path;
 use crate::feeds::Found;
@@ -26,6 +26,24 @@ use crate::telemetry::Metrics;
 
 /// The words of an excerpt that is made of an item's text.
 const EXCERPT: usize = 55;
+
+/// What is wanted of the content of items, and how many bytes there is room for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Room {
+    pub(crate) contents: Contents,
+    pub(crate) left: usize,
+}
+
+impl Room {
+    /// Room for bodies of `left` bytes.
+    pub(crate) const fn bodies(left: usize) -> Self {
+        let contents = Contents {
+            body: true,
+            text: false,
+        };
+        Self { contents, left }
+    }
+}
 
 /// The most items above one that its page is told of.
 const MOST_ABOVE: usize = 100;
@@ -56,18 +74,18 @@ fn number(number: impl TryInto<i64>) -> Option<Value> {
 }
 
 /// One page of a listing.
-pub(super) struct Listed {
+pub(crate) struct Listed {
     /// The items that are on it.
-    pub(super) items: Vec<ContentId>,
+    pub(crate) items: Vec<ContentId>,
     /// How many there are on all pages.
-    pub(super) total: u64,
+    pub(crate) total: u64,
     /// How many pages there are.
-    pub(super) pages: u64,
+    pub(crate) pages: u64,
 }
 
 impl Listed {
     /// Its values, with `items` for its items.
-    pub(super) fn values(&self, page: PageNumber, items: Vec<Value>) -> [Named<'static>; 4] {
+    pub(crate) fn values(&self, page: PageNumber, items: Vec<Value>) -> [Named<'static>; 4] {
         [
             ("items", Some(Value::list(items))),
             ("page", number(page.get())),
@@ -169,7 +187,7 @@ where
         let posts = self.visitors().posts_page()?;
         let at_front = posts.is_none() && page == PageNumber::FIRST;
         let posts = posts.map(|posts| {
-            let mut room = usize::MAX;
+            let mut room = Room::bodies(usize::MAX);
             let room = (page == PageNumber::FIRST).then_some(&mut room);
             let item = self.item(&posts, room)?;
             let part = |name| (name, item.part(name).cloned());
@@ -255,7 +273,7 @@ where
             .map(|item| {
                 let more = for_theme.then(|| self.more(&item)).transpose()?;
                 let more = more.into_iter().flatten().chain(self.lists(&item));
-                self.item_with(&item, Some(&mut usize::MAX.clone()), more)
+                self.item_with(&item, Some(&mut Room::bodies(usize::MAX)), more)
             })
             .transpose()?;
         let kind = if matches!(kind, PageKind::Item(_)) {
@@ -269,7 +287,7 @@ where
     }
 
     /// Page `page`, of `size` items of each of `kinds`, of the listing or archive `target`.
-    pub(super) fn listed(
+    pub(crate) fn listed(
         &self,
         target: &Target,
         kinds: &[ContentKind],
@@ -310,12 +328,12 @@ where
         Value::text(&self.written(site_path(address, self.site.base_address())))
     }
 
-    /// The visible `item`, with its body if there is `room` for that many bytes, which are then taken
-    /// off. Without any room, its text is not looked at.
+    /// The visible `item`, with what is wanted of its content if there is `room` for that many bytes, which are
+    /// then taken off. Without any room, its text is not looked at.
     pub(crate) fn item(
         &self,
         item: &IndexedItem,
-        room: Option<&mut usize>,
+        room: Option<&mut Room>,
     ) -> Result<Value, AnswerError> {
         self.item_with(item, room, [])
     }
@@ -368,7 +386,7 @@ where
     fn item_with(
         &self,
         item: &IndexedItem,
-        room: Option<&mut usize>,
+        room: Option<&mut Room>,
         more: impl IntoIterator<Item = Named<'static>>,
     ) -> Result<Value, AnswerError> {
         let subscriber = self.reader == Reader::Subscriber;
@@ -390,7 +408,11 @@ where
         let base = self.site.base_address();
         let own = item.address.as_ref().map(|one| site_path(one, base));
         let own = own.map(|path| self.written(path));
-        let html = content.zip(room).and_then(|(content, room)| {
+        // Unlike a body, a text is in the JSON that is counted, so it takes no room here.
+        let words = { content.zip(room.as_deref()) }.filter(|(_, room)| room.contents.text);
+        let words = words.map(|(content, _)| content.plain_text(LookupLimits::TEXT));
+        let wanted = content.zip(room).filter(|(_, room)| room.contents.body);
+        let html = wanted.and_then(|(content, room)| {
             let (html, size) = if subscriber {
                 let own = own.as_deref().unwrap_or_default();
                 let html = CleanedHtml::whole(content, &base.origin(), own);
@@ -399,7 +421,7 @@ where
             } else {
                 (CleanedHtml::from(content), content.html.len())
             };
-            *room = room.checked_sub(size)?;
+            room.left = room.left.checked_sub(size)?;
             Some(Value::Html(html))
         });
         let summary = excerpt.as_deref().filter(|_| subscriber).map(summary);
@@ -423,7 +445,7 @@ where
         };
         let image = details.featured_image.as_ref();
         let (custom, media) = self.custom_fields(item)?;
-        let known: [Named<'_>; 19] = [
+        let known: [Named<'_>; 21] = [
             ("kind", text(kind)),
             ("type", text(its_type.name())),
             ("title", text(details.title.as_str())),
@@ -442,6 +464,8 @@ where
             ("fields", Some(custom)),
             ("identity", identity.and_then(|one| text(one.as_str()))),
             ("summary", summary),
+            ("text", words.as_ref().and_then(|(words, _)| text(words))),
+            ("text_cut", words.map(|(_, cut)| Value::Bool(cut))),
             ("body", html),
         ];
         Ok(fields(known.into_iter().chain(more)))

@@ -88,15 +88,15 @@ impl CostlyPlaces {
     /// Places for half of `processors`, at least one and at most [`Self::RUNNING`].
     #[must_use]
     pub fn new(processors: NonZeroUsize) -> Self {
-        let running = (processors.get() / 2).min(Self::RUNNING);
+        let running = (processors.get() / 2).clamp(1, Self::RUNNING);
         Self::with(running, Self::WAITING, Self::PATIENCE)
     }
 
-    /// Places for `running` at a time, at least one, while `waiting` others wait as long as `patience`.
+    /// Places for `running` at a time, while `waiting` others wait as long as `patience`.
     #[must_use]
     pub fn with(running: usize, waiting: usize, patience: Duration) -> Self {
         Self {
-            running: running.max(1),
+            running,
             waiting,
             patience,
             now: Mutex::default(),

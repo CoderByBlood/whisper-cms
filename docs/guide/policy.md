@@ -311,6 +311,12 @@ service with `wait = true` has answered; pages never wait. `internal = true` let
 `serve-media` lets visitors load [media](media.md#media-with-a-service) from the hosts in `media`, and from no others. Each of these hosts learns the network
 addresses of your visitors, and often which page they read. No code of the plugin runs for that.
 
+`read-content` lets a theme or a plugin read all that you published, and nothing that visitors cannot see. A plugin that also has `call-services` or `serve-endpoints` can
+pass it on, all at once.
+
+`guide-crawlers` lets a theme or a plugin decide what search engines find: it can leave addresses out of the [sitemap](discovery.md), add addresses to it, and tell crawlers what not to
+read. It cannot shut out all crawlers.
+
 `read-settings` lets an extension read the [settings](extensions.md#settings) that you give it in `settings/<publisher>/<name>/`, and nothing else. An extension that
 needs them is not loaded without the grant.
 

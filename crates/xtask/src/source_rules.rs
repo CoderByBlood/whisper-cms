@@ -345,7 +345,7 @@ const ASSEMBLYSCRIPT_FIXTURES: &str = "crates/whisper/tests/fixtures/sdk/assembl
 /// The file whose exports are what plugins use.
 const ASSEMBLYSCRIPT_INDEX: &str = "index.ts";
 /// The other files whose exports are what plugins use, but for those that the entry calls.
-const ASSEMBLYSCRIPT_USED: [&str; 3] = ["endpoint.ts", "service.ts", "setting.ts"];
+const ASSEMBLYSCRIPT_USED: [&str; 4] = ["endpoint.ts", "service.ts", "setting.ts", "sitemap.ts"];
 /// Where what endpoints may answer is decided, and the two that repeat it for plugins.
 const ENDPOINT_ANSWERS: [&str; 3] = [
     "crates/domain/src/endpoint/answer.rs",
@@ -390,7 +390,7 @@ const DECLARATIONS: [&str; 7] = [
 /// Every export in `sdk` (its sources), and every value of an enumeration that is exported, has a
 /// documentation comment, `/** … */`, above it and its decorators. Every name that plugins can use is named
 /// in one of `fixtures` (the sources of its fixture plugins, with those that the build writes), as a whole
-/// word: the exports of `index.ts`, `endpoint.ts`, `service.ts`, and `setting.ts`, and the members of the namespaces of every source. So is every method of a class that is exported, but not those that the SDK itself
+/// word: the exports of `index.ts`, `endpoint.ts`, `service.ts`, `setting.ts`, and `sitemap.ts`, and the members of the namespaces of every source. So is every method of a class that is exported, but not those that the SDK itself
 /// calls, such as the one that writes a value for the host, nor those that only the generated entry calls.
 #[must_use]
 pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> Vec<Finding> {

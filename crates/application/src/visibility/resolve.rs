@@ -3,6 +3,7 @@
 
 use domain::address::{Address, FrontPage, PageNumber, Paged, RequestPath, Resolution, Target};
 use domain::content::{ContentKind, TermId};
+use domain::discovery::DiscoveryFile;
 use domain::feed::{Feed, FeedFormat, FeedOf};
 use domain::redirect::{
     Destination, MAX_CHAIN, MAX_SOURCE_SEGMENTS, RedirectReason, StoredRedirect,
@@ -63,6 +64,7 @@ pub fn resolve_address<S: IndexStore>(
             same_site(index.build(), checked_out, rules)?;
             // A failing read comes only from a damaged index.
             Visitors::new(&index, moment)
+                .with_files(rules.files)
                 .resolve(&path)
                 .map(|resolution| {
                     record(&span, &resolution);
@@ -94,6 +96,7 @@ fn record(span: &Span, resolution: &Resolution) {
             },
             target.as_ref().map(|t| &t.target),
         ),
+        Resolution::File(_) => ("file", None),
         Resolution::NotFound => ("not_found", None),
     };
     span.record("outcome", outcome);
@@ -167,6 +170,9 @@ impl<I: ContentIndex> Visitors<'_, I> {
     /// 5. the feed of a page that a redirect or an earlier address leads to
     ///    (specs/031-feeds research R1).
     ///
+    /// Before all of them come the files for crawlers that the site has, and after them the addresses that
+    /// `WordPress` has its sitemap at (specs/038-sitemaps-discovery research R15). Neither reads the index.
+    ///
     /// Anything else, a hidden item and an address that only led to one included, is
     /// [`Resolution::NotFound`]. A declared redirect to an address of the site is followed, so the
     /// answer is the last address, or where the last redirect leads when nothing is there; after
@@ -177,7 +183,19 @@ impl<I: ContentIndex> Visitors<'_, I> {
     ///
     /// [`IndexError::Damaged`].
     pub fn resolve(&self, request: &RequestPath) -> Result<Resolution, IndexError> {
-        self.follow(request.clone(), None)
+        let resolution = self.follow(request.clone(), None)?;
+        let former = DiscoveryFile::FormerSitemap;
+        Ok(match resolution {
+            Resolution::NotFound if self.file(request).as_ref() == Some(&former) => {
+                Resolution::File(former)
+            }
+            resolution => resolution,
+        })
+    }
+
+    /// The file for crawlers that `request` names, if the site has it.
+    fn file(&self, request: &RequestPath) -> Option<DiscoveryFile> {
+        DiscoveryFile::of(request).filter(|file| self.files.has(file))
     }
 
     /// The answer of [`Self::resolve`] for `request`, which a declared redirect led to when
@@ -199,6 +217,13 @@ impl<I: ContentIndex> Visitors<'_, I> {
     ) -> Result<Resolution, IndexError> {
         for _ in 0..=MAX_CHAIN {
             let permanent = declared.as_ref().is_none_or(|(_, permanent)| *permanent);
+            let file = self.file(&request);
+            if let Some(file) = file.filter(|file| *file != DiscoveryFile::FormerSitemap) {
+                return Ok(match declared {
+                    Some((to, _)) => leads(to, None, permanent),
+                    None => Resolution::File(file),
+                });
+            }
             let mut seen = self.present(&request)?;
             if seen.is_none() && feeds {
                 seen = self.feed(&request)?;

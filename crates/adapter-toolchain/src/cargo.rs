@@ -61,9 +61,10 @@ pub fn settings(cargo: &Path, project: &Path) -> Result<RawSettings, ToolchainEr
         let said = Said {
             components: ours("components").map(Ordered::deserialize),
             media: ours("media").map(Ordered::deserialize),
+            discovery: ours("discovery").map(Ordered::deserialize),
         };
         let said = said.check(Language::Rust);
-        said.map(|(components, media)| RawSettings {
+        said.map(|(components, media, crawlers)| RawSettings {
             id: text(ours("id")),
             version: text(at("version")),
             name: text(ours("name")),
@@ -76,6 +77,7 @@ pub fn settings(cargo: &Path, project: &Path) -> Result<RawSettings, ToolchainEr
             widgets: ours("widgets").cloned(),
             components,
             media,
+            crawlers,
             accepts: accepted(ours("accepts")),
         })
     })

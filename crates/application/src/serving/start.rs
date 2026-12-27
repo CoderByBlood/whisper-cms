@@ -7,6 +7,7 @@ use domain::configuration::{
     BranchName, EnvironmentName, Environments, Fingerprint, InstanceSettings, SiteConfiguration,
     StateFingerprint,
 };
+use domain::discovery::SiteIcon;
 use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::media::Library;
 use domain::policy::ExtensionId;
@@ -18,7 +19,7 @@ use domain::theme::Route;
 use tracing::Span;
 
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, load_site, load_site_at};
-use crate::content::{Formats, FrontMatter, SiteRules};
+use crate::content::{Formats, FrontMatter, SiteRules, site_icon};
 use crate::extensions::{
     CheckPorts, CommitPackages, LeftOut, LoadPorts, LoadedExtensions, ModuleReader, Notice,
     RefusedPackage, Sandbox, SiteSettings, Unfit, load_installed, plugin_events_left_out,
@@ -230,6 +231,8 @@ pub struct Started<I, C, L, T = ()> {
     pub extensions: LoadedExtensions<L, T>,
     /// The sources of media that the configuration names, by these extensions and the policy.
     pub library: Library,
+    /// What visitors get of its icon, if it has one.
+    pub icon: Option<SiteIcon>,
     /// What is served.
     pub state: ServedState,
 }
@@ -261,6 +264,18 @@ fn warnings_of<T, L>(extensions: &LoadedExtensions<T, L>) -> Vec<StartWarning> {
         .chain(left_out.map(StartWarning::EventsLeftOut))
         .chain(unfit.map(StartWarning::PluginEventLeftOut));
     warnings.collect()
+}
+
+/// What the operator is told of the `theme` that the site names, if it cannot show the site.
+fn warning_of_theme<T, L>(
+    theme: &ExtensionId,
+    extensions: &LoadedExtensions<T, L>,
+) -> Option<StartWarning> {
+    let why = NotShown::at_start(theme, extensions);
+    why.map(|why| StartWarning::Theme {
+        theme: theme.clone(),
+        why,
+    })
 }
 
 /// What the operator is told of the content: the entries of menus that are `missing`, the widgets that are `unshown`,
@@ -350,12 +365,8 @@ where
             named: theme,
             extensions: &extensions,
         });
-        let not_shown = theme.and_then(|theme| {
-            let why = NotShown::at_start(theme, &extensions);
-            why.map(|why| (theme.clone(), why))
-        });
-        if let Some((theme, why)) = not_shown {
-            observer(StartStep::Warning(&StartWarning::Theme { theme, why }));
+        if let Some(warning) = theme.and_then(|theme| warning_of_theme(theme, &extensions)) {
+            observer(StartStep::Warning(&warning));
         }
         let active = site.theme().and_then(|theme| extensions.showing(theme));
         let routes = active.and_then(|one| one.package.manifest().routes.as_ref());
@@ -388,11 +399,10 @@ where
             build: index.build(),
             index: index_use,
         });
-        let not_shown = index.build().not_shown;
         let theme = theme.map(|theme| (theme, hidden));
         let unusable = unusable(&library, &index.build().from_library);
         let unusable = unusable.into_iter().map(StartWarning::LibraryNotUsable);
-        let warnings = warnings_of_content(missing, unshown, not_shown, theme);
+        let warnings = warnings_of_content(missing, unshown, index.build().not_shown, theme);
         for warning in warnings.into_iter().chain(unusable) {
             observer(StartStep::Warning(&warning));
         }
@@ -405,6 +415,11 @@ where
             &index.build().digest,
         );
         Ok(Started {
+            icon: icon_of(
+                (&repository, &served.commit),
+                ports.formats.markup,
+                (&site, &library),
+            ),
             index,
             site,
             policy,
@@ -419,6 +434,17 @@ where
     });
     record(&span, result.as_ref().err());
     result
+}
+
+/// What visitors get of the icon that `site` names, as it is in `commit`, with the sources of `library`.
+fn icon_of(
+    (repository, commit): (&impl SiteRepository, &CommitId),
+    pictures: &impl PictureReader,
+    (site, library): (&SiteConfiguration, &Library),
+) -> Option<SiteIcon> {
+    let content = CommitContent::new(repository, commit.clone());
+    let rules = SiteRules::of(site).with_library(library);
+    site_icon(&content, Path::new(""), pictures, rules)
 }
 
 /// The span of a start.

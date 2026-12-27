@@ -45,6 +45,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "content"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "whispercms",
+]
+
+[[package]]
 name = "each"
 version = "0.1.0"
 dependencies = [
@@ -167,6 +176,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "seo"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -260,6 +276,13 @@ name = "theme-parity"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "whispercms",
+]
+
+[[package]]
+name = "theme-seo"
+version = "0.1.0"
+dependencies = [
  "whispercms",
 ]
 

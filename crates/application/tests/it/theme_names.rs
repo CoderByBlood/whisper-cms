@@ -58,6 +58,8 @@ fn told(
         markup: &served.markup,
         built_in: &SOURCES,
         media: &media,
+        icon: None,
+        kept_out: false,
     };
     page_names(&site, theme, &FakeMetrics::default(), (address, now()))
 }
@@ -144,6 +146,9 @@ fn what_is_no_page_of_the_site_says_so() {
         told(&served, None, "/media/logo.png").unwrap(),
         Addressed::File
     );
+    for address in ["/robots.txt", "/sitemap.xml"] {
+        assert_eq!(told(&served, None, address).unwrap(), Addressed::File);
+    }
 }
 
 #[test]

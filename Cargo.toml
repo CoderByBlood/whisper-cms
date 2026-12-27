@@ -69,6 +69,9 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 rustls = "0.23"
 proptest = "1"
 tempfile = "3"
+# With the C library, as its own way of asking Linux for the time crashes under `valgrind`, which the benchmarks need.
+rustix = { version = "1.1", default-features = false, features = ["std", "time", "use-libc"] }
+winsafe = { version = "0.0.29", default-features = false, features = ["kernel"] }
 # Policy (specs/005-policy-engine/plan.md, Dependency Register).
 cedar-policy = { version = "4.16", default-features = false }
 miette = { version = "7", default-features = false }

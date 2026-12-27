@@ -13,6 +13,7 @@
     "entry.ts",
     "endpoint.ts",
     "service.ts",
+    "sitemap.ts",
     "sdk/assemblyscript/assembly/"
   ],
   "peerDependencies": {

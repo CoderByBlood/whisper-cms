@@ -77,6 +77,8 @@ fn rules<'a>(zone: &'a TimeZoneName, permalinks: &'a Permalinks) -> SiteRules<'a
         language: None,
         components: domain::component::Components::NONE,
         library: domain::media::Library::NONE,
+        files: domain::discovery::DiscoveryFiles::default(),
+        icon: None,
     }
 }
 

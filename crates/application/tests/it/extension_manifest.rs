@@ -253,8 +253,10 @@ fn the_events_of_a_plugin_are_read() {
     let names: Vec<&str> = EventName::ALL.iter().map(|event| event.as_str()).collect();
     let package = Package::plugin("acme/gallery", "1.2.0")
         .subscribing(&names)
+        .manifest_with("\"^0.3\"", "\"^0.3.15\"")
         .requesting(Capability::Log, Need::Required)
-        .requesting(Capability::ObserveRequests, Need::Optional);
+        .requesting(Capability::ObserveRequests, Need::Optional)
+        .requesting(Capability::GuideCrawlers, Need::Optional);
     let checked = Shop::with(&signed(package)).check(None, None).unwrap();
     let events: Vec<_> = checked.manifest().events.iter().copied().collect();
     assert_eq!(events, EventName::ALL);
@@ -310,7 +312,7 @@ fn every_problem_of_the_events_is_reported_where_it_is() {
 }
 
 #[test]
-fn a_theme_does_not_subscribe_to_events() {
+fn a_theme_subscribes_only_to_the_events_of_the_sitemap() {
     let theme = Package::theme("acme/plain", "1.0.0")
         .subscribing(&["system.started"])
         .requesting(Capability::Log, Need::Required);
@@ -320,6 +322,37 @@ fn a_theme_does_not_subscribe_to_events() {
     let handler = ProblemCode::RoutesWithoutHandler;
     assert_eq!(codes, [ProblemCode::ThemeEvents, handler]);
     assert_eq!(found[0].setting.as_deref(), Some("events"));
+    let filtering = |requests: bool| {
+        let theme = Package::theme("acme/plain", "1.0.0")
+            .subscribing(&["sitemap.entries", "sitemap.additions"])
+            .manifest_with("\"^0.3\"", "\"^0.3.15\"")
+            .requesting(Capability::Log, Need::Required);
+        if requests {
+            theme.requesting(Capability::GuideCrawlers, Need::Required)
+        } else {
+            theme
+        }
+    };
+    let codes = |theme: Package| -> Vec<_> {
+        let found = problems(Shop::with(&signed(theme)).check(None, None));
+        let shown = found.iter().map(|one| (one.code, one.message.clone()));
+        shown.collect()
+    };
+    let without = codes(filtering(false));
+    assert!(
+        without.iter().any(
+            |(code, message)| *code == ProblemCode::CapabilityNotRequested
+                && message.contains("events of the sitemap")
+        ),
+        "{without:?}"
+    );
+    let handler = |found: &[(ProblemCode, String)]| {
+        let codes = found.iter().map(|(code, _)| *code);
+        codes.eq([ProblemCode::RoutesWithoutHandler])
+    };
+    // The module of this theme handles these events, and no routes.
+    let with = codes(filtering(true));
+    assert!(handler(&with), "{with:?}");
     // An empty list says nothing.
     let empty = Package::theme("acme/plain", "1.0.0").manifest_with(
         "host_interface = \"^0.3\"\n",

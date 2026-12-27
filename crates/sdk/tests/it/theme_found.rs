@@ -18,6 +18,12 @@ impl Host for Given {
     fn read(&self, into: &mut [u8]) -> i32 {
         self.1.read(into)
     }
+    fn write_lookup(&self, lookup: &[u8]) -> i32 {
+        self.1.write_lookup(lookup)
+    }
+    fn read_lookup(&self, into: &mut [u8]) -> i32 {
+        self.1.read_lookup(into)
+    }
 }
 
 impl Site for Given {
@@ -36,12 +42,6 @@ impl Site for Given {
     }
     fn answer(&self, answer: &[u8]) -> i32 {
         self.1.answer(answer)
-    }
-    fn find(&self, lookup: &[u8]) -> i32 {
-        self.1.find(lookup)
-    }
-    fn read_lookup(&self, into: &mut [u8]) -> i32 {
-        self.1.read_lookup(into)
     }
 }
 
@@ -489,4 +489,19 @@ fn an_item_has_its_media() {
     for name in ["picture", "gallery", "attachments", "media"] {
         assert_eq!(bare.get(name), None, "{name}");
     }
+}
+
+#[test]
+fn a_theme_gets_the_text_of_an_item_and_what_is_shown() {
+    fn all(site: &impl Site) -> [Result<Option<Item>, LookupError>; 3] {
+        [site.shown(), site.shown_text(), site.item_text("/soup/")]
+    }
+    let soup = Item {
+        address: Some("/soup/".to_owned()),
+        ..Item::default()
+    };
+    let site = Recorder::new().with_shown(soup.clone());
+    let [shown, text, _] = all(&site);
+    assert_eq!((shown, text), (Ok(Some(soup.clone())), Ok(Some(soup))));
+    assert_eq!(all(&Recorder::new()), [Ok(None), Ok(None), Ok(None)]);
 }

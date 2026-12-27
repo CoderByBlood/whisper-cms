@@ -414,6 +414,7 @@ pub fn heard(packages: &[(&str, Package)], requests: u64) -> (Record, Record) {
         rate_limit: Some(RateLimit::new(1_000_000, Some(1_000_000)).unwrap()),
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("http://localhost:8080/").unwrap(),
+        kept_out: false,
     };
     let phases = Arc::clone(&bus);
     let counted: &'static FakeMetrics = Box::leak(Box::default());

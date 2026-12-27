@@ -72,8 +72,9 @@ fn written(format: FeedFormat, site: &Value, found: &Value) -> String {
     let zone = TimeZoneName::utc();
     let metrics = FakeMetrics::default();
     let kind = PageKind::Feed(format);
+    let values = (found, site, [("menu", None), ("discovery", None)]);
     pages
-        .render(&Templates, &metrics, &kind, (found, site, None), &zone)
+        .render(&Templates, &metrics, &kind, values, &zone)
         .unwrap()
 }
 

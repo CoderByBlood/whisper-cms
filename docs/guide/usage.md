@@ -20,8 +20,11 @@ repository  production  main  d0025bc40615
 integrity   no problems
 extensions  acme/gallery 1.2.0 (plugin) log; events system.started
 index       reused, 1000 posts, 0 pages
+search engines  may list this site
 serving     http://127.0.0.1:8080/  fingerprint sha256:4be1…
 ```
+
+The line `search engines` says whether [search engines may list the site](discovery.md#sites-that-nobody-should-find), and if not, why.
 
 The line `theme` names the theme that shows the site, with how many routes and assets it has: `theme       acme/plain
 1.0.0; routes 11; assets 2`. Otherwise it says `none; the built-in pages are shown`, or `acme/plain, not loaded; the
@@ -340,7 +343,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 15) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 16) in 0.2 s
 ```
 
 When [components](components.md) or patterns in the content cannot be shown, it adds how many, and `whisper validate` finds them.
@@ -641,7 +644,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.14
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.15
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633

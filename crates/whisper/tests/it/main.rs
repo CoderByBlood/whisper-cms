@@ -6,6 +6,8 @@
 mod callers;
 #[path = "support/child.rs"]
 mod child;
+#[path = "support/crawling.rs"]
+mod crawling;
 #[path = "support/default_theme.rs"]
 mod default_theme;
 #[path = "support/extensions.rs"]
@@ -33,6 +35,7 @@ mod themes;
 
 mod accessibility;
 mod address_resolve;
+mod canonical;
 mod child_theme_commands;
 mod child_theme_docs;
 mod child_theme_hostile;
@@ -62,6 +65,8 @@ mod default_theme_package;
 mod default_theme_pages;
 mod default_theme_timing;
 mod diagnostics;
+mod discovery_docs;
+mod discovery_themes;
 mod endpoints_docs;
 mod endpoints_events;
 mod endpoints_grants;
@@ -93,11 +98,13 @@ mod front_page;
 mod gallery_pages;
 mod hierarchy;
 mod https_timing;
+mod icon;
 mod index_equivalence;
 mod index_interrupt;
 mod index_timing;
 mod init;
 mod integrity;
+mod kept_out;
 #[path = "support/library.rs"]
 mod library;
 mod library_command;
@@ -122,6 +129,9 @@ mod menus_timing;
 #[path = "support/moment.rs"]
 mod moment;
 mod pattern_pages;
+mod plugin_content;
+mod plugin_content_hidden;
+mod plugin_content_timing;
 mod plugin_events_docs;
 mod plugin_events_grants;
 mod plugin_events_mismatch;
@@ -155,6 +165,8 @@ mod region_plugins;
 mod region_themes;
 mod region_validate;
 mod regions_timing;
+mod robots;
+mod robots_plugins;
 mod sandbox;
 mod sandbox_timing;
 mod sdk;
@@ -203,6 +215,13 @@ mod settings_theme;
 mod settings_timing;
 mod settings_untold;
 mod signers_timing;
+mod sitemap;
+mod sitemap_failures;
+mod sitemap_hidden;
+mod sitemap_plugins;
+mod sitemap_sdk;
+mod sitemap_timing;
+mod sitemap_written;
 mod starter;
 #[path = "support/subscribing.rs"]
 mod subscribing;

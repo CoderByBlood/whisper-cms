@@ -442,6 +442,8 @@ shows nothing for it, Rust has `None`, and AssemblyScript `null`.
 | `author` | its author |
 | `author_address` (`authorAddress` in AssemblyScript) | the address of its author's posts, if there are any; only on its own page |
 | `excerpt` | its excerpt, or the first 55 words of its text |
+| `text` | the words of the body as plain text, without markup, up to 64 KiB; only in what a lookup gives [with them](#lookups) |
+| `text_cut` | whether there are more words than that |
 | `sticky` | whether it stays at the top of listings, if it is dated |
 | `image` | the address of its featured image, if it has one |
 | `picture` | its featured image with its text and size, a [medium](media.md#media-in-a-theme), if it has one |
@@ -496,6 +498,7 @@ writes into the manifest when the module uses it, and which a site grants or not
 | `.newest()` | the same | with words: the newest first |
 | `.page(2)`, `.per_page(10)` | `.page(2)`, `.perPage(10)` | another page, and its size: the site's own without it |
 | `.with_bodies()` | `.withBodies()` | with the bodies |
+| `.with_text()`, `site.item_text("/about/")` | `.withText()`, `site.itemText("/about/")` | with the words of the bodies as plain text, without markup, each up to 64 KiB. It needs a WhisperCMS with host interface 0.3.15 or later, which the build cannot see: tell those who install the theme |
 | `site.around("/2026/12/17/first/")` | the same | the items published before and after one, as `older` and `newer`; nothing for a page, or where there is no item |
 | `site.listings()` | the same | the `name`, `type`, and `address` of the listing of the posts, and of each type that has one |
 | `site.menu("primary")` | the same | the entries that a menu location shows on this page, as templates have them in `menus`; nothing if the theme does not declare it |
@@ -1223,7 +1226,7 @@ templates. These are of themes only:
 | `route-twice`, `route-overlap` | the same | two routes answer the same |
 | `route-reserved` | the same | an address below `/_whisper/` or `/assets/` |
 | `route-too-many`, `route-fallback` | the same | more than 200 routes, or none for `fallback` |
-| `routes-without-handler`, `not-for-kind`, `theme-events` | every check of the package | the module does not answer routes, uses what only plugins may, or subscribes to events |
+| `routes-without-handler`, `not-for-kind`, `theme-events` | every check of the package | the module does not answer routes, uses what only plugins may, or subscribes to other events than those of the sitemap |
 | `asset-type` | the same | a file in `assets/` with another ending than those above |
 | `template-asset-missing` | the same | a template names a file that is not in `assets/` |
 | `theme-not-installed`, `theme-not-a-theme`, `theme-refused` | `whisper validate` | what `site.theme` names cannot show the site |

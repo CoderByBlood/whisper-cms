@@ -63,6 +63,8 @@ fn handlers() -> Handlers<Counting> {
         plugin_events: None,
         endpoints: None,
         services: None,
+        sitemap: None,
+        sitemap_additions: None,
     }
 }
 
@@ -183,4 +185,14 @@ fn a_panic_is_written_with_where_it_happened() {
         panic_line("src/lib.rs", 7, "no"),
         "panicked at src/lib.rs:7: no"
     );
+}
+
+/// Those about the sitemap as well (specs/038-sitemaps-discovery contracts/sdk.md).
+#[test]
+fn a_question_without_a_handler_is_not_even_read() {
+    let host = counting(Recorder::new());
+    for number in [8, 9, 1_000] {
+        assert_eq!(dispatch(&host, number, 10, &handlers()), Ok(()));
+    }
+    assert_eq!(host.reads.get(), 0);
 }

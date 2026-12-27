@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use application::discovery::ServedDiscovery;
 use application::extensions::RequestFacts;
 use application::index::{IndexBuild, IndexStore, IndexedItem, IndexedTerm};
 use application::places::CostlyPlaces;
@@ -11,7 +12,7 @@ use application::proposals::BeforePage;
 use application::serving::{AboutSite, Answer, AnswerError, Answers as _, ServedSite};
 use application::themes::{BuiltInPages, Themes};
 use domain::address::Permalinks;
-use domain::configuration::{BaseAddress, SiteConfiguration};
+use domain::configuration::{BaseAddress, EnvironmentName, Fingerprint, SiteConfiguration};
 use domain::content::{ContentId, ContentItem, ContentKind, ContentPath};
 use domain::redirect::StoredRedirect;
 use jiff::Timestamp;
@@ -37,6 +38,7 @@ pub type Served = ServedSite<
     FakeSandbox,
     FakeExtensionStates,
     FakeTemplates,
+    FakeIndexStore,
 >;
 
 /// The built-in pages, which say what they are.
@@ -49,10 +51,16 @@ pub const SOURCES: [(&str, &str); 6] = [
     ("feed.atom.xml", "built-in atom"),
 ];
 
+/// What the sitemap of a served site is made for.
+pub fn sitemap_key() -> Fingerprint {
+    Fingerprint::of(b"the site")
+}
+
 /// The site of `settings`, from the index of `store`, without a theme. The built-in pages say what
 /// they are.
 pub fn serve(store: &FakeIndexStore, settings: SiteConfiguration) -> Served {
     let engine = FakeTemplates::default();
+    let served = settings.clone();
     ServedSite {
         index: Nth::never(store.open().unwrap()),
         site: settings,
@@ -72,6 +80,12 @@ pub fn serve(store: &FakeIndexStore, settings: SiteConfiguration) -> Served {
             active: None,
             began: Instant::now(),
         },
+        discovery: ServedDiscovery::new(
+            store.clone(),
+            sitemap_key(),
+            (&served, &[]),
+            &EnvironmentName::new("production").unwrap(),
+        ),
     }
 }
 

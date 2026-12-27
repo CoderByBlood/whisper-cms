@@ -2,6 +2,7 @@
 
 use super::addresses::{ItemPlace, address_problems, file_shown};
 use super::front_page::unknown_pages;
+use super::icon::wrong_icon;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -13,7 +14,7 @@ use domain::content::{
     ContentType, ContentTypes, MAX_PAGE_LEVELS, PatternName, Taxonomies, Taxonomy, TaxonomySlug,
     Term, TermConflict, TermPath, TermPlace, TermReason, TermSet,
 };
-use domain::media::{Library, LibraryName};
+use domain::media::{Library, LibraryName, MediaReference};
 use domain::policy::{IdentityName, PolicySet};
 
 use super::links::{FileLinks, FoundInBody, body_problems, unknown_links};
@@ -29,6 +30,7 @@ use crate::configuration::walk::{shown, suggestion};
 use crate::configuration::{Invalid, Position, Problem, ProblemCode, ReadError};
 use crate::extensions::Notice;
 use crate::markup::{ContentMarkup, FoundUse, Used};
+use crate::media::PictureReader;
 use crate::repository::READ_LIMIT;
 use crate::telemetry::catalogue::CONTENT_ITEMS;
 use crate::telemetry::{Label, Metrics};
@@ -78,16 +80,18 @@ pub struct FromLibrary {
     pub source: LibraryName,
     /// The file that names it, from the top of the repository.
     pub path: String,
-    /// Where it does.
-    pub position: Position,
+    /// Where it does, if that is known.
+    pub position: Option<Position>,
 }
 
 impl FromLibrary {
     /// Where it is, as `content/posts/hello.md:14:1`.
     #[must_use]
     pub fn place(&self) -> String {
-        let Position { line, column } = self.position;
-        format!("{}:{line}:{column}", self.path)
+        let at = self
+            .position
+            .map(|Position { line, column }| format!(":{line}:{column}"));
+        self.path.clone() + &at.unwrap_or_default()
     }
 }
 
@@ -171,7 +175,8 @@ struct TermFile {
 /// `rules`: addresses show dates in its zone, term fields and the term files of
 /// `content/taxonomies/` are checked against its taxonomies, and each declared type's items are
 /// in the folder named after it (specs/013-custom-content-types research R7), and the links and
-/// HTML of each body (specs/016-content-rendering FR-010). Authors are checked only when `policy` is given. A missing
+/// HTML of each body (specs/016-content-rendering FR-010), and the icon of the site
+/// (specs/038-sitemaps-discovery FR-024). Authors are checked only when `policy` is given. A missing
 /// `content` folder holds no items. Files and folders whose name starts with `.` are ignored.
 /// Reads nothing outside the folder and changes nothing (FR-020).
 ///
@@ -180,7 +185,7 @@ struct TermFile {
 #[must_use]
 pub fn check_content(
     files: &impl ContentFiles,
-    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup + PictureReader>,
     metrics: &impl Metrics,
     repository: &Path,
     rules: SiteRules<'_>,
@@ -234,10 +239,10 @@ pub fn check_content(
         }
     }
     let folder = MediaFolder::new(files, repository, None);
-    let there = (&folder, rules.library);
-    problems.extend(lead_nowhere(there, &read, &others, &patterns));
-    let media = folder.known();
-    let from_library = from_library(&read, &patterns);
+    let there = (&folder, formats.markup, rules);
+    let site = (entries.len(), &*repository.join(SITE_FILE));
+    problems.extend(lead_nowhere(there, &read, &others, &patterns, site));
+    let from_library = from_library(&read, &patterns, rules.icon);
     let authors: Option<BTreeSet<IdentityName>> =
         policy.map(|set| set.admins().map(|admin| admin.name().clone()).collect());
     let pages = page_paths(&items, &others);
@@ -283,31 +288,43 @@ pub fn check_content(
         patterns: patterns.bodies,
         uses: patterns.uses,
         notices: patterns.notices,
-        media,
+        media: folder.known(),
         from_library,
         invalid: (!valid).then(|| Invalid::new(problems)),
     }
 }
 
 /// The problems of what the items `read` and `patterns` name and is not there: neither among those read and the
-/// `others`, nor in `folder`, nor of `library`.
+/// `others`, nor in `folder`, nor of a source of `rules`; and those of the icon that `rules` name, which `pictures`
+/// reads, in the site configuration `site`, the `last` entry.
 fn lead_nowhere(
-    (folder, library): (&MediaFolder<'_, impl ContentFiles>, &Library),
+    (folder, pictures, rules): (
+        &MediaFolder<'_, impl ContentFiles>,
+        &impl PictureReader,
+        SiteRules<'_>,
+    ),
     read: &[Read],
     others: &[ContentId],
     patterns: &Patterns,
+    (last, site): (usize, &Path),
 ) -> Vec<(usize, Problem)> {
     let links = { read.iter() }.map(|read| (read.entry, &read.file, &read.links));
     let links: Vec<_> = links.chain(patterns.links()).collect();
     let known = read.iter().map(|read| &read.id).chain(others);
     let mut problems = unknown_links(links.iter().copied(), known);
-    problems.extend(unknown_media(folder, library, &links));
+    problems.extend(unknown_media(folder, rules.library, &links));
+    let icon = wrong_icon(folder, pictures, rules, site);
+    problems.extend(icon.into_iter().map(|problem| (last, problem)));
     problems
 }
 
 /// Every use of a source of media in the items `read` and in `patterns`: in front matter, in bodies, and in the values of
-/// components.
-fn from_library(read: &[Read], patterns: &Patterns) -> Vec<FromLibrary> {
+/// components; and that by the `icon` of the site.
+fn from_library(
+    read: &[Read],
+    patterns: &Patterns,
+    icon: Option<&MediaReference>,
+) -> Vec<FromLibrary> {
     let items = { read.iter() }.map(|read| (read.entry, read.id.to_string(), &read.links));
     let bodies = patterns.named_links();
     let named = items.chain(bodies).flat_map(|(_, path, links)| {
@@ -315,7 +332,7 @@ fn from_library(read: &[Read], patterns: &Patterns) -> Vec<FromLibrary> {
             Wanted::Library(source, _) => Some(FromLibrary {
                 source: source.clone(),
                 path: path.clone(),
-                position: one.at,
+                position: Some(one.at),
             }),
             Wanted::File(_) => None,
         });
@@ -327,13 +344,21 @@ fn from_library(read: &[Read], patterns: &Patterns) -> Vec<FromLibrary> {
             one.library.iter().map(move |source| FromLibrary {
                 source: source.clone(),
                 path: document.path.clone(),
-                position: moved(one.position, document.before),
+                position: Some(moved(one.position, document.before)),
             })
         })
     });
-    let mut all: Vec<_> = named.chain(in_values).collect();
+    let of_site = { icon.and_then(Wanted::of) }.and_then(|wanted| match wanted {
+        Wanted::Library(source, _) => Some(FromLibrary {
+            source,
+            path: SITE_FILE.to_owned(),
+            position: None,
+        }),
+        Wanted::File(_) => None,
+    });
+    let mut all: Vec<_> = named.chain(in_values).chain(of_site).collect();
     all.sort_by(|one, other| {
-        let place = |of: &FromLibrary| (of.position.line, of.position.column);
+        let place = |of: &FromLibrary| of.position.map(|at| (at.line, at.column));
         { one.path.cmp(&other.path) }.then_with(|| place(one).cmp(&place(other)))
     });
     all

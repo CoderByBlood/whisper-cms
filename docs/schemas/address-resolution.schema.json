@@ -27,11 +27,12 @@
         { "$ref": "#/$defs/date" },
         { "$ref": "#/$defs/author" },
         { "$ref": "#/$defs/search" },
-        { "$ref": "#/$defs/feed" }
+        { "$ref": "#/$defs/feed" },
+        { "$ref": "#/$defs/file" }
       ]
     },
     "page": {
-      "description": "The numbered page of the target, from 1; absent when `target` is.",
+      "description": "The numbered page of the target, from 1; absent when `target` is, and for a file.",
       "type": "integer",
       "minimum": 1
     },
@@ -40,8 +41,8 @@
       "type": "string"
     },
     "reason": {
-      "description": "Why the request is redirected, only for `redirect`: `canonical` when it names the target but is written otherwise; `declared` by the site configuration; `automatic` when the address changed (specs/015-redirects).",
-      "enum": ["canonical", "declared", "automatic"]
+      "description": "Why the request is redirected, only for `redirect`: `canonical` when it names the target but is written otherwise; `declared` by the site configuration; `automatic` when the address changed (specs/015-redirects); `wordpress` from an address of WordPress's sitemap to the sitemap.",
+      "enum": ["canonical", "declared", "automatic", "wordpress"]
     },
     "permanent": {
       "description": "Whether the redirect is for good, only for `redirect`.",
@@ -115,6 +116,16 @@
       "additionalProperties": false,
       "properties": {
         "type": { "const": "search" }
+      }
+    },
+    "file": {
+      "description": "A file for crawlers or browsers (specs/038-sitemaps-discovery). It has no `page`.",
+      "type": "object",
+      "required": ["type", "file"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "file" },
+        "file": { "enum": ["sitemap", "robots", "icon"] }
       }
     },
     "feed": {

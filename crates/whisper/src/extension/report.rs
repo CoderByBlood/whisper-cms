@@ -22,9 +22,9 @@ use serde_json::{Value, json};
 use super::{endpoints, places, services, settings};
 use crate::cli::ReportFormat;
 use crate::component;
-use crate::library;
 use crate::report::ExitStatus;
 use crate::validate::{files_json, notice_lines, report_invalid};
+use crate::{crawlers, library};
 
 /// What a command did: its report for people, and the fields of the one in JSON.
 pub struct Done {
@@ -310,6 +310,7 @@ pub fn description(package: &CheckedPackage, on: OnSite<'_>) -> String {
     text.push_str(&component::lines_of([manifest]));
     text.push_str(&library::lines_of(manifest));
     text.push_str(&library::use_of(manifest));
+    text.push_str(&crawlers::lines_of(manifest));
     text.push_str(&refusals(manifest));
     text
 }
@@ -557,6 +558,7 @@ pub fn extension_json(package: &CheckedPackage, on: OnSite<'_>) -> Value {
         "widgets": places::json_of(manifest.widgets.all()),
         "components": component::json_of(manifest),
         "media": library::json_of(manifest),
+        "discovery": crawlers::json_of(manifest),
         "not_accepted": manifest.accepts.refused().map(AcceptanceRule::key).collect::<Vec<_>>(),
         "not_accepted_in_feeds": in_feeds,
         "events": manifest.events.iter().map(|event| json!({

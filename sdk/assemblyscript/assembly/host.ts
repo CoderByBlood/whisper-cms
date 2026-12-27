@@ -1,5 +1,5 @@
 /**
- * The functions of host interface 0.3.14 that a plugin or a theme imports (docs/guide/extensions.md,
+ * The functions of host interface 0.3.15 that a plugin or a theme imports (docs/guide/extensions.md,
  * *Functions*). Only the SDK calls them.
  */
 
@@ -132,6 +132,14 @@ export declare function themeAnswer(address: usize, length: i32): i32;
 // @ts-ignore: decorator
 @external("whispercms:content", "find")
 export declare function contentFind(address: usize, length: i32): i32;
+
+/**
+ * `whispercms:sitemap.answer`: takes what is decided about the sitemap, `length` bytes at `address`; 0 when it
+ * is taken.
+ */
+// @ts-ignore: decorator
+@external("whispercms:sitemap", "answer")
+export declare function sitemapAnswer(address: usize, length: i32): i32;
 
 /** `whispercms:content.read`: copies what the last lookup gave to `address`, when it fits. */
 // @ts-ignore: decorator

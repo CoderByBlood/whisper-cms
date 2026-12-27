@@ -22,16 +22,19 @@ use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
 use adapter_templates::{Compiled, Templates};
 use adapter_wasm::WasmModules;
 use application::configuration::load_site;
-use application::content::{ContentFiles as _, EntryKind, Formats, SiteRules};
+use application::content::{ContentFiles as _, EntryKind, Formats, SiteRules, site_icon};
 use application::extensions::{
     CheckError, StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,
-    load_child_trial, load_trial, run_theme_trial, run_trial,
+    load_child_trial, load_trial, run_plugin_trial, run_theme_trial, run_trial,
 };
 use application::index::{IndexError, IndexStore, RebuildError, index_files};
 use application::proposals::{InsertionMarkup as _, Mode, Proposing};
 use application::telemetry::Metrics;
 use domain::configuration::{BaseAddress, SiteConfiguration};
-use domain::extension::trial::{Answered, Difference, MadeCall, Replied, Sent, TestFile};
+use domain::extension::ExtensionKind;
+use domain::extension::trial::{
+    Answered, Difference, MadeCall, Replied, Sent, SitemapChanges, TestFile,
+};
 use domain::html::PermittedHtml;
 use domain::media::MEDIA_DIRECTORY;
 use domain::plugin_event::Emission;
@@ -163,7 +166,7 @@ fn checked(
     let rules = ProposalRules {
         base: site.base_address(),
         path: written.path,
-        made: false,
+        made: written.made,
     };
     let clean = |html: &str| Insertions.snippet(html, site.html());
     Proposal::of_a_test(written.json, &rules, clean)
@@ -222,6 +225,8 @@ fn run_file<M: Metrics>(
     // The folder of the index is removed when the tests are over.
     let offered = component::of_folder((&place, &site), metrics);
     let (_folder, index) = indexed(&place, offered.rules(&site), TESTED, metrics)?;
+    let rules = offered.rules(&site);
+    let icon = site_icon(&ContentDirectory, &place, &Markdown, rules);
     let trial = TrialSite {
         engine: &Templates,
         index: &index,
@@ -232,8 +237,16 @@ fn run_file<M: Metrics>(
         markup: &Markdown,
         built_in: &crate::serve::PAGES,
         media: &media(&place),
+        icon: icon.as_ref(),
+        kept_out: false,
     };
     let manifest = package.manifest();
+    if manifest.kind == ExtensionKind::Plugin {
+        let (base, html) = (site.base_address().clone(), site.html().clone());
+        let proposing = proposing(<_>::default(), base, html);
+        let ports = ports(sandbox, metrics, &proposing);
+        return Ok(run_plugin_trial(&ports, package, &trial, file));
+    }
     // A child shows the site with what its parent says, too.
     let own = (&manifest.templates, &manifest.accepts);
     let (said, accepts) = package
@@ -438,6 +451,8 @@ fn step_name(step: &StepReport) -> String {
         Some(Sent::Endpoint(sent)) => {
             format!("step {} ({} {})", step.step, sent.method, sent.address)
         }
+        Some(Sent::Sitemap) => format!("step {} (sitemap)", step.step),
+        Some(Sent::Robots) => format!("step {} (robots)", step.step),
     }
 }
 
@@ -485,6 +500,8 @@ fn step_json(step: &StepReport) -> Value {
             Some(Sent::PluginEvent { event, .. }) => event.name().to_string(),
             Some(Sent::Get(_)) => "get".to_owned(),
             Some(Sent::Endpoint(_)) => "call".to_owned(),
+            Some(Sent::Sitemap) => "sitemap".to_owned(),
+            Some(Sent::Robots) => "robots".to_owned(),
         },
         "outcome": result.outcome.as_str(),
         "fault": result.fault,
@@ -522,6 +539,21 @@ fn step_json(step: &StepReport) -> Value {
             result.refused_calls.iter().map(|(one, count)| (one.as_str(), *count)).collect()
         ),
         "calls": result.calls.iter().map(call_json).collect::<Vec<_>>(),
+        "sitemap": result.sitemap.as_ref().map(sitemap_json),
+        "robots": result.robots,
+    })
+}
+
+/// The JSON of what an extension decided about the sitemap.
+fn sitemap_json(changes: &SitemapChanges) -> Value {
+    let not_added = changes.not_added.iter();
+    json!({
+        "adds": changes.adds,
+        "leaves_out": changes.leaves_out,
+        "not_added": not_added.map(|(address, reason)| json!({
+            "address": address,
+            "reason": reason.as_str(),
+        })).collect::<Vec<_>>(),
     })
 }
 

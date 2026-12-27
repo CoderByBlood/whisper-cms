@@ -412,6 +412,55 @@ fn told_of_places(places: &str, value: &str, what: &str, since: &str, code: Noti
     }
 }
 
+/// specs/038-sitemaps-discovery contracts/host-interface.md: a theme for older hosts is told once for each
+/// template, a child of its own only.
+#[test]
+fn a_theme_for_older_hosts_is_told_that_they_have_no_discovery() {
+    let head = b"x {{ discovery.head }} {{ discovery.icon }}";
+    let notices = |own: &str, theirs: &str| {
+        let theirs = parent("")
+            .manifest_with("^0.3.9", theirs)
+            .with("templates/index.html", head)
+            .with("templates/page.html", b"");
+        let own = child("")
+            .manifest_with("^0.3.10", own)
+            .with("templates/page.html", head);
+        let theme = joined(own, theirs.clone()).unwrap();
+        let shop = Shop::new(signed(theirs).add_to(FakePackageFiles::default(), Path::new(TOP)));
+        let alone =
+            check_package(&shop.ports(), Path::new(TOP), None, None, Operation::Load).unwrap();
+        [theme.notices, alone.notices().to_vec()]
+    };
+    assert_eq!(notices("^0.3.15", "^0.3.15"), [vec![], vec![]]);
+    let [own, theirs] = notices("^0.3.10", "^0.3.9");
+    let places = [
+        Path::new(TOP).join(CHILD).join("templates/page.html"),
+        Path::new(TOP).join("templates/index.html"),
+    ];
+    let told = [own, theirs];
+    for ((told, place), host) in { told.iter().zip(places) }.zip(["^0.3.10", "^0.3.9"]) {
+        let [notice] = told.as_slice() else {
+            panic!("{told:?}");
+        };
+        assert_eq!(
+            (notice.code, &notice.file),
+            (NoticeCode::LaterValue, &place)
+        );
+        assert_eq!(
+            notice.message,
+            format!(
+                "the template reads `discovery.head` at 1:6, which came with host interface 0.3.15, and the theme \
+                 says that it works with `{host}`"
+            )
+        );
+        assert!(
+            notice.help.contains("`host_interface = \"^0.3.15\"`"),
+            "{}",
+            notice.help
+        );
+    }
+}
+
 #[test]
 fn the_limits_of_one_theme_hold_for_the_two() {
     let filled = |package: Package, prefix: &str, count: usize| {

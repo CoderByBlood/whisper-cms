@@ -148,6 +148,23 @@ fn every_kind_of_target_is_reported_in_words_with_its_full_address() {
             "/author/ana/feed/rss2",
             "redirect  canonical, permanent  RSS feed of posts by ana  http://localhost:8080/author/ana/feed/\n",
         ),
+        (
+            "/sitemap.xml",
+            "found  sitemap  http://localhost:8080/sitemap.xml\n",
+        ),
+        (
+            "/sitemap-terms-categories-2.xml",
+            "found  sitemap  http://localhost:8080/sitemap-terms-categories-2.xml\n",
+        ),
+        (
+            "/robots.txt",
+            "found  robots  http://localhost:8080/robots.txt\n",
+        ),
+        (
+            "/wp-sitemap-posts-post-1.xml",
+            "redirect  wordpress, permanent  sitemap  http://localhost:8080/sitemap.xml\n",
+        ),
+        ("/favicon.ico", "not found\n"),
         ("/about/feed/", "not found\n"),
         ("/page/3/", "not found\n"),
         ("/2027/", "not found\n"),
@@ -199,6 +216,19 @@ fn the_json_answer_follows_its_schema_for_every_target_and_outcome() {
         })
     );
     assert_eq!(target("/search/"), serde_json::json!({"type": "search"}));
+    assert_eq!(
+        target("/robots.txt"),
+        serde_json::json!({"type": "file", "file": "robots"})
+    );
+    let former = json(&site, "/wp-sitemap.xml", AT);
+    assert_eq!(former["outcome"], "redirect");
+    assert_eq!(former["address"], format!("{BASE}/sitemap.xml"));
+    assert_eq!(former["reason"], "wordpress");
+    assert_eq!(former["permanent"], true);
+    assert_eq!(
+        former["target"],
+        serde_json::json!({"type": "file", "file": "sitemap"})
+    );
     assert_eq!(
         target("/"),
         serde_json::json!({"type": "listing", "kind": "posts"})

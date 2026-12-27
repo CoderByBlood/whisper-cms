@@ -6,9 +6,12 @@
 
 use std::path::Path;
 
+use application::content::Asked;
 use application::extensions::{
-    AnswerFacts, EventBus, LoadPorts, RequestFacts, RequestPhases, load_installed,
+    AnswerFacts, EventBus, LoadPorts, LookupRefusal, NoReading, Reading, RequestFacts,
+    RequestPhases, load_installed,
 };
+use application::index::IndexError;
 use application::proposals::Made;
 use domain::extension::{Capability, HostCall, Need, PluginOrder};
 use domain::policy::Grants;
@@ -30,12 +33,24 @@ const SECRET: &str = "secret";
 
 /// What `requests` requests write, when a plugin makes `proposals` for each.
 fn captured(proposals: &[&str], requests: usize) -> Captured {
+    captured_of(FakeSandbox::default(), &NoReading, proposals, requests)
+}
+
+/// The same, when `sandbox` runs the plugin and it reads `reading`.
+fn captured_of(
+    sandbox: FakeSandbox,
+    reading: &impl Reading,
+    proposals: &[&str],
+    requests: usize,
+) -> Captured {
     let id = "acme/a";
     let package = Package::plugin(id, "1.0.0")
         .subscribing(&["request.received"])
         .requesting(Capability::Log, Need::Required)
         .requesting(Capability::ObserveRequests, Need::Required)
         .requesting(Capability::ProposeResponses, Need::Required)
+        .requesting(Capability::ReadContent, Need::Optional)
+        .manifest_with("\"^0.3\"", "\"^0.3.15\"")
         .with("module.wasm", &module(id));
     let folder = Path::new("/x").join(id);
     let mut shop = Shop::new(signed(package).add_to(FakePackageFiles::default(), &folder));
@@ -44,6 +59,7 @@ fn captured(proposals: &[&str], requests: usize) -> Captured {
         Capability::Log,
         Capability::ObserveRequests,
         Capability::ProposeResponses,
+        Capability::ReadContent,
     ];
     let policy = policy(&[("acme", &[1])])
         .with_grants(vec![Grants::new(extension(id), all).unwrap()])
@@ -64,7 +80,7 @@ fn captured(proposals: &[&str], requests: usize) -> Captured {
         .map(|json| (HostCall::ResponsePropose, *json))
         .collect();
     let bus = EventBus::new(
-        FakeSandbox::default().proposing(&module(id), &calls),
+        sandbox.proposing(&module(id), &calls),
         FakeExtensionStates::default(),
         FakeMetrics::default(),
         loaded,
@@ -82,13 +98,13 @@ fn captured(proposals: &[&str], requests: usize) -> Captured {
     };
     let ((), mut captured) = capture(|_| {
         for _ in 0..requests {
-            let (proposed, _) = bus.propose(bus.observe(None, facts));
+            let (proposed, _) = bus.propose(bus.observe(None, facts), reading);
             let page = || site_page("<head></head><body></body>");
             let answer = |_: &_| AnswerFacts {
                 status: 200,
                 headers: Vec::new(),
             };
-            let (answered, mut page) = bus.answer(proposed, page, answer);
+            let (answered, mut page) = bus.answer(proposed, page, answer, reading);
             let _ = bus.apply(answered, Made::Page(&mut page));
         }
     });
@@ -161,4 +177,34 @@ fn a_request_without_proposals_is_as_before() {
     assert_eq!(counted(&captured, "whisper.proposals"), []);
     let mut spans = captured.spans.iter();
     assert!(spans.all(|span| span.name != "whisper.proposals.apply"));
+}
+
+/// A site that cannot be read.
+struct Unreadable;
+
+impl Reading for Unreadable {
+    fn look_up(&self, _: &[u8], _: bool, asked: &mut Asked) -> Result<String, LookupRefusal> {
+        let error = IndexError::Damaged {
+            reason: "the disk is gone".to_owned(),
+        };
+        asked.fail(error.into());
+        Ok("null".to_owned())
+    }
+}
+
+#[test]
+fn a_site_that_a_plugin_cannot_read_is_told_with_the_reason() {
+    let sandbox = FakeSandbox::default().asking(&module("acme/a"), &[r#"{"item":"/secret/"}"#]);
+    let captured = captured_of(sandbox, &Unreadable, &[], 1);
+    let mut events = captured.events.iter();
+    let told = events.find(|event| {
+        event
+            .message
+            .contains("the site could not be read for an extension")
+    });
+    let told = &told.unwrap().fields;
+    assert_eq!(told["extension"], "acme/a");
+    assert_eq!(told["event"], "request.received");
+    assert!(told["reason"].contains("the disk is gone"), "{told:?}");
+    assert!(!format!("{captured:?}").contains(SECRET));
 }

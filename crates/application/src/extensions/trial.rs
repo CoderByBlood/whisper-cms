@@ -12,16 +12,20 @@
 mod component;
 mod names;
 mod request;
+mod robots;
 mod services;
+mod sitemap;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use domain::address::{RequestPath, Resolution, Target};
+use domain::address::{Paged, RequestPath, Resolution, Target};
 use domain::component::Components;
-use domain::configuration::{BaseAddress, SiteConfiguration};
+use domain::configuration::{BaseAddress, CrawlerRules, SiteConfiguration};
+use domain::content::ContentId;
+use domain::discovery::SiteIcon;
 use domain::extension::trial::{
     Answered, Difference, Get, Inputs, Level, Line, Outcome, RefusedSetting, Sent, Step,
     StepResult, TestFile, Trial, Unsettled,
@@ -31,10 +35,11 @@ use domain::extension::{
     PackagePath, RequestBudget,
 };
 use domain::media::{Library, MediaPath, same_name};
+use domain::plugin_event::PluginEvent;
 use domain::proposal::{Decision, Detour};
 use domain::setting::{FileValues, Settings};
 use domain::template::Value;
-use domain::theme::{Assets, PageKind, RouteMethod};
+use domain::theme::{Assets, Lookup, PageKind, RouteMethod};
 use jiff::Timestamp;
 pub use names::{Addressed, page_names};
 use request::{Asking, Refused};
@@ -49,11 +54,12 @@ use super::requests::Wanted;
 use super::templates::compile_templates;
 use super::{
     AuthorPorts, Call, CheckError, ExtensionStates, Invocable, Invocation, InvokePorts, Judged,
-    LineLevel, ModuleError, ModuleReader, NoSurroundings, PackageFiles, RequestFacts, Sandbox,
-    theme_parts,
+    LineLevel, LookupRefusal, ModuleError, ModuleReader, NoSurroundings, PackageFiles, Reading,
+    RequestFacts, Sandbox, theme_parts,
 };
 use crate::configuration::load::read_problems;
 use crate::configuration::{ConfigurationFiles, Invalid, ReadError};
+use crate::content::{Asked, ShownItems, look_up_for_plugin};
 use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
 use crate::places::{CostlyPlaces, Turn};
@@ -119,6 +125,91 @@ pub struct TrialSite<'a, E, I, K, P> {
     pub built_in: &'a [(&'a str, &'a str)],
     /// Its media files, each by its path, such as `media/logo.png`.
     pub media: &'a BTreeSet<String>,
+    /// Its icon, if it has one.
+    pub icon: Option<&'a SiteIcon>,
+    /// Whether search engines are kept out of it, which a test of a theme can say itself.
+    pub kept_out: bool,
+}
+
+/// What a plugin reads during one step of a test.
+struct Seen<'a, E, I, K, P, M> {
+    site: &'a TrialSite<'a, E, I, K, P>,
+    metrics: &'a M,
+    moment: Timestamp,
+    /// The item that the page shows, if it shows one.
+    shown: Option<ContentId>,
+}
+
+impl<E, I, K, P, M> Reading for Seen<'_, E, I, K, P, M>
+where
+    I: ContentIndex,
+    K: RenderedItems,
+    P: ContentMarkup,
+    M: Metrics,
+{
+    fn look_up(
+        &self,
+        lookup: &[u8],
+        shown: bool,
+        asked: &mut Asked,
+    ) -> Result<String, LookupRefusal> {
+        // One handler after the other: no search ever waits.
+        let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+        let about = AboutSite::default();
+        let view = self
+            .site
+            .view(&about, (self.metrics, places.turn(), self.moment));
+        let shown = self.shown.as_ref().filter(|_| shown);
+        look_up_for_plugin(&view, ShownItems::Page(shown), lookup, asked)
+    }
+}
+
+/// A site without anything, where a test names none.
+struct Empty;
+
+impl Reading for Empty {
+    fn look_up(&self, lookup: &[u8], _: bool, _: &mut Asked) -> Result<String, LookupRefusal> {
+        let lookup = Lookup::parse(lookup).and_then(|lookup| {
+            let problem = lookup.problem_of_plugins();
+            problem.map_or(Ok(lookup), Err)
+        });
+        lookup.map_err(LookupRefusal::Bad).map(|lookup| {
+            let none = if lookup == Lookup::Listings {
+                "[]"
+            } else {
+                "null"
+            };
+            none.to_owned()
+        })
+    }
+}
+
+/// The item that visitors find at `address` of `site` at `moment`, or why there is none.
+fn item_at<E, I: ContentIndex, K, P>(
+    site: &TrialSite<'_, E, I, K, P>,
+    address: &str,
+    moment: Timestamp,
+) -> Result<ContentId, String> {
+    let none = || format!("visitors find no item at `{address}`, which `shows` names");
+    let request = RequestPath::parse(address, site.site.base_address()).map_err(|_| none())?;
+    let visitors = Visitors::new(site.index, moment);
+    let resolution = visitors.resolve(&request).map_err(|error| unread(&error))?;
+    match resolution {
+        Resolution::Found {
+            target:
+                Paged {
+                    target: Target::Item(id),
+                    ..
+                },
+            ..
+        } => Ok(id),
+        _ => Err(none()),
+    }
+}
+
+/// Why a step on a site that cannot be read has no result.
+fn unread(error: &impl std::fmt::Display) -> String {
+    format!("the site cannot be read: {error}")
 }
 
 impl<E, I, K, P> TrialSite<'_, E, I, K, P> {
@@ -147,6 +238,8 @@ impl<E, I, K, P> TrialSite<'_, E, I, K, P> {
             turn,
             moment,
             reader: Reader::Visitor,
+            kept_out: self.kept_out,
+            icon: self.icon,
         }
     }
 }
@@ -341,7 +434,8 @@ where
 }
 
 /// Runs every test of `file` on `package`, each from fresh states, as a server with this one
-/// extension and the test's grants would run it. It has no site, so no address is asked for.
+/// extension and the test's grants would run it. It has no site, so no address is asked for, and a plugin that looks
+/// for content finds none.
 ///
 /// A test of components is shown by `markup`, and runs nothing.
 ///
@@ -359,9 +453,50 @@ where
     X: InsertionMarkup,
     N: KeptSnippets,
 {
-    run_with(ports, markup, package, file, |_, _, _| {
-        StepResult::not_run(Outcome::NotCalled)
-    })
+    let of_site = |run: &Running<'_, T>, wanted: OfSite<'_>, _| match wanted {
+        OfSite::Robots => {
+            let nobody = CrawlerRules::default();
+            robots::said(&package.manifest, run.access, &nobody)
+        }
+        OfSite::Get(_) | OfSite::Sitemap => StepResult::not_run(Outcome::NotCalled),
+    };
+    run_with(ports, markup, package, file, (of_site, |_, _| Ok(Empty)))
+}
+
+/// As [`run`], for a plugin that reads `site`.
+pub fn run_plugin<S, T, M, X, N, C, E, I, K, P>(
+    ports: &TrialPorts<'_, S, T, M, X, N>,
+    package: &TrialPackage<S::Module, C>,
+    site: &TrialSite<'_, E, I, K, P>,
+    file: &TestFile,
+) -> Vec<TrialReport>
+where
+    S: Sandbox,
+    T: ExtensionStates,
+    M: Metrics,
+    X: InsertionMarkup,
+    N: KeptSnippets,
+    I: ContentIndex,
+    K: RenderedItems,
+    P: ContentMarkup,
+{
+    let of_site = |run: &Running<'_, T>, wanted: OfSite<'_>, moment| match wanted {
+        OfSite::Get(_) => StepResult::not_run(Outcome::NotCalled),
+        OfSite::Sitemap => {
+            sitemap::decided(ports, invocable(package, run.access), site, run, moment)
+        }
+        OfSite::Robots => robots::said(&package.manifest, run.access, site.site.crawlers()),
+    };
+    let reads = |shows: Option<&str>, moment| {
+        let shown = shows.map(|address| item_at(site, address, moment));
+        Ok(Seen {
+            site,
+            metrics: ports.metrics,
+            moment,
+            shown: shown.transpose()?,
+        })
+    };
+    run_with(ports, site.markup, package, file, (of_site, reads))
 }
 
 /// As [`run`], for a theme that shows `site`: each address is answered as a server answers it.
@@ -383,10 +518,22 @@ where
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
 {
-    run_with(ports, site.markup, package, file, |run, get, moment| {
-        ask_with_proposals(ports, package, site, run, get, moment)
-            .unwrap_or_else(|error| failed(&format!("the site cannot be read: {error}")))
-    })
+    let of_site = |run: &Running<'_, T>, wanted: OfSite<'_>, moment| match wanted {
+        OfSite::Get(get) => {
+            let site = &TrialSite {
+                kept_out: run.trial.kept_out,
+                ..*site
+            };
+            ask_with_proposals(ports, package, site, run, get, moment)
+                .unwrap_or_else(|error| failed(&unread(&error)))
+        }
+        OfSite::Sitemap => {
+            sitemap::decided(ports, invocable(package, run.access), site, run, moment)
+        }
+        OfSite::Robots => robots::said(&package.manifest, run.access, site.site.crawlers()),
+    };
+    let markup = site.markup;
+    run_with(ports, markup, package, file, (of_site, |_, _| Ok(Empty)))
 }
 
 /// A step that could not run, for `reason`.
@@ -397,8 +544,20 @@ fn failed(reason: &str) -> StepResult {
     }
 }
 
+/// What a step wants to know of the site of its test.
+#[derive(Clone, Copy)]
+enum OfSite<'a> {
+    /// What the theme answers.
+    Get(&'a Get),
+    /// What the extension decides about the sitemap.
+    Sitemap,
+    /// What robots.txt says because of it.
+    Robots,
+}
+
 /// What one test runs with.
 struct Running<'a, T> {
+    trial: &'a Trial,
     access: &'a Access,
     /// All settings for the templates of a child theme, if it may read them.
     settings: Option<&'a Settings>,
@@ -530,7 +689,9 @@ where
     if site.has_media(&request) || theme.asset(&request).is_some() {
         return Ok(None);
     }
-    let resolution = Visitors::new(site.index, moment).resolve(&request)?;
+    let resolution = Visitors::new(site.index, moment)
+        .with_files(site.site.discovery_files())
+        .resolve(&request)?;
     let themes = Themes {
         sandbox: ports.sandbox,
         states: run.states,
@@ -550,7 +711,7 @@ where
             Some(Searching::Page(page)) => themes::Wanted::Search(page),
             Some(_) => themes::Wanted::Page(None),
         },
-        Resolution::Redirect { .. } => return Ok(None),
+        Resolution::Redirect { .. } | Resolution::File(_) => return Ok(None),
         Resolution::NotFound => {
             let routes = themes.active.as_ref().map(ActiveTheme::routes);
             match without_content(routes, &request) {
@@ -681,13 +842,18 @@ fn joined<'a>(headers: impl Iterator<Item = (&'static str, &'a str)>) -> BTreeMa
     })
 }
 
-/// As [`run`], where `get` answers an address at the moment of the test.
-fn run_with<S, T, M, X, N, C>(
+/// As [`run`], where `of_site` says what a step wants to know of the site at the moment of the test, and
+/// `reads` gives what a plugin reads then,
+/// while the page shows the item at an address, or says why it cannot.
+fn run_with<S, T, M, X, N, C, R: Reading>(
     ports: &TrialPorts<'_, S, T, M, X, N>,
     markup: &impl ContentMarkup,
     package: &TrialPackage<S::Module, C>,
     file: &TestFile,
-    get: impl Fn(&Running<'_, T>, &Get, Timestamp) -> StepResult,
+    (of_site, reads): (
+        impl Fn(&Running<'_, T>, OfSite<'_>, Timestamp) -> StepResult,
+        impl Fn(Option<&str>, Timestamp) -> Result<R, String>,
+    ),
 ) -> Vec<TrialReport>
 where
     S: Sandbox,
@@ -713,7 +879,7 @@ where
                     refused_settings: Vec::new(),
                     differences: component::compared(markup, package.manifest(), test),
                 },
-                None => run_one(ports, package, trial, &get),
+                None => run_one(ports, package, trial, (&of_site, &reads)),
             })
             .collect();
         let failed = reports.iter().filter(|report| !report.passed()).count();
@@ -756,12 +922,16 @@ fn may_read_settings<L, T>(package: &TrialPackage<L, T>, trial: &Trial) -> bool 
     granted.contains(&Capability::ReadSettings)
 }
 
-/// Runs `trial`, whose addresses `get` answers.
-fn run_one<S, T, M, X, N, C>(
+/// Runs `trial` with what is `given`: what says what a step wants to know of the site, and what gives what
+/// a plugin reads.
+fn run_one<S, T, M, X, N, C, R: Reading>(
     ports: &TrialPorts<'_, S, T, M, X, N>,
     package: &TrialPackage<S::Module, C>,
     trial: &Trial,
-    get: impl Fn(&Running<'_, T>, &Get, Timestamp) -> StepResult,
+    given: (
+        impl Fn(&Running<'_, T>, OfSite<'_>, Timestamp) -> StepResult,
+        impl Fn(Option<&str>, Timestamp) -> Result<R, String>,
+    ),
 ) -> TrialReport
 where
     S: Sandbox,
@@ -774,7 +944,7 @@ where
     let child = package.child().map_or(&nothing, |theme| &theme.defaults);
     let declared = &package.manifest().settings;
     match trial.settle((declared, child), &ports.proposing.base) {
-        Ok(settings) => run_steps(ports, package, trial, &settings, get),
+        Ok(settings) => run_steps(ports, package, trial, &settings, given),
         Err(Unsettled {
             refused,
             differences,
@@ -788,12 +958,15 @@ where
 }
 
 /// Runs the start and the steps of `trial` for the extension with `settings`.
-fn run_steps<S, T, M, X, N, C>(
+fn run_steps<S, T, M, X, N, C, R: Reading>(
     ports: &TrialPorts<'_, S, T, M, X, N>,
     package: &TrialPackage<S::Module, C>,
     trial: &Trial,
     settings: &Settings,
-    get: impl Fn(&Running<'_, T>, &Get, Timestamp) -> StepResult,
+    (of_site, reads): (
+        impl Fn(&Running<'_, T>, OfSite<'_>, Timestamp) -> StepResult,
+        impl Fn(Option<&str>, Timestamp) -> Result<R, String>,
+    ),
 ) -> TrialReport
 where
     S: Sandbox,
@@ -812,52 +985,40 @@ where
     // A required capability that is not granted, and a failing start, leave the plugin out.
     let access = access(package, trial, settings, &ports.proposing.base);
     let settings = may_read_settings(package, trial).then_some(settings);
-    let start = access.as_ref().map_or_else(
-        || StepResult::not_run(Outcome::NotLoaded),
-        |access| {
-            let limits = InvocationLimits::STANDARD;
-            result(Some(&ports.sandbox.run(
-                &package.module,
-                &Call::start(&limits),
-                access,
-                &mut NoSurroundings,
-            )))
-        },
-    );
+    let start = started(ports.sandbox, &package.module, access.as_ref());
     let loaded = access.filter(|_| start.outcome == Outcome::Completed);
     let start_report = start_report(package.starts, trial, &start);
     let began = Instant::now();
-    let run = |access: &Access, step: &Step, call: &Call, inputs: &Inputs| {
-        let extension = Invocable {
-            manifest,
-            module: &package.module,
-            access,
-        };
+    let moment = trial.moment.unwrap_or(Timestamp::UNIX_EPOCH);
+    let run = |(access, reading): (&Access, &R), step: &Step, call: &Call, inputs: &Inputs| {
+        let extension = invocable(package, access);
         let played = Played::new(manifest, access, trial, &step.services);
         let sent = (call, inputs, began.elapsed());
-        send(&invoke, ports.proposing, &extension, sent, played)
+        send(
+            &invoke,
+            ports.proposing,
+            &extension,
+            sent,
+            (reading, played),
+        )
     };
-    let moment = trial.moment.unwrap_or(Timestamp::UNIX_EPOCH);
-    let steps = trial.steps.iter().enumerate().map(|(index, step)| {
+    let running = |access| Running {
+        trial,
+        access,
+        settings,
+        states: &states,
+        began,
+    };
+    let reported = |number: usize, step: &Step, reading: &R| {
         let result = match (&loaded, &step.sent) {
             // Of a plugin that is not loaded, a server has no endpoints.
             (None, Sent::Endpoint(_)) => Refused::nothing(Outcome::NotLoaded, 404).into_result(),
             (None, _) => StepResult::not_run(Outcome::NotLoaded),
-            (Some(access), Sent::Get(address)) => {
-                let running = Running {
-                    access,
-                    settings,
-                    states: &states,
-                    began,
-                };
-                get(&running, address, moment)
-            }
+            (Some(access), Sent::Get(get)) => of_site(&running(access), OfSite::Get(get), moment),
+            (Some(access), Sent::Sitemap) => of_site(&running(access), OfSite::Sitemap, moment),
+            (Some(access), Sent::Robots) => of_site(&running(access), OfSite::Robots, moment),
             (Some(access), Sent::Endpoint(sent)) => {
-                let extension = Invocable {
-                    manifest,
-                    module: &package.module,
-                    access,
-                };
+                let extension = invocable(package, access);
                 let asking = Asking {
                     sent,
                     secrets: &trial.secrets,
@@ -865,7 +1026,8 @@ where
                     now: began.elapsed(),
                 };
                 let played = Played::new(manifest, access, trial, &step.services);
-                request::ask(&invoke, ports.proposing, &extension, &asking, played)
+                let given = (reading, played);
+                request::ask(&invoke, ports.proposing, &extension, &asking, given)
             }
             (Some(_), Sent::Event(inputs)) if !manifest.events.contains(&inputs.name()) => {
                 StepResult::not_run(Outcome::NotSubscribed)
@@ -880,23 +1042,25 @@ where
             (Some(access), Sent::Event(inputs)) => {
                 let (work, time) = share(inputs.name());
                 let call = Call::event(inputs.event(), work, time);
-                run(access, step, &call, inputs)
+                run((access, reading), step, &call, inputs)
             }
             (Some(access), Sent::PluginEvent { event, during }) => {
-                // All that an emitter that did nothing leaves to its only subscriber.
-                let left = share(*during);
-                let part = RequestBudget::parts(left, 1, &InvocationLimits::STANDARD);
-                let (work, time) = part.unwrap_or(left);
-                let call = Call::plugin_event(event.clone(), *during, work, time);
-                run(access, step, &call, &Inputs::defaults(*during))
+                let call = plugin_event(event, *during);
+                run((access, reading), step, &call, &Inputs::defaults(*during))
             }
         };
         StepReport {
-            step: index + 1,
+            step: number,
             sent: Some(step.sent.clone()),
             differences: step.compare(&result),
             result,
         }
+    };
+    let steps = (1..).zip(&trial.steps).map(|(number, step)| {
+        reads(step.shows.as_deref(), moment).map_or_else(
+            |reason| without_page(number, step, reason),
+            |reading| reported(number, step, &reading),
+        )
     });
     TrialReport {
         name: trial.name.clone(),
@@ -904,6 +1068,53 @@ where
         refused_settings: Vec::new(),
         differences: Vec::new(),
     }
+}
+
+/// The report on `step`, the one with `number`, whose page visitors do not find for `reason`: it never holds.
+fn without_page(number: usize, step: &Step, reason: String) -> StepReport {
+    StepReport {
+        step: number,
+        sent: Some(step.sent.clone()),
+        result: failed(&reason),
+        differences: vec![Difference {
+            field: "shows".to_owned(),
+            expected: "an item that visitors find".to_owned(),
+            found: reason,
+        }],
+    }
+}
+
+/// The extension in `package`, with `access`.
+const fn invocable<'a, L, T>(
+    package: &'a TrialPackage<L, T>,
+    access: &'a Access,
+) -> Invocable<'a, L> {
+    Invocable {
+        manifest: &package.manifest,
+        module: &package.module,
+        access,
+    }
+}
+
+/// What the start of `module` gives, if it is loaded with `access`.
+fn started<S: Sandbox>(sandbox: &S, module: &S::Module, access: Option<&Access>) -> StepResult {
+    access.map_or_else(
+        || StepResult::not_run(Outcome::NotLoaded),
+        |access| {
+            let start = Call::start(&InvocationLimits::STANDARD);
+            let ran = sandbox.run(module, &start, access, &mut NoSurroundings);
+            result(Some(&ran))
+        },
+    )
+}
+
+/// The call that tells of `event`, with all that an emitter that did nothing `during` an event leaves to its only
+/// subscriber.
+fn plugin_event(event: &PluginEvent, during: EventName) -> Call {
+    let left = share(during);
+    let part = RequestBudget::parts(left, 1, &InvocationLimits::STANDARD);
+    let (work, time) = part.unwrap_or(left);
+    Call::plugin_event(event.clone(), during, work, time)
 }
 
 /// The report on the `start` of a module that `starts`, or that the test expects one that is not there.
@@ -927,14 +1138,14 @@ fn start_report(starts: bool, trial: &Trial, start: &StepResult) -> Option<StepR
     })
 }
 
-/// What `extension` makes of `call`, during the host's event of `inputs`, at `now`, with the services
-/// that are `played`.
+/// What `extension` makes of `call`, during the host's event of `inputs`, at `now`, when it reads `reading`, with the
+/// services that are `played`.
 fn send<S, T, M, X, N>(
     invoke: &InvokePorts<'_, S, T, M>,
     proposing: &Proposing<X, N>,
     extension: &Invocable<'_, S::Module>,
     (call, inputs, now): (&Call, &Inputs, Duration),
-    mut played: Played,
+    (reading, mut played): (&impl Reading, Played),
 ) -> StepResult
 where
     S: Sandbox,
@@ -957,6 +1168,8 @@ where
         message: &[],
         outcome: None,
         origin,
+        // Before the content is resolved, nothing is found yet.
+        reading: (reading, inputs.name() != EventName::RequestReceived),
         now,
     };
     let done = |_: &_| Ok(());
@@ -1020,6 +1233,8 @@ fn result(invocation: Option<&Invocation>) -> StepResult {
         work: invocation.work,
         answer: None,
         reply: None,
+        sitemap: None,
+        robots: None,
     }
 }
 

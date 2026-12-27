@@ -6,9 +6,10 @@ use std::path::Path;
 
 use application::configuration::{Key, Node, Position, Problem, Value};
 use application::extensions::{
-    ToolchainError, component_declarations, declarations, media_declaration,
+    ToolchainError, component_declarations, crawler_declaration, declarations, media_declaration,
 };
 use domain::component::OfferedComponents;
+use domain::configuration::CrawlerRules;
 use domain::extension::project::{Language, Setting};
 use domain::media::MediaProvider;
 use domain::setting::SettingDeclarations;
@@ -105,26 +106,34 @@ pub fn declared(all: Vec<(Key, Node)>) -> Result<SettingDeclarations, String> {
     })
 }
 
-/// What a project says about its components and media, each as it was read, if it is there.
+/// What a project says about its components, media, and crawlers, each as it was read, if it is there.
 #[derive(Default)]
 pub struct Said {
     /// The components.
     pub components: Option<serde_json::Result<Ordered>>,
     /// The media.
     pub media: Option<serde_json::Result<Ordered>>,
+    /// What crawlers may not read.
+    pub discovery: Option<serde_json::Result<Ordered>>,
 }
 
 impl Said {
-    /// Both as a project in `language` has them, or what is wrong with one.
+    /// All of it as a project in `language` has it, or what is wrong with one.
     pub fn check(
         self,
         language: Language,
-    ) -> Result<(OfferedComponents, Option<MediaProvider>), ToolchainError> {
+    ) -> Result<(OfferedComponents, Option<MediaProvider>, CrawlerRules), ToolchainError> {
         let source = |setting: Setting| setting.source(language);
         let components = source(Setting::Components);
         let components = said(components, self.components, component_declarations)?;
         let media = said(source(Setting::Media), self.media, media_declaration)?;
-        Ok((components.unwrap_or_default(), media))
+        let discovery = source(Setting::Discovery);
+        let crawlers = said(discovery, self.discovery, crawler_declaration)?;
+        Ok((
+            components.unwrap_or_default(),
+            media,
+            crawlers.unwrap_or_default(),
+        ))
     }
 }
 
@@ -146,7 +155,7 @@ fn said<T>(
     })
 }
 
-/// A `package.json`, as far as it is about components and media, in its order.
+/// A `package.json`, as far as it is about components, media, and crawlers, in its order.
 #[derive(serde::Deserialize)]
 struct Package {
     whispercms: Ours,
@@ -157,19 +166,21 @@ struct Package {
 struct Ours {
     components: Option<Ordered>,
     media: Option<Ordered>,
+    discovery: Option<Ordered>,
 }
 
-/// What the `package.json` with `text` says about components and media, in its order.
+/// What the `package.json` with `text` says about components, media, and crawlers, in its order.
 pub fn in_package(text: &[u8]) -> Said {
     let package: serde_json::Result<Package> = serde_json::from_slice(text);
     match package {
         Ok(Package { whispercms }) => Said {
             components: whispercms.components.map(Ok),
             media: whispercms.media.map(Ok),
+            discovery: whispercms.discovery.map(Ok),
         },
         Err(error) => Said {
             components: Some(Err(error)),
-            media: None,
+            ..Said::default()
         },
     }
 }

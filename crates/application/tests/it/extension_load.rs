@@ -266,24 +266,24 @@ fn the_fingerprint_says_what_is_loaded_with_which_grants_and_why_others_are_not(
         FakeSandbox::default().running(&module("acme/a"), [Invocation::ended(Ending::OutOfTime)])
     };
     let none = granting(&[]);
+    let made = |shop: &Shop, sandbox: &FakeSandbox, grants: &PolicySet| {
+        load(shop, sandbox, grants).fingerprint().to_string()
+    };
     let found = [
-        load(&installed(&[]), &sandbox(), &none),
-        load(&one(), &sandbox(), &none),
-        load(&one(), &sandbox(), &policy(&[])),
-        load(&one(), &sandbox(), &policy(&[("acme", &[2])])),
-        load(&one(), &failing(), &none),
-        load(&newer(), &sandbox(), &none),
-        load(&asking(), &sandbox(), &none),
-        load(&asking(), &sandbox(), &granting(&["acme/a"])),
+        made(&installed(&[]), &sandbox(), &none),
+        made(&one(), &sandbox(), &none),
+        made(&one(), &sandbox(), &policy(&[])),
+        made(&one(), &sandbox(), &policy(&[("acme", &[2])])),
+        made(&one(), &failing(), &none),
+        made(&newer(), &sandbox(), &none),
+        made(&asking(), &sandbox(), &none),
+        made(&asking(), &sandbox(), &granting(&["acme/a"])),
     ];
-    let different: HashSet<_> = found
-        .iter()
-        .map(|found| found.fingerprint().to_string())
-        .collect();
+    let different: HashSet<_> = found.iter().collect();
     assert_eq!(different.len(), found.len());
     // A grant that gives nothing changes nothing.
-    let needless = load(&one(), &sandbox(), &granting(&["acme/a"]));
-    assert_eq!(needless.fingerprint(), found[1].fingerprint());
+    let needless = made(&one(), &sandbox(), &granting(&["acme/a"]));
+    assert_eq!(needless, found[1]);
 }
 
 /// A plugin `id` that subscribes to `request.received` and `system.started`, and requests

@@ -476,6 +476,21 @@ fn a_theme_is_built_with_its_routes_templates_and_assets() -> Result<(), BuildEr
     Ok(())
 }
 
+/// specs/038-sitemaps-discovery contracts/host-interface.md.
+#[test]
+fn a_theme_that_shows_the_metadata_needs_a_host_that_has_it() -> Result<(), BuildError> {
+    let mut bench = theme();
+    let page = Path::new(PROJECT).join("templates/page.html");
+    bench.files = FakePackageFiles::default().with_file(&page, b"{{ discovery.head }}");
+    let report = bench.build()?;
+    assert_eq!(report.manifest.host.to_string(), "^0.3.15");
+    assert_eq!(report.notices, []);
+    let text = bench.file(PackagePath::MANIFEST).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    assert!(text.contains("host_interface = \"^0.3.15\"\n"), "{text}");
+    Ok(())
+}
+
 #[test]
 fn the_folders_of_a_plugin_s_project_are_its_own() -> Result<(), BuildError> {
     let mut bench = Bench::new(project(Language::Rust, raw(), "^0.3"));

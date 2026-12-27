@@ -3,6 +3,8 @@
 //! they give is put in order. No error here can be caused by a test: the checksums of every file are
 //! checked before. So the steps are chained, which leaves no region that only a failure reaches.
 
+use std::io;
+
 use application::index::{Direction, IndexError};
 use tantivy::columnar::BytesColumn;
 use tantivy::directory::OwnedBytes;
@@ -13,11 +15,43 @@ use tantivy::{
     DocId, DocSet, InvertedIndexReader, Searcher, SegmentReader, TERMINATED, TantivyError,
 };
 
-use crate::layout::{Layout, ORDER_NAME, Range, damaged, entry_parts, record_within};
+use crate::layout::{Layout, ORDER_NAME, Range, Record, damaged, entry_parts, record_within};
 use crate::search::Remembered;
 
-/// How many blocks of records a reader keeps unpacked for each segment.
-const KEPT_BLOCKS: usize = 16;
+/// How many blocks of records each reader keeps unpacked, of about 16 KiB. A segment has as many of them as it has
+/// readers for its records, times this. With only a few, a listing and the items in it push each other out.
+const KEPT_BLOCKS: usize = 8;
+
+/// The same of one who reads all records in their order, who needs each block only once.
+const KEPT_IN_ORDER: usize = 1;
+
+/// How many readers a segment has besides the first, for its records.
+const MORE_READERS: usize = 7;
+
+/// How many records in a row one reader has, as they are mostly wanted together.
+const TOGETHER: DocId = 32;
+
+/// The records of a segment, divided among several readers: each looks into its unpacked blocks one after the
+/// other, so fifty visitors at once would wait for each other at a single one, some of them for long.
+struct Records {
+    first: StoreReader,
+    more: Vec<StoreReader>,
+}
+
+impl Records {
+    fn of(segment: &SegmentReader, kept: usize) -> io::Result<Self> {
+        let open = || segment.get_store_reader(kept);
+        let more: io::Result<_> = (0..MORE_READERS).map(|_| open()).collect();
+        more.and_then(|more| open().map(|first| Self { first, more }))
+    }
+
+    /// The reader for `document`.
+    fn reader(&self, document: DocId) -> &StoreReader {
+        let part = document / TOGETHER;
+        let at = part as usize % (MORE_READERS + 1);
+        self.more.get(at).unwrap_or(&self.first)
+    }
+}
 
 /// Which part of a list is wanted.
 #[derive(Clone, Copy, Debug)]
@@ -209,28 +243,66 @@ fn sorting(turn: u8, tag: &[u8], direction: Direction) -> Vec<u8> {
     std::iter::once(turn).chain(tag).collect()
 }
 
+/// Whether `segment` has another record than those of the sitemap, whose keys come last.
+pub fn has_content(segment: &SegmentReader, key: Field) -> Result<bool, TantivyError> {
+    segment.inverted_index(key).and_then(|index| {
+        let keys = index.terms().stream().map_err(TantivyError::from);
+        keys.map(|mut keys| keys.advance() && !Record::is_of_sitemap(keys.key()))
+    })
+}
+
 /// One committed state of the index.
 pub struct Lists {
-    pub searcher: Searcher,
+    /// The segments that have content. One that has only the sitemap is no part of any list: looking
+    /// into it would cost each page something (specs/038-sitemaps-discovery research R1).
+    pub segments: Vec<SegmentReader>,
     pub layout: Layout,
     /// The records of each segment.
-    stores: Vec<StoreReader>,
+    stores: Vec<Records>,
     /// What the last search saw of each segment.
     pub remembered: Vec<Remembered>,
 }
 
 impl Lists {
-    /// What `searcher` has.
-    pub fn new(searcher: Searcher) -> Result<Self, TantivyError> {
-        let stores: Result<Vec<_>, _> = searcher
-            .segment_readers()
-            .iter()
-            .map(|segment| segment.get_store_reader(KEPT_BLOCKS))
+    /// The content that `searcher` has.
+    pub fn new(searcher: &Searcher) -> Result<Self, TantivyError> {
+        Self::of(searcher, true)
+    }
+
+    /// The sitemap that `searcher` has.
+    pub fn of_sitemap(searcher: &Searcher) -> Result<Self, TantivyError> {
+        Self::of(searcher, false)
+    }
+
+    /// What `searcher` has in the segments with `content`, or in the others.
+    fn of(searcher: &Searcher, content: bool) -> Result<Self, TantivyError> {
+        let layout = Layout::new().1;
+        let mut segments = Vec::new();
+        let read = searcher.segment_readers().iter().try_for_each(|segment| {
+            has_content(segment, layout.key).map(|found| {
+                segments.extend((found == content).then(|| segment.clone()));
+            })
+        });
+        read.and_then(|()| Self::over(segments, layout, KEPT_BLOCKS))
+    }
+
+    /// The same content, with records of its own, for one who reads much of it in order.
+    pub fn apart(&self) -> Result<Self, TantivyError> {
+        Self::over(self.segments.clone(), Layout::new().1, KEPT_IN_ORDER)
+    }
+
+    fn over(
+        segments: Vec<SegmentReader>,
+        layout: Layout,
+        kept: usize,
+    ) -> Result<Self, TantivyError> {
+        let stores: Result<Vec<_>, _> = { segments.iter() }
+            .map(|segment| Records::of(segment, kept))
             .collect();
         stores.map_err(TantivyError::from).map(|stores| Self {
             remembered: stores.iter().map(|_| Remembered::default()).collect(),
-            searcher,
-            layout: Layout::new().1,
+            segments,
+            layout,
             stores,
         })
     }
@@ -242,7 +314,7 @@ impl Lists {
         window: Window,
         mut read: impl FnMut(usize, &SegmentReader, &mut Page) -> Result<(), IndexError>,
     ) -> Result<Vec<Vec<u8>>, IndexError> {
-        let segments = self.searcher.segment_readers();
+        let segments = &self.segments;
         // The first entries of all are among the first of each. One segment skips by itself, which
         // copies nothing.
         let (each, whole) = if segments.len() == 1 {
@@ -367,8 +439,7 @@ impl Lists {
 
     /// For each segment, the documents that have a key of `field` in each of `ranges`.
     pub fn within(&self, field: Field, ranges: &[Range]) -> Result<Vec<Among>, IndexError> {
-        self.searcher
-            .segment_readers()
+        self.segments
             .iter()
             .map(|segment| {
                 let documents_of = usize::try_from(segment.max_doc()).unwrap_or(usize::MAX);
@@ -423,7 +494,7 @@ impl Lists {
             Direction::Ascending => (place.to_vec(), end.clone()),
             Direction::Descending => (start.clone(), place.to_vec()),
         };
-        let nearest = self.searcher.segment_readers().iter().map(|segment| {
+        let nearest = self.segments.iter().map(|segment| {
             let mut nearest = None;
             let field = self.layout.list;
             scan_towards(segment, field, &range, direction, |entry, info, index| {
@@ -455,8 +526,7 @@ impl Lists {
     /// The document of the record of `key`, if there is one.
     pub fn find(&self, key: &[u8]) -> Result<Option<(&StoreReader, DocId)>, IndexError> {
         let term = Term::from_field_bytes(self.layout.key, key);
-        self.searcher
-            .segment_readers()
+        self.segments
             .iter()
             .zip(&self.stores)
             .map(|(segment, store)| {
@@ -471,31 +541,49 @@ impl Lists {
                                 info.map(|info| first(segment, &index, &info)).transpose()
                             })
                     })
-                    .map(|found| found.flatten().map(|document| (store, document)))
+                    .map(|found| {
+                        found
+                            .flatten()
+                            .map(|document| (store.reader(document), document))
+                    })
             })
             .find_map(Result::transpose)
             .transpose()
     }
 
+    /// The keys in `range`, in the order of the segments.
+    pub fn keys(&self, range: &Range) -> Result<Vec<Vec<u8>>, IndexError> {
+        let mut keys = Vec::new();
+        let mut segments = self.segments.iter();
+        let read = segments.try_for_each(|segment| {
+            scan(segment, self.layout.key, range, |key, _, _| {
+                keys.push(key.to_vec());
+                Ok(true)
+            })
+        });
+        read.map(|()| keys)
+    }
+
     /// The first `limit` records whose keys are in `range`, in the order of their keys.
     pub fn records(&self, range: &Range, limit: usize) -> Result<Vec<OwnedBytes>, IndexError> {
         let mut found: Vec<(Vec<u8>, (&StoreReader, DocId))> = Vec::new();
-        let read = self
-            .searcher
-            .segment_readers()
-            .iter()
-            .zip(&self.stores)
-            .try_for_each(|(segment, store)| {
-                let enough = found.len().saturating_add(limit);
-                scan(segment, self.layout.key, range, |key, info, index| {
-                    documents(segment, index, info).map(|mut documents| {
-                        let more = found.len() < enough;
-                        let document = documents.next().filter(|_| more);
-                        found.extend(document.map(|document| (key.to_vec(), (store, document))));
-                        more
+        let read =
+            self.segments
+                .iter()
+                .zip(&self.stores)
+                .try_for_each(|(segment, store)| {
+                    let enough = found.len().saturating_add(limit);
+                    scan(segment, self.layout.key, range, |key, info, index| {
+                        documents(segment, index, info).map(|mut documents| {
+                            let more = found.len() < enough;
+                            let document = documents.next().filter(|_| more);
+                            found.extend(document.map(|document| {
+                                (key.to_vec(), (store.reader(document), document))
+                            }));
+                            more
+                        })
                     })
-                })
-            });
+                });
         read.and_then(|()| {
             found.sort_unstable_by(|(one, _), (other, _)| one.cmp(other));
             found

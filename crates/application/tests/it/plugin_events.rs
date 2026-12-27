@@ -1,12 +1,11 @@
 //! Events of plugins on the event bus: who is told, in what order, and with which part of the
 //! emitter's share (specs/081-plugin-events US1 to US3).
 
-use std::thread;
 use std::time::Duration;
 
 use application::extensions::{
     Call, Invocation, InvokePorts, Invoked, Occurrence, RequestPhases, Sandbox, SandboxError,
-    Surroundings, invoke, subscriptions,
+    Spent, Surroundings, invoke, subscriptions,
 };
 use application::proposals::{Mode, Proposing};
 use domain::extension::{
@@ -354,8 +353,8 @@ fn calls_that_are_not_made_are_shown_in_development_mode() {
     );
 }
 
-/// A sandbox in which the shop takes all its time.
-struct Slow(FakeSandbox);
+/// A sandbox in which the shop uses this part of its processor time, and each takes twice as long by the clock.
+struct Slow(FakeSandbox, f64);
 
 impl Sandbox for Slow {
     type Module = Vec<u8>;
@@ -371,21 +370,28 @@ impl Sandbox for Slow {
         access: &Access,
         surroundings: &mut impl Surroundings,
     ) -> Invocation {
-        if *ran == module("acme/shop") {
-            thread::sleep(call.time);
-        }
-        self.0.run(ran, call, access, surroundings)
+        let shop = *ran == module("acme/shop");
+        let gave = self.0.run(ran, call, access, surroundings);
+        let spent = Spent {
+            processor: call.time.mul_f64(if shop { self.1 } else { 0.0 }),
+            clock: call.time * 2,
+        };
+        Invocation { spent, ..gave }
     }
 }
 
 #[test]
 fn time_that_the_emitter_took_is_not_left_for_its_events() {
     let plugins = [counter("acme/a"), shop("acme/shop", RESOLVED)];
-    let bus = bus(&plugins, Slow(emitting(&[("acme/shop", &[&viewed(1)])])));
-    request(&bus);
-    assert_eq!(ran(&bus.sandbox().0, &plugins).len(), 1);
-    let too_little = counted(bus.metrics(), HANDLED, ("outcome", "too-little"));
-    assert_eq!(too_little, 1.0);
+    // Only the time that it used is gone, and not that in which the computer did something else.
+    for (used, runs, expected) in [(1.0, 1, 1.0), (0.5, 2, 0.0)] {
+        let sandbox = emitting(&[("acme/shop", &[&viewed(1)])]);
+        let bus = bus(&plugins, Slow(sandbox, used));
+        request(&bus);
+        assert_eq!(ran(&bus.sandbox().0, &plugins).len(), runs);
+        let too_little = counted(bus.metrics(), HANDLED, ("outcome", "too-little"));
+        assert_eq!(too_little, expected);
+    }
 }
 
 #[test]

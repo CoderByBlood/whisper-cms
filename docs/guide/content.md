@@ -518,8 +518,8 @@ characters escaped, and the body is never quoted.
 | `reserved-address` | An item's address has the shape of a date archive or a numbered page, or lies under the author base or a taxonomy's base, whether or not such an archive exists; or is below `/media/`, where the site's media is. |
 | `no-address` | A post that is not a draft has no category while the site has no default category, so a structure with `{category}` gives it no address. |
 | `missing-alt` | A picture has neither a text nor says that it needs none ([Pictures need a text](#pictures-need-a-text)). |
-| `unknown-media` | A file in `media/` that an item names does not exist, has other capitals, or is one that visitors cannot get, such as a link. The nearest name is suggested. |
-| `wrong-media` | A medium of a sort that its place does not take, such as a sound as the featured image. |
+| `unknown-media` | A file in `media/` that an item names does not exist, has other capitals, or is one that visitors cannot get, such as a link; also the site's [icon](discovery.md#the-icon). The nearest name is suggested. |
+| `wrong-media` | A medium of a sort that its place does not take, such as a sound as the featured image, or an [icon](discovery.md#the-icon) that is no square PNG of at least 512 pixels. |
 | `unknown-link` | A link in the body to a content file that does not exist, or whose name has other capitals. |
 | `bad-link` | A link or image in the body whose address is not one of [those that may be written](#links-and-images). |
 | `insecure-address` | An image, or something else the page loads by itself, from an `http://` address. |

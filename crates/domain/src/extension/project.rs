@@ -13,7 +13,7 @@ use super::{
 use serde_json::Value as Json;
 
 use crate::component::{ComponentTag, OfferedComponents};
-use crate::configuration::InvalidValue;
+use crate::configuration::{CrawlerRules, InvalidValue};
 use crate::endpoint::Endpoints;
 use crate::media::MediaProvider;
 use crate::plugin_event::{
@@ -97,13 +97,15 @@ pub enum Setting {
     Components,
     /// How a plugin makes the addresses of media.
     Media,
+    /// What crawlers may not read.
+    Discovery,
     /// What a theme accepts of what plugins propose.
     Accepts,
 }
 
 impl Setting {
     /// Every setting, in the order of the manifest's fields.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Id,
         Self::Version,
         Self::Name,
@@ -116,6 +118,7 @@ impl Setting {
         Self::Widgets,
         Self::Components,
         Self::Media,
+        Self::Discovery,
         Self::Accepts,
     ];
 
@@ -134,6 +137,7 @@ impl Setting {
             Self::Widgets => "widgets",
             Self::Components => "components",
             Self::Media => "media",
+            Self::Discovery => "discovery",
             Self::Accepts => "accepts",
         }
     }
@@ -154,6 +158,7 @@ impl Setting {
             (Language::Rust, Self::Widgets) => "package.metadata.whispercms.widgets",
             (Language::Rust, Self::Components) => "package.metadata.whispercms.components",
             (Language::Rust, Self::Media) => "package.metadata.whispercms.media",
+            (Language::Rust, Self::Discovery) => "package.metadata.whispercms.discovery",
             (Language::Rust, Self::Accepts) => "package.metadata.whispercms.accepts",
             (Language::AssemblyScript, Self::Id) => "whispercms.id",
             (Language::AssemblyScript, Self::Version) => "version",
@@ -167,6 +172,7 @@ impl Setting {
             (Language::AssemblyScript, Self::Widgets) => "whispercms.widgets",
             (Language::AssemblyScript, Self::Components) => "whispercms.components",
             (Language::AssemblyScript, Self::Media) => "whispercms.media",
+            (Language::AssemblyScript, Self::Discovery) => "whispercms.discovery",
             (Language::AssemblyScript, Self::Accepts) => "whispercms.accepts",
         }
     }
@@ -203,6 +209,8 @@ pub struct RawSettings {
     pub components: OfferedComponents,
     /// How a plugin makes the addresses of media, which was read as that of a manifest is.
     pub media: Option<MediaProvider>,
+    /// What crawlers may not read, which was read as that of a manifest is.
+    pub crawlers: CrawlerRules,
     /// What a theme says that it accepts of what plugins propose, each by its key, such as `status` or
     /// `feeds.status`, with `None` for a value that is neither `true` nor `false`.
     pub accepts: Vec<(String, Option<bool>)>,
@@ -411,6 +419,7 @@ pub struct ProjectSettings {
     widgets: OfferedWidgets,
     components: OfferedComponents,
     media: Option<MediaProvider>,
+    crawlers: CrawlerRules,
     /// What a theme accepts, if the project says anything about it.
     accepts: Option<AcceptanceRules>,
 }
@@ -515,6 +524,7 @@ impl ProjectSettings {
                     widgets: widgets.unwrap_or_default(),
                     components: raw.components.clone(),
                     media: raw.media.clone(),
+                    crawlers: raw.crawlers.clone(),
                     accepts,
                 })
             }
@@ -705,7 +715,10 @@ fn host_interface(
     let says_of = |one| accepts.of_pages().any(|(rule, _)| rule == one);
     let entries = says_of(AcceptanceRule::Menus);
     let regions = !templates.regions.all().is_empty() || says_of(AcceptanceRule::Widgets);
-    if used.contains(&Capability::ServeMedia) {
+    let reads = built.routes.is_none() && used.contains(&Capability::ReadContent);
+    if reads || used.contains(&Capability::GuideCrawlers) {
+        host.with_discovery()
+    } else if used.contains(&Capability::ServeMedia) {
         host.with_media()
     } else if !components.is_empty() {
         host.with_components()
@@ -742,6 +755,7 @@ fn declared(settings: &ProjectSettings) -> Manifest {
     manifest.widgets.clone_from(&settings.widgets);
     manifest.components.clone_from(&settings.components);
     manifest.media.clone_from(&settings.media);
+    manifest.crawlers.clone_from(&settings.crawlers);
     manifest
 }
 
@@ -769,7 +783,9 @@ const fn needed_unless(optional: bool) -> Need {
 /// interface that has these. One that declares settings requests `read-settings`, and needs the host interface
 /// that has them. One that offers widgets needs the host interface that has regions, and must propose. One
 /// with components needs the host interface that has these. One that provides media requests `serve-media`, and needs
-/// the host interface that has it.
+/// the host interface that has it. A plugin that reads published content requests `read-content` as a theme does, and
+/// needs the host interface that lets it. One that filters the sitemap or says what crawlers may not read requests `guide-crawlers`, and needs the
+/// host interface that has it.
 ///
 /// # Errors
 ///
@@ -802,6 +818,7 @@ pub fn compose(
     used.extend((!built.services.is_empty()).then_some(Capability::CallServices));
     used.extend((!built.settings.is_empty()).then_some(Capability::ReadSettings));
     used.extend(settings.media.is_some().then_some(Capability::ServeMedia));
+    used.extend((!settings.crawlers.is_empty()).then_some(Capability::GuideCrawlers));
     let mut services = built.services.all().values();
     let waits = services.any(Service::waits);
     used.extend(waits.then_some(Capability::WaitForServices));

@@ -112,6 +112,12 @@ partition "8. Ready" {
   within the limits of one invocation;
   :Report the state fingerprint;
   :Listen for incoming requests;
+  :Start the thread that keeps the sitemap;
+  note right
+    It writes one if none is stored that fits,
+    and asks the filters of extensions.
+    Requests only read it.
+  end note
   :Agent runtime starts accepting agent tasks;
 }
 

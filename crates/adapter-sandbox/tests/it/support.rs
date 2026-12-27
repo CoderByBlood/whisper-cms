@@ -13,6 +13,7 @@ use testkit::packages::modules;
 /// The limits of servers, but for the time, so that a slow machine changes no result.
 pub const PATIENT: InvocationLimits = InvocationLimits {
     time: Duration::from_mins(5),
+    clock: Duration::from_mins(5),
     ..InvocationLimits::STANDARD
 };
 

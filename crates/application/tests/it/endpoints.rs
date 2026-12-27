@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use application::extensions::outbound::{HandlerPlace, NoPlace, ServiceCaller};
 use application::extensions::{
-    AnswerFacts, During, EndpointAsked, EndpointOutcome, Invocation, Keys, Need, Occurrence,
-    Registered, Reply, RequestFacts, RequestPhases, SecretProblem, SentFacts, endpoint_table,
-    take_secrets,
+    AnswerFacts, During, EndpointAsked, EndpointOutcome, Invocation, Keys, Need, NoReading,
+    Occurrence, Registered, Reply, RequestFacts, RequestPhases, SecretProblem, SentFacts, Spent,
+    endpoint_table, take_secrets,
 };
 use application::proposals::{Made, Mode, Proposing};
 use application::secrets::SecretsError;
@@ -105,7 +105,7 @@ pub fn call_at<V: ServiceCaller>(
         };
         (request, None)
     });
-    let (proposed, _) = bus.propose(observed);
+    let (proposed, _) = bus.propose(observed, &NoReading);
     let facts = |outcome: &EndpointOutcome| AnswerFacts {
         status: match outcome {
             EndpointOutcome::Answered(answer) => answer.status(),
@@ -115,7 +115,13 @@ pub fn call_at<V: ServiceCaller>(
         headers: vec![],
     };
     let asked = asked(bus, b"\0 a message");
-    let (answered, outcome) = bus.endpoint(proposed, asked, place, |outcome| outcome, facts);
+    let (answered, outcome) = bus.endpoint(
+        proposed,
+        asked,
+        place,
+        (|outcome| outcome, facts),
+        &NoReading,
+    );
     let (applied, trace) = bus.apply(answered, Made::Endpoint);
     let sent = SentFacts {
         status: 200,
@@ -359,7 +365,7 @@ fn an_endpoint_that_is_not_registered_fails() {
     let asking = serving(bus(&[SHOP], FakeSandbox::default()), FakeSandbox::default());
     let request = asked(&asking, b"");
     let ask = |bus: &Bus| {
-        let (proposed, _) = bus.propose(bus.observe(None, || (self::asking(), None)));
+        let (proposed, _) = bus.propose(bus.observe(None, || (self::asking(), None)), &NoReading);
         let facts = |_: &_| AnswerFacts {
             status: 500,
             headers: vec![],
@@ -368,8 +374,8 @@ fn an_endpoint_that_is_not_registered_fails() {
             proposed,
             request.clone(),
             &mut NoPlace,
-            |outcome| outcome,
-            facts,
+            (|outcome| outcome, facts),
+            &NoReading,
         )
         .1
     };
@@ -507,4 +513,36 @@ fn the_handler_of_an_endpoint_is_in_a_phase_of_its_own() {
         );
         assert_eq!(during.of_a_request(), of_a_request);
     }
+}
+
+/// specs/022-event-bus-phases FR-014b: an endpoint takes its time by the clock from the same second, but is no
+/// handler of the request.
+#[test]
+fn an_endpoint_shares_the_second_of_its_request() {
+    let watcher = Plugin {
+        id: "beta/watch",
+        events: &["request.received", "response.answering"],
+        ..counter("beta/watch")
+    };
+    let gave = Invocation {
+        spent: Spent {
+            processor: Duration::ZERO,
+            clock: Duration::from_millis(900),
+        },
+        ..replied("{}", b"")
+    };
+    let bus = serving(
+        bus(&[SHOP, watcher], FakeSandbox::default()),
+        replying([gave]),
+    );
+    call(&bus);
+    let second = Duration::from_secs(1);
+    assert_eq!(bus.endpoint_sandbox().unwrap().clocks(), [second]);
+    assert_eq!(bus.sandbox().clocks(), [second, second / 10]);
+    let counted = bus.metrics().recorded();
+    assert!(
+        !counted
+            .iter()
+            .any(|one| one.name == "whisper.extension.delays")
+    );
 }

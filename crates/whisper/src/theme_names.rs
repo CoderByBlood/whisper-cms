@@ -110,6 +110,8 @@ fn tell(args: &ThemeNamesArgs, metrics: &impl Metrics) -> Result<Done, Refusal> 
         markup: &Markdown,
         built_in: &crate::serve::PAGES,
         media: &media(&place),
+        icon: None,
+        kept_out: false,
     };
     let manifest = theme.as_ref().map(|theme| &theme.manifest);
     let asked = (args.address.as_str(), Timestamp::now());

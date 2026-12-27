@@ -32,7 +32,7 @@ use domain::html::{Anchor, KeptUse, OutlineEntry, RenderedContent};
 use domain::media::{
     Alt, Attachments, Gallery, LibraryName, LocalFacts, MediaText, Medium, PictureSize,
 };
-use domain::policy::IdentityName;
+use domain::policy::{ExtensionId, IdentityName};
 use domain::redirect::{Declared, Destination, Holder, StoredRedirect};
 use domain::repository::{CommitId, RepositoryPath};
 use domain::search::Language;
@@ -45,6 +45,7 @@ use super::ports::{
 };
 use crate::configuration::{Key, Node, Position, Value};
 use crate::content::fields::{field_value, written};
+use crate::discovery::{Made, StoredFile};
 
 /// The version of the record layout below; part of `INDEX_SCHEMA_VERSION`.
 const RECORD_VERSION: u8 = 7;
@@ -859,6 +860,100 @@ fn damaged(reason: &str) -> IndexError {
 /// A record being written.
 struct Record(Vec<u8>);
 
+/// The record of a file of the sitemap: the fingerprint of its text, then how long that is. The text is stored
+/// apart, in pieces.
+///
+/// ```
+/// # use application::discovery::StoredFile;
+/// # use application::index::{decode_sitemap_file, encode_sitemap_file};
+/// # use domain::configuration::Fingerprint;
+/// let file = StoredFile {
+///     tag: Fingerprint::of(b"<urlset/>"),
+///     length: 9,
+/// };
+/// assert_eq!(decode_sitemap_file(&encode_sitemap_file(&file)), Ok(file));
+/// ```
+#[must_use]
+pub fn encode_sitemap_file(file: &StoredFile) -> Vec<u8> {
+    let mut record = Record(vec![RECORD_VERSION]);
+    record.0.extend_from_slice(file.tag.as_bytes());
+    record.0.extend_from_slice(&file.length.to_le_bytes());
+    record.0
+}
+
+/// The file that [`encode_sitemap_file`] wrote.
+///
+/// # Errors
+///
+/// [`IndexError::Damaged`] for bytes it did not write.
+pub fn decode_sitemap_file(bytes: &[u8]) -> Result<StoredFile, IndexError> {
+    let mut reader = Reader(bytes);
+    reader.version()?;
+    let tag = Fingerprint::from_bytes(reader.array()?);
+    let length = u64::from_le_bytes(reader.array()?);
+    reader.end().map(|()| StoredFile { tag, length })
+}
+
+/// The record of what a sitemap was made from.
+///
+/// ```
+/// # use application::discovery::Made;
+/// # use application::index::{decode_made, encode_made};
+/// # use domain::configuration::Fingerprint;
+/// let made = Made {
+///     key: Fingerprint::of(b"a site"),
+///     at: jiff::Timestamp::UNIX_EPOCH,
+///     until: None,
+///     entries: 3,
+///     without: Vec::new(),
+/// };
+/// assert_eq!(decode_made(&encode_made(&made)), Ok(made));
+/// ```
+#[must_use]
+pub fn encode_made(made: &Made) -> Vec<u8> {
+    let mut record = Record(vec![RECORD_VERSION]);
+    record.0.extend_from_slice(made.key.as_bytes());
+    record.instant(made.at);
+    record.byte(u8::from(made.until.is_some()));
+    if let Some(until) = made.until {
+        record.instant(until);
+    }
+    record.0.extend_from_slice(&made.entries.to_le_bytes());
+    record.length(made.without.len());
+    for (extension, reason) in &made.without {
+        record.text(&extension.to_string());
+        record.text(reason);
+    }
+    record.0
+}
+
+/// What [`encode_made`] wrote.
+///
+/// # Errors
+///
+/// [`IndexError::Damaged`] for bytes it did not write.
+pub fn decode_made(bytes: &[u8]) -> Result<Made, IndexError> {
+    let mut reader = Reader(bytes);
+    reader.version()?;
+    let key = Fingerprint::from_bytes(reader.array()?);
+    let at = reader.instant()?;
+    let until = reader.flag()?.then(|| reader.instant()).transpose()?;
+    let entries = u64::from_le_bytes(reader.array()?);
+    let without = (0..reader.length()?)
+        .map(|_| {
+            let extension = ExtensionId::parse(reader.text()?).map_err(invalid)?;
+            Ok((extension, reader.text()?.to_owned()))
+        })
+        .collect::<Result<Vec<_>, IndexError>>()?;
+    reader.end().map(|()| Made {
+        key,
+        at,
+        until,
+        entries,
+        without,
+    })
+}
+
 impl Record {
     /// `fields`: their count, then each name and value, by name.
     fn fields(&mut self, fields: &Fields) {
@@ -1133,6 +1228,15 @@ impl<'a> Reader<'a> {
     fn array<const N: usize>(&mut self) -> Result<[u8; N], IndexError> {
         self.take(N)
             .map(|bytes| <[u8; N]>::try_from(bytes).unwrap_or([0; N]))
+    }
+
+    /// Reads the version of the record, which is the present one.
+    fn version(&mut self) -> Result<(), IndexError> {
+        if self.byte()? == RECORD_VERSION {
+            Ok(())
+        } else {
+            Err(damaged("unknown record version"))
+        }
     }
 
     fn end(&self) -> Result<(), IndexError> {

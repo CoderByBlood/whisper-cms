@@ -82,6 +82,7 @@ impl Plugin {
             name: name.to_owned(),
             site: None,
             moment: None,
+            kept_out: false,
             secrets: Vec::new(),
             grants: None,
             scripts: Vec::new(),
@@ -100,6 +101,7 @@ pub struct Test {
     name: String,
     site: Option<PathBuf>,
     moment: Option<String>,
+    kept_out: bool,
     secrets: Vec<(String, String)>,
     grants: Option<Vec<String>>,
     scripts: Vec<String>,
@@ -124,6 +126,14 @@ impl Test {
     #[must_use]
     pub fn moment(mut self, moment: &str) -> Self {
         self.moment = Some(moment.to_owned());
+        self
+    }
+
+    /// Shows the site as one that keeps search engines out, such as a preview: a theme finds that in
+    /// `discovery.robots`.
+    #[must_use]
+    pub const fn kept_out(mut self) -> Self {
+        self.kept_out = true;
         self
     }
 
@@ -203,6 +213,9 @@ impl Test {
         if let Some(moment) = &self.moment {
             let _ = writeln!(text, "moment = {moment}");
         }
+        if self.kept_out {
+            text.push_str("kept_out = true\n");
+        }
         if !self.secrets.is_empty() {
             let _ = writeln!(text, "secrets = {}", table(&self.secrets));
         }
@@ -279,7 +292,7 @@ impl Step {
     fn of(send: &str, inputs: Vec<(&str, String)>) -> Self {
         Self {
             key: "send",
-            of: send.to_owned(),
+            of: quoted(send),
             inputs: inputs
                 .into_iter()
                 .map(|(key, value)| (key.to_owned(), value))
@@ -317,6 +330,28 @@ impl Step {
         Self {
             key: "call",
             ..Self::of(address, vec![("method", quoted(method))])
+        }
+    }
+
+    /// The questions about the sitemap of the test's [site](Test::site), as when a server writes it: what the
+    /// extension leaves out, and what it adds. For a theme and a plugin.
+    #[must_use]
+    pub fn sitemap() -> Self {
+        Self {
+            key: "sitemap",
+            of: "true".to_owned(),
+            ..Self::of("", Vec::new())
+        }
+    }
+
+    /// The question what robots.txt says because of what the extension declares about crawlers. The rules of the
+    /// owner are those of the test's [site](Test::site), if it has one. For a theme and a plugin.
+    #[must_use]
+    pub fn robots() -> Self {
+        Self {
+            key: "robots",
+            of: "true".to_owned(),
+            ..Self::of("", Vec::new())
         }
     }
 
@@ -427,6 +462,13 @@ impl Step {
         self.with("during", quoted(event))
     }
 
+    /// That the page shows the item at `address` of the test's [site](Test::site), such as `/soup/`, for
+    /// [`Self::content`], [`Self::answering`], and an event of another plugin during these.
+    #[must_use]
+    pub fn shows(self, address: &str) -> Self {
+        self.with("shows", quoted(address))
+    }
+
     /// Whether all of the body was sent.
     #[must_use]
     pub fn complete(self, complete: bool) -> Self {
@@ -459,7 +501,7 @@ impl Step {
     }
 
     fn to_file(&self) -> String {
-        let mut text = format!("\n[[test.step]]\n{} = {}\n", self.key, quoted(&self.of));
+        let mut text = format!("\n[[test.step]]\n{} = {}\n", self.key, self.of);
         for (key, value) in &self.inputs {
             let _ = writeln!(text, "{key} = {value}");
         }
@@ -572,6 +614,10 @@ pub struct Expect {
     content_type: Option<String>,
     content: Option<String>,
     content_file: Option<String>,
+    adds: Option<Vec<String>>,
+    leaves_out: Option<Vec<String>>,
+    not_added: Option<Vec<(String, u64)>>,
+    robots: Option<Vec<String>>,
 }
 
 impl Expect {
@@ -833,6 +879,56 @@ impl Expect {
         self
     }
 
+    /// That `address`, such as `/shop/`, is in the sitemap because of the extension; all such addresses are
+    /// compared together, in any order.
+    #[must_use]
+    pub fn adds(mut self, address: &str) -> Self {
+        self.adds.get_or_insert_with(Vec::new).push(quoted(address));
+        self
+    }
+
+    /// That no address is in the sitemap because of the extension.
+    #[must_use]
+    pub fn adds_nothing(mut self) -> Self {
+        self.adds = Some(Vec::new());
+        self
+    }
+
+    /// That `address`, such as `/thanks/`, is not in the sitemap because of the extension; all such addresses
+    /// are compared together, in any order.
+    #[must_use]
+    pub fn leaves_out(mut self, address: &str) -> Self {
+        self.leaves_out
+            .get_or_insert_with(Vec::new)
+            .push(quoted(address));
+        self
+    }
+
+    /// That the extension leaves nothing out of the sitemap.
+    #[must_use]
+    pub fn leaves_nothing_out(mut self) -> Self {
+        self.leaves_out = Some(Vec::new());
+        self
+    }
+
+    /// That `count` addresses that it adds are not in the sitemap for `reason`, such as `nothing`; for those
+    /// not named, none.
+    #[must_use]
+    pub fn not_added(mut self, reason: &str, count: u64) -> Self {
+        self.not_added
+            .get_or_insert_with(Vec::new)
+            .push((reason.to_owned(), count));
+        self
+    }
+
+    /// That robots.txt has exactly these `lines` because of the extension: first those for all crawlers, such as
+    /// `Disallow: /cart/`, and then for each crawler with a name its `User-agent` and its own.
+    #[must_use]
+    pub fn robots(mut self, lines: &[&str]) -> Self {
+        self.robots = Some(lines.iter().map(|line| quoted(line)).collect());
+        self
+    }
+
     fn to_table(&self) -> String {
         let counts = |counts: &[(String, u64)]| {
             let pairs: Vec<(String, String)> = counts
@@ -890,6 +986,10 @@ impl Expect {
             ("type", self.content_type.as_deref().map(quoted)),
             ("content", self.content.as_deref().map(quoted)),
             ("content_file", self.content_file.as_deref().map(quoted)),
+            ("adds", self.adds.as_ref().map(list)),
+            ("leaves_out", self.leaves_out.as_ref().map(list)),
+            ("not_added", self.not_added.as_deref().map(counts)),
+            ("robots", self.robots.as_ref().map(list)),
         ]
         .into_iter()
         .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))

@@ -8,6 +8,7 @@ pub mod certificates;
 pub mod components;
 pub mod configuration;
 pub mod content;
+pub mod discovery;
 pub mod extensions;
 pub mod feeds;
 pub mod index;

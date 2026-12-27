@@ -13,13 +13,17 @@ pub enum Capability {
     CallServices,
     /// To send events to other plugins (specs/081-plugin-events FR-020).
     EmitEvents,
+    /// To decide what the sitemap has, and to forbid crawlers what they may read
+    /// (specs/038-sitemaps-discovery research R4, R10).
+    GuideCrawlers,
     /// To write lines to the site's log.
     Log,
     /// To receive the events of visitors' requests (specs/022-event-bus-phases research R3).
     ObserveRequests,
     /// To propose changes to answers, for plugins (specs/026-plugin-response-proposals FR-002).
     ProposeResponses,
-    /// To ask for published content, for themes (specs/025-theme-runtime research R7).
+    /// To ask for published content (specs/025-theme-runtime research R7), for plugins too
+    /// (specs/038-sitemaps-discovery research R6).
     ReadContent,
     /// To read the settings that the site gives it (specs/029-extension-configuration FR-015).
     ReadSettings,
@@ -38,6 +42,7 @@ impl Capability {
         Self::AddScripts,
         Self::CallServices,
         Self::EmitEvents,
+        Self::GuideCrawlers,
         Self::Log,
         Self::ObserveRequests,
         Self::ProposeResponses,
@@ -59,6 +64,7 @@ impl Capability {
             Self::ProposeResponses => "propose-responses",
             Self::AddScripts => "add-scripts",
             Self::EmitEvents => "emit-events",
+            Self::GuideCrawlers => "guide-crawlers",
             Self::ServeEndpoints => "serve-endpoints",
             Self::ServeMedia => "serve-media",
             Self::CallServices => "call-services",
@@ -92,6 +98,7 @@ impl Capability {
             Self::ProposeResponses => Some("whispercms:response"),
             Self::AddScripts => Some("whispercms:script"),
             Self::EmitEvents => Some("whispercms:plugin-events"),
+            Self::GuideCrawlers => Some("whispercms:sitemap"),
             Self::ServeEndpoints => Some("whispercms:endpoint"),
             Self::CallServices => Some("whispercms:services"),
             Self::WaitForServices => Some("whispercms:services-wait"),
@@ -109,6 +116,10 @@ impl Capability {
             }
             Self::EmitEvents => {
                 "send events to other plugins, which can tell them about visitors' requests"
+            }
+            Self::GuideCrawlers => {
+                "add addresses to the sitemap, leave addresses out of it, and tell crawlers what not to \
+                 read, which decides what search engines find"
             }
             Self::ReadContent => "read all published content of the site",
             Self::ReadSettings => {

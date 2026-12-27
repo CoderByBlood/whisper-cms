@@ -13,6 +13,7 @@ use domain::template::TemplateLanguage;
 
 use super::accepts::accepts;
 use super::components::components;
+use super::crawlers::crawlers;
 use super::declared_endpoints::endpoints;
 use super::declared_services::services;
 use super::offered::{templates, widgets};
@@ -224,6 +225,13 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         summary: "How it makes the addresses of [media with a service](media.md), with the settings below; plugins only.",
     },
     Field {
+        name: "discovery",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "What [crawlers may not read](#tell-crawlers-what-not-to-read) because of it, with the settings below.",
+    },
+    Field {
         name: "accepts.status",
         kind: FieldKind::Boolean,
         required: false,
@@ -430,13 +438,10 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         &mut problems,
     );
     let (capabilities, scripts) = capabilities.unzip();
-    let events = take(
-        Some(handled(&walk, kind, capabilities.as_ref())),
-        &mut problems,
-    );
-    let emits = emits(&walk, kind, capabilities.as_ref(), &mut problems);
-    let listens = listens(&walk, kind, id.as_ref(), &mut problems);
     let (own, asked) = (id.as_ref(), capabilities.as_ref());
+    let events = take(Some(handled(&walk, kind, asked)), &mut problems);
+    let emits = emits(&walk, kind, asked, &mut problems);
+    let listens = listens(&walk, kind, own, &mut problems);
     let endpoints = endpoints(&walk, kind, own, asked, &mut problems);
     let services = services(&walk, kind, own, asked, &mut problems);
     let settings = settings(&walk, asked, &mut problems);
@@ -448,9 +453,10 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         &mut problems,
     );
     let templates = take(Some(templates(&walk, kind)), &mut problems);
-    let widgets = widgets(&walk, kind, capabilities.as_ref(), &mut problems);
+    let widgets = widgets(&walk, kind, asked, &mut problems);
     let components = components(&walk, kind, own, &mut problems);
     let media = media(&walk, kind, asked, &mut problems);
+    let crawlers = crawlers(&walk, kind, asked, &mut problems);
     let accepts = take(Some(accepts(&walk, kind)), &mut problems);
     let place = |setting| walk.leaf(setting).map(|leaf| leaf.node.position);
     let required = id
@@ -480,6 +486,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.widgets = widgets.unwrap_or_default();
             manifest.components = components.unwrap_or_default();
             manifest.media = media;
+            manifest.crawlers = crawlers.unwrap_or_default();
             manifest.accepts = accepts.unwrap_or_default();
             manifest
         });

@@ -40,8 +40,10 @@ pub enum ProblemCode {
     /// The values of an extension's settings take more than they may
     /// (specs/029-extension-configuration).
     SettingsTooLarge,
-    /// A settings file is for an environment that the site does not have.
+    /// A settings file is for an environment that the site does not have, or a setting names one.
     UnknownEnvironment,
+    /// It is not clear which environment search engines may list (specs/038-sitemaps-discovery).
+    NoPublicEnvironment,
     /// A setting has the wrong kind of value.
     WrongType,
     /// A setting's value breaks its rule.
@@ -380,6 +382,7 @@ impl ProblemCode {
             Self::TooManySettings => "too-many-settings",
             Self::SettingsTooLarge => "settings-too-large",
             Self::UnknownEnvironment => "unknown-environment",
+            Self::NoPublicEnvironment => "no-public-environment",
             Self::WrongType => "wrong-type",
             Self::InvalidValue => "invalid-value",
             Self::DuplicateBranch => "duplicate-branch",

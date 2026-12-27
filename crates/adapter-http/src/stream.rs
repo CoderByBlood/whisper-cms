@@ -1,8 +1,7 @@
 //! Sending a file in pieces, each read on a blocking thread, so that a file of any size takes the
 //! memory of two pieces and never holds back other visitors.
 
-use std::io::{self, Read, Seek, SeekFrom};
-use std::ops::Range;
+use std::io::{self, Read};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, ready};
@@ -43,6 +42,13 @@ impl Sizes {
         most: 32 * 1024,
     };
 
+    /// For the files of the sitemap, which are small: larger pieces would only take more memory of each thread
+    /// that reads one.
+    pub(crate) const SITEMAP: Self = Self {
+        first: 16 * 1024,
+        most: 16 * 1024,
+    };
+
     /// Those from the next piece on.
     fn next(self) -> Self {
         let first = self.most.min(self.first * 2);
@@ -74,17 +80,14 @@ enum Next<F> {
     Reading(JoinHandle<io::Result<(Bytes, F)>>),
 }
 
-impl<F: Read + Seek + Send + 'static> Pieces<F> {
-    /// The `bytes` of `file`, of which the first piece is read at once. Blocks.
-    pub(crate) fn read(mut file: F, bytes: &Range<u64>, sizes: Sizes) -> io::Result<Self> {
-        let left = bytes.end.saturating_sub(bytes.start);
-        file.seek(SeekFrom::Start(bytes.start))
-            .and_then(|_| piece(file, left, sizes.first))
-            .map(|(piece, file)| Self {
-                left,
-                sizes: sizes.next(),
-                next: Some(Next::Read(piece, file)),
-            })
+impl<F: Read + Send + 'static> Pieces<F> {
+    /// The next `left` bytes of `file`, of which the first piece is read at once. Blocks.
+    pub(crate) fn read(file: F, left: u64, sizes: Sizes) -> io::Result<Self> {
+        piece(file, left, sizes.first).map(|(piece, file)| Self {
+            left,
+            sizes: sizes.next(),
+            next: Some(Next::Read(piece, file)),
+        })
     }
 
     /// Gives the next piece, and starts to read the one after it.
@@ -240,7 +243,7 @@ fn file_cut_short(error: &io::Error) {
     tracing::error!(error, "a file could not be read to its end");
 }
 
-impl<F: Read + Seek + Send + 'static, P: RequestPhases> Body for AnswerBody<F, P> {
+impl<F: Read + Send + 'static, P: RequestPhases> Body for AnswerBody<F, P> {
     type Data = Bytes;
     type Error = io::Error;
 

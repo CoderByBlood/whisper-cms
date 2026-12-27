@@ -71,8 +71,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Static Dispatch:** Ports are consumed through generics resolved at compile time; `dyn` is used only where static dispatch is impossible, and every use is on a reviewed allowlist.
 - **Async and Streaming I/O:** Non-blocking request handling and streaming transformations.
 - **Pay-for-What-You-Use:** Optional features compiled conditionally; unused modules incur no cost. With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
-- **Limits for Extensions:** An invocation may take 20 million units of work, 100 ms, and 16 MiB of memory, and 16 run at once, so together they never take more than 256 MiB (AD-078). A loaded extension of ordinary code keeps about the size of its module in memory.
-- **Budget of a Request:** The handlers of a request's events share 40 million units and 50 ms before it is answered, in equal shares, so 20 handlers that use all they may delay an answer by at most 50 ms; `response.sent` has a budget of the same size of its own, after the answer (AD-081). A site without subscriptions to requests' events gathers nothing for them: it costs under 2 % (timing test `events_timing`, benchmark `extensions/dispatch`).
+- **Limits for Extensions:** An invocation may take 20 million units of work, 100 ms of processor time, 1 s by the clock, and 16 MiB of memory, and 16 run at once, so together they never take more than 256 MiB (AD-078, AD-158). A loaded extension of ordinary code keeps about the size of its module in memory.
+- **Budget of a Request:** The handlers of a request's events share 40 million units and 50 ms of processor time before it is answered, in equal shares, however many they are. When they take longer by the clock, as the computer is busy, they go on, and the log warns; after 1 s they end, which is nobody's failure (AD-158); `response.sent` has a budget of the same size of its own, after the answer (AD-081). A site without subscriptions to requests' events gathers nothing for them: it costs under 2 % (timing test `events_timing`, benchmark `extensions/dispatch`).
 - **Sandbox Boundary Cost:**
   - Modules are validated and prepared at startup, so per-request work is limited to running handlers.
   - Extensions exchange small typed values and descriptors with the host; bulk and streaming work stays in the host.
@@ -185,6 +185,11 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Erasure deletes them from the operational store without rewriting Git history.
   - Approved comments are committed with only their approved text and a pseudonymous submitter identifier; display data is joined from the operational store when rendering.
 
+- **Discovery:**
+  - What is hidden changes nothing: neither the entries of the sitemap, nor their number, their dates, or its version. It passes the same `Visitors` as every page.
+  - The sitemap is written when something changes that it depends on, never because of a request or a restart (AD-153). Its key is a fingerprint of the commit's content, the configuration, the extensions with their settings and grants, and what visitors see.
+  - One environment is public. All others ask search engines to stay away, without a setting (AD-154). This is no protection, and the guide says so.
+  - Extensions decide about entries, and never write a file (AD-155). One that fails has decided nothing.
 - **Media:**
   - A medium is a file in the site's `media/`, a medium of a library, or an `https://` address, in the text, the front matter, a field, a component, or a setting of an extension. One rule reads them all (`domain::media`).
   - Every picture has a text, or is said to be decorative. One that is neither is an error of `whisper validate`, with its line and column (AD-151). Themes get the text with the picture, and the filter `picture` writes both.

@@ -454,10 +454,12 @@ the services and extensions. *(IX)*
 
 ### 38. Sitemaps, robots.txt, and discovery metadata
 
-**Status:** Planned
+**Status:** Implemented — specs/038-sitemaps-discovery/
 
 Provide an XML sitemap, robots.txt, a site icon, and canonical and discovery metadata that themes
-render. These match what WordPress core provides.
+render. These match what WordPress core provides. The sitemap is written when something it depends
+on changes, and stored in the content index. Plugins can read published content, for the pages they
+propose changes to, at their endpoints, and to filter the sitemap by code.
 
 ### 39. Live content updates
 

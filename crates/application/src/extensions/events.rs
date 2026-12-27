@@ -1,13 +1,17 @@
 //! Dispatching events to the extensions that subscribe to them, and the phases of a request
 //! (specs/022-event-bus-phases research R7 to R10).
 
+mod filtering;
+mod time;
+
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use domain::extension::{
     Capability, Ending, Event, EventName, HostCall, InvocationLimits, RequestBudget, Subscriptions,
+    Voice, Warning,
 };
 use domain::feed::FeedFormat;
 use domain::plugin_event::PluginEventName;
@@ -15,27 +19,34 @@ use domain::policy::ExtensionId;
 use domain::repository::CommitId;
 use domain::service::{ServiceAnswer, Turn};
 
+pub(super) use filtering::decision;
+pub(super) use filtering::unanswered;
+pub use filtering::{Filtering, Unanswered};
+use time::RequestTime;
+
 use super::emitting::{Emitted, Plan};
 use super::endpoints::{self, EndpointAsked, EndpointOutcome, Registered};
 use super::handing::{Around, Handing};
-use super::invoke::{tell_not_called, tell_too_little};
+use super::invoke::{milliseconds, tell_not_called, tell_too_little};
 use super::matching::{Unfit, settle};
 use super::outbound::{
     Due, Ended, HandlerPlace, NoPlace, NoServices, Origin, Outbound, ServiceCaller, Turned,
 };
+use super::reading::{NoReading, Reading, Reads};
 use super::waits::{Reach, Waits};
 use super::{
     Call, During, ExtensionStates, Invocation, InvokePorts, Judged, LoadedExtension,
-    LoadedExtensions, OutcomeCall, Sandbox, invoke_judged,
+    LoadedExtensions, OutcomeCall, Sandbox, Spent, invoke_judged,
 };
 use crate::configuration::walk::shown_up_to;
+use crate::content::Asked;
 use crate::proposals::{
     BeforePage, Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing, RequestTrace,
 };
-use crate::serving::FoundItem;
+use crate::serving::{AnswerError, FoundItem};
 use crate::telemetry::catalogue::{
-    EVENTS_EMITTED, EXTENSION_DISPATCH_DURATION, EXTENSION_HANDLED, PROPOSALS, SERVICE_CALLS,
-    SERVICE_DURATION, SERVICE_HELD, SERVICE_REPEATS, SERVICE_WAITING,
+    EVENTS_EMITTED, EXTENSION_DELAYS, EXTENSION_DISPATCH_DURATION, EXTENSION_HANDLED, PROPOSALS,
+    SERVICE_CALLS, SERVICE_DURATION, SERVICE_HELD, SERVICE_REPEATS, SERVICE_WAITING,
 };
 use crate::telemetry::{Label, Metrics};
 
@@ -214,8 +225,8 @@ pub struct Applied<S>(S);
 ///
 /// ```
 /// use application::extensions::{
-///     AnswerFacts, EndpointAsked, EndpointOutcome, Registered, RequestFacts, RequestPhases,
-///     SentFacts, TraceHeaders,
+///     AnswerFacts, EndpointAsked, EndpointOutcome, NoReading, Reading, Registered, RequestFacts,
+///     RequestPhases, SentFacts, TraceHeaders,
 /// };
 /// use application::extensions::outbound::HandlerPlace;
 /// use application::proposals::{BeforePage, Made};
@@ -234,7 +245,7 @@ pub struct Applied<S>(S);
 ///     ) -> u8 {
 ///         1
 ///     }
-///     fn proposing(&self, state: &mut u8) -> BeforePage {
+///     fn proposing(&self, state: &mut u8, _: &impl Reading) -> BeforePage {
 ///         *state += 1;
 ///         BeforePage::default()
 ///     }
@@ -246,10 +257,11 @@ pub struct Applied<S>(S);
 ///         _: &mut u8,
 ///         _: EndpointAsked,
 ///         _: &mut impl HandlerPlace,
+///         _: &impl Reading,
 ///     ) -> EndpointOutcome {
 ///         EndpointOutcome::Busy
 ///     }
-///     fn answering(&self, state: &mut u8, _: impl FnOnce() -> AnswerFacts) {
+///     fn answering(&self, state: &mut u8, _: impl FnOnce() -> AnswerFacts, _: &impl Reading) {
 ///         *state += 1;
 ///     }
 ///     fn applying(&self, state: &mut u8, _: Made<'_>) -> TraceHeaders {
@@ -267,8 +279,9 @@ pub struct Applied<S>(S);
 /// let phases = Counted::default();
 /// let sent = SentFacts { status: 200, bytes: 0, complete: true, time: Default::default() };
 /// let observed = phases.observe(None, || unreachable!("not asked for"));
-/// let (proposed, before) = phases.propose(observed);
-/// let (answered, page) = phases.answer(proposed, || "page", |_| unreachable!("nor this"));
+/// let (proposed, before) = phases.propose(observed, &NoReading);
+/// let facts = |_: &&str| unreachable!("nor this");
+/// let (answered, page) = phases.answer(proposed, || "page", facts, &NoReading);
 /// let (applied, trace) = phases.apply(answered, Made::Other);
 /// phases.finalize(applied, sent);
 /// assert_eq!((page, before, trace), ("page", BeforePage::default(), vec![]));
@@ -277,21 +290,21 @@ pub struct Applied<S>(S);
 /// No phase can be skipped (specs/022-event-bus-phases FR-009): not `propose`,
 ///
 /// ```compile_fail,E0308
-/// # use application::extensions::{AnswerFacts, RequestPhases};
+/// # use application::extensions::{AnswerFacts, NoReading, RequestPhases};
 /// fn skipping<P: RequestPhases>(phases: &P, facts: fn(&()) -> AnswerFacts) {
 ///     let observed = phases.observe(None, || unreachable!("not asked for"));
-///     let answered = phases.answer(observed, || (), facts);
+///     let answered = phases.answer(observed, || (), facts, &NoReading);
 /// }
 /// ```
 ///
 /// and not `answer`, in which the theme answers (specs/025-theme-runtime research R10),
 ///
 /// ```compile_fail,E0308
-/// # use application::extensions::RequestPhases;
+/// # use application::extensions::{NoReading, RequestPhases};
 /// # use application::proposals::Made;
 /// fn skipping<P: RequestPhases>(phases: &P) {
 ///     let observed = phases.observe(None, || unreachable!("not asked for"));
-///     let (proposed, _) = phases.propose(observed);
+///     let (proposed, _) = phases.propose(observed, &NoReading);
 ///     let applied = phases.apply(proposed, Made::Other);
 /// }
 /// ```
@@ -301,12 +314,14 @@ pub struct Applied<S>(S);
 ///
 /// ```compile_fail,E0308
 /// # use application::extensions::outbound::NoPlace;
-/// # use application::extensions::{AnswerFacts, EndpointAsked, EndpointOutcome, RequestPhases};
+/// # use application::extensions::{
+/// #     AnswerFacts, EndpointAsked, EndpointOutcome, NoReading, RequestPhases,
+/// # };
 /// # type Facts = fn(&EndpointOutcome) -> AnswerFacts;
 /// fn skipping<P: RequestPhases>(phases: &P, asked: EndpointAsked, facts: Facts) {
 ///     let observed = phases.observe(None, || unreachable!("not asked for"));
 ///     let place = &mut NoPlace;
-///     let answered = phases.endpoint(observed, asked, place, |outcome| outcome, facts);
+///     let answered = phases.endpoint(observed, asked, place, (|outcome| outcome, facts), &NoReading);
 /// }
 /// ```
 ///
@@ -329,26 +344,33 @@ pub trait RequestPhases: Send + Sync + 'static {
         facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>),
     ) -> Self::State;
 
-    /// Runs the handlers that see the request before it is answered. Gives what the visitor gets
-    /// instead of the page, if they proposed such and the theme accepts it, and the entries that they add to
-    /// its menus.
-    fn proposing(&self, state: &mut Self::State) -> BeforePage;
+    /// Runs the handlers that see the request before it is answered, which may look for published content in
+    /// `reading`. Gives what the visitor gets instead of the page, if they proposed such and the theme accepts it, and
+    /// the entries that they add to its menus.
+    fn proposing(&self, state: &mut Self::State, reading: &impl Reading) -> BeforePage;
 
     /// The endpoints that are registered, which do not change.
     fn endpoints(&self) -> &Registered;
 
     /// Runs the handler of the endpoint that was `asked`, and tells of the events that it emitted.
-    /// The handler has `place`, and gives it back while it waits for a service.
+    /// The handler has `place`, and gives it back while it waits for a service. It may look for published content in
+    /// `reading`.
     fn serving(
         &self,
         state: &mut Self::State,
         asked: EndpointAsked,
         place: &mut impl HandlerPlace,
+        reading: &impl Reading,
     ) -> EndpointOutcome;
 
     /// Runs the handlers that see the answer before it is sent, which `answer` gives if it is
-    /// needed.
-    fn answering(&self, state: &mut Self::State, answer: impl FnOnce() -> AnswerFacts);
+    /// needed. They may look for published content in `reading`.
+    fn answering(
+        &self,
+        state: &mut Self::State,
+        answer: impl FnOnce() -> AnswerFacts,
+        reading: &impl Reading,
+    );
 
     /// Applies what was proposed to the answer, which was `made`, before anything of it is sent.
     /// Gives the headers to send that show what became of the request.
@@ -376,9 +398,13 @@ pub trait RequestPhases: Send + Sync + 'static {
 
     /// The phase `propose`, after `observe`. Gives also what the page is made with, or what is answered
     /// instead of it.
-    fn propose(&self, observed: Observed<Self::State>) -> (Proposed<Self::State>, BeforePage) {
+    fn propose(
+        &self,
+        observed: Observed<Self::State>,
+        reading: &impl Reading,
+    ) -> (Proposed<Self::State>, BeforePage) {
         let Observed(mut state) = observed;
-        let before = self.proposing(&mut state);
+        let before = self.proposing(&mut state, reading);
         (Proposed(state), before)
     }
 
@@ -388,10 +414,11 @@ pub trait RequestPhases: Send + Sync + 'static {
         proposed: Proposed<Self::State>,
         make: impl FnOnce() -> R,
         facts: impl FnOnce(&R) -> AnswerFacts,
+        reading: &impl Reading,
     ) -> (Answered<Self::State>, R) {
         let Proposed(mut state) = proposed;
         let answer = make();
-        self.answering(&mut state, || facts(&answer));
+        self.answering(&mut state, || facts(&answer), reading);
         (Answered(state), answer)
     }
 
@@ -403,12 +430,15 @@ pub trait RequestPhases: Send + Sync + 'static {
         proposed: Proposed<Self::State>,
         asked: EndpointAsked,
         place: &mut impl HandlerPlace,
-        make: impl FnOnce(EndpointOutcome) -> R,
-        facts: impl FnOnce(&R) -> AnswerFacts,
+        (make, facts): (
+            impl FnOnce(EndpointOutcome) -> R,
+            impl FnOnce(&R) -> AnswerFacts,
+        ),
+        reading: &impl Reading,
     ) -> (Answered<Self::State>, R) {
         let Proposed(mut state) = proposed;
-        let answer = make(self.serving(&mut state, asked, place));
-        self.answering(&mut state, || facts(&answer));
+        let answer = make(self.serving(&mut state, asked, place, reading));
+        self.answering(&mut state, || facts(&answer), reading);
         (Answered(state), answer)
     }
 
@@ -442,19 +472,25 @@ pub struct RequestEvents {
     feed: Option<FeedFormat>,
     /// What plugins proposed.
     collected: Collected,
+    /// The time that plugins took.
+    time: RequestTime,
     /// What a developer is shown, in development mode.
     trace: Option<RequestTrace>,
 }
 
 /// Where the handlers of an event run, and where their proposals go.
-struct Hearing<'a, S> {
+struct Hearing<'a, S, R> {
     sandbox: &'a S,
+    /// Where they read published content, and whether they may know what the page shows.
+    reading: (&'a R, bool),
     /// What causes the calls to services that they hand over.
     origin: Origin,
     path: &'a str,
     /// Whether the page is made.
     made: bool,
     collected: &'a mut Collected,
+    /// The time of the request, if one waits for them. Any other has that of an invocation each.
+    time: Option<&'a mut RequestTime>,
     trace: Option<&'a mut RequestTrace>,
 }
 
@@ -535,6 +571,9 @@ pub struct EventBus<S: Sandbox, T, M, X, K, C = (), V = NoServices> {
     /// Runs the handlers of endpoints, so that these and those of events never wait for each other.
     serving: Option<S>,
     registered: Registered,
+    /// Runs the handlers that decide about the sitemap, so that these never wait for the places of
+    /// others, nor others for theirs.
+    filtering: Option<S>,
     states: T,
     metrics: M,
     extensions: LoadedExtensions<S::Module, C>,
@@ -542,6 +581,8 @@ pub struct EventBus<S: Sandbox, T, M, X, K, C = (), V = NoServices> {
     /// The share of each handler of the events before an answer, and of `response.sent`.
     shares: [(u64, Duration); 2],
     began: Instant,
+    /// What the log said about all of them together.
+    voice: Mutex<Voice>,
     /// The served commit, which the system events carry.
     commit: CommitId,
     proposing: Proposing<X, K>,
@@ -580,12 +621,14 @@ where
             sandbox,
             serving: None,
             registered: Registered::default(),
+            filtering: None,
             states,
             metrics,
             proposes: extensions.loaded.iter().any(proposes),
             extensions,
             subscriptions,
             began: Instant::now(),
+            voice: Mutex::default(),
             commit,
             proposing,
             services: None,
@@ -603,12 +646,14 @@ where
             sandbox: self.sandbox,
             serving: self.serving,
             registered: self.registered,
+            filtering: self.filtering,
             states: self.states,
             metrics: self.metrics,
             extensions: self.extensions,
             subscriptions: self.subscriptions,
             shares: self.shares,
             began: self.began,
+            voice: self.voice,
             commit: self.commit,
             proposing: self.proposing,
             proposes: self.proposes,
@@ -636,6 +681,15 @@ where
         Self {
             serving: Some(sandbox),
             registered,
+            ..self
+        }
+    }
+
+    /// The same, which also asks extensions about the sitemap, in a `sandbox` of their own.
+    #[must_use]
+    pub fn with_sitemap(self, sandbox: S) -> Self {
+        Self {
+            filtering: Some(sandbox),
             ..self
         }
     }
@@ -690,10 +744,12 @@ where
     fn tell(&self, event: &Event, share: (u64, Duration)) {
         let mut hearing = Hearing {
             sandbox: &self.sandbox,
+            reading: (&NoReading, false),
             origin: Origin::first(event.name().of_a_request()),
             path: "",
             made: true,
             collected: &mut Collected::default(),
+            time: None,
             trace: None,
         };
         self.dispatch(event, share, &mut hearing);
@@ -765,10 +821,12 @@ where
             let origin = ended.origin();
             let mut hearing = Hearing {
                 sandbox,
+                reading: (&NoReading, false),
                 origin,
                 path: "",
                 made: true,
                 collected: &mut Collected::default(),
+                time: None,
                 trace: None,
             };
             let json = outcome.to_json();
@@ -810,7 +868,12 @@ where
 
     /// Runs the handlers of `event`, each with `share`, and keeps what those propose that come to
     /// their end. Then, and never while one of them runs, tells of the events that they emitted.
-    fn dispatch(&self, event: &Event, (work, time): (u64, Duration), hearing: &mut Hearing<'_, S>) {
+    fn dispatch(
+        &self,
+        event: &Event,
+        (work, time): (u64, Duration),
+        hearing: &mut Hearing<'_, S, impl Reading>,
+    ) {
         let handlers = self.subscriptions.handlers(event.name());
         if handlers.is_empty() {
             return;
@@ -827,7 +890,12 @@ where
 
     /// Tells of what was `emitted` `during` something: of each event all who may hear of
     /// it, before the next. What they emit is refused, so there is no second round.
-    fn send(&self, emitted: &Emitted<'_>, during: During, hearing: &mut Hearing<'_, S>) {
+    fn send(
+        &self,
+        emitted: &Emitted<'_>,
+        during: During,
+        hearing: &mut Hearing<'_, S, impl Reading>,
+    ) {
         let plan = Plan::of(emitted, during, &self.subscriptions);
         if plan.part.is_none() && plan.calls > 0 {
             let now = self.began.elapsed();
@@ -872,7 +940,7 @@ where
         told: Told<'_>,
         count: usize,
         calls: impl Iterator<Item = (&'a ExtensionId, Cow<'c, Call>)>,
-        hearing: &mut Hearing<'_, S>,
+        hearing: &mut Hearing<'_, S, impl Reading>,
     ) -> Vec<Emitted<'a>> {
         let span = tracing::info_span!(
             "whisper.extension.dispatch",
@@ -909,7 +977,7 @@ where
         told: Told<'_>,
         extension: (usize, &'a LoadedExtension<S::Module, C>),
         call: &Call,
-        hearing: &mut Hearing<'_, S>,
+        hearing: &mut Hearing<'_, S, impl Reading>,
     ) -> Option<Emitted<'a>> {
         let calling = Calling {
             call,
@@ -932,7 +1000,7 @@ where
         told: Told<'_>,
         (at, extension): (usize, &'a LoadedExtension<S::Module, C>),
         calling: &Calling<'_>,
-        (hearing, place): (&mut Hearing<'_, S>, &mut impl HandlerPlace),
+        (hearing, place): (&mut Hearing<'_, S, impl Reading>, &mut impl HandlerPlace),
         judge: impl FnOnce(&Invocation) -> Result<R, String>,
     ) -> (Judged<R>, Option<Emitted<'a>>) {
         let ports = InvokePorts {
@@ -948,9 +1016,6 @@ where
         let mut collector = Collector::new(&self.proposing, sources, path, so_far, declared);
         let runs = extension.as_invocable();
         let now = self.began.elapsed();
-        // How long a handler took matters for its events, and to a developer.
-        let timed = hearing.trace.is_some() || !declared.emits.is_empty();
-        let began = timed.then(Instant::now);
         let reach = self.services.as_ref().map(|services| Reach {
             outbound: &services.outbound,
             caller: &services.caller,
@@ -959,18 +1024,25 @@ where
         let outbound = reach.as_ref().map(|reach| reach.outbound);
         let mut calls = Handing::new(outbound, extension.id(), hearing.origin);
         let mut waits = Waits::new(reach, place);
+        let asked = Asked::during(call.phase());
+        let time = hearing.time.as_ref();
         let mut around = Around {
+            clock: time.map_or(Duration::MAX, |time| time.left()),
             message: calling.message,
             outcome: calling.ended.map(|(ended, json)| (ended.outcome(), json)),
             kept: &mut collector,
             calls: &mut calls,
             waits: &mut waits,
+            reads: Reads::new(hearing.reading.0, hearing.reading.1, asked),
         };
         let judge = |result: &_, _: &_| judge(result);
         let (judged, result) = invoke_judged(&ports, &runs, call, &mut around, now, judge);
-        // It is not its time that a service takes.
-        let took = began.map_or(Duration::ZERO, |began| began.elapsed());
-        let took = took.saturating_sub(waits.used());
+        let failed = around.reads.asked().failed();
+        let judged = failed.map_or(judged, |error| unread(extension.id(), told.name, error));
+        let spent = result.as_ref().map_or_else(Spent::default, |ran| ran.spent);
+        if let Some(time) = &mut hearing.time {
+            time.add(spent, told.label != ENDPOINT.label);
+        }
         count_waits(&self.metrics, waits.ended());
         let (proposals, events) = collector.into_taken();
         let end = self.began.elapsed();
@@ -982,7 +1054,7 @@ where
         }
         if let Some(trace) = &mut hearing.trace {
             let handler = (extension.id(), told.name);
-            trace.add(handler, (outcome, took), result.as_ref());
+            trace.add(handler, (outcome, spent.clock), result.as_ref());
         }
         if outcome != "completed" {
             self.emitted(events.len(), "discarded");
@@ -997,10 +1069,33 @@ where
             events,
             left: (
                 call.work.saturating_sub(work),
-                call.time.saturating_sub(took),
+                call.time.saturating_sub(spent.processor),
             ),
         });
         (judged, emitted)
+    }
+
+    /// Counts and says that the handlers of a request made its visitor wait, if they did by what is known in
+    /// `time`: the computer was busy, which is nobody's fault.
+    fn tell_late(&self, time: &mut RequestTime) {
+        if !time.turns_late() {
+            return;
+        }
+        self.metrics.add(&EXTENSION_DELAYS, 1, &[]);
+        let mut voice = self.voice.lock().unwrap_or_else(PoisonError::into_inner);
+        let (next, say) = voice.warn(Warning::Delayed, self.began.elapsed());
+        *voice = next;
+        drop(voice);
+        if say {
+            tracing::warn!(
+                milliseconds = milliseconds(time.handlers.clock),
+                processor_milliseconds = milliseconds(time.handlers.processor),
+                help = "the computer was busy with other things; if this goes on, it needs more \
+                        processors, or fewer plugins",
+                "the plugins of a request took long by the clock, and its visitor waited for them; for \
+                 a minute this is not said again"
+            );
+        }
     }
 
     /// Counts a handler of the event that is `told`, which ended as `outcome`.
@@ -1030,6 +1125,19 @@ where
     fn heard(&self, event: EventName) -> bool {
         !self.subscriptions.handlers(event).is_empty()
     }
+}
+
+/// What came of a handler of `event` of `extension` that asked for content which could not be read because of
+/// `error`. It is not to blame, but what it makes of that is of no use.
+fn unread<R>(extension: &ExtensionId, event: &str, error: &AnswerError) -> Judged<R> {
+    let reason = error.to_string();
+    tracing::error!(
+        %extension,
+        event,
+        reason,
+        "the site could not be read for an extension, and what it did then is left out"
+    );
+    Judged::Failed(Ending::Fault { reason })
 }
 
 /// `number` as a gauge takes it. None of these is ever so large that it would not be exact.
@@ -1118,23 +1226,29 @@ where
             path: request.path,
             feed,
             collected: Collected::default(),
+            time: RequestTime::default(),
             trace: self.trace(),
         }
     }
 
-    fn proposing(&self, state: &mut Self::State) -> BeforePage {
+    fn proposing(&self, state: &mut Self::State, reading: &impl Reading) -> BeforePage {
         let [share, _] = self.shares;
         for event in &state.events {
+            // Before the content is resolved, nothing is found yet.
+            let shown = event.name() == EventName::ContentResolved;
             let mut hearing = Hearing {
                 sandbox: &self.sandbox,
+                reading: (reading, shown),
                 origin: Origin::first(true),
                 path: &state.path,
                 made: false,
                 collected: &mut state.collected,
+                time: Some(&mut state.time),
                 trace: state.trace.as_mut(),
             };
             self.dispatch(event, share, &mut hearing);
         }
+        self.tell_late(&mut state.time);
         let rules = self.proposing.rules.as_ref();
         let before = state.collected.before(rules, state.feed.is_some());
         if self.proposing.mode.applies() {
@@ -1153,6 +1267,7 @@ where
         state: &mut Self::State,
         asked: EndpointAsked,
         place: &mut impl HandlerPlace,
+        reading: &impl Reading,
     ) -> EndpointOutcome {
         let EndpointAsked {
             plugin,
@@ -1172,10 +1287,12 @@ where
         // It proposes nothing, as its phase does not allow that.
         let mut hearing = Hearing {
             sandbox,
+            reading: (reading, false),
             origin: Origin::first(true),
             path: "",
             made: true,
             collected: &mut state.collected,
+            time: Some(&mut state.time),
             trace: state.trace.as_mut(),
         };
         let calling = Calling {
@@ -1200,20 +1317,28 @@ where
         }
     }
 
-    fn answering(&self, state: &mut Self::State, answer: impl FnOnce() -> AnswerFacts) {
+    fn answering(
+        &self,
+        state: &mut Self::State,
+        answer: impl FnOnce() -> AnswerFacts,
+        reading: &impl Reading,
+    ) {
         if self.heard(EventName::ResponseAnswering) {
             let answer = answer();
             let [share, _] = self.shares;
             let event = Event::answering(answer.status, state.feed, &pairs(&answer.headers));
             let mut hearing = Hearing {
                 sandbox: &self.sandbox,
+                reading: (reading, true),
                 origin: Origin::first(true),
                 path: &state.path,
                 made: true,
                 collected: &mut state.collected,
+                time: Some(&mut state.time),
                 trace: state.trace.as_mut(),
             };
             self.dispatch(&event, share, &mut hearing);
+            self.tell_late(&mut state.time);
         }
     }
 

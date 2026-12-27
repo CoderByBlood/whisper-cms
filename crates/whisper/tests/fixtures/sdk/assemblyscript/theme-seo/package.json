@@ -1,0 +1,16 @@
+{
+  "name": "theme-seo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A theme that adds its own pages to the sitemap, and leaves authors out.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/theme-seo",
+    "name": "Theme with a sitemap",
+    "kind": "theme",
+    "routes": {
+      "/shop/": "shop",
+      "/guides/{name}/": "guide"
+    }
+  }
+}

@@ -17,11 +17,13 @@ use application::content::{
 use application::markup::{
     ContentMarkup, Excess, MarkupReport, MarkupRules, Refused, RefusedHtml, Rendered, Source,
 };
+use application::media::PictureReader;
 use domain::configuration::TimeZoneName;
 use domain::content::{
     ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle, Details, Page, Post, Slug,
 };
 use domain::html::{AttributeName, ElementName, PermittedHtml};
+use domain::media::PictureSize;
 use domain::policy::IdentityName;
 use support::abs;
 use testkit::fakes::{FakeContentFiles, FakeFrontMatter, FakeMarkup, FakeMetrics};
@@ -95,7 +97,7 @@ impl Site {
         }
     }
 
-    fn check(&self, markup: &impl ContentMarkup) -> CheckedContent {
+    fn check(&self, markup: &(impl ContentMarkup + PictureReader)) -> CheckedContent {
         check_content(
             &self.files,
             Formats {
@@ -115,6 +117,8 @@ impl Site {
                 language: None,
                 components: domain::component::Components::NONE,
                 library: domain::media::Library::NONE,
+                files: domain::discovery::DiscoveryFiles::default(),
+                icon: None,
             },
             None,
         )
@@ -124,7 +128,7 @@ impl Site {
         self.problems_in(&FakeMarkup)
     }
 
-    fn problems_in(&self, markup: &impl ContentMarkup) -> Vec<Problem> {
+    fn problems_in(&self, markup: &(impl ContentMarkup + PictureReader)) -> Vec<Problem> {
         self.check(markup)
             .invalid
             .iter()
@@ -136,6 +140,12 @@ impl Site {
 
 /// A format whose bodies all hold the same.
 struct Fixed(MarkupReport);
+
+impl PictureReader for Fixed {
+    fn size(&self, beginning: &[u8]) -> Option<PictureSize> {
+        FakeMarkup.size(beginning)
+    }
+}
 
 impl ContentMarkup for Fixed {
     fn inspect(&self, _: &str, _: MarkupRules<'_>) -> MarkupReport {

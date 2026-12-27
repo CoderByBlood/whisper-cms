@@ -62,6 +62,8 @@ fn validate(
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
     )
 }
@@ -255,6 +257,8 @@ fn a_written_file_reads_back_equal_in_both_formats() {
                     language: None,
                     components: domain::component::Components::NONE,
                     library: domain::media::Library::NONE,
+                    files: domain::discovery::DiscoveryFiles::default(),
+                    icon: None,
                 },
             )
             .unwrap();
@@ -396,6 +400,8 @@ fn more_than_50_problems_are_counted_and_the_rest_omitted() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
     )
     .unwrap_err();
@@ -633,6 +639,8 @@ fn a_written_file_with_terms_reads_back_equal() {
                 language: None,
                 components: domain::component::Components::NONE,
                 library: domain::media::Library::NONE,
+                files: domain::discovery::DiscoveryFiles::default(),
+                icon: None,
             },
         )
         .unwrap();

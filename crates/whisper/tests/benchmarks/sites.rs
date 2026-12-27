@@ -91,6 +91,20 @@ impl Site {
         Ok(SiteIndex::new(folder))
     }
 
+    /// A copy of its index in a folder called `name`, to write into.
+    pub fn copied_index(&self, name: &str) -> Result<SiteIndex, String> {
+        let folder = self.folder.join(name);
+        if folder.exists() {
+            fs::remove_dir_all(&folder).map_err(text)?;
+        }
+        fs::create_dir_all(&folder).map_err(text)?;
+        for file in fs::read_dir(self.folder.join("index")).map_err(text)? {
+            let file = file.map_err(text)?;
+            fs::copy(file.path(), folder.join(file.file_name())).map_err(text)?;
+        }
+        Ok(SiteIndex::new(folder))
+    }
+
     /// Builds `index` from its commit, as `whisper rebuild-index` does.
     pub fn rebuild(
         &self,

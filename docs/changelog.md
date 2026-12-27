@@ -417,6 +417,27 @@
   `{%- include "parts/media" %}` from the new one. **If it has a copy of `templates/parts/words.html`**, add the new words `attachments`, `a-picture`, `a-sound`, and `a-video`.
 - The address that a front page had before is kept, as a redirect, also when only a page above it came or went.
 - The host interface is 0.3.14. Extensions made before run unchanged. The index has schema version 15: run `whisper rebuild-index`, or start the server.
+- **Sites have a sitemap** at `/sitemap.xml`, with everything that visitors can read and nothing else. The server writes it when something changes, stores it in the index, and only reads it for requests. `[sitemap]` in `site.toml` leaves out
+  types, taxonomies, and authors. See `docs/guide/discovery.md`.
+- **Only one environment is for search engines**: `production`, the only one, or the one that `discovery.public_environment` names. Every other one sends `X-Robots-Tag: noindex, nofollow` with each answer. **A site with several environments of
+  which none is called `production` is not valid any more** until it names its public one. `search_engines = false` keeps out all of them. `whisper serve` says at its start whether search engines may list the site.
+- **`robots.txt`** is written from `[robots]`, with rules for all crawlers and for single ones. Those for all also hold for crawlers with rules of their own.
+- **Sites have an icon**: `site.icon` names a square PNG, and `/favicon.ico` leads to it.
+- **A redirect from the address of one of these files is now an error**, unless the file is turned off.
+- **Templates have `discovery`**: `{{ discovery.head }}` writes the canonical address, what search engines may do, and the icon. The default theme, now 0.1.4, the starters, and the built-in pages have it. Run `whisper theme add` for it. **If a
+  child of the default theme has a copy of `templates/layout.html`**, add the line to its head.
+- **Plugins can read published content**, with `read-content`: the item that a page shows, others, lists, and the text of each without markup, in handlers and at endpoints.
+- **Themes and plugins can filter the sitemap and add to it**, with the function `sitemap` and `sitemap_additions`, and tell crawlers what not to read, with a declaration. Both need the new capability `guide-crawlers`. The guide has a whole SEO plugin.
+- A canonical address that a plugin proposes takes the place of the one in the page.
+- Test files can have the folder of a `site` for plugins too, the item that a page `shows`, `kept_out`, and the steps `sitemap` and `robots`.
+- `whisper validate` has the new notices `robots-elsewhere`, `later-value`, and `discovery-not-used`. `whisper address resolve` knows the new addresses.
+- The counter `whisper.theme.lookups` is now `whisper.extension.lookups`, with the label `asker`.
+- Extensions are limited by the processor time that they use, and no longer by the clock. A busy computer can no longer stop a
+  plugin that did nothing wrong, take what it adds from a page, or put it in quarantine. The limits stay: 100 milliseconds for an
+  invocation, and 50 for the handlers of a request together. When these take longer by the clock, they go on, and the log warns
+  once a minute; the new counter `whisper.extension.delays` counts such requests. All plugins that a request calls have 1 second
+  by the clock together. What is not done then ends with the new outcome `overdue`, which is no failure.
+- The host interface is 0.3.15. Extensions made before run unchanged; built themes that use `discovery` need it. The index has schema version 16: run `whisper rebuild-index`, or start the server.
 
 ## v0.0.1
 

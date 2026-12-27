@@ -8,6 +8,7 @@ use domain::address::{PageNumber, Target};
 use domain::component::Components;
 use domain::configuration::SiteConfiguration;
 use domain::content::{ContentId, ContentKind, VisibleFrom};
+use domain::discovery::SiteIcon;
 use domain::html::RenderedContent;
 use domain::media::Library;
 use domain::search::{SearchTerms, Typed};
@@ -88,6 +89,10 @@ pub struct SiteView<'a, I, K, P, M> {
     pub moment: Timestamp,
     /// Where it is read.
     pub reader: Reader,
+    /// Whether search engines are asked not to list it.
+    pub kept_out: bool,
+    /// Its icon.
+    pub icon: Option<&'a SiteIcon>,
 }
 
 /// The field of a form that holds what is searched for, on the search page.

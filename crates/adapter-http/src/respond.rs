@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use application::extensions::{AnswerFacts, Applied, RequestFacts, RequestPhases, TraceHeaders};
 use application::proposals::Made;
-use application::serving::{Answer, Answers, Place};
+use application::serving::{Answer, Answers, Finding, Place, TextFile, UNTIL_WRITTEN};
 use application::telemetry::catalogue::{
     HTTP_CONNECTIONS_REFUSED, HTTP_REQUEST_DURATION, HTTP_REQUESTS, TLS_HANDSHAKES,
 };
@@ -29,17 +29,18 @@ use tokio::task::spawn_blocking;
 
 use crate::budget::Asking;
 use crate::endpoint::{self, Call, Endpoints};
-use crate::ingress::{Admitted, Decided, Ingress, Preparing, Share, Way};
+use crate::ingress::{Admitted, Decided, Ingress, Preparing, Share, Way, X_ROBOTS_TAG};
 use crate::media::deliver;
 use crate::page::{self, Pending, Room};
 use crate::pages::{self, Page};
 use crate::server::{ANSWERING_THREADS, Asked, Port};
 use crate::stream::{AnswerBody, Content, Finish, Pieces, Sizes};
+use crate::text;
 use crate::tls::Handshake;
 
 /// What every request is answered from.
 pub(crate) struct Site<A, P, C, M> {
-    answers: Arc<A>,
+    pub(crate) answers: Arc<A>,
     /// Runs the phases of each request that is answered from the site.
     pub(crate) phases: Arc<P>,
     pub(crate) clock: C,
@@ -56,9 +57,6 @@ pub(crate) struct Site<A, P, C, M> {
     /// The places of requests that are being finalized. The others wait, without a thread.
     finalizing: Arc<Semaphore>,
 }
-
-/// Tells search engines what to do with a page.
-const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 
 /// More requests than can be unfinished at the same moment.
 const REQUESTS: u32 = u32::MAX >> 3;
@@ -156,6 +154,9 @@ pub(crate) enum Outcome {
     ThemeUnavailable,
     SearchBusy,
     FeedBusy,
+    Sitemap,
+    Robots,
+    SitemapWriting,
     Redirect,
     Media,
     NotModified,
@@ -202,6 +203,9 @@ impl Outcome {
             Self::ThemeUnavailable => "theme_unavailable",
             Self::SearchBusy => "search_busy",
             Self::FeedBusy => "feed_busy",
+            Self::Sitemap => "sitemap",
+            Self::Robots => "robots",
+            Self::SitemapWriting => "sitemap_writing",
             Self::Redirect => "redirect",
             Self::Media => "media",
             Self::NotModified => "not_modified",
@@ -367,8 +371,10 @@ where
         // Its headers, the length included, are those of the answer to `GET`.
         *answer.body_mut() = Content::Ready(Bytes::new());
     }
-    if let (Outcome::Page | Outcome::BuiltIn | Outcome::Endpoint, Content::Ready(bytes)) =
-        (outcome, answer.body_mut())
+    if let (
+        Outcome::Page | Outcome::BuiltIn | Outcome::Endpoint | Outcome::Sitemap,
+        Content::Ready(bytes),
+    ) = (outcome, answer.body_mut())
     {
         *bytes = site.room.take(std::mem::take(bytes)).await;
     }
@@ -475,7 +481,9 @@ where
     let feed = finding.as_ref().ok().and_then(|found| found.feed);
     let _place = place.filter(|_| !searching && feed.is_none());
     let observed = phases.observe(feed, || (asked(), item()));
-    let (proposed, before) = phases.propose(observed);
+    let shown = finding.as_ref().ok().and_then(Finding::shown).cloned();
+    let reading = answers.reading(shown, moment);
+    let (proposed, before) = phases.propose(observed, &reading);
     let make = || {
         let made = finding
             .and_then(|finding| answers.answer(finding, &before, asked, moment))
@@ -486,10 +494,11 @@ where
             Prepared::Other((Outcome::Failed, page.map(Content::Ready)))
         })
     };
-    let (answered, prepared) = phases.answer(proposed, make, |prepared| match prepared {
+    let told = |prepared: &Prepared<_>| match prepared {
         Prepared::Page(page) => facts(page.told(wanted)),
         Prepared::Detour(_, (_, answer)) | Prepared::Other((_, answer)) => facts(answer),
-    });
+    };
+    let (answered, prepared) = phases.answer(proposed, make, told, &reading);
     let ((applied, trace), (outcome, mut answer)) = match prepared {
         Prepared::Page(mut page) => {
             let done = page.change(|page| phases.apply(answered, page.made()));
@@ -600,6 +609,12 @@ fn prepare<A: Answers>(
         Answer::FeedBusy { retry } => {
             return ready(Outcome::FeedBusy, pages::feed_busy(retry));
         }
+        Answer::Text(file) => {
+            return crawler_file(answers, file, asking);
+        }
+        Answer::Unwritten { retry } => {
+            return ready(Outcome::SitemapWriting, pages::unwritten(retry));
+        }
         Answer::ThemeUnavailable { retry } => {
             return ready(Outcome::ThemeUnavailable, pages::unavailable(retry));
         }
@@ -634,14 +649,48 @@ fn prepare<A: Answers>(
     let delivery = deliver(&file, media_type, lasting, asking);
     let body = match delivery.bytes {
         Some(bytes) if !asking.head_only() => answers
-            .open(&file)
+            .open(&file, bytes.start)
             .map_err(|error| error.to_string())
-            .and_then(|file| Pieces::read(file, &bytes, sizes).map_err(|error| error.to_string()))
+            .and_then(|file| {
+                let left = bytes.end.saturating_sub(bytes.start);
+                Pieces::read(file, left, sizes).map_err(|error| error.to_string())
+            })
             .map(Content::File)?,
         _ => Content::Ready(delivery.answer.body().clone()),
     };
     let answer = delivery.answer.map(|_| body);
     Ok(Prepared::Other((delivery.outcome, answer)))
+}
+
+/// The answer with `file`, which is opened if who asked wants its text.
+fn crawler_file<A: Answers>(
+    answers: &A,
+    file: TextFile,
+    asking: &Admitted,
+) -> Result<Prepared<A::File>, String> {
+    let (outcome, page) = text::deliver(&file, asking);
+    let ready = |outcome, page: Page| Prepared::Other((outcome, page.map(Content::Ready)));
+    let (file, stored) = match file {
+        TextFile::Sitemap { file, stored }
+            if outcome == Outcome::Sitemap && !asking.head_only() =>
+        {
+            (file, stored)
+        }
+        _ => return Ok(ready(outcome, page)),
+    };
+    let opened = answers.open_sitemap(&file, &stored);
+    opened
+        .map_err(|error| error.to_string())
+        .and_then(|opened| match opened {
+            // Another sitemap came between finding this file and opening it.
+            None => {
+                let page = pages::unwritten(UNTIL_WRITTEN);
+                Ok(ready(Outcome::SitemapWriting, page))
+            }
+            Some(file) => Pieces::read(file, stored.length, Sizes::SITEMAP)
+                .map(|body| Prepared::Other((outcome, page.map(|_| Content::File(body)))))
+                .map_err(|error| error.to_string()),
+        })
 }
 
 /// The page for a request that failed for `reason`, which only the log has.

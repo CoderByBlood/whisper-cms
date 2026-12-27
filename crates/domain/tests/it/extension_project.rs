@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::component::{Component, ComponentName, OfferedComponents};
-use domain::configuration::InvalidValue;
+use domain::configuration::{CrawlerName, CrawlerPath, CrawlerRules, InvalidValue, Rules};
 use domain::content::{ContentKind, FieldRules, TypeSlug};
 use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint};
 use domain::extension::project::{
@@ -156,6 +156,12 @@ fn each_setting_comes_from_its_place_in_the_project() {
             "whispercms.media",
         ),
         (
+            Setting::Discovery,
+            "discovery",
+            "package.metadata.whispercms.discovery",
+            "whispercms.discovery",
+        ),
+        (
             Setting::Accepts,
             "accepts",
             "package.metadata.whispercms.accepts",
@@ -257,7 +263,7 @@ fn every_invalid_setting_is_reported_together() {
         unknown.as_deref(),
         Some(
             "`package.metadata.whispercms.optional` names `logs`, which is not a capability of \
-             this version of WhisperCMS; it has `add-scripts`, `call-services`, `emit-events`, `log`, \
+             this version of WhisperCMS; it has `add-scripts`, `call-services`, `emit-events`, `guide-crawlers`, `log`, \
              `observe-requests`, `propose-responses`, `read-content`, `read-settings`, \
              `serve-endpoints`, `serve-media`, `wait-for-services`"
         )
@@ -1270,6 +1276,30 @@ fn a_plugin_has_components() -> TestResult {
     Ok(())
 }
 
+/// specs/038-sitemaps-discovery contracts/sdk.md: a plugin that reads content needs the host interface that lets it.
+/// A theme has read content since routes came, and still says so.
+#[test]
+fn a_plugin_that_reads_content_needs_the_host_interface_that_lets_it() -> TestResult {
+    let reading = || {
+        let functions = ["find", "read"].map(|name| Import {
+            module: "whispercms:content".to_owned(),
+            name: name.to_owned(),
+            ..log_import()
+        });
+        shape(functions.into())
+    };
+    let manifest = compose(&settings(&raw())?, &built(&[])?, &reading());
+    let manifest = manifest.map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(manifest.host.to_string(), "^0.3.15");
+    let asked: Vec<_> = manifest.capabilities.keys().collect();
+    assert_eq!(asked, [&Capability::ReadContent]);
+    let theme = compose(&settings(&raw())?, &plain_theme()?, &reading());
+    let theme = theme.map_err(|problems| format!("{problems:?}"))?;
+    assert!(theme.capabilities.contains_key(&Capability::ReadContent));
+    assert_ne!(theme.host.to_string(), "^0.3.15");
+    Ok(())
+}
+
 /// specs/037-media-references contracts/sdk.md: media need the host interface that has them, and request what an owner
 /// has to grant.
 #[test]
@@ -1303,6 +1333,35 @@ fn a_plugin_provides_media() -> TestResult {
         told(&problems),
         [(Setting::Media, "invalid-value", message.to_owned())]
     );
+    Ok(())
+}
+
+/// specs/038-sitemaps-discovery contracts/sdk.md: a plugin and a theme that say what crawlers may not read request
+/// what an owner has to grant.
+#[test]
+fn a_project_says_what_crawlers_may_not_read() -> TestResult {
+    let rules = |path: &str| {
+        let path = CrawlerPath::new(path).ok_or("no path")?;
+        Rules::new(BTreeSet::new(), [path].into()).ok_or("too many")
+    };
+    let bot = CrawlerName::new("GPTBot").ok_or("no name")?;
+    let crawlers = CrawlerRules::new(rules("/a\"\\/")?, [(bot, rules("/")?)].into());
+    let crawlers = crawlers.map_err(|wrong| format!("{wrong:?}"))?;
+    let having = RawSettings {
+        crawlers: crawlers.clone(),
+        ..raw()
+    };
+    for (built, kind) in [(built(&[])?, "plugin"), (plain_theme()?, "theme")] {
+        let manifest = compose(&settings(&having)?, &built, &shape(Vec::new()));
+        let manifest = manifest.map_err(|problems| format!("{kind}: {problems:?}"))?;
+        assert_eq!(manifest.crawlers, crawlers, "{kind}");
+        assert_eq!(manifest.host.to_string(), "^0.3.15", "{kind}");
+        let asked = manifest.capabilities.get(&Capability::GuideCrawlers);
+        assert_eq!(asked, Some(&Need::Required), "{kind}");
+        let written = manifest.to_toml();
+        let table = "\n[discovery]\ndisallow = [\"/a\\\"\\\\/\"]\n\n[discovery.crawlers.GPTBot]\ndisallow = [\"/\"]\n";
+        assert!(written.contains(table), "{kind}: {written}");
+    }
     Ok(())
 }
 

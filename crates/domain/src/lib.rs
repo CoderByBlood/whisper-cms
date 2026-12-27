@@ -10,6 +10,7 @@ pub mod component;
 pub mod composed;
 pub mod configuration;
 pub mod content;
+pub mod discovery;
 pub mod endpoint;
 pub mod extension;
 pub mod feed;

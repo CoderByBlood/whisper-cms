@@ -127,7 +127,7 @@ fn a_context_has_the_values_of_the_host_in_their_places() {
     };
     assert_eq!(name.as_str(), "post");
     let names: Vec<&str> = context.keys().map(AsRef::as_ref).collect();
-    assert_eq!(names, ["body", "deep", "site", "title"]);
+    assert_eq!(names, ["body", "deep", "discovery", "site", "title"]);
     assert!(matches!(context.get("body"), Some(Value::Html(_))));
     let soup = Value::list([Value::text("Soup")]);
     let deep = Value::list([Value::fields([("in", soup)])]);
@@ -138,10 +138,13 @@ fn a_context_has_the_values_of_the_host_in_their_places() {
 fn a_handler_can_give_a_site_of_its_own() {
     let served = answering(
         &["GET fallback"],
-        r#"{"template":"post","context":{"site":"Mine"}}"#,
+        r#"{"template":"post","context":{"site":"Mine","discovery":1}}"#,
     );
     page(ask(&served, "/", now()).unwrap());
-    let expected = Value::fields([("site", Value::text("Mine"))]);
+    let expected = Value::fields([
+        ("site", Value::text("Mine")),
+        ("discovery", Value::Integer(1)),
+    ]);
     assert_eq!(rendered(&served).1, expected);
 }
 

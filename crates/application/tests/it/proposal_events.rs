@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use application::extensions::{
-    AnswerFacts, EventBus, Invocation, LoadPorts, LoadedExtensions, RequestFacts, RequestPhases,
-    load_installed,
+    AnswerFacts, EventBus, Invocation, LoadPorts, LoadedExtensions, NoReading, RequestFacts,
+    RequestPhases, load_installed,
 };
 use application::proposals::{InsertionMarkup, KeptSnippets, Made, Mode, Proposing};
 use application::serving::FoundItem;
@@ -135,8 +135,8 @@ pub fn answer_facts(page: &SitePage) -> AnswerFacts {
 
 /// The page that a visitor of `path` gets of `bus`, and what plugins proposed instead of it.
 pub fn visit(bus: &Bus, path: &str) -> (SitePage, Option<Detour>) {
-    let (proposed, before) = bus.propose(bus.observe(None, || facts(path)));
-    let (answered, mut page) = bus.answer(proposed, || site_page(PAGE), answer_facts);
+    let (proposed, before) = bus.propose(bus.observe(None, || facts(path)), &NoReading);
+    let (answered, mut page) = bus.answer(proposed, || site_page(PAGE), answer_facts, &NoReading);
     let (_, trace) = bus.apply(answered, Made::Page(&mut page));
     assert_eq!(trace, []);
     (page, before.detour)
@@ -277,13 +277,13 @@ fn without_an_active_theme_or_a_page_nothing_is_applied() {
         query: None,
         headers: Vec::new(),
     };
-    let (proposed, before) = other.propose(other.observe(None, || (request, None)));
+    let (proposed, before) = other.propose(other.observe(None, || (request, None)), &NoReading);
     assert!(before.detour.is_some());
     let facts = |(): &()| AnswerFacts {
         status: 200,
         headers: Vec::new(),
     };
-    let (answered, ()) = other.answer(proposed, || (), facts);
+    let (answered, ()) = other.answer(proposed, || (), facts, &NoReading);
     let (_, trace) = other.apply(answered, Made::Other);
     assert_eq!(trace, []);
     for bus in [without, other] {
@@ -310,7 +310,7 @@ pub fn entry(label: &str, below: usize) -> String {
 
 /// What `bus` has for the menus of a page before it is made: the labels of the entries.
 fn entries(bus: &Bus) -> Vec<String> {
-    let (_, before) = bus.propose(bus.observe(None, || facts("/a/")));
+    let (_, before) = bus.propose(bus.observe(None, || facts("/a/")), &NoReading);
     let entries = before.entries.iter();
     entries.map(|one| one.entry().label.clone()).collect()
 }
@@ -384,7 +384,7 @@ fn no_page_is_made_with_entries_in_a_feed_a_dry_run_or_without_a_theme() {
         (None, Mode::Serving, None, 0),
     ] {
         let bus = bus_with(&plugins, sandbox(), rules, mode);
-        let (_, before) = bus.propose(bus.observe(feed, || facts("/a/")));
+        let (_, before) = bus.propose(bus.observe(feed, || facts("/a/")), &NoReading);
         assert_eq!(before.entries.len(), there, "{mode:?} {feed:?}");
         assert_eq!(
             bus.sandbox().answers(),
@@ -401,7 +401,7 @@ pub fn widget(name: &str, html: &str) -> String {
 
 /// What `bus` has for the regions of a page before it is made: the plugin and the HTML of each widget.
 fn widgets(bus: &Bus) -> Vec<(String, String)> {
-    let (_, before) = bus.propose(bus.observe(None, || facts("/a/")));
+    let (_, before) = bus.propose(bus.observe(None, || facts("/a/")), &NoReading);
     let widgets = before.widgets.iter();
     widgets
         .map(|(plugin, one)| (plugin.to_string(), one.html().as_str().to_owned()))
@@ -501,7 +501,7 @@ fn no_page_is_made_with_widgets_in_a_feed_a_dry_run_or_without_a_theme() {
     ] {
         let sandbox = making(FakeSandbox::default(), "acme/a", &[&widget("offers", "a")]);
         let bus = bus_with(&[("acme/a", &ALL[..1])], sandbox, rules, mode);
-        let (_, before) = bus.propose(bus.observe(feed, || facts("/a/")));
+        let (_, before) = bus.propose(bus.observe(feed, || facts("/a/")), &NoReading);
         assert_eq!(before.widgets.len(), there, "{mode:?} {feed:?}");
         assert_eq!(bus.sandbox().answers(), [Ok(())]);
     }

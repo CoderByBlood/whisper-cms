@@ -55,7 +55,8 @@ The values of `InvocationLimits::STANDARD`, which every server has; tests of the
 | Limit | Value |
 |-------|-------|
 | `WORK` | 20,000,000 units |
-| `TIME` | 100 ms |
+| `TIME` | 100 ms of processor time |
+| `CLOCK` | 1 s by the clock (since AD-158) |
 | `PORTION` | 1,000,000 units |
 | `MEMORY` | 16 MiB |
 | `TABLE_ENTRIES` | 50,000, in at most 10 tables |

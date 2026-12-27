@@ -7,6 +7,8 @@
 {#- It runs before the page is drawn, so that a dark page never flashes white. #}
 <script src="{{ asset("mode.js") }}"></script>
 <link rel="stylesheet" href="{{ asset("site.css") }}">
+{#- The page's one address, the site's icon, and what search engines may do with the page. #}
+{{ discovery.head }}
 {%- if site.feeds %}
 <link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="{{ site.feeds.rss }}">
 <link rel="alternate" type="application/atom+xml" title="{{ site.title }}" href="{{ site.feeds.atom }}">

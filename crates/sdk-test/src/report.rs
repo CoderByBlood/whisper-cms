@@ -18,8 +18,10 @@ pub enum Outcome {
     Fault,
     /// It reached the limit of its work.
     OutOfWork,
-    /// It reached the limit of its time.
+    /// It reached the limit of its processor time.
     OutOfTime,
+    /// It was not done in time by the clock, as the computer was busy.
+    Overdue,
     /// Either limit. Only expected, never reported, so that a test gives the same result on every
     /// machine.
     OverBudget,
@@ -55,6 +57,7 @@ impl Outcome {
             Self::Fault => "fault",
             Self::OutOfWork => "out-of-work",
             Self::OutOfTime => "out-of-time",
+            Self::Overdue => "overdue",
             Self::OverBudget => "over-budget",
             Self::BadAnswer => "bad-answer",
             Self::Busy => "busy",
@@ -169,13 +172,33 @@ pub struct Called {
     pub outcome: String,
 }
 
+/// What the extension decided about the sitemap: addresses from the `/` after the host.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Sitemap {
+    /// Those that are in the sitemap because of it.
+    pub adds: Vec<String>,
+    /// Those that are not in the sitemap because of it.
+    pub leaves_out: Vec<String>,
+    /// Those that it adds and that are not in the sitemap.
+    pub not_added: Vec<NotAdded>,
+}
+
+/// An address that the extension adds and that is not in the sitemap.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct NotAdded {
+    /// The address, as the extension wrote it.
+    pub address: String,
+    /// Why, such as `nothing`, when visitors find nothing there.
+    pub reason: String,
+}
+
 /// What came of one step: the start, an event, or an address.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct StepResult {
     /// 0 for the start, then the step's number from 1.
     pub step: u32,
     /// The event sent, one of another plugin by its full name, `get` for an address, `call` for a
-    /// request to an endpoint, or `start`.
+    /// request to an endpoint, `sitemap`, `robots`, or `start`.
     pub send: String,
     /// How it came out.
     pub outcome: Outcome,
@@ -215,6 +238,10 @@ pub struct StepResult {
     pub refused_calls: BTreeMap<String, u64>,
     /// The calls to services that follow from the step, in order.
     pub calls: Vec<Called>,
+    /// What it decided about the sitemap, for a step that writes it.
+    pub sitemap: Option<Sitemap>,
+    /// The lines that robots.txt has because of it, for a step that asks for them.
+    pub robots: Option<Vec<String>>,
 }
 
 /// A setting of a test for which a server would not load the extension.

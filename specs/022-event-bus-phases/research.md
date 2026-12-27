@@ -125,7 +125,7 @@ dispatches.
 ## R8. Budgets
 
 **Decision**: Each request has a budget of 40 million units, about 20 ms on an ordinary machine (feature 21 measured 20 million in
-about 10 ms), and 50 ms of time. Its handlers are those registered for `request.received`, `content.resolved`, and
+about 10 ms), and 50 ms of time (of processor time since AD-158, 2026-12-27). Its handlers are those registered for `request.received`, `content.resolved`, and
 `response.answering`, counted at startup, so the count is the same for every request: `n`. Each handler gets `min(40 M / n, 20 M)`
 units and `min(50 ms / n, 100 ms)` of time. Handlers of `response.sent` have a budget of the same size of their own. Handlers of
 system events get the limits of one invocation. A handler that is skipped (quarantine, no free place) leaves its share unused, so

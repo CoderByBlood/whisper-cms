@@ -60,11 +60,12 @@ pub fn settings(project: &Path) -> Result<RawSettings, ToolchainError> {
         let at = |name: &str| package.get(name);
         let ours = |name: &str| whispercms.and_then(|values| values.get(name));
         // Values keep the order in which the project has them, for authors read them in it.
-        let read = ours("components").or_else(|| ours("media"));
+        let mut read = ["components", "media", "discovery"].into_iter();
+        let read = read.find_map(ours);
         let read = read.and_then(|_| fs::read(&file).ok());
         let said = read.map_or_else(Said::default, |package| in_package(&package));
         let said = said.check(Language::AssemblyScript);
-        said.map(|(components, media)| RawSettings {
+        said.map(|(components, media, crawlers)| RawSettings {
             id: text(ours("id")),
             version: text(at("version")),
             name: text(ours("name")),
@@ -77,6 +78,7 @@ pub fn settings(project: &Path) -> Result<RawSettings, ToolchainError> {
             widgets: ours("widgets").cloned(),
             components,
             media,
+            crawlers,
             accepts: accepted(ours("accepts")),
         })
     })
@@ -223,8 +225,12 @@ fn no_node(node: &Path) -> ToolchainError {
     }
 }
 
-/// The name of the export that handles `event`: its name in lowerCamelCase.
+/// The name of the export that handles `event`: its name in lowerCamelCase, but for the one that is asked about
+/// each entry of the sitemap.
 pub fn export(event: EventName) -> String {
+    if event == EventName::SitemapEntries {
+        return "sitemap".to_owned();
+    }
     let mut parts = event.as_str().split('.');
     let first = parts.next().unwrap_or_default().to_owned();
     parts.fold(first, |name, part| {
@@ -385,6 +391,7 @@ fn answered(module: &[u8], bound: &[(String, String)]) -> Result<Entry, Toolchai
     let exported = |name: &str| exports.iter().any(|export| export == name);
     let known = |name: &str| {
         [HostInterface::MEMORY, START].contains(&name)
+            || guides().any(|(guide, _)| guide == name)
             || PAGES.iter().any(|(page, _)| *page == name)
             || bound.iter().any(|(_, function)| function == name)
     };
@@ -392,8 +399,9 @@ fn answered(module: &[u8], bound: &[(String, String)]) -> Result<Entry, Toolchai
     let others = exports.iter().filter(|name| !known(name)).map(|name| {
         format!(
             "`{SOURCE}` exports `{name}`, which answers nothing; bind it to a route in \
-             `whispercms.routes` of `package.json`, or give it one of the names {}, and `{START}`",
-            pages.join(", ")
+             `whispercms.routes` of `package.json`, or give it one of the names {}, {}, and `{START}`",
+            pages.join(", "),
+            guides().map(|(name, _)| format!("`{name}`")).collect::<Vec<_>>().join(", ")
         )
     });
     let missing = bound.iter().filter(|(_, function)| !exported(function));
@@ -414,20 +422,61 @@ fn answered(module: &[u8], bound: &[(String, String)]) -> Result<Entry, Toolchai
     let bound = bound.iter();
     let bound = bound.map(|(route, function)| (format!("GET {route}"), function.as_str()));
     let (texts, functions): (Vec<String>, Vec<&str>) = named.chain(bound).unzip();
+    let guiding = guides().filter(|(name, _)| exported(name));
+    let handled: BTreeSet<_> = guiding.map(|(_, event)| event).collect();
+    let text = generated_theme(&functions, &handled, exported(START));
     routes(&texts).map(|routes| Entry {
-        handled: BTreeSet::new(),
+        handled,
         routes: Some(routes),
-        text: generated_theme(&functions, exported(START)),
+        text,
     })
 }
 
+/// The names of the exports that decide about the sitemap, which a theme can have as well as a plugin, each with
+/// its event.
+fn guides() -> impl Iterator<Item = (String, EventName)> {
+    let events = EventName::OF_THEMES.into_iter();
+    events.map(|event| (export(event), event))
+}
+
+/// What the generated entry imports and says to call those of the exports of `module` that decide about the
+/// sitemap and are `handled`: nothing if there are none.
+fn guiding(handled: &BTreeSet<EventName>, module: &str) -> [String; 2] {
+    let handled = EventName::OF_THEMES
+        .iter()
+        .filter(|event| handled.contains(event));
+    let (imports, calls): (Vec<_>, Vec<_>) = handled
+        .map(|event| {
+            let (number, does) = if *event == EventName::SitemapEntries {
+                ("SITEMAP_ENTRIES", "sitemapEntries")
+            } else {
+                ("SITEMAP_ADDITIONS", "sitemapAdditions")
+            };
+            let function = export(*event);
+            (
+                format!("import {{ {number}, {does} }} from \"@whispercms/sdk/entry\";\n"),
+                format!("  if (event == {number}) return {does}(length, {module}.{function});\n"),
+            )
+        })
+        .unzip();
+    [imports.concat(), calls.concat()]
+}
+
 /// The generated entry of a theme whose routes the `functions` of its entry file answer.
-fn generated_theme(functions: &[&str], start: bool) -> String {
+fn generated_theme(functions: &[&str], handled: &BTreeSet<EventName>, start: bool) -> String {
     let functions: Vec<String> = functions
         .iter()
         .map(|name| format!("  theme.{name},\n"))
         .collect();
     let functions = functions.concat();
+    let [imports, calls] = guiding(handled, "theme");
+    let event = if calls.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n{imports}\nexport function whispercms_event(event: i32, length: i32): void {{\n{calls}}}\n"
+        )
+    };
     let start = if start {
         "\nexport function whispercms_start(): void {\n  theme.start();\n}\n"
     } else {
@@ -439,7 +488,7 @@ fn generated_theme(functions: &[&str], start: bool) -> String {
          import {{ RouteHandler, route }} from \"@whispercms/sdk/entry\";\n\n\
          const routes: RouteHandler[] = [\n{functions}];\n\n\
          export function whispercms_route(number: i32, length: i32): void {{\n  \
-         route(number, length, routes);\n}}\n{start}"
+         route(number, length, routes);\n}}\n{event}{start}"
     )
 }
 
@@ -508,10 +557,12 @@ fn generated(handled: &BTreeSet<EventName>, start: bool, declared: &Declarations
          import { Handlers, dispatch, start } from \"@whispercms/sdk/entry\";\n\n\
          const handlers = new Handlers();\n",
     );
+    let told = handled.iter();
+    let told = told.filter(|event| !EventName::OF_THEMES.contains(event));
     let names = start
         .then(|| START.to_owned())
         .into_iter()
-        .chain(handled.iter().map(|event| export(*event)));
+        .chain(told.map(|event| export(*event)));
     for name in names {
         text.push_str("handlers.");
         text.push_str(&name);
@@ -519,13 +570,19 @@ fn generated(handled: &BTreeSet<EventName>, start: bool, declared: &Declarations
         text.push_str(&name);
         text.push_str(";\n");
     }
-    if let Some(listening) = declared.classes.entry() {
-        text.push_str(&listening);
-    } else if !handled.is_empty() {
-        text.push_str(
-            "\nexport function whispercms_event(event: i32, length: i32): void {\n  \
-             dispatch(event, length, handlers);\n}\n",
+    let listening = declared.classes.entry();
+    if listening.is_some() || !handled.is_empty() {
+        let [imports, calls] = guiding(handled, "plugin");
+        let heard = listening.as_ref();
+        let heard = heard.map_or(
+            "",
+            |_| "  if (event == PLUGIN_EVENT) return whispercms_plugin_event(length);\n",
         );
+        text.extend(listening);
+        text.extend((!imports.is_empty()).then(|| format!("\n{imports}")));
+        text.push_str("\nexport function whispercms_event(event: i32, length: i32): void {\n");
+        text.extend([&calls, heard]);
+        text.push_str("  dispatch(event, length, handlers);\n}\n");
     }
     text.extend(declared.served.entry());
     text.extend(assemblyscript_services::entry(&declared.services));

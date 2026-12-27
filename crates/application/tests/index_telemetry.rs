@@ -136,6 +136,8 @@ fn rebuilt_with(
                 language: None,
                 components: domain::component::Components::NONE,
                 library: &testkit::content::sample_library(),
+                files: domain::discovery::DiscoveryFiles::default(),
+                icon: None,
             },
             None,
         )
@@ -348,6 +350,8 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 language: None,
                 components: domain::component::Components::NONE,
                 library: domain::media::Library::NONE,
+                files: domain::discovery::DiscoveryFiles::default(),
+                icon: None,
             },
             moment,
         )
@@ -384,6 +388,8 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 language: None,
                 components: domain::component::Components::NONE,
                 library: domain::media::Library::NONE,
+                files: domain::discovery::DiscoveryFiles::default(),
+                icon: None,
             },
             moment,
         )
@@ -414,6 +420,8 @@ fn rules(zone: &TimeZoneName) -> application::content::SiteRules<'_> {
         language: None,
         components: domain::component::Components::NONE,
         library: domain::media::Library::NONE,
+        files: domain::discovery::DiscoveryFiles::default(),
+        icon: None,
     }
 }
 
@@ -459,6 +467,8 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
                     language: None,
                     components: domain::component::Components::NONE,
                     library: domain::media::Library::NONE,
+                    files: domain::discovery::DiscoveryFiles::default(),
+                    icon: None,
                 },
             )
         })

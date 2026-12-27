@@ -168,6 +168,12 @@ impl Insertion {
         &self.inserted
     }
 
+    /// Whether it says what the one address of the page is.
+    #[must_use]
+    pub fn is_canonical(&self) -> bool {
+        matches!(&self.inserted, Inserted::Link { relation, .. } if *relation == "canonical")
+    }
+
     /// What the page gets, whole by itself. An element is written into each feed as the feed needs it; this is
     /// the longest that it can be.
     #[must_use]

@@ -19,6 +19,7 @@ use application::regions::{self, PreparedRegions};
 use application::telemetry::Metrics;
 use application::templates::{RenderSettings, TemplateEngine};
 use application::themes::inherit;
+use domain::discovery::PageMetadata;
 use domain::extension::Templates as Said;
 use domain::html::PermittedHtml;
 use domain::template::{CleanedHtml, Decimal, RenderFailure, RenderReason, Value};
@@ -145,14 +146,16 @@ fn render(
 }
 
 /// `context`, and unless it has them, the `menus` and `regions` of a site that placed nothing where the theme
-/// `said` that there can be something.
+/// `said` that there can be something, and the `discovery` of a page that tells nothing.
 fn with_places(said: &Said, context: &Value) -> Value {
     let (locations, regions) = (said.locations.all(), said.regions.all());
     let menus = menus::for_page(&PreparedMenus::default(), locations.keys(), None);
     let widgets = regions::for_page(&PreparedRegions::default(), regions.keys(), &[], None);
     let menus = (!locations.is_empty()).then(|| ("menus", menus.value()));
     let widgets = (!regions.is_empty()).then(|| ("regions", widgets.value()));
-    Value::fields(menus.into_iter().chain(widgets)).and(context)
+    let discovery = ("discovery", PageMetadata::default().value());
+    let all = menus.into_iter().chain(widgets).chain([discovery]);
+    Value::fields(all).and(context)
 }
 
 /// Tells why there is no page, and gives the exit status.

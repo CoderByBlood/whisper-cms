@@ -21,6 +21,8 @@ pub struct Voice {
 pub enum Warning {
     /// It is slow.
     Slow,
+    /// The computer was busy, so that it took long by the clock, or was not done in time.
+    Delayed,
     /// It made a call that its phase does not allow (specs/022-event-bus-phases research R11).
     OutOfPhase,
     /// Proposals of it were refused (specs/026-plugin-response-proposals FR-003).
@@ -37,8 +39,9 @@ pub enum Warning {
 
 impl Warning {
     /// Every one.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Slow,
+        Self::Delayed,
         Self::OutOfPhase,
         Self::Refused,
         Self::NotEmitted,

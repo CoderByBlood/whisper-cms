@@ -26,8 +26,8 @@ pub use json::to_json;
 pub use kind::PageKind;
 pub use locations::Locations;
 pub use lookup::{
-    Lookup, LookupCondition, LookupItems, LookupLimits, LookupProblem, LookupTest, LookupValue,
-    Selection,
+    Contents, Lookup, LookupCondition, LookupItems, LookupLimits, LookupProblem, LookupTest,
+    LookupValue, Selection,
 };
 pub use offers::{Offer, OfferedFor, Offers};
 pub use pattern::RoutePattern;
