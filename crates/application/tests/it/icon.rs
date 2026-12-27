@@ -134,7 +134,8 @@ fn an_icon_that_cannot_be_read_is_told() {
     assert_eq!(found.len(), 1, "{found:?}");
     let files = folder(&[]).with_closed(Path::new(there), "the disk is broken");
     let content = check(&files, &naming("icon.png", ""));
-    let said = format!("{:?}", content.invalid);
+    // Windows separates folders by `\\`, which this format writes twice.
+    let said = format!("{:?}", content.invalid).replace("\\\\", "/");
     for part in ["the disk is broken", "media/icon.png", NEEDED] {
         assert!(said.contains(part), "`{part}` in {said}");
     }

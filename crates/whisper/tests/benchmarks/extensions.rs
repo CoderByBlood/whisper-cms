@@ -51,7 +51,7 @@ use crate::{Benchmark, Discarded, expect, text, timed};
 pub const BENCHMARKS: &[Benchmark] = &[
     Benchmark {
         name: "extensions/check",
-        rounds: 6,
+        rounds: 8,
         tolerance: None,
         at_most: None,
         site: None,

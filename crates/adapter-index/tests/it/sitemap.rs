@@ -262,7 +262,10 @@ fn a_rebuild_keeps_the_sitemap_only_if_it_is_told_to_and_it_is_whole() {
         assert_eq!(count(), files);
     }
     // One that is damaged is not kept, and the next one is.
+    // Windows lets nobody write to a file that someone has open, as the store has.
+    drop(store);
     assert_eq!(damage(folder.path(), &BTreeSet::new()), 2);
+    let (_, store) = indexed(folder.path());
     built(&keeping, &record).unwrap();
     assert_eq!(store.made(), Ok(None));
     write(&store, 8, 2);

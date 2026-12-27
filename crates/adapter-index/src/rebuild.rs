@@ -15,6 +15,7 @@ use domain::content::PatternName;
 use domain::content::{ContentId, ContentTypes, VisibleFrom};
 use domain::redirect::StoredRedirect;
 use domain::search::{ItemWords, Place};
+use tantivy::indexer::IndexWriterOptions;
 use tantivy::merge_policy::NoMergePolicy;
 use tantivy::schema::{Field, Term};
 use tantivy::{Index, IndexWriter, SegmentReader, TantivyDocument, TantivyError};
@@ -29,6 +30,16 @@ use crate::lists::{Lists, has_content};
 
 /// The memory in which a rebuild collects records and keys before it writes them.
 const MEMORY: usize = 32 * 1024 * 1024;
+
+/// Who writes into `index`, collecting up to `memory` bytes, with as few threads as there can be: `tantivy` merges
+/// nothing by itself here, and each thread keeps memory of its own.
+pub fn writer(index: &Index, memory: usize) -> Result<IndexWriter, TantivyError> {
+    let options = IndexWriterOptions::builder()
+        .memory_budget_per_thread(memory)
+        .num_worker_threads(1)
+        .num_merge_threads(1);
+    index.writer_with_options(options.build())
+}
 
 /// What an item adds to its record: nothing for any other record.
 #[derive(Default)]
@@ -160,8 +171,7 @@ impl SiteRebuild {
         each: Option<NonZeroUsize>,
     ) -> Result<Self, IndexError> {
         index.tokenizers().register(GIVEN, GivenWords);
-        let writer: Result<IndexWriter, TantivyError> = index.writer_with_num_threads(1, MEMORY);
-        writer
+        writer(index, MEMORY)
             .and_then(|writer| {
                 // Its own merges would run beside ours, and take segments away from it.
                 writer.set_merge_policy(Box::new(NoMergePolicy));

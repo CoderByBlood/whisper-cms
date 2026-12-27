@@ -21,7 +21,7 @@ use tantivy::{IndexWriter, TantivyDocument};
 use crate::given::{GIVEN, GivenWords};
 use crate::layout::{Layout, Record, record_key, sitemap_range, stored_record};
 use crate::lists::Lists;
-use crate::rebuild::unwritable;
+use crate::rebuild::{unwritable, writer};
 use crate::store::SiteIndex;
 
 /// The memory in which a writing collects files before it writes them: the least that `tantivy` takes.
@@ -200,7 +200,7 @@ impl SitemapStore for SiteSitemap {
         index.tokenizers().register(GIVEN, GivenWords);
         let layout = Layout::new().1;
         let former = lists.keys(&sitemap_range());
-        let writer = index.writer_with_num_threads(1, MEMORY);
+        let writer = writer(&index, MEMORY);
         let writer = former.and_then(|former| {
             let writer = writer.map_err(unwritable(folder));
             writer.map(|writer| (writer, former))

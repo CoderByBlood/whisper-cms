@@ -91,6 +91,22 @@ Each of the eight readers of the index's records kept 2 unpacked blocks, so reco
 
 2026-12-27, macOS, from a clean coverage state, with the signed default theme: all 14 checks passed (accessibility, allowlist, audit, clippy, coverage of 100 %, deny, dependency-graph, doctests, fmt, miri, mobile, source-rules, tests, toolchain), and so did the 17 timing tests that the feature adds or touches.
 
+## Found by CI on Linux and Windows (pull request #101)
+
+2026-12-27. The idle server with HTTPS took 54,136 KB of 51,200 KB allowed on x86. On Linux in a container (ARM), 1,000 posts, four starts each:
+
+| Build | Idle with HTTPS | Built in, with 3 processors |
+| ----- | --------------- | --------------------------- |
+| `b9c7b891`, before the feature | 45,792 to 45,956 KB | |
+| The feature | 48,288 to 49,924 KB | |
+| One merge thread instead of four | 49,300 to 49,788 KB | 290 s |
+| Also each crate compiled as one unit, which is kept | 44,264 to 44,400 KB | 306 s |
+| Instead `opt-level = 2`, not adopted | 47,560 to 48,864 KB | 284 s |
+
+About 1.5 MB of what the feature added is code, and 2 MB is memory that threads keep. The limit is unchanged. Three tests were wrong on other computers: one expected `/` in a path on Windows, one wrote to a file that it had open, and in one a plugin ran out of time before it ran out of work.
+
+The benchmark `extensions/check` now does a quarter less work (7,981,700 to 6,028,547 instructions a round), too little in 6 rounds for the 40,000,000 that a measurement needs. The user approved 8 rounds on 2026-12-27; its limits are unchanged.
+
 ## Not done: the checks by a person (T092)
 
 Decided by the user, 2026-12-27. Both can be done later.

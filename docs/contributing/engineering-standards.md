@@ -19,6 +19,8 @@ same rule is fine, dropping the check is not. Decisions recorded here are explai
 - Edition 2024. The minimum supported Rust version (`rust-version` in the workspace manifest)
   equals the pinned release.
 - The pin changes only in its own pull request, which passes every merge gate on the new release.
+- Release builds compile each crate as one unit (`codegen-units = 1`): the program has a sixth less code, nearly
+  all of which is in memory while it runs. On Linux an idle server takes 5 MB less, for 5 % more build time.
 - A pinned nightly is used only for tools that need it: Miri runs on the dated nightly named by
   `miri-toolchain` in `[workspace.metadata.xtask]` of the root `Cargo.toml`, currently
   `nightly-2026-12-14`. The product is never built with nightly. Install it, only when

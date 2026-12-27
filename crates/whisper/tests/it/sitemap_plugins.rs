@@ -206,7 +206,8 @@ fn a_plugin_that_fails_is_told_and_not_asked_again() {
     for (handler, why) in [
         ("unreachable", "unreachable"),
         (
-            "(loop (br 0))",
+            // Never ends either, and has used up its work long before its time, also on a slow computer.
+            "(loop (memory.fill (i32.const 0) (i32.const 0) (i32.const 65536)) (br 0))",
             "it did more work than an extension may at a time",
         ),
     ] {
