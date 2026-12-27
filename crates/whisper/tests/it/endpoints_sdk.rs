@@ -13,7 +13,7 @@ use testkit::packages::Package;
 use crate::callers::{call, store};
 use crate::endpoints_proofs::{seen, signed};
 use crate::sdk_serve::{built, said_by, site_with};
-use crate::serving::{OUT_OF_TIME, Serving, USED_UP};
+use crate::serving::{Serving, USED_UP, late};
 
 const ID: &str = "fixtures/endpoints";
 const AT: &str = "/_whisper/plugins/fixtures/endpoints/";
@@ -176,7 +176,7 @@ fn asked(package: &Package) -> (Vec<Reply>, Vec<String>) {
     };
     let (mut replies, mut log) = ask();
     for _ in 0..2 {
-        if !log.contains(OUT_OF_TIME) && !log.contains(USED_UP) {
+        if late(&log) == 0 && !log.contains(USED_UP) {
             break;
         }
         (replies, log) = ask();

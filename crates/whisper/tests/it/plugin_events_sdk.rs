@@ -7,7 +7,7 @@ use std::thread;
 use testkit::packages::Package;
 
 use crate::sdk_serve::{built, said_by, site_with};
-use crate::serving::{OUT_OF_TIME, Serving, USED_UP};
+use crate::serving::{Serving, USED_UP, late};
 
 const EMITTER: &str = "fixtures/emitter";
 const SUBSCRIBER: &str = "fixtures/subscriber";
@@ -157,7 +157,7 @@ fn logged(packages: &[(String, Package)]) -> [Vec<String>; 2] {
         (SUBSCRIBER.to_owned(), &["log"][..]),
     ];
     let site = site_with(packages, &grants);
-    let late = |log: &str| log.contains(OUT_OF_TIME) || log.contains(USED_UP);
+    let late = |log: &str| late(log) > 0 || log.contains(USED_UP);
     // The subscriber is told after the emitter is done, so its last line is the end.
     let last = random(3);
     let start = || {
