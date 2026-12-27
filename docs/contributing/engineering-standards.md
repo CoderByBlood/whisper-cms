@@ -139,7 +139,7 @@ stay out of extensions' reach (feature 06, FR-016).
   runs them in a release build, one at a time, so the bounds are the specification's own; the
   `tests` guardrail leaves them out, because they are slow in an instrumented debug build and
   measure nothing there. So they give no coverage: code they reach needs an ordinary contract test
-  too. The guardrail builds only the test binaries named `it`, so timing tests live in those (`crates/xtask/tests/it/check.rs` checks it). Run them with `cargo xtask check --only timing`. CI runs them on Linux only; on macOS and
+  too. The guardrail builds only the test binaries named `it`, so timing tests live in those. In crates with many tests, `main.rs` puts each module that no timing test uses under `cfg(debug_assertions)`, so that a release build leaves it out: building them all took longer than the timing tests. A new ordinary module gets the attribute too, unless a timing test uses it. `crates/xtask/tests/it/check.rs` checks that no timing test is in another binary or is left out. Run them with `cargo xtask check --only timing`. CI runs them on Linux only; on macOS and
   Windows, run them on demand, when a change could affect speed there. For them, the merge gate that
   all tests pass on every supported platform means the CI run on Linux; every other test runs in CI
   on each platform. On Linux, those of `complexity_timing`, which compare bodies of several sizes, keep

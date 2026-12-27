@@ -529,6 +529,54 @@ fn every_timing_test_is_in_the_binary_that_is_run() {
     assert!(others > 0, "no binary was looked at");
 }
 
+/// The path of the module that `line` declares, below the folder of its `main.rs`, whose line before is `before`.
+fn module(before: &str, line: &str) -> Option<String> {
+    let name = line.strip_prefix("mod ")?.strip_suffix(';')?;
+    let path = before.strip_prefix("#[path = \"");
+    let path = path.and_then(|path| path.strip_suffix("\"]"));
+    Some(path.map_or_else(|| name.to_owned(), |path| path.replace(".rs", "")))
+}
+
+/// Everything in the module at `path`: its file, and those of the modules within it.
+fn whole(path: &Path) -> String {
+    let own = std::fs::read_to_string(path.with_extension("rs")).unwrap_or_default();
+    let within = std::fs::read_dir(path).into_iter().flatten().flatten();
+    within.fold(own, |all, file| {
+        all + &whole(&file.path().with_extension(""))
+    })
+}
+
+/// A release build leaves out test modules under `cfg(debug_assertions)`, so a timing test in one would never
+/// run, and nobody would see it.
+#[test]
+fn no_timing_test_is_left_out_of_a_release_build() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut left_out = 0;
+    for one in std::fs::read_dir(crates).unwrap() {
+        let folder = one.unwrap().path().join("tests/it");
+        let main = std::fs::read_to_string(folder.join("main.rs")).unwrap_or_default();
+        let lines: Vec<&str> = main.lines().collect();
+        for (at, _) in lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with("#[cfg(debug_assertions)]"))
+        {
+            let next = &lines[at + 1..];
+            let declared = module("", next[0]).or_else(|| module(next[0], next[1]));
+            let path = folder.join(declared.unwrap());
+            let text = whole(&path);
+            assert_ne!(text, "", "{} is empty", path.display());
+            let timing = path.to_string_lossy().ends_with("timing")
+                || text
+                    .lines()
+                    .any(|line| line.trim_start().starts_with("mod ") && line.contains("timing"));
+            assert!(!timing, "{} has a timing test", path.display());
+            left_out += 1;
+        }
+    }
+    assert!(left_out > 0, "no module was looked at");
+}
+
 #[test]
 fn a_failing_timing_test_fails_the_timing_guardrail() {
     fn too_slow(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
