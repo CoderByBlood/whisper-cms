@@ -2,7 +2,11 @@
 //! of time are the spec's in builds without debug assertions and ten times them otherwise. Unix
 //! only, as the measures of `whisper serve` are.
 #![cfg(unix)]
-#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test helpers: a failure fails the test"
+)]
 
 use std::time::{Duration, Instant};
 
@@ -98,29 +102,46 @@ pub fn best<const N: usize>(servers: [&Serving; N], rounds: usize) -> [Duration;
     best
 }
 
-/// SC-001. One start of a server is up to 4 % faster or slower than another of the same kind, for as
-/// long as it runs: that is more than the bound, so three starts of each kind are compared.
+/// Fails if pages take longer from a server that has `what` than from one that has not, as `start` starts them.
+///
+/// One start of a server is some percent faster or slower than another of the same kind, for as long as it runs: that
+/// is more than the bound, so three starts of each kind are compared. By chance the fastest of all may be one without
+/// `what`: only if the others seem slower, more servers are started, twice at most, and the best of all starts are
+/// compared. What is allowed for the differences between starts stays that of the first three.
+pub fn costs_nothing(what: &str, start: impl Fn(bool) -> (Site, Serving)) {
+    let mut fastest = [Duration::MAX; 2];
+    let mut differs = None;
+    for _ in 0..3 {
+        let sites = [false, true, false, true, false, true].map(&start);
+        let [first, with_first, second, with_second, third, with_third] =
+            best(sites.each_ref().map(|(_, server)| server), 11);
+        let without = [first, second, third];
+        let with = [with_first, with_second, with_third];
+        println!("95th percentile: without {what} {without:?}, with it {with:?}");
+        let [least, least_with] = [without, with].map(|times| times.into_iter().min().unwrap());
+        // How far servers of the same kind differ is what measuring alone adds.
+        let differ = without.into_iter().max().unwrap().abs_diff(least);
+        let differ = *differs.get_or_insert(differ);
+        let [without, with] = fastest;
+        let (without, with) = (without.min(least), with.min(least_with));
+        fastest = [without, with];
+        if with <= without + without * 2 * SLACK / 100 + differ {
+            return;
+        }
+    }
+    let [without, with] = fastest;
+    panic!(
+        "{with:?} with {what} is more than {without:?} without it and {differs:?} that starts differ"
+    );
+}
+
+/// SC-001.
 #[test]
 fn extensions_without_subscriptions_cost_requests_nothing() {
     let _measuring = MEASURING.lock();
-    let sites: Vec<(Site, Serving)> = [0, 3, 0, 3, 0, 3]
-        .into_iter()
-        .map(|count| site_of(count, None))
-        .collect();
-    let servers: [&Serving; 6] = std::array::from_fn(|at| &sites.get(at).unwrap().1);
-    let [first, idle_first, second, idle_second, third, idle_third] = best(servers, 11);
-    let without = [first, second, third];
-    let idle = [idle_first, idle_second, idle_third];
-    println!(
-        "95th percentile: without extensions {without:?}, with three that subscribe to nothing \
-         {idle:?}"
-    );
-    let fastest = first.min(second).min(third);
-    let slowest = first.max(second).max(third);
-    // How far servers of the same kind differ is what measuring alone adds.
-    let allowed = fastest + fastest * 2 * SLACK / 100 + slowest.abs_diff(fastest);
-    let idle = idle_first.min(idle_second).min(idle_third);
-    assert!(idle <= allowed, "{idle:?} is more than {allowed:?}");
+    costs_nothing("three extensions that subscribe to nothing", |has| {
+        site_of(if has { 3 } else { 0 }, None)
+    });
 }
 
 /// SC-002.

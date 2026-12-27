@@ -14,7 +14,7 @@ use testkit::packages::Package;
 use testkit::packages::modules::{Handling, Said};
 
 use crate::callers::{endpoint, plugin};
-use crate::events_timing::best;
+use crate::events_timing::costs_nothing;
 use crate::proposals::site;
 use crate::serve_timing::{MEASURING, SLACK, over};
 use crate::serving::Serving;
@@ -61,27 +61,11 @@ fn send(connection: &mut Connection, id: &str, visitor: usize, message: &[u8]) -
 #[test]
 fn endpoints_cost_those_who_read_pages_nothing() {
     let _measuring = MEASURING.lock();
-    let sites: Vec<(Site, Serving)> = [false, true, false, true, false, true]
-        .into_iter()
-        .map(|has| {
-            let id = "acme/shop";
-            let without = (id.to_owned(), plugin(id, "", &[]));
-            served(&[if has { hook(id, "") } else { without }])
-        })
-        .collect();
-    let servers: [&Serving; 6] = std::array::from_fn(|at| &sites.get(at).unwrap().1);
-    let [first, has_first, second, has_second, third, has_third] = best(servers, 11);
-    println!(
-        "95th percentile: without endpoints {:?}, with one {:?}",
-        [first, second, third],
-        [has_first, has_second, has_third]
-    );
-    let fastest = first.min(second).min(third);
-    let slowest = first.max(second).max(third);
-    // How far servers of the same kind differ is what measuring alone adds.
-    let allowed = fastest + fastest * 2 * SLACK / 100 + slowest.abs_diff(fastest);
-    let has = has_first.min(has_second).min(has_third);
-    assert!(has <= allowed, "{has:?} is more than {allowed:?}");
+    costs_nothing("an endpoint", |has| {
+        let id = "acme/shop";
+        let without = (id.to_owned(), plugin(id, "", &[]));
+        served(&[if has { hook(id, "") } else { without }])
+    });
 }
 
 /// SC-002.
