@@ -141,8 +141,8 @@ break it with a missing parent, a post as parent, and a loop; each is rejected.
   the same.
 - **Updated date before the publication date**: rejected.
 - **A published post with a future date**: valid here. Feature 11 decides when it becomes visible.
-- **A status from a later feature** (`scheduled`, `private`): rejected as not supported yet, listing
-  the supported ones.
+- **A status that does not exist** (`archived`): rejected, listing the supported ones. `scheduled`
+  and `private` are supported (since 2026-12-17, feature 11).
 - **A file in a content folder that is not Markdown, or is a link**: reported as a problem and never
   followed.
 - **Hidden files** (`.DS_Store`, an editor's own files): ignored, so a site is equally valid on every
@@ -169,20 +169,26 @@ break it with a missing parent, a post as parent, and a loop; each is rejected.
 
 **Fields**
 
-- **FR-005**: Posts and pages MUST support these fields, and no others:
+- **FR-005**: Posts and pages MUST support these fields, and no others, except the field of each
+  custom taxonomy that classifies their kind (feature 12):
 
   | Field | Post | Page | Rule |
   | ----- | ---- | ---- | ---- |
   | Title | required | required | 1–200 characters, one line |
   | Slug | optional | optional | FR-006; defaults to the file name |
-  | Status | optional | optional | draft or published; defaults to draft |
+  | Status | optional | optional | draft, published, scheduled, or private (the last two since 2026-12-17, feature 11); defaults to draft |
   | Author | required | required | FR-007 |
-  | Date | required when published | optional | FR-008 |
+  | Date | required unless a draft | required when scheduled | FR-008 |
   | Updated | optional | optional | not before the date; needs a date |
   | Excerpt | optional | optional | 1–1,000 characters of plain text |
   | Featured image | optional | optional | FR-009 |
+  | Gallery | optional | optional | at most 200 pictures (since 2026-12-26, feature 37) |
+  | Attachments | optional | optional | at most 50 media (since 2026-12-26, feature 37) |
+  | Template | optional | optional | one that the site's theme offers (since 2026-12-25, feature 32) |
   | Sticky | optional | not allowed | yes or no; defaults to no |
   | Parent | not allowed | optional | FR-010 |
+  | Categories, tags | optional | not allowed | terms (since 2026-12-18, feature 12) |
+  | Custom fields | optional | optional | those that the site declares, under `fields` (since 2026-12-18, feature 13) |
 
 - **FR-006**: A slug MUST be 1–100 characters: lowercase letters and digits of any script, and
   single hyphens between them. It MUST be unique among posts, and among pages with the same parent.
@@ -196,9 +202,13 @@ break it with a missing parent, a post as parent, and a loop; each is rejected.
   configured time zone gives those rules, and is used only to show dates. A day alone, a local time,
   and another offset MUST be rejected.
   (Changed 2026-12-24 by the user's decision; before, every form was accepted and kept as written.)
-- **FR-009**: A featured image MUST be a path relative to the repository's `media/` folder that
-  cannot leave it, or an absolute `https` address. Only its form is checked; feature 37 checks what
-  it refers to.
+- **FR-009**: A featured image MUST be a table that names its file and says what the picture shows,
+  with `alt`, or that it tells a reader nothing, with `decorative`. The file is a path relative to
+  the repository's `media/` folder that cannot leave it and that exists, an absolute `https`
+  address, or a medium of a library that the site names, `library:<name>/<medium>`. Nothing is
+  asked of another server. A path or address alone is refused, as it has no text.
+  (Changed on 2026-12-26 by feature 37, AD-149 and AD-151; before, it was a path or address alone,
+  and only its form was checked.)
 - **FR-010**: A parent MUST name an existing page by its identity (FR-004). A page MUST NOT be its
   own ancestor, and a hierarchy MUST be at most 10 levels deep.
 
@@ -232,7 +242,8 @@ break it with a missing parent, a post as parent, and a loop; each is rejected.
   which kinds, fields, and addresses content may have. Authors are checked only when the policy is
   valid too; every other content problem is still reported when it is not.
 - **FR-020**: Checking content MUST NOT change any file and MUST read nothing outside `content/`,
-  the site configuration, and the policy.
+  `media/`, `extensions/`, the site configuration, and the policy. (`media/` and `extensions/` since
+  2026-12-26: features 36 and 37 check components and media.)
 
 **Observability** (feature 03 conventions)
 

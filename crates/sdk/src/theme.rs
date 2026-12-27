@@ -38,7 +38,9 @@ mod site;
 use serde::Serialize;
 
 use crate::dispatch::Failed;
+use crate::sitemap::{Addition, Entry};
 
+pub use crate::site::{Compared, Items, LookupError, Test};
 pub use answer::Answer;
 pub use feed::{Feed, Feeds};
 pub use found::{
@@ -49,7 +51,7 @@ pub use menu::{MenuEntry, MenuState};
 pub use request::{Request, SiteFacts};
 #[doc(hidden)]
 pub use section::{section, section_len};
-pub use site::{Compared, Items, LookupError, Site, Test};
+pub use site::Site;
 
 /// The versions of the host interface that themes need, which becomes the manifest's
 /// `host_interface`.
@@ -63,7 +65,7 @@ pub const HOST_INTERFACE: &str = "^0.3.1";
 pub type RouteHandler<S> = fn(&Request, &S) -> Answer;
 
 /// `value` as JSON.
-fn json(value: &impl Serialize) -> Vec<u8> {
+pub(crate) fn json(value: &impl Serialize) -> Vec<u8> {
     // Serializing the SDK's own types cannot fail: their keys are names.
     serde_json::to_vec(value).unwrap_or_default()
 }
@@ -82,6 +84,8 @@ pub struct Named<S> {
     pub search: Option<RouteHandler<S>>,
     pub not_found: Option<RouteHandler<S>>,
     pub feed: Option<RouteHandler<S>>,
+    pub sitemap: Option<fn(&Entry, &S) -> bool>,
+    pub sitemap_additions: Option<fn(&S) -> Vec<Addition>>,
 }
 
 impl<S> Named<S> {
@@ -96,6 +100,8 @@ impl<S> Named<S> {
         search: None,
         not_found: None,
         feed: None,
+        sitemap: None,
+        sitemap_additions: None,
     };
 }
 
@@ -183,6 +189,10 @@ pub fn route<S: Site>(
 ///
 /// A handler is `fn(&Request, &impl Site) -> Answer`, and `start`, called once when a server starts, is
 /// `fn(&impl Host)`.
+///
+/// `sitemap: keep` and `sitemap_additions: more` decide about [the sitemap](crate::sitemap): `fn(&Entry, &impl
+/// Host) -> bool`, which gives `false` for an address to leave out, and `fn(&impl Host) -> Vec<Addition>`. They
+/// are for the theme's own pages: what is said about content is gone with the theme, so that belongs in a plugin.
 ///
 /// `settings: [Accent, Columns]` lists the [settings](crate::setting) that a site can give values, which
 /// handlers can [read](crate::Host::setting), and which templates have as `settings`.
@@ -295,36 +305,47 @@ macro_rules! __whispercms_theme {
         const __WHISPERCMS_SETTINGS: &[$crate::__private::DeclaredSetting] =
             &[$(<$setting as $crate::Setting>::DECLARED),*];
 
-        $crate::__whispercms_theme!(@scan [] [] [] [] $($entries)*);
+        $crate::__whispercms_theme!(@scan [] [] [] [] [] $($entries)*);
     };
     (@scan [$($start:tt)*] [$($fallback:tt)*] [$($named:tt)*] [$($routes:tt)*]
-        start : $handler:expr, $($rest:tt)*) => {
+        [$($guides:tt)*] start : $handler:expr, $($rest:tt)*) => {
         $crate::__whispercms_theme!(@scan [$($start)* start: $handler,] [$($fallback)*]
-            [$($named)*] [$($routes)*] $($rest)*);
+            [$($named)*] [$($routes)*] [$($guides)*] $($rest)*);
     };
     (@scan [$($start:tt)*] [$($fallback:tt)*] [$($named:tt)*] [$($routes:tt)*]
-        fallback : $handler:expr, $($rest:tt)*) => {
+        [$($guides:tt)*] sitemap : $handler:expr, $($rest:tt)*) => {
+        $crate::__whispercms_theme!(@scan [$($start)*] [$($fallback)*] [$($named)*] [$($routes)*]
+            [$($guides)* (sitemap, decide, $handler)] $($rest)*);
+    };
+    (@scan [$($start:tt)*] [$($fallback:tt)*] [$($named:tt)*] [$($routes:tt)*]
+        [$($guides:tt)*] sitemap_additions : $handler:expr, $($rest:tt)*) => {
+        $crate::__whispercms_theme!(@scan [$($start)*] [$($fallback)*] [$($named)*] [$($routes)*]
+            [$($guides)* (sitemap_additions, gather, $handler)] $($rest)*);
+    };
+    (@scan [$($start:tt)*] [$($fallback:tt)*] [$($named:tt)*] [$($routes:tt)*]
+        [$($guides:tt)*] fallback : $handler:expr, $($rest:tt)*) => {
         $crate::__whispercms_theme!(@scan [$($start)*] [$($fallback)* fallback: $handler,]
-            [$($named)*] [$($routes)* (fallback, "", $handler)] $($rest)*);
+            [$($named)*] [$($routes)* (fallback, "", $handler)] [$($guides)*] $($rest)*);
     };
     (@scan [$($start:tt)*] [$($fallback:tt)*] [$($named:tt)*] [$($routes:tt)*]
-        $name:ident : $handler:expr, $($rest:tt)*) => {
+        [$($guides:tt)*] $name:ident : $handler:expr, $($rest:tt)*) => {
         $crate::__whispercms_theme!(@scan [$($start)*] [$($fallback)*]
-            [$($named)* $name: $handler,] [$($routes)* ($name, "", $handler)] $($rest)*);
+            [$($named)* $name: $handler,] [$($routes)* ($name, "", $handler)] [$($guides)*] $($rest)*);
     };
     (@scan [$($start:tt)*] [$($fallback:tt)*] [$($named:tt)*] [$($routes:tt)*]
-        $name:ident ($of:literal) : $handler:expr, $($rest:tt)*) => {
+        [$($guides:tt)*] $name:ident ($of:literal) : $handler:expr, $($rest:tt)*) => {
         const _: $crate::theme::Of = $crate::theme::Of { $name: (), ..$crate::theme::Of::NONE };
         $crate::__whispercms_theme!(@scan [$($start)*] [$($fallback)*] [$($named)*]
-            [$($routes)* ($name, $of, $handler)] $($rest)*);
+            [$($routes)* ($name, $of, $handler)] [$($guides)*] $($rest)*);
     };
     (@scan [$($start:tt)*] [$($fallback:tt)*] [$($named:tt)*] [$($routes:tt)*]
-        feed ($format:literal, $address:literal) : $handler:expr, $($rest:tt)*) => {
+        [$($guides:tt)*] feed ($format:literal, $address:literal) : $handler:expr, $($rest:tt)*) => {
         $crate::__whispercms_theme!(@scan [$($start)*] [$($fallback)*] [$($named)*]
-            [$($routes)* (feed, concat!($format, " ", $address), $handler)] $($rest)*);
+            [$($routes)* (feed, concat!($format, " ", $address), $handler)] [$($guides)*] $($rest)*);
     };
     (@scan [$($start:ident : $started:expr,)*] [$($fallback:ident : $any:expr,)*]
-        [$($named:ident : $handler:expr,)*] [$(($name:ident, $of:expr, $route:expr))*]) => {
+        [$($named:ident : $handler:expr,)*] [$(($name:ident, $of:expr, $route:expr))*]
+        [$(($guide:ident, $does:ident, $guiding:expr))*]) => {
         /// The theme's handlers, which `whispercms::theme!` registered, in the order of its routes.
         #[doc(hidden)]
         // A table that names every entry leaves nothing for `..Named::NONE` to fill.
@@ -335,6 +356,7 @@ macro_rules! __whispercms_theme {
             let _ = $crate::theme::Named::<S> {
                 $($start: ::core::option::Option::Some($started),)*
                 $($named: ::core::option::Option::Some($handler),)*
+                $($guide: ::core::option::Option::Some($guiding),)*
                 ..$crate::theme::Named::NONE
             };
             let routes: [$crate::theme::RouteHandler<S>; _] = [$($route),*];
@@ -342,6 +364,7 @@ macro_rules! __whispercms_theme {
         }
 
         $($crate::__whispercms_theme!(@start $start $started);)*
+        $crate::__whispercms_theme!(@guide $(($guide, $does, $guiding))*);
 
         /// Called by the host for each request that a route of the theme answers.
         #[cfg(target_arch = "wasm32")]
@@ -362,9 +385,35 @@ macro_rules! __whispercms_theme {
         #[used]
         static __WHISPERCMS_SDK:
             [u8; $crate::theme::section_len(
-                &[$((stringify!($name), $of)),*], __WHISPERCMS_SETTINGS
-            )] =
-            $crate::theme::section(&[$((stringify!($name), $of)),*], __WHISPERCMS_SETTINGS);
+                &[$(stringify!($guide)),*], &[$((stringify!($name), $of)),*], __WHISPERCMS_SETTINGS
+            )] = $crate::theme::section(
+                &[$(stringify!($guide)),*], &[$((stringify!($name), $of)),*], __WHISPERCMS_SETTINGS
+            );
+    };
+    (@guide) => {};
+    (@guide $(($guide:ident, $does:ident, $handler:expr))+) => {
+        /// What the theme decides about the sitemap, which `whispercms::theme!` registered.
+        #[doc(hidden)]
+        pub fn __whispercms_handlers<H: $crate::theme::Site>() -> $crate::Handlers<H> {
+            $crate::Handlers {
+                $($guide: ::core::option::Option::Some(
+                    |host, data| $crate::__private::$does(host, data, $handler)
+                ),)+
+                ..$crate::Handlers::NONE
+            }
+        }
+
+        /// Called by the host for each question about the sitemap.
+        #[cfg(target_arch = "wasm32")]
+        #[allow(unsafe_code)]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn whispercms_event(event: i32, length: i32) {
+            $crate::__private::event_export(
+                event,
+                length,
+                &__whispercms_handlers::<$crate::__private::Wasm>(),
+            );
+        }
     };
     (@start $start:ident $handler:expr) => {
         /// Called by the host once when a server starts.

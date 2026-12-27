@@ -7,6 +7,7 @@ use jiff::civil::Date;
 use super::Address;
 use crate::configuration::{InvalidValue, TimeZoneName};
 use crate::content::{ContentId, ContentKind, TermId};
+use crate::discovery::DiscoveryFile;
 use crate::feed::Feed;
 use crate::policy::IdentityName;
 use crate::redirect::{Destination, RedirectReason};
@@ -195,6 +196,9 @@ pub enum Resolution {
         /// Why.
         reason: RedirectReason,
     },
+    /// The request names a file for crawlers or browsers, or leads to one
+    /// (specs/038-sitemaps-discovery research R15).
+    File(DiscoveryFile),
     /// The request names nothing visitors see.
     NotFound,
 }

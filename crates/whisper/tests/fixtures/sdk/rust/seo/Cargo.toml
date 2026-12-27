@@ -1,0 +1,24 @@
+[package]
+name = "seo"
+version = "0.1.0"
+edition = "2024"
+description = "Describes pages for search engines and previews, and keeps out of the sitemap what nobody should find."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/seo"
+name = "SEO"
+
+[package.metadata.whispercms.discovery]
+disallow = ["/search/"]
+
+# It collects texts for AI.
+[package.metadata.whispercms.discovery.crawlers.GPTBot]
+disallow = ["/"]

@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Public items this feature adds, per crate. Each item's rustdoc states its contract; the tests named
 here verify it through the public API only (Principle XVI). Field rules are in
 [data-model.md](../data-model.md).
@@ -21,7 +23,7 @@ impl<T: Clone> Clone for Sensitive<T>;
 impl<T> From<T> for Sensitive<T>;
 ```
 
-Tests (`crates/domain/tests/sensitive.rs`): `{}`, `{:?}`, `{:#?}`, and padding/width forms are
+Tests (`crates/domain/tests/it/sensitive.rs`): `{}`, `{:?}`, `{:#?}`, and padding/width forms are
 exactly `[redacted]`; a struct deriving `Debug` that holds one shows `[redacted]`; an error whose
 `Display` includes one shows `[redacted]`; `expose` and `into_exposed` return the value. A
 compile-fail doctest shows that `Sensitive` cannot be serialized or compared.
@@ -71,7 +73,7 @@ pub mod catalogue {
 }
 ```
 
-Tests (`crates/application/tests/telemetry.rs`): descriptor accessors; `Unit::ucum`;
+Tests (`crates/application/tests/it/telemetry.rs`): descriptor accessors; `Unit::ucum`;
 `catalogue_findings` reports each name rule in data-model.md (one case per rule) and is empty for
 `CATALOGUE`; every catalogue entry appears in the metric table of `docs/contributing/observability.md`.
 

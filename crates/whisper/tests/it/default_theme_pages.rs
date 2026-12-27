@@ -141,7 +141,8 @@ fn a_site_is_shown_whole_without_its_grants_and_without_the_theme() {
     }
 }
 
-/// On a site below a path, every page is what it is at the top, but for the addresses.
+/// On a site below a path, every page is what it is at the top, but for the addresses. The one for search engines is
+/// complete, and lies below the path too.
 #[test]
 fn below_a_path_the_pages_differ_only_in_their_addresses() {
     let site = Site::new(ONE);
@@ -163,10 +164,13 @@ fn below_a_path_the_pages_differ_only_in_their_addresses() {
         let page = server.get(&format!("/blog{address}")).text();
         for name in ["src", "href", "action"] {
             for value in values(&page, name) {
-                let ours = value.starts_with("/blog/") || value.starts_with('#');
+                let path = value.strip_prefix("https://example.com").unwrap_or(value);
+                let ours = path.starts_with("/blog/") || value.starts_with('#');
                 assert!(ours, "{address}: {name}={value}");
             }
         }
-        assert_eq!(page.replace("=\"/blog/", "=\"/"), expected, "{address}");
+        let page = page.replace("=\"/blog/", "=\"/");
+        let page = page.replace("=\"https://example.com/blog/", "=\"https://example.com/");
+        assert_eq!(page, expected, "{address}");
     }
 }

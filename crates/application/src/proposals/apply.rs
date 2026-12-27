@@ -3,6 +3,7 @@
 
 use std::cell::LazyCell;
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use domain::policy::ExtensionId;
 use domain::proposal::{
@@ -24,6 +25,8 @@ pub struct Judgement {
     headers: Vec<AddedHeader>,
     /// The HTML to insert, and where, as byte offsets in ascending order.
     insertions: Vec<(usize, String)>,
+    /// What an insertion takes the place of, in ascending order.
+    replaced: Vec<Range<usize>>,
     /// The feed with what is inserted.
     feed: Option<String>,
 }
@@ -49,6 +52,7 @@ pub fn judge<'a>(
     }
     let places = LazyCell::new(|| places(&page.html));
     let mut inserted: Vec<(usize, &Insertion)> = Vec::new();
+    let mut canonical = false;
     let widgets = proposals.iter().filter_map(|(plugin, one)| match one {
         Proposal::Widget(one) => Some((*plugin, one)),
         _ => None,
@@ -74,14 +78,21 @@ pub fn judge<'a>(
             Proposal::Insertion(one) if matches!(one.place(), Place::Feed(_)) => Decision::NotHere,
             _ if !rules.accepts(proposal, false) => Decision::Discarded,
             Proposal::Detour(_) => Decision::Conflict,
-            Proposal::Header(header) => judgement.header(page, header),
+            // A page has one address: the first that is proposed takes the place of its own.
+            Proposal::Header(header) if canonical && header.is_canonical() => Decision::Conflict,
+            Proposal::Header(header) => {
+                canonical |= header.is_canonical();
+                judgement.header(page, header)
+            }
             Proposal::Insertion(one) if !one.applies(page.kind.as_ref(), path) => Decision::NotHere,
             Proposal::Insertion(one) => match places.at(one.place()) {
                 None => Decision::NoPlace,
                 Some(_) if size + one.html().len() > ProposalLimits::INSERTIONS => {
                     Decision::TooLarge
                 }
+                Some(_) if canonical && one.is_canonical() => Decision::Conflict,
                 Some(at) => {
+                    canonical |= one.is_canonical();
                     size += one.html().len();
                     inserted.push((at, one));
                     Decision::Applied
@@ -92,6 +103,9 @@ pub fn judge<'a>(
     }
     // Stable: those at one place stay in their order.
     inserted.sort_by_key(|(at, one)| (*at, one.place()));
+    if canonical {
+        judgement.replaced.clone_from(&places.canonical);
+    }
     judgement.insertions = inserted
         .into_iter()
         .map(|(at, one)| (at, one.html().to_owned()))
@@ -205,11 +219,20 @@ impl Judgement {
     }
 
     /// Adds to `page`, which they were judged for, what is applied. All else of it stays as it is.
-    pub fn apply(self, page: &mut SitePage) {
+    pub fn apply(mut self, page: &mut SitePage) {
         page.added.extend(self.headers);
         if let Some(feed) = self.feed {
             page.html = feed;
-        } else if !self.insertions.is_empty() {
+        }
+        // From the last one on, so that the places before it stay where they are.
+        for place in self.replaced.into_iter().rev() {
+            let gone = place.len();
+            let after = self.insertions.iter_mut();
+            let after = after.filter(|(at, _)| *at >= place.end);
+            after.for_each(|(at, _)| *at -= gone);
+            page.html.replace_range(place, "");
+        }
+        if !self.insertions.is_empty() {
             page.html = spliced(&page.html, &self.insertions);
         }
     }

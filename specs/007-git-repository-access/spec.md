@@ -183,8 +183,9 @@ is checked out and whatever is edited in the working copy.
 - **FR-001**: The system MUST open the site repository at `<site directory>/repository` when it
   exists, without contacting any remote.
 - **FR-002**: When no repository exists there and the instance settings name a `repository`, the
-  system MUST clone it into that location, fetching every branch the site configuration maps to an
-  environment; when no `repository` is set, opening MUST fail with a message saying so.
+  system MUST clone it into that location, and the same `whisper pull` MUST then fetch every branch
+  the site configuration maps to an environment (since 2026-12-17, feature 08, the clone itself holds
+  only the default branch, at the trusted commit); when no `repository` is set, opening MUST fail with a message saying so.
 - **FR-003**: A clone that fails MUST leave no repository or partial files at the destination, and
   MUST refuse a destination that exists and is not an empty directory.
 

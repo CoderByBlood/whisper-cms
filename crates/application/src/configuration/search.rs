@@ -45,14 +45,15 @@ pub(super) fn search_base(walk: &Walk<'_>, problems: &mut Vec<Problem>) -> Optio
         .filter(|_| enabled != Some(false))
 }
 
-/// The kinds of `types` that the search page leaves out; the problems of the others go into
+/// The kinds of `types` that `setting` leaves out; the problems of the others go into
 /// `problems`. `types` is `None` when the types have problems of their own.
 pub(super) fn left_out(
     walk: &Walk<'_>,
+    setting: &str,
     types: Option<&ContentTypes>,
     problems: &mut Vec<Problem>,
 ) -> BTreeSet<ContentKind> {
-    let Some(leaf) = walk.leaf("search.leave_out") else {
+    let Some(leaf) = walk.leaf(setting) else {
         return BTreeSet::new();
     };
     let Value::Array(entries) = &leaf.node.value else {

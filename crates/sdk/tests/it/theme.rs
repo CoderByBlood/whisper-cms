@@ -157,16 +157,16 @@ fn the_section_has_the_routes_in_their_order() {
         ("feed", ""),
         ("feed", "rss /podcast/"),
     ];
-    const LENGTH: usize = section_len(ROUTES, &[]);
-    assert_eq!(section_len(std::hint::black_box(ROUTES), &[]), LENGTH);
-    let written = section::<LENGTH>(std::hint::black_box(ROUTES), &[]);
+    const LENGTH: usize = section_len(&[], ROUTES, &[]);
+    assert_eq!(section_len(&[], std::hint::black_box(ROUTES), &[]), LENGTH);
+    let written = section::<LENGTH>(&[], std::hint::black_box(ROUTES), &[]);
     assert_eq!(
         String::from_utf8_lossy(&written),
         "host-interface=^0.3.1\nkind=theme\nGET author-archive\nGET fallback\nGET item:recipes\n\
          GET /projects/{name}/\nGET feed\nGET feed:rss /podcast/\n"
     );
     assert_eq!(
-        &section::<4>(ROUTES, &[]),
+        &section::<4>(&[], ROUTES, &[]),
         b"host",
         "a shorter section is cut"
     );

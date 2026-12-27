@@ -12,11 +12,11 @@ are registered at startup. Phase rules prevent re-entrant dispatch, and every ha
 WordPress actions and filters. *(IX, XI)*"
 
 **Terms**: An *event* is a typed message from the host that something happened: a visitor's request arrived, an address was resolved
-to content, a response is about to be written or was sent, or the server started or is stopping. Events come in four *families*: request,
-content, response, and system. An extension *subscribes* to events in its manifest. A *handler* is the extension's code that the host
+to content, a response is about to be written or was sent, or the server started or is stopping. Events come in five *families*: request,
+content, response, system, and, since 2026-12-27 (feature 38, AD-155), sitemap. An extension *subscribes* to events in its manifest. A *handler* is the extension's code that the host
 invokes for one event. A *dispatch* is the delivery of one event to every subscribed handler, one after another. A *phase* is one
 step of handling a request: **observe** (the host publishes the request's events), **propose** (handlers run and return what they
-propose), **apply** (the theme decides what of that is used), and **finalize** (the response is written and everything of the request
+propose), **answer** (the theme or an endpoint makes the answer; since 2026-12-22, feature 25, AD-094), **apply** (the theme decides what of that is used), and **finalize** (the response is written and everything of the request
 is discarded).
 
 ## Clarifications
@@ -71,12 +71,14 @@ are invoked in the same order, with the same data, with the same results each ti
 **Acceptance Scenarios**:
 
 1. **Given** several plugins subscribed to the same event, **When** it is dispatched, **Then** their handlers run one after another, in
-   the order of the extensions' full names.
-2. **Given** a request, **When** it is handled, **Then** its phases run in the order observe, propose, apply, finalize, and none is
-   skipped or repeated.
+   the site's order of plugins, and those that it does not name after them in the order of their full names (changed on 2026-12-22
+   by feature 26, AD-101).
+2. **Given** a request, **When** it is handled, **Then** its phases run in the order observe, propose, answer, apply, finalize, and
+   none is skipped or repeated.
 3. **Given** a handler, **When** it tries to do something that its phase does not allow, **Then** that call is refused, the handler is
    told why, and the attempt is logged and counted.
-4. **Given** a handler, **When** it is running, **Then** nothing it does can cause another dispatch, of the same event or of any other.
+4. **Given** a handler, **When** it is running, **Then** nothing it does can cause another dispatch before its own has ended. Events
+   of plugins that it emits are sent afterwards (since 2026-12-23, feature 81, AD-102).
 
 ---
 
@@ -148,7 +150,8 @@ install it, and see its lines when requests arrive.
 
 ### Edge Cases
 
-- **A theme that subscribes to events**: refused when validated. Themes handle routes (25); events are for plugins.
+- **A theme that subscribes to events**: refused when validated, except for `sitemap.entries` and `sitemap.additions` (changed on
+  2026-12-27 by feature 38, AD-155). Themes handle routes (25); all other events are for plugins.
 - **A subscription without a handler in the module**, or a handler without any subscription: refused when validated, naming
   what is missing.
 - **The same event subscribed twice in one manifest**: refused when validated.
@@ -158,11 +161,11 @@ install it, and see its lines when requests arrive.
   passed. Other headers are passed only from a fixed list.
 - **An extension in quarantine when the server stops**: it is not invoked for *stopping*.
 - **Many requests at once**: each request's handlers run one after another; different requests run side by side, within the
-  memory limit for all instances of feature 21. A handler that finds no memory is skipped as busy, which is no failure.
+  memory limit that feature 21 sets for the handlers of events (FR-006 there). A handler that finds no memory is skipped as busy, which is no failure.
 - **The server is stopping while handlers run**: they finish within their budget; the *stopping* event comes after.
 - **A handler that runs out of phase** (for example, a later feature's call that is only allowed while applying): refused, and the
   extension is told so; it is no failure.
-- **Events for a request that is answered by the server itself** (the health address, a redirect, media, or *no theme installed*):
+- **Events for a request that is answered by the server itself** (the health address, a redirect, or media):
   request and response events are dispatched for every request that passes ingress except the health address, which stays as fast
   and as independent of extensions as possible.
 - **A site without extensions, or without subscriptions**: nothing is set up for events, and requests are answered as before.
@@ -173,52 +176,69 @@ install it, and see its lines when requests arrive.
 
 **Events**
 
-- **FR-001**: The host MUST define events in four families: *request* (a request passed ingress), *content* (the request's address was
+- **FR-001**: The host MUST define events in five families: *request* (a request passed ingress), *content* (the request's address was
   resolved to a content item), *response* (*answering*: the response's status and headers are known and it is about to be written;
-  *sent*: it was written), and *system* (*started*, *stopping*). Each event MUST have a documented, versioned shape, the same on every platform.
+  *sent*: it was written), *system* (*started*, *stopping*), and *sitemap* (*entries*, *additions*: the sitemap is being made; since
+  2026-12-27, feature 38, AD-155). Each event MUST have a documented, versioned shape, the same on every platform.
 - **FR-002**: The running server MUST dispatch these events live: request, content, and response events for each request that passes
   ingress, except one for the health address, and the system events *started* and *stopping*. Handlers MUST NOT change the response
-  in this version.
+  themselves; they can propose changes (since 2026-12-22, feature 26, AD-097).
 - **FR-003**: An event MUST carry only what its documentation lists. A request event MUST carry the method, path, query, and the
   headers of a fixed documented list. It MUST NOT carry the visitor's address, cookies, authorization, or the body. A content event
   MUST carry the item's kind and address. *answering* MUST carry the status and the headers of a fixed list. *sent* MUST carry the
   status, the size of the body that was written, how long the request took, and whether it was written to the end.
+  Request events and both response events MUST also carry `feed`, the format of the feed that was asked for or `null` (since 2026-12-25,
+  feature 31).
 - **FR-004**: What is passed to an extension in one event MUST be limited to 16 KB, each value to 4 KB. A longer value MUST be cut and
   marked as cut. What is passed MUST be a copy; nothing an extension does changes it for the next handler.
 
 **Subscriptions**
 
-- **FR-005**: A plugin's manifest MAY list the events it subscribes to. A name this version does not know MUST be a problem, with a
-  suggestion where one is close. A theme's subscriptions, a duplicate, a subscription without a handler in the module, and a handler
+- **FR-005**: A plugin's manifest MAY list the events it subscribes to, and a theme's `sitemap.entries` and `sitemap.additions` (changed on
+  2026-12-27 by feature 38, AD-155). A name this version does not know MUST be a problem, with a
+  suggestion where one is close. A theme's subscriptions to other events, a duplicate, a subscription without a handler in the module, and a handler
   without a subscription MUST be problems.
 - **FR-006**: Subscriptions MUST be registered only when a server starts, for extensions that were loaded (feature 21), and MUST NOT
   change while it runs.
 - **FR-007**: Subscribing to request, content, or response events MUST need the capability `observe-requests`, requested in the
   manifest as required or optional and granted in the site's policy, under the rules of feature 21. A plugin that subscribes to them
   without requesting it MUST be refused. Without the grant, a required request MUST keep the plugin from loading, and an optional one
-  MUST leave those subscriptions unregistered. System events MUST need no grant.
+  MUST leave those subscriptions unregistered. The events of the sitemap MUST need the capability `guide-crawlers` in the same way (feature 38).
+  System events MUST need no grant.
 - **FR-008**: The registered subscriptions MUST be part of the fingerprint that says whether two servers give the same answers.
 
 **Phases and order**
 
-- **FR-009**: Each request that passes ingress, except one for the health address, MUST run the phases observe, propose,
-  apply, finalize, in that order, exactly once each. *sent* is dispatched in the finalize phase, after the response is written and
-  before what belongs to the request is discarded. In this version the apply phase uses nothing that handlers return: what they may propose comes with feature 26.
-- **FR-010**: The handlers of one event MUST run one after another, in the order of the extensions' full names. The events of one
+- **FR-009**: Each request that passes ingress, except one for the health address, MUST run the phases observe, propose, answer,
+  apply, finalize, in that order, exactly once each. In *answer* the theme or an endpoint of a plugin makes the answer, and *answering* is
+  dispatched (since 2026-12-22 and 2026-12-24, features 25 and 27, AD-094). *sent* is dispatched in the finalize phase, after the response is written and
+  before what belongs to the request is discarded. The apply phase uses what handlers proposed and
+  the theme accepts (since 2026-12-22, feature 26, AD-097).
+- **FR-010**: The handlers of one event MUST run one after another, in the site's order of plugins, and those that it does not name after
+  them in the order of their full names (changed on 2026-12-22 by feature 26, AD-101). The events of one
   request MUST be dispatched in a fixed order: request, then content (when there is one), then *answering*, then *sent*.
 - **FR-011**: Each phase MUST allow a fixed, documented set of host calls. A call outside it MUST be refused, logged, and counted,
   MUST tell the handler why, and MUST have no other effect. It MUST NOT count as a failure.
-- **FR-012**: No host call MUST start a dispatch. A handler MUST NOT be able to cause another event, of its own request or any other.
+- **FR-012**: No host call MUST start a dispatch inside another. A handler MUST NOT be able to cause an event of the host, of its own request
+  or any other. Events of plugins that it emits MUST be sent only after the current dispatch has ended (changed on 2026-12-23 by feature
+  81, AD-102).
 - **FR-013**: Everything belonging to a request MUST be discarded in its finalize phase. Nothing MUST pass from one request to the next.
 
 **Budgets**
 
 - **FR-014**: Every handler MUST run under the limits of feature 21. In addition, the handlers of one request together MUST have a budget
-  of counted work that an ordinary machine does in about 20 milliseconds, and in any case at most 50 milliseconds. Each handler's share
-  MUST be the request's budget divided by the number of handlers it has, and at most the limit of one invocation.
+  of counted work that an ordinary machine does in about 20 milliseconds, and in any case at most 50 milliseconds of processor time
+  (feature 21, FR-007). Each handler's share MUST be the request's budget divided by the number of handlers it has, and at most the
+  limit of one invocation, so a handler that uses up its share MUST NOT take anything from those after it.
+- **FR-014a**: When the handlers of one request together take longer than 50 milliseconds by the clock, without any of them using more
+  than its share, they MUST go on, and the delay MUST be counted and reported in the log as a warning, at most once a minute.
+- **FR-014b**: The plugins that a request calls, its endpoint included, MUST together take at most 1 second by the clock, the time in
+  which they wait for a service aside. What is not done by then MUST be stopped, logged as a warning, and MUST NOT count towards
+  quarantine.
 - **FR-015**: Handlers of *sent* MUST have a budget of their own, of the same size, so that they never take from the handlers the
   visitor waits for, and the visitor MUST NOT wait for them.
-- **FR-016**: A handler that fails MUST end only its own invocation, and MUST count towards its extension's quarantine (feature 21).
+- **FR-016**: A handler that fails MUST end only its own invocation, and MUST count towards its extension's quarantine (feature 21). One
+  that the clock stopped (FR-014b) has not failed.
   The other handlers and the request MUST go on.
 - **FR-017**: A handler that is skipped, because its extension is in quarantine or no memory was free, MUST be logged and counted,
   and MUST NOT count as a failure.
@@ -240,7 +260,7 @@ install it, and see its lines when requests arrive.
 - **Subscription**: an extension's wish to receive one event, from its manifest; registered at startup.
 - **Handler**: the function of an extension's module that the host invokes for its subscribed events.
 - **Dispatch**: the delivery of one event to its subscribed handlers, in order, under the request's budget.
-- **Phase**: one of observe, propose, apply, finalize, with the host calls it allows.
+- **Phase**: one of observe, propose, answer, apply, finalize, with the host calls it allows.
 - **Request budget**: the counted work that all handlers of one request may take together, and each one's share.
 
 ## Success Criteria *(mandatory)*
@@ -250,12 +270,13 @@ install it, and see its lines when requests arrive.
 - **SC-001**: A site whose extensions subscribe to nothing answers requests as fast as before this feature: its 95th percentile is
   within 2 % of the previous version's.
 - **SC-002**: With 20 plugins whose request handlers do nothing, 95 % of requests take at most 2 milliseconds longer than without them.
-- **SC-003**: With 20 plugins whose request handlers use every bit of work they may, no request waits more than 50 milliseconds for
+- **SC-003**: With 20 plugins whose request handlers use every bit of work they may, no request spends more than 50 milliseconds of
+  processor time, or waits more than 1 second by the clock, for
   handlers, and the server answers every request.
 - **SC-004**: The same 1,000 requests sent twice to the same commit, on macOS and on Linux, invoke the same handlers in the same order
   with the same data, except the time that *sent* reports.
 - **SC-005**: Of a million random requests, none passes a cookie, credential, or visitor address to an extension.
-- **SC-006**: Every call out of phase, and every attempt to cause another dispatch, in a test suite of hostile handlers, is refused
+- **SC-006**: Every call out of phase, and every attempt to cause a dispatch inside another, in a test suite of hostile handlers, is refused
   and has no other effect.
 - **SC-007**: A developer builds, installs, and sees running the example handler of the documentation in under 15 minutes.
 
@@ -294,7 +315,7 @@ This feature replaces WordPress actions. Its filters are replaced by response pr
 | `comment_post` | Comments (62) |
 | WP-Cron events | Scheduled system events (66) |
 | `admin_init`, `admin_menu` | Admin pages in the admin client (53) |
-| Hook priorities | The order of the extensions' full names; an order chosen by the administrator comes with 26 |
+| Hook priorities | An order of plugins chosen by the administrator (26); without one, the order of the extensions' full names |
 | Hooks that plugins define for each other (`do_action` in a plugin) | Plugin events (81, after 26): declared in the manifest, emitted as commands, dispatched after the current dispatch, never inside it |
 
 Left out on purpose:
@@ -314,9 +335,10 @@ Left out on purpose:
 - The visitor's address is not passed to extensions, on purpose. If a use needs it, it can become a capability of its own later.
 - Events that come from time come with scheduled system events (66), and events about content that changes while a server runs come
   with live updates (39, 40).
-- Only plugins subscribe to events. Themes handle routes (25), which is a separate mechanism.
-- The order of handlers is the order of the extensions' full names. An order chosen by the administrator comes with response
-  proposals (26), where order matters for what is used.
+- Only plugins subscribe to events, except those of the sitemap, which a theme can have too (changed on 2026-12-27 by feature 38, AD-155).
+  Themes handle routes (25), which is a separate mechanism.
+- The administrator can choose the order of handlers (since 2026-12-22, feature 26, AD-101). Without that, it is the order of the
+  extensions' full names.
 - The list of request headers passed to extensions is documented and fixed for a version of the host interface. Anything more, such as
   a visitor's preferred languages beyond the fixed list, can become a capability later.
 - The bounds of FR-014 leave room within the constitution's 50 ms at the 95th percentile, because handlers that do nothing take

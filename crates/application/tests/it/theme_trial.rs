@@ -3,7 +3,7 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use application::configuration::ProblemCode;
@@ -18,23 +18,28 @@ use domain::extension::trial::{
     Answered, Expectation, ExpectedAnswer, Get, GivenSettings, Inputs, Outcome, Sent, Step,
     StepResult, TestFile, Trial,
 };
-use domain::extension::{Capability, Ending, EventName, Health, Manifest, Need};
+use domain::extension::{Capability, Ending, EventName, Health, Item, Manifest, Need};
 use domain::feed::Identity;
 use domain::policy::ExtensionId;
 use domain::proposal::Decision;
 use domain::template::{TemplateName, Value};
 use testkit::fakes::{
-    FakeConfigurationFiles, FakeExtensionStates, FakeMarkup, FakeMetrics, FakeModuleReader,
-    FakePackageFiles, FakeSandbox, FakeTemplates, proposing, written_proposal,
+    FakeConfigurationFiles, FakeExtensionStates, FakeIndex, FakeMarkup, FakeMetrics,
+    FakeModuleReader, FakePackageFiles, FakeRenderedItems, FakeSandbox, FakeTemplates, proposing,
+    written_proposal,
 };
 use testkit::packages::{Package, modules};
 
 use crate::child_theme::CHILD;
 use crate::history::published;
+use crate::nth::Nth;
 use crate::served::{BLOG, SOURCES, Served, ask, id};
+use crate::support::packages::module;
 use crate::themed::{PLAIN, now, post, says, site, site_at, theme_module, themed};
 
 const FOLDER: &str = "/p";
+/// The name of the module of a theme that also decides about the sitemap.
+pub const FILTERING: &str = "acme/filtering";
 
 fn files() -> [(&'static str, String); 3] {
     [
@@ -65,6 +70,7 @@ fn package(routes: &[&str]) -> Package {
 /// A step that asks for `address`.
 pub fn get(address: &str, expect: ExpectedAnswer) -> Step {
     Step {
+        shows: None,
         services: Vec::new(),
         sent: Sent::Get(Get {
             address: address.to_owned(),
@@ -99,6 +105,26 @@ fn run(package: &Package, sandbox: &FakeSandbox, served: &Served, steps: Vec<Ste
     run_of((None, package), sandbox, served, trial)
 }
 
+/// `served` as the site of a test, with these `media`.
+pub fn shown<'a>(
+    served: &'a Served,
+    media: &'a BTreeSet<String>,
+) -> TrialSite<'a, FakeTemplates, Nth<FakeIndex>, FakeRenderedItems, FakeMarkup> {
+    TrialSite {
+        engine: &served.themes.engine,
+        index: &served.index,
+        site: &served.site,
+        components: domain::component::Components::NONE,
+        library: domain::media::Library::NONE,
+        rendered: &served.rendered,
+        markup: &served.markup,
+        built_in: &SOURCES,
+        media,
+        icon: None,
+        kept_out: false,
+    }
+}
+
 /// What a theme does in the test that `trial` makes for what it is: `package`, or that `child` of it.
 pub fn run_of(
     (child, package): (Option<&Package>, &Package),
@@ -112,10 +138,17 @@ pub fn run_of(
         .into_iter()
         .fold(files, |files, child| child.add_to(files, own));
     let shape = modules::answering_shape();
+    let mut filtering = shape.clone();
+    let handler = Item::Function("(i32, i32) -> ()".to_owned());
+    filtering
+        .exports
+        .push(("whispercms_event".to_owned(), handler));
     let load = TrialLoadPorts {
         files: &files,
         documents: &FakeConfigurationFiles::default().with_flat_documents(),
-        modules: &FakeModuleReader::default().shaping(&theme_module(), shape),
+        modules: &FakeModuleReader::default()
+            .shaping(&theme_module(), shape)
+            .shaping(&module(FILTERING), filtering),
         sandbox,
         templates: &served.themes.engine,
     };
@@ -138,17 +171,7 @@ pub fn run_of(
         proposing: &proposing(TestFile::BASE, Some(loaded.manifest().accepts.clone())).unwrap(),
     };
     let media = ["media/logo.png".to_owned()].into();
-    let site = TrialSite {
-        engine: &served.themes.engine,
-        index: &served.index,
-        site: &served.site,
-        components: domain::component::Components::NONE,
-        library: domain::media::Library::NONE,
-        rendered: &served.rendered,
-        markup: &served.markup,
-        built_in: &SOURCES,
-        media: &media,
-    };
+    let site = shown(served, &media);
     let tests = vec![trial(loaded.manifest())];
     let file = TestFile {
         site: Some("s".to_owned()),
@@ -420,6 +443,7 @@ fn a_feed_is_made_as_for_a_reader() {
 fn events_are_sent_to_a_theme_as_to_a_plugin_and_addresses_need_a_site() {
     let sandbox = FakeSandbox::default();
     let send = Step {
+        shows: None,
         services: Vec::new(),
         sent: Sent::Event(Inputs::defaults(EventName::RequestReceived)),
         expect: Expectation::default(),
@@ -461,6 +485,7 @@ fn proposing_at(address: &str, proposals: &[&str]) -> Step {
     let read = |json: &str| written_proposal(json, address).unwrap();
     let proposals = proposals.iter().enumerate();
     Step {
+        shows: None,
         services: Vec::new(),
         sent: Sent::Get(Get {
             address: address.to_owned(),
@@ -687,4 +712,29 @@ fn a_child_that_does_not_fit_has_no_tests() {
     let unfit = child.clone().stating("[defaults]\nnone = 1\n");
     assert_eq!(load(&unfit, true), Err(ProblemCode::UnknownSetting));
     assert_eq!(load(&child, false), Err(ProblemCode::NotFound));
+}
+
+/// specs/038-sitemaps-discovery contracts/sdk.md.
+#[test]
+fn a_test_can_keep_search_engines_out() {
+    for (kept_out, rule) in [
+        (false, "max-image-preview:large"),
+        (true, "noindex, nofollow"),
+    ] {
+        let sandbox = FakeSandbox::default().running(&theme_module(), started([says(PAGE)]));
+        let expected = ExpectedAnswer {
+            context: [("discovery.robots".to_owned(), Value::text(rule))].into(),
+            ..ExpectedAnswer::default()
+        };
+        let steps = vec![get("/2026/01/02/a/", expected)];
+        let trial = |_: &Manifest| Trial {
+            moment: Some(now()),
+            kept_out,
+            steps,
+            ..Trial::default()
+        };
+        let theme = package(&["GET post", "GET fallback"]);
+        let report = run_of((None, &theme), &sandbox, &example(), trial);
+        assert!(report.passed(), "{report:?}");
+    }
 }

@@ -115,6 +115,8 @@ fn check(
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         policy,
     )
@@ -444,6 +446,8 @@ fn files_that_cannot_be_read_are_named_with_why() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     );
@@ -483,6 +487,8 @@ fn files_that_cannot_be_read_are_named_with_why() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     );
@@ -798,6 +804,8 @@ fn an_undefined_default_category_is_reported_in_the_site_configuration() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     );
@@ -956,6 +964,8 @@ fn check_under(
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     )

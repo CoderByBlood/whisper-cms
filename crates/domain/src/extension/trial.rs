@@ -9,6 +9,7 @@ mod component;
 mod request;
 mod service;
 mod settings;
+mod sitemap;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -30,12 +31,13 @@ pub use component::ComponentUse;
 pub use request::{EndpointSent, ExpectedReply, MadeUpSecret, Replied, SignedBy};
 pub use service::{MadeCall, MadeUpAnswer};
 pub use settings::{GivenSettings, RefusedSetting, Unsettled};
+pub use sitemap::{ExpectedSitemap, SitemapChanges};
 
 /// A file of tests.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TestFile {
-    /// The folder of the site that a theme shows, from the folder of the file; every file that asks for
-    /// an address has it.
+    /// The folder of the site that a theme shows, or that a plugin reads, from the folder of the file; every file
+    /// that asks for an address has it.
     pub site: Option<String>,
     /// The tests, in the order of the file, with unique names.
     pub tests: Vec<Trial>,
@@ -45,7 +47,7 @@ impl TestFile {
     /// The only format there is.
     pub const FORMAT: i64 = 1;
 
-    /// Where the site of a plugin's tests is, which is none that a file names.
+    /// Where the site of a plugin's tests is, if the file names none.
     pub const BASE: &'static str = "https://example.com/";
 
     /// Whether a test of this asks for an address.
@@ -62,6 +64,8 @@ pub struct Trial {
     pub name: String,
     /// The moment of every request; every test that asks for an address or an endpoint has it.
     pub moment: Option<Timestamp>,
+    /// Whether search engines are kept out of the site that a theme shows.
+    pub kept_out: bool,
     /// The secrets that the plugin has, by what it calls them.
     pub secrets: BTreeMap<SecretLabel, MadeUpSecret>,
     /// What the site grants; `None` grants everything the manifest requests.
@@ -89,6 +93,12 @@ impl Trial {
         self.steps.iter().any(asks)
     }
 
+    /// Whether a step of this writes the sitemap.
+    #[must_use]
+    pub fn writes_sitemap(&self) -> bool {
+        self.steps.iter().any(|step| step.sent == Sent::Sitemap)
+    }
+
     /// Whether a step of this is a request to an endpoint.
     #[must_use]
     pub fn calls(&self) -> bool {
@@ -108,6 +118,8 @@ impl Trial {
 /// What is sent to the extension, and what it must give.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
+    /// The address of the item that the page shows, of a file that names a site.
+    pub shows: Option<String>,
     /// What is sent.
     pub sent: Sent,
     /// What services do with the calls that follow from it, in order for each service.
@@ -143,6 +155,10 @@ pub enum Sent {
     Get(Get),
     /// A request to an endpoint of the plugin.
     Endpoint(EndpointSent),
+    /// The questions about the sitemap of the site, as when a server writes it.
+    Sitemap,
+    /// What the extension says that crawlers may not read, which asks its code nothing.
+    Robots,
 }
 
 /// A visitor's request for a page.
@@ -239,7 +255,8 @@ impl Inputs {
     /// The status of a response when a test does not give one.
     pub const STATUS: u16 = 200;
 
-    /// The inputs of `name` when a test gives none (contracts/test-file.md).
+    /// The inputs of `name` when a test gives none (contracts/test-file.md). For an event that no step can
+    /// send, which is none of [`EventName::SENT`], they are those of `system.started`.
     ///
     /// ```
     /// use domain::extension::EventName;
@@ -275,7 +292,9 @@ impl Inputs {
                 complete: true,
                 milliseconds: 0,
             },
-            EventName::SystemStarted => Self::Started { commit },
+            EventName::SystemStarted | EventName::SitemapEntries | EventName::SitemapAdditions => {
+                Self::Started { commit }
+            }
             EventName::SystemStopping => Self::Stopping { commit },
         }
     }
@@ -357,8 +376,10 @@ pub enum Outcome {
     Fault,
     /// It reached the limit of its work.
     OutOfWork,
-    /// It reached the limit of its time.
+    /// It reached the limit of its processor time.
     OutOfTime,
+    /// It was not done in time by the clock, as the computer was busy.
+    Overdue,
     /// Either limit: only expected, never found, so that a test gives the same result on every
     /// machine (research R13).
     OverBudget,
@@ -392,6 +413,7 @@ impl Outcome {
         Self::Fault,
         Self::OutOfWork,
         Self::OutOfTime,
+        Self::Overdue,
         Self::OverBudget,
         Self::BadAnswer,
         Self::Busy,
@@ -413,6 +435,7 @@ impl Outcome {
             Self::Fault => "fault",
             Self::OutOfWork => "out-of-work",
             Self::OutOfTime => "out-of-time",
+            Self::Overdue => "overdue",
             Self::OverBudget => "over-budget",
             Self::BadAnswer => "bad-answer",
             Self::Busy => "busy",
@@ -448,6 +471,7 @@ impl Outcome {
             Ending::Fault { .. } => Self::Fault,
             Ending::OutOfWork => Self::OutOfWork,
             Ending::OutOfTime => Self::OutOfTime,
+            Ending::Overdue => Self::Overdue,
             Ending::BadAnswer { .. } => Self::BadAnswer,
             Ending::Busy => Self::Busy,
             Ending::UsedUp => Self::UsedUp,
@@ -544,6 +568,10 @@ pub struct Expectation {
     pub answer: ExpectedAnswer,
     /// What an endpoint answers.
     pub reply: ExpectedReply,
+    /// What it decides about the sitemap.
+    pub sitemap: ExpectedSitemap,
+    /// Every line that robots.txt has because of it, in order.
+    pub robots: Option<Vec<String>>,
 }
 
 /// What a theme must answer. Only what is given is compared.
@@ -636,6 +664,11 @@ pub struct StepResult {
     pub answer: Option<Answered>,
     /// What a request to an endpoint was answered; `None` for any other step.
     pub reply: Option<Replied>,
+    /// What it decided about the sitemap; `None` for any other step.
+    pub sitemap: Option<SitemapChanges>,
+    /// The lines that robots.txt has because of it: first those for all crawlers, and then for each crawler with a
+    /// name its `User-agent` and its own; `None` for any other step.
+    pub robots: Option<Vec<String>>,
 }
 
 impl StepResult {
@@ -659,6 +692,8 @@ impl StepResult {
             work: 0,
             answer: None,
             reply: None,
+            sitemap: None,
+            robots: None,
         }
     }
 }
@@ -786,7 +821,17 @@ impl Expectation {
             .chain(decisions)
             .chain(self.answer.compare(found.answer.as_ref()))
             .chain(self.reply.compare(found.reply.as_ref()))
+            .chain(self.sitemap.compare(found.sitemap.as_ref()))
+            .chain(self.compare_robots(found))
             .collect()
+    }
+
+    /// What of this does not hold for the lines of robots.txt that `found` has.
+    fn compare_robots(&self, found: &StepResult) -> Option<Difference> {
+        let found = found.robots.as_deref().unwrap_or_default();
+        let expected = self.robots.as_ref().filter(|lines| **lines != found)?;
+        let shown = |all: &[String]| in_brackets(all.iter().map(|line| format!("{line:?}")));
+        Some(Difference::new("robots", &shown(expected), &shown(found)))
     }
 
     /// What of this does not hold for the events that `found` emitted.

@@ -74,7 +74,7 @@ fn an_asset_is_a_file_that_lasts_at_the_address_of_its_version() {
         };
         assert_eq!(media_type.name(), "text/css; charset=utf-8");
         assert_eq!((file.size, lasting), (19, expected), "{query}");
-        assert!(served.open(&file).is_ok());
+        assert!(served.open(&file, 0).is_ok());
     }
     assert_eq!(served.themes.sandbox.calls(), []);
 }

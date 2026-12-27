@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use domain::policy::ExtensionId;
 use domain::service::{CallRefusal, Outcome, ServiceCall};
 
-use super::outbound::{HandlerPlace, Outbound, ServiceCaller, Waited};
+use super::outbound::{Calls, HandlerPlace, Outbound, ServiceCaller, Waited};
+use crate::shared::Shared;
 
 /// The most time that services get of one request, and that all waiting for it takes. The rest is for
 /// getting the places back.
@@ -15,32 +16,32 @@ const ALL: Duration = Duration::from_secs(3);
 
 /// Who makes the calls of a plugin.
 #[derive(Debug)]
-pub(super) struct Reach<'a, V> {
-    pub(super) outbound: &'a Outbound,
+pub(super) struct Reach<'a, V, L> {
+    pub(super) outbound: &'a Outbound<L>,
     pub(super) caller: &'a V,
     pub(super) plugin: &'a ExtensionId,
 }
 
 /// The calls that one handler waits for, one after the other.
 #[derive(Debug)]
-pub(super) struct Waits<'a, 'p, V, P> {
+pub(super) struct Waits<'a, 'p, V, P, L: Shared<Calls>> {
     /// Without this, no call is made.
-    reach: Option<Reach<'a, V>>,
+    reach: Option<Reach<'a, V, L>>,
     /// The handler's place among those that answer.
     place: &'p mut P,
     /// The time that it waited.
     used: Duration,
     /// The call that is to be made next.
-    taken: Option<Waited<'a>>,
+    taken: Option<Waited<'a, L>>,
     /// What came of the last one, also as JSON.
     last: Option<(Outcome, String)>,
     /// How each ended, and what it took.
     ended: Vec<(&'static str, Duration)>,
 }
 
-impl<'a, 'p, V: ServiceCaller, P: HandlerPlace> Waits<'a, 'p, V, P> {
+impl<'a, 'p, V: ServiceCaller, P: HandlerPlace, L: Shared<Calls>> Waits<'a, 'p, V, P, L> {
     /// Those of a handler that has `place`, whose calls are made as `reach` says.
-    pub(super) const fn new(reach: Option<Reach<'a, V>>, place: &'p mut P) -> Self {
+    pub(super) const fn new(reach: Option<Reach<'a, V, L>>, place: &'p mut P) -> Self {
         Self {
             reach,
             place,
@@ -86,11 +87,6 @@ impl<'a, 'p, V: ServiceCaller, P: HandlerPlace> Waits<'a, 'p, V, P> {
             self.last = Some((outcome, json));
             true
         })
-    }
-
-    /// The time that the handler waited.
-    pub(super) const fn used(&self) -> Duration {
-        self.used
     }
 
     /// What came of the last call, also as JSON.

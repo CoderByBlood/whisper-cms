@@ -255,7 +255,8 @@ impl<'a> Model<'a> {
                 reason,
                 ..
             } => (target, permanent, reason),
-            Resolution::NotFound => (None, true, RedirectReason::Canonical),
+            // The model has no files for crawlers.
+            Resolution::File(_) | Resolution::NotFound => (None, true, RedirectReason::Canonical),
         };
         let of = paged
             .filter(|paged| paged.page == PageNumber::FIRST)

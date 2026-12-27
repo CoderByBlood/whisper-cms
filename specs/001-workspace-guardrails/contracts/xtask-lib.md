@@ -1,5 +1,7 @@
 # Contract: `xtask` library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 `xtask` is a library plus a thin binary. The library's public items are its contracts; tests in
 `crates/xtask/tests/` exercise only these (Principle XVI). Signatures are indicative; the
 documented behavior is binding. Every function is pure except where it says it reads files or runs

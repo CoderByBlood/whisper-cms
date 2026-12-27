@@ -88,6 +88,8 @@ fn problems<S: AsRef<str>>(sources: &[(&[S], bool)]) -> Vec<(String, String)> {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     );

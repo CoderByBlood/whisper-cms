@@ -13,8 +13,9 @@ use application::content::{
 use application::markup::{
     ContentMarkup, Excess, FoundPicture, MarkupReport, MarkupRules, Rendered, Source,
 };
+use application::media::PictureReader;
 use application::repository::Beginning;
-use domain::media::Library;
+use domain::media::{Library, PictureSize};
 use testkit::fakes::{FakeContentFiles, FakeFrontMatter, FakeMarkup, FakeMetrics};
 
 use crate::history::{SITE, document, settings};
@@ -63,6 +64,12 @@ impl ContentFiles for Noted {
 
 /// A markup that finds one decorative picture alone in a link in every body.
 struct Alone;
+
+impl PictureReader for Alone {
+    fn size(&self, beginning: &[u8]) -> Option<PictureSize> {
+        FakeMarkup.size(beginning)
+    }
+}
 
 impl ContentMarkup for Alone {
     fn inspect(&self, _: &str, _: MarkupRules<'_>) -> MarkupReport {
@@ -171,7 +178,7 @@ impl Site {
         self.checked(&Alone)
     }
 
-    fn checked(&self, markup: &impl ContentMarkup) -> CheckedContent {
+    fn checked(&self, markup: &(impl ContentMarkup + PictureReader)) -> CheckedContent {
         let fields =
             "[types.recipes]\nname = \"Recipes\"\n[fields.recipes.photo]\ntype = \"media\"\n";
         let sources = { self.sources.iter() }

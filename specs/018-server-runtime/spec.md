@@ -23,7 +23,8 @@ repository. *Rendered content* is the safe HTML and the outline made from an ite
 ### Session 2026-12-19
 
 - Q: What does the address of an existing page answer while no theme is installed? → A: Only a short "no theme
-  installed" page, as temporarily unavailable; the item's content is not shown.
+  installed" page, as temporarily unavailable; the item's content is not shown. (Changed on 2026-12-22 by feature 25,
+  AD-096: the content is shown on a built-in page.)
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -60,8 +61,9 @@ configuration, the policy, and the content one at a time, and see each start ref
 ### User Story 2 - Visitors get a correct answer at every address (Priority: P1)
 
 A visitor opens an address. The server finds what it names at that moment and answers truthfully: a redirect leads
-to the present address, media is delivered, an address that names nothing is "not found", and, as no theme can be
-installed yet, a page that exists says clearly that the site has no theme.
+to the present address, media is delivered, an address that names nothing is "not found", and, when no theme shows
+the site, a page that exists is shown as a plain built-in page (changed on 2026-12-22 by feature 25, AD-096; before,
+it said that the site has no theme).
 
 **Why this priority**: This is what a web server is for, and themes build on it.
 
@@ -71,8 +73,8 @@ kind of address and compare the answers with `whisper address resolve` for the s
 **Acceptance Scenarios**:
 
 1. **Given** the address of a visible item, archive, or listing, and no theme, **When** it is requested, **Then**
-   the answer is a short page that says the site has no theme installed, marked as temporarily unavailable and not
-   to be stored; the item's title and content are not in it.
+   the answer is a built-in page with its title and content, marked as not to be stored (changed on 2026-12-22 by
+   feature 25, AD-096).
 2. **Given** an address written otherwise than its canonical form, or one that was changed or is declared as a
    redirect, **When** it is requested, **Then** the visitor is sent to the present address, for good or for now as
    the redirect says, and the query part of the request is kept.
@@ -226,13 +228,15 @@ item it links to become visible and see it made anew, once.
 - **FR-011**: The answer to an address MUST agree with `whisper address resolve` for that moment. For a malformed
   address, which that command calls "not found", the server MUST say that the request is malformed (400); and it
   delivers files below `/media/`, which that command does not know.
-- **FR-012**: While no theme is installed, an address that names something visitors see MUST be answered as "no
-  theme installed": temporarily unavailable (503), not a success and not "not found", never stored by caches, in plain
-  words for the visitor. It MUST NOT show the item's title or content, or say anything about the installation.
+- **FR-012**: While no theme shows the site, an address that names something visitors see MUST be answered with a
+  built-in page that shows its content: a success (200), never stored by caches. It MUST NOT say anything about the
+  installation. (Changed on 2026-12-22 by feature 25, AD-096: before, the answer was "no theme installed", 503, without
+  the content.)
 - **FR-013**: Redirects MUST say whether they are for good or for now, as feature 15 decided; a canonical redirect is
   for good. The request's query MUST be kept, unless the target has one.
-- **FR-014**: The server MUST answer reading requests only, with or without the body; another method MUST be refused,
-  naming those offered.
+- **FR-014**: For the site, the server MUST answer reading requests only, with or without the body; another method MUST
+  be refused, naming those offered. Only the endpoints of plugins, below `/_whisper/plugins/`, MAY have other methods
+  (changed on 2026-12-24 by feature 27, AD-105).
 - **FR-015**: A hidden item MUST be answered exactly as one that does not exist.
 - **FR-016**: Media MUST be delivered from the served commit, below the base address at `/media/`, with its type, its
   size, and a mark by which a browser can ask whether it changed; a part of a file MUST be delivered when asked for,
@@ -274,7 +278,7 @@ item it links to become visible and see it made anew, once.
 - **Served state**: the environment, the served commit, the configuration, the policy, and their fingerprint; fixed
   for the life of the process.
 - **Request**: a method, an address, and the moment it is answered for.
-- **Answer**: found (no theme yet), redirect, media, not found, refused, or failed.
+- **Answer**: a page of the theme or a built-in page, redirect, media, not found, refused, or failed.
 - **Rendered entry**: an item's rendered content with how long it stays valid.
 
 ## Success Criteria *(mandatory)*

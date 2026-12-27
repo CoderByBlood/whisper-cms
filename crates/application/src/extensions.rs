@@ -16,6 +16,7 @@ mod child;
 mod commit;
 mod components;
 mod contents;
+mod crawlers;
 mod declared_endpoints;
 mod declared_services;
 mod emitting;
@@ -34,6 +35,7 @@ mod parent;
 mod plugin_events;
 mod ports;
 mod provider;
+mod reading;
 pub(crate) mod requests;
 mod review;
 mod routes;
@@ -56,6 +58,7 @@ pub use child::{AuthorPorts, build_child, project_parts, theme_parts};
 pub use commit::CommitPackages;
 pub use components::{COMPONENT_SCHEMA, component_declarations};
 pub(crate) use contents::at;
+pub use crawlers::crawler_declaration;
 pub use declared_endpoints::ENDPOINTS_SCHEMA;
 pub use declared_services::SERVICES_SCHEMA;
 pub use endpoints::{
@@ -63,9 +66,9 @@ pub use endpoints::{
     endpoint_table, take_secrets,
 };
 pub use events::{
-    AnswerFacts, Answered, Applied, EventBus, LeftOut, Observed, Proposed, RequestEvents,
-    RequestFacts, RequestPhases, SentFacts, TraceHeaders, plugin_events_left_out, subscriptions,
-    subscriptions_left_out,
+    AnswerFacts, Answered, Applied, EventBus, Filtering, LeftOut, Observed, Proposed,
+    RequestEvents, RequestFacts, RequestPhases, SentFacts, TraceHeaders, Unanswered,
+    plugin_events_left_out, subscriptions, subscriptions_left_out,
 };
 pub use install::{InstallError, InstallOutcome, Installation, Installed, install_package};
 pub use installed::{InstalledExtensions, RefusedPackage, check_installed};
@@ -81,12 +84,13 @@ pub use ports::{
     PackageSeal, PlaceError,
 };
 pub use provider::{MEDIA_SCHEMA, media_declaration};
+pub use reading::{NoReading, Reading};
 pub use requests::CAPABILITY_SCHEMA;
 pub use review::{GrantAdvice, Notice, NoticeCode, grant_advice, review_grants};
 pub use sandbox::{
     Call, During, EndpointCall, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine,
     LookupRefusal, NoSurroundings, Occurrence, OutcomeCall, Reply, RouteCall, Sandbox,
-    SandboxError, Surroundings,
+    SandboxError, Spent, Surroundings,
 };
 pub use seal::{SealError, SealOutcome, Sealed, seal_package, try_templates};
 pub(crate) use settings::child_defaults;
@@ -95,10 +99,12 @@ pub use settings::{
     SettingsFiles, SettingsReview, SiteSettings, VALUE_SCHEMA, check_settings, declarations,
     review_media, trial_settings,
 };
-pub(crate) use templates::{MEDIA_LISTS, Places, never_used, not_offered, unmatched};
+pub(crate) use templates::{
+    DISCOVERY, MEDIA_LISTS, Places, later_values, never_used, not_offered, unmatched,
+};
 pub use toolchain::{RawSettings, Toolchain, ToolchainError};
 pub use trial::{
     Addressed, StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,
     load as load_trial, load_child as load_child_trial, page_names, run as run_trial,
-    run_theme as run_theme_trial,
+    run_plugin as run_plugin_trial, run_theme as run_theme_trial,
 };

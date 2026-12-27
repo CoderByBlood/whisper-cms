@@ -39,6 +39,8 @@ fn a_rendering_records_its_outcome_kind_and_links_only() {
         language: None,
         components: &shop,
         library: domain::media::Library::NONE,
+        files: domain::discovery::DiscoveryFiles::default(),
+        icon: None,
     };
     let recipe = ContentKind::Custom(domain::content::TypeSlug::new("recipes").unwrap());
     for (store, of, outcome, kind, links) in [

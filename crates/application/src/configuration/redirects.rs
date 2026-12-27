@@ -2,7 +2,8 @@
 //! `permalinks.automatic_redirects` (specs/015-redirects research R1 and R6).
 
 use domain::address::Address;
-use domain::configuration::{BaseAddress, InvalidValue};
+use domain::configuration::{BaseAddress, InvalidValue, SiteConfiguration};
+use domain::discovery::DiscoveryFile;
 use domain::redirect::{Declared, Destination, RedirectError, Redirects};
 
 use super::validate::nested;
@@ -55,6 +56,35 @@ pub(super) fn site_redirects(
             }));
         })
         .ok()
+}
+
+/// The problems of the redirects that `walk` declares from an address at which `site` has a file for crawlers or
+/// browsers, which nobody would follow (specs/038-sitemaps-discovery FR-028).
+pub(super) fn from_crawler_files(walk: &Walk<'_>, site: &SiteConfiguration) -> Vec<Problem> {
+    let nodes = walk.leaf("redirects").map(|leaf| (leaf, entries(leaf)));
+    let Some((leaf, Ok(nodes))) = nodes else {
+        return Vec::new();
+    };
+    let declared = site.redirects().declared().iter().zip(nodes);
+    let wrong = declared.enumerate().filter_map(|(index, (redirect, node))| {
+        let file = site.discovery_files().at(redirect.from().segments())?;
+        let setting = format!("redirects[{index}].from");
+        let message = format!(
+            "`{setting}` is the address of a file that WhisperCMS writes, `{}`",
+            file.path()
+        );
+        let help = match file {
+            DiscoveryFile::Robots => "redirect another address; what robots.txt says is in `[robots]`",
+            DiscoveryFile::Icon => "redirect another address, or remove `site.icon`",
+            _ => {
+                "redirect another address, or turn the sitemap off with `enabled = false` below a line `[sitemap]`"
+            }
+        };
+        let problem = Problem::new(ProblemCode::ReservedAddress, leaf.file, message);
+        let problem = problem.at(node.position).setting(setting);
+        Some(problem.help(Some(help.to_owned())))
+    });
+    wrong.collect()
 }
 
 /// The entries of the array of tables at `leaf`.

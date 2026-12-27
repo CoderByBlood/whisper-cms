@@ -1,23 +1,24 @@
 //! How many invocations run at the same moment (research R5).
 
-use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use application::extensions::outbound::HandlerPlace;
+use application::places::{CostlyPlaces, Place, Places as _};
+use domain::extension::Ending;
 
-/// A number of places, each for one invocation.
+use crate::fair::FairPlaces;
+
+/// A number of places, each for one invocation. Who waits gets one in the order of coming: nobody is overtaken
+/// again and again until its time is over.
 #[derive(Debug)]
-pub struct Places {
-    free: Mutex<usize>,
-    freed: Condvar,
-}
+pub struct Places(FairPlaces);
 
 /// The place of an invocation, which it can be without for a while.
 #[derive(Debug)]
 pub struct Held<'a> {
     places: &'a Places,
     /// `None` only while it waits, and after no place was free again in time.
-    place: Option<Place<'a>>,
+    place: Option<Place<'a, FairPlaces>>,
 }
 
 impl HandlerPlace for Held<'_> {
@@ -29,44 +30,36 @@ impl HandlerPlace for Held<'_> {
     }
 }
 
-/// A place that is taken, and free again when this is dropped.
-#[derive(Debug)]
-struct Place<'a>(&'a Places);
-
 impl Places {
     /// `count` free places.
-    pub const fn new(count: usize) -> Self {
-        Self {
-            free: Mutex::new(count),
-            freed: Condvar::new(),
-        }
+    pub fn new(count: usize) -> Self {
+        Self(FairPlaces::new(CostlyPlaces {
+            running: count,
+            waiting: usize::MAX,
+            patience: Duration::MAX,
+        }))
     }
 
     /// A place for an invocation, for which this waits until `deadline` at most.
-    pub fn hold(&self, deadline: Instant) -> Option<Held<'_>> {
+    fn hold(&self, deadline: Instant) -> Option<Held<'_>> {
         self.take(deadline).map(|place| Held {
             places: self,
             place: Some(place),
         })
     }
 
-    /// A free place, for which this waits until `deadline` at most.
-    fn take(&self, deadline: Instant) -> Option<Place<'_>> {
-        let free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
-        let wait = deadline.saturating_duration_since(Instant::now());
-        let (mut free, _) = self
-            .freed
-            .wait_timeout_while(free, wait, |free| *free == 0)
-            .unwrap_or_else(PoisonError::into_inner);
-        let left = free.checked_sub(1)?;
-        *free = left;
-        Some(Place(self))
+    /// A place for an invocation that `began` and is over once `clock` has gone by, or how it ends without one.
+    pub fn within(&self, began: Instant, clock: Duration) -> Result<Held<'_>, Ending> {
+        if clock.is_zero() {
+            // Others took all of the request's time.
+            return Err(Ending::Overdue);
+        }
+        self.hold(began + clock).ok_or(Ending::Busy)
     }
-}
 
-impl Drop for Place<'_> {
-    fn drop(&mut self) {
-        *self.0.free.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        self.0.freed.notify_one();
+    /// A free place, for which this waits until `deadline` at most.
+    fn take(&self, deadline: Instant) -> Option<Place<'_, FairPlaces>> {
+        self.0
+            .take(deadline.saturating_duration_since(Instant::now()))
     }
 }

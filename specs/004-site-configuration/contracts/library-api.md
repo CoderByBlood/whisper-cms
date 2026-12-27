@@ -1,8 +1,9 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Public items added by feature 04. Contract tests live in each crate's `tests/` directory; ports are
-also checked by the conformance suites in `testkit`. Signatures are the intended shape; the
-implementation may adjust names of private helpers but not these items without updating this file.
+also checked by the conformance suites in `testkit`.
 
 ## `domain::configuration`
 
@@ -49,7 +50,7 @@ rejected value:
 | `DuplicateBranch { branch_of: EnvironmentName }` | Two environments name one branch (names are not values). |
 | `Unsupported { found: u32, newest: u32 }` | Schema version not supported. |
 
-Tests: `crates/domain/tests/configuration.rs` (each rule at, inside, and outside its bound; the
+Tests: `crates/domain/tests/it/configuration.rs` (each rule at, inside, and outside its bound; the
 fingerprint golden value; equal configurations, equal fingerprints).
 
 ## `application::configuration`
@@ -175,7 +176,8 @@ repository.
 
 ```rust
 pub struct TomlFiles;                                   // impl ConfigurationFiles
-pub const MAX_FILE_SIZE: u64 = 1024 * 1024;
+pub const MAX_FILE_SIZE: u64 = 1024 * 1024;             // every file but site.toml
+pub const MAX_SITE_FILE_SIZE: u64 = 4 * 1024 * 1024;    // site.toml, since feature 15
 pub fn parse(text: &str) -> Result<Node, Vec<(Position, String)>>;
 pub fn render_site_configuration(site: &SiteConfiguration) -> String;   // starter, with comments
 pub fn render_settings(settings: &InstanceSettings) -> String;

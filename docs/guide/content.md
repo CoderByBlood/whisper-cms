@@ -322,6 +322,9 @@ draft without a date has none until it is given one. Addresses are compared with
 however accents are stored, so `/About/` names the page `about`, and is redirected to its
 canonical address `/about/`. Changing a slug, a date, a category, or a parent changes the address,
 and the old one [redirects to it](#when-an-address-changes).
+The home address shows the latest posts, unless the site names a
+[front page](configuration.md#the-front-page): while visitors see that page, it is at the home
+address, and the latest posts are at the address of the posts page, if one is named.
 No two items, and no item and an archive or listing, may share an address, and no item may take
 the shape of an archive or of a numbered page: `whisper validate` reports each with its fix.
 `whisper content list` shows each item's address, and `whisper address resolve` tells what any
@@ -514,14 +517,14 @@ characters escaped, and the body is never quoted.
 | `wrong-kind` | A taxonomy's field on a kind it does not classify, a path of more than one slug in a flat taxonomy, or a reference to an item of a kind its field does not take. |
 | `unknown-reference` | A reference field names no item of the site. |
 | `unknown-library` | A medium is said to be in a [library](media.md#media-with-a-service) that `site.toml` does not name. |
-| `address-collision` | Two items, or an item and a term's archive or a type's listing, have one address, compared without capitals or how accents are stored; reported at each item. |
-| `reserved-address` | An item's address has the shape of a date archive or a numbered page, or lies under the author base or a taxonomy's base, whether or not such an archive exists; or is below `/media/`, where the site's media is. |
+| `address-collision` | Two items, or an item and a term's archive, a type's listing, or the search page, have one address, compared without capitals or how accents are stored; reported at each item. |
+| `reserved-address` | An item's address has the shape of a date archive or a numbered page, or lies under the author base, a taxonomy's base, or the search page, whether or not there is something; or is that of a feed of the posts or of a type's listing; or is below `/media/`, where the site's media is. |
 | `no-address` | A post that is not a draft has no category while the site has no default category, so a structure with `{category}` gives it no address. |
 | `missing-alt` | A picture has neither a text nor says that it needs none ([Pictures need a text](#pictures-need-a-text)). |
-| `unknown-media` | A file in `media/` that an item names does not exist, has other capitals, or is one that visitors cannot get, such as a link. The nearest name is suggested. |
-| `wrong-media` | A medium of a sort that its place does not take, such as a sound as the featured image. |
+| `unknown-media` | A file in `media/` that an item names does not exist, has other capitals, or is one that visitors cannot get, such as a link; also the site's [icon](discovery.md#the-icon). The nearest name is suggested. |
+| `wrong-media` | A medium of a sort that its place does not take, such as a sound as the featured image, or an [icon](discovery.md#the-icon) that is no square PNG of at least 512 pixels. |
 | `unknown-link` | A link in the body to a content file that does not exist, or whose name has other capitals. |
 | `bad-link` | A link or image in the body whose address is not one of [those that may be written](#links-and-images). |
 | `insecure-address` | An image, or something else the page loads by itself, from an `http://` address. |
 | `html-not-permitted` | An element, an attribute, or a style that [content may not hold](#html), or a tag that is not finished. |
-| `too-complex` | A body over one of the last four [limits](#limits), which would take too long to render. |
+| `too-complex` | A body over one of the [limits](#limits) on elements inside each other, attributes on one tag, unclosed formatting, or `&` in one run of text, which would take too long to render. |

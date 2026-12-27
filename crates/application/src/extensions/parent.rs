@@ -19,14 +19,15 @@ pub(crate) const PARENT_ID: &str = "parent.id";
 /// The setting with the versions of the parent.
 pub(crate) const PARENT_VERSION: &str = "parent.version";
 
-/// The settings that only code has a use for, each with what a child does instead.
-const OF_CODE: [(&str, &str); 7] = [
+/// The settings that are for a theme with code, each with what a child does instead.
+const OF_CODE: [(&str, &str); 8] = [
     ("routes", "the parent answers, on its routes"),
     ("events", "the parent gets the events that it subscribes to"),
     ("emits", "only plugins define events"),
     ("listens", "only plugins listen to others"),
     ("endpoints", "only plugins have endpoints"),
     ("services", "only plugins call services"),
+    ("discovery", "the parent says what crawlers may not read"),
     (
         "templates.hierarchy",
         "the parent says whether WhisperCMS chooses the templates",

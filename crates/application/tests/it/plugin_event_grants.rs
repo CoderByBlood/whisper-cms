@@ -8,7 +8,12 @@ use crate::support::telling::{Plugin, bus, counter, emitting, ran, request, shop
 #[test]
 fn only_what_is_granted_is_told() {
     use Capability::{EmitEvents, ObserveRequests};
-    let names: Vec<_> = EventName::ALL.iter().map(|one| one.as_str()).collect();
+    // The questions about the sitemap come from who writes it.
+    let told: Vec<_> = EventName::ALL
+        .iter()
+        .filter(|one| one.needs() != Some(Capability::GuideCrawlers))
+        .collect();
+    let names: Vec<_> = told.iter().map(|one| one.as_str()).collect();
     let mut seen = 0;
     for number in 0..8_u8 {
         let [may_emit, may_see, may_hear] = [1, 2, 4].map(|bit| number & bit != 0);
@@ -40,7 +45,7 @@ fn only_what_is_granted_is_told() {
             EventName::ResponseSent,
             EventName::SystemStopping,
         ];
-        assert_eq!(events.len(), EventName::ALL.len());
+        assert_eq!(events.len(), told.len());
         for event in events {
             if event.of_a_request() && !may_see {
                 continue;
@@ -48,8 +53,8 @@ fn only_what_is_granted_is_told() {
             expected.push(("acme/shop".to_owned(), event.to_string()));
             if may_emit && (may_hear || !event.of_a_request()) {
                 seen += 1;
-                let told = format!("{event} > acme/shop:viewed");
-                expected.push(("beta/stats".to_owned(), told));
+                let heard = format!("{event} > acme/shop:viewed");
+                expected.push(("beta/stats".to_owned(), heard));
             }
         }
         assert_eq!(ran(bus.sandbox(), &plugins), expected, "{number:03b}");

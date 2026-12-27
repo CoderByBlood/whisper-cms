@@ -1,5 +1,7 @@
 # Contract: library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Every public item in [data-model.md](../data-model.md) is a contract, tested through its public
 signature in `crates/<crate>/tests/` or doctests.
 
@@ -14,5 +16,5 @@ signature in `crates/<crate>/tests/` or doctests.
 | `ContentFiles` (port) | `entries(&Path) -> Result<Vec<ContentEntry>, ReadError>` and `read(&Path, limit) -> Result<Vec<u8>, ReadError>`. Conformance suite `testkit::conformance::content_files`, run against `FakeContentFiles` and `ContentDirectory`: every entry below the folder, in order of its path compared component by component; links are listed and never followed; nothing is written. |
 | `validate_content_file(id, path, bytes, front_matter, zone)` | The `ContentFile`, or every problem of that file alone. Pure. |
 | `write_content_file(front_matter, &ContentFile) -> String` | Reads back as an equal `ContentFile`. |
-| `check_content(files, front_matter, metrics, repository, zone, policy)` | `policy: Option<&PolicySet>`. Every item and problem, in path order. Reads only under `content/`, writes nothing. Emits the span and counter of research R12. |
+| `check_content(files, front_matter, metrics, repository, zone, policy)` | `policy: Option<&PolicySet>`. Every item and problem, in path order. Reads only under `content/` and, since feature 37, `media/`; writes nothing. Emits the span and counter of research R12. |
 | `POST_SCHEMA`, `PAGE_SCHEMA` | The tables in `docs/guide/content.md` list the same fields, types, defaults, and allowed values (test). |

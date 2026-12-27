@@ -11,13 +11,15 @@ use std::time::{Duration, Instant};
 use adapter_cache::MemoryItems;
 use adapter_git::{CommitFiles, GixRepositories};
 use adapter_http::{IngressRules, Limits, Listening, Server};
-use adapter_index::SiteIndex;
+use adapter_index::{SiteIndex, SiteSitemap};
 use adapter_markup::Markdown;
+use adapter_sandbox::FairPlaces;
 use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_templates::Templates;
+use application::discovery::{ServedDiscovery, write};
 use application::extensions::outbound::HandlerPlace;
 use application::extensions::{
-    AnswerFacts, EndpointAsked, EndpointOutcome, Registered, RequestFacts, RequestPhases,
+    AnswerFacts, EndpointAsked, EndpointOutcome, Reading, Registered, RequestFacts, RequestPhases,
     SentFacts, TraceHeaders,
 };
 use application::index::IndexStore;
@@ -29,6 +31,7 @@ use application::repository::{SiteRepositories, SiteRepository};
 use application::serving::{AboutSite, Answer, Answers, FoundItem, ServedSite};
 use application::themes::{BuiltInPages, Themes};
 use domain::address::RequestPath;
+use domain::configuration::{EnvironmentName, Fingerprint};
 use domain::content::{ContentId, ContentKind, ContentPath, TaxonomySlug};
 use domain::feed::FeedFormat;
 use domain::ingress::{RateLimit, TrustedProxies};
@@ -37,11 +40,19 @@ use domain::serving_way::LoopbackAddress;
 use domain::template::Value;
 use domain::widget::{Count, Heading, Kind, Periods, Regions, Widget};
 use jiff::Timestamp;
+use testkit::fakes::FakeFilters;
 use testkit::http::Connection;
 
 use crate::extensions::{MESSAGE, WEBHOOK, webhook_phases};
 use crate::sites::{ITEMS, MOMENT, MOVED, Site, Which};
 use crate::{Benchmark, Discarded, expect, text, timed};
+
+/// A place that nobody waits for.
+const ONE: CostlyPlaces = CostlyPlaces {
+    running: 1,
+    waiting: 0,
+    patience: Duration::ZERO,
+};
 
 /// The phases of requests of a site without extensions.
 #[derive(Default)]
@@ -57,7 +68,7 @@ impl RequestPhases for NoExtensions {
     ) {
     }
 
-    fn proposing(&self, (): &mut ()) -> BeforePage {
+    fn proposing(&self, (): &mut (), _: &impl Reading) -> BeforePage {
         BeforePage::default()
     }
 
@@ -65,11 +76,17 @@ impl RequestPhases for NoExtensions {
         &self.0
     }
 
-    fn serving(&self, (): &mut (), _: EndpointAsked, _: &mut impl HandlerPlace) -> EndpointOutcome {
+    fn serving(
+        &self,
+        (): &mut (),
+        _: EndpointAsked,
+        _: &mut impl HandlerPlace,
+        _: &impl Reading,
+    ) -> EndpointOutcome {
         EndpointOutcome::Busy
     }
 
-    fn answering(&self, (): &mut (), _: impl FnOnce() -> AnswerFacts) {}
+    fn answering(&self, (): &mut (), _: impl FnOnce() -> AnswerFacts, _: &impl Reading) {}
 
     fn applying(&self, (): &mut (), _: Made<'_>) -> TraceHeaders {
         TraceHeaders::new()
@@ -116,6 +133,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
         work: feed,
     },
     Benchmark {
+        name: "serving/sitemap",
+        rounds: 20,
+        tolerance: None,
+        at_most: None,
+        site: Some(Which::Full),
+        work: sitemap,
+    },
+    Benchmark {
         name: "serving/menus",
         rounds: 2_000,
         tolerance: None,
@@ -150,6 +175,8 @@ pub type Served = ServedSite<
     WasmSandbox,
     MemoryStates,
     Templates,
+    SiteSitemap,
+    FairPlaces,
 >;
 
 /// The most memory for rendered content: the same as `RENDERED_BYTES` of `src/serve.rs`, which a
@@ -179,9 +206,19 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
         .map_err(text)?
         .ok_or("nothing is checked out")?
         .commit;
+    let configuration = site.configuration()?;
+    let index = site.index().open().map_err(text)?;
+    let environment = EnvironmentName::new("production").map_err(text)?;
+    let discovery = ServedDiscovery::new(
+        SiteSitemap::new(site.index()),
+        Fingerprint::of(b"a site"),
+        (&configuration, &[]),
+        &environment,
+    );
     Ok(ServedSite {
-        index: site.index().open().map_err(text)?,
-        site: site.configuration()?,
+        discovery,
+        index,
+        site: configuration,
         components: domain::component::Components::default(),
         library: domain::media::Library::default(),
         about: AboutSite::default(),
@@ -189,7 +226,7 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: &Discarded,
-        places: CostlyPlaces::with(1, 0, Duration::ZERO),
+        places: FairPlaces::new(ONE),
         themes: Themes {
             sandbox: WasmSandbox::default(),
             states: MemoryStates::default(),
@@ -285,6 +322,44 @@ fn feed(folder: &Path, rounds: u32) -> Result<Duration, String> {
             .map_err(text)?;
         let right = matches!(&answer, Answer::Page(page) if page.html.contains("urn:uuid:"));
         expect(right, (path, answer))
+    })
+}
+
+/// Writes the sitemap of the site, which takes the place of the one before, and gives it a hundred times
+/// (specs/038-sitemaps-discovery SC-002, SC-003).
+fn sitemap(folder: &Path, rounds: u32) -> Result<Duration, String> {
+    let site = Site::full(folder);
+    let mut served = served(&site, folder)?;
+    let moment = MOMENT.parse().map_err(text)?;
+    // Other benchmarks read the index of the site meanwhile.
+    let index = site.copied_index("sitemap")?;
+    let (store, key) = (SiteSitemap::new(index.clone()), Fingerprint::of(b"a site"));
+    let environment = EnvironmentName::new("production").map_err(text)?;
+    let sent = SiteSitemap::new(index);
+    served.discovery = ServedDiscovery::new(sent, key, (&served.site, &[]), &environment);
+    timed(rounds, |_| {
+        let written = write(
+            (&served.index, &served.site),
+            &FakeFilters::default(),
+            &store,
+            key,
+            moment,
+        )
+        .map_err(text)?;
+        let enough = u64::try_from(ITEMS).is_ok_and(|items| written.made.entries > items);
+        expect(enough, &written)?;
+        (0..100).try_for_each(|_| {
+            let finding = served.find("/sitemap.xml", None, moment).map_err(text)?;
+            let answer = served
+                .answer(
+                    finding,
+                    &BeforePage::default(),
+                    || asked("/sitemap.xml"),
+                    moment,
+                )
+                .map_err(text)?;
+            expect(matches!(&answer, Answer::Text(_)), &answer)
+        })
     })
 }
 
@@ -460,6 +535,7 @@ fn sending(
         rate_limit: Some(RateLimit::new(1_000_000, Some(1_000_000)).map_err(text)?),
         cors: site.site.cors().clone(),
         base_address: site.site.base_address().clone(),
+        kept_out: false,
     };
     let running = thread::spawn(move || {
         server.run(

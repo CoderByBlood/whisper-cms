@@ -109,7 +109,7 @@ fn type_slug(
             let why = if taxonomy {
                 "a taxonomy has it, and its terms would share the folder"
             } else {
-                "`posts`, `pages`, and `taxonomies` are folders of `content/` already"
+                "`posts`, `pages`, `taxonomies`, and `patterns` are folders of `content/` already"
             };
             let error = InvalidValue::ReservedType {
                 slug: slug.to_string(),

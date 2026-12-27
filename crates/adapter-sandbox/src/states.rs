@@ -1,11 +1,14 @@
 //! What a server remembers about its extensions (research R10).
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::mem::take;
 use std::sync::{Mutex, PoisonError};
 
 use application::extensions::{ExtensionState, ExtensionStates};
 use domain::policy::ExtensionId;
+
+use crate::shared::Locked;
 
 /// Keeps the state of each extension in memory, for as long as this lives.
 ///
@@ -16,6 +19,8 @@ pub struct MemoryStates {
 }
 
 impl ExtensionStates for MemoryStates {
+    type Shared<V: Send + fmt::Debug + 'static> = Locked<V>;
+
     fn update<T>(
         &self,
         extension: &ExtensionId,

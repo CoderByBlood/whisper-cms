@@ -18,7 +18,8 @@ content updates (39). *(IV)*"
   It refuses, reports every problem as `whisper validate` does, and leaves the existing index
   unchanged.
 - Q: What is the index built from? → A: The files of the verified commit that is checked out; it
-  refuses when the working copy has uncommitted changes to content or configuration.
+  refuses when the working copy has uncommitted changes to content or configuration (and, since
+  2026-12-27, to `extensions/`).
 - Amendment (analysis, approved by the user on 2026-12-17): FR-006 and the edge case "Readers
   during a rebuild" say that another process is told the index is in use, since one process opens
   an index at a time (research R2).
@@ -115,9 +116,9 @@ all must be equal.
 
 - **Invalid content**: some content files break the rules of feature 09; the rebuild refuses,
   reports every problem as `whisper validate` does, and leaves the existing index unchanged.
-- **Uncommitted changes**: a content or configuration file in the working copy differs from the
-  checked-out commit, or a file has been added; the rebuild refuses, names the changed files, and
-  says to commit or discard them.
+- **Uncommitted changes**: a content or configuration file, or a file under `extensions/`, in the
+  working copy differs from the checked-out commit, or a file has been added; the rebuild refuses,
+  names the changed files, and says to commit or discard them.
 - **Unverified checkout**: the checked-out commit is not verified, or an update of the working copy
   was interrupted; the rebuild refuses and says to run `whisper pull` or `whisper integrity`.
 - **No repository**: the site directory has no repository yet; the command refuses and says to
@@ -190,9 +191,10 @@ all must be equal.
   configuration, or policy is invalid; it MUST report every problem as `whisper validate` does
   and exit with the same status.
 - **FR-017**: A rebuild MUST refuse when the checked-out commit is not verified, when an update of
-  the working copy is unfinished, or when the working copy has uncommitted changes to content or
-  configuration (a changed, added, or deleted file); the refusal names the files and says to
-  commit or discard them, or to run `whisper pull`.
+  the working copy is unfinished, or when the working copy has uncommitted changes to content,
+  configuration, or `extensions/` (a changed, added, or deleted file); the refusal names the files
+  and says to commit or discard them, or to run `whisper pull`. (`extensions/` since 2026-12-27:
+  the components and media providers of plugins shape the index since features 36 and 37.)
 
 ### Key Entities
 

@@ -5,10 +5,12 @@
 WhisperCMS is architected as a **content engine**, not a framework.
 Its workspace is layered as concentric circles, each a crate or group of crates, with source-code dependencies pointing inward only:
 - **`domain`** — entities, value objects, and domain rules; pure, with no I/O, async runtime, framework, or storage-engine crates.
-- **`application`** — use cases, plus the ports (traits) they need from the outside world, such as `ContentRepository`, `IndexStore`, `ProposalQueue`, and `Clock`.
-- **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-ops`, `adapter-http`, `adapter-models`), each implementing ports from `application`. Adapters never depend on each other. Stateful runtime services — the extension host, the template engine, and the agent runtime — are **runtime adapters** implementing application ports; the model gateway (`adapter-models`) and the policy engine are outbound adapters. The event bus stays in the core: typed events, request phases, and dispatch order are pure rules in `domain`, and `EventBus` in `application` runs the handlers through the `Sandbox` port (AD-081).
+- **`application`** — use cases, plus the ports (traits) they need from the outside world, such as `SiteRepository`, `IndexStore`, `Sandbox`, and `Metrics`.
+- **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-http`, and later `adapter-ops` and `adapter-models`, features 57 and 68), each implementing ports from `application`. Adapters never depend on each other. Stateful runtime services — the extension host, the template engine, and the agent runtime — are **runtime adapters** implementing application ports; the model gateway (`adapter-models`) and the policy engine are outbound adapters. The event bus stays in the core: typed events, request phases, and dispatch order are pure rules in `domain`, and `EventBus` in `application` runs the handlers through the `Sandbox` port (AD-081).
 - **Binaries** — composition roots, the only place where concrete adapters are chosen and wired together (server, admin clients, CLI).
 - **`testkit`** — in-memory fakes of the ports and their conformance suites, used by other crates only as a dev-dependency (AD-035).
+
+What this section says of parts that are not built yet is the plan for them; [5.1](05_building_block_view.md#planned-parts) lists them with their features.
 
 This separation enables:
 - Containment of untrusted extension code (plugins and themes),

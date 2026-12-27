@@ -1,5 +1,7 @@
 # Library Contract: Custom Content Types and Fields
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 The public items this feature adds or changes, and the behavior their tests check. Types are in
 [data-model.md](../data-model.md); decisions in [research.md](../research.md).
 
@@ -10,7 +12,7 @@ impl TypeSlug {
     pub const MAX: usize = 32;
     pub fn new(text: &str) -> Result<Self, InvalidValue>;
     pub fn as_str(&self) -> &str;
-    pub fn is_reserved(&self) -> bool;                       // posts, pages, taxonomies
+    pub fn is_reserved(&self) -> bool;                       // posts, pages, taxonomies, patterns
 }
 
 pub enum ContentKind { Post, Page, Custom(TypeSlug) }       // Copy, Ord, Hash

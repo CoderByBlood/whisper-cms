@@ -7,8 +7,8 @@ use std::process::Command;
 
 use serde_json::Value;
 use whispercms_test::{
-    Answer, Called, Difference, Error, Expect, Level, Line, Outcome, Plugin, RefusedSetting, Reply,
-    Report, Service, Step, StepResult, Test, Whisper,
+    Answer, Called, Difference, Error, Expect, Level, Line, NotAdded, Outcome, Plugin,
+    RefusedSetting, Reply, Report, Service, Sitemap, Step, StepResult, Test, Whisper,
 };
 
 use crate::support::{built, whisper};
@@ -257,6 +257,7 @@ fn every_value_is_written_as_test_files_write_it() {
         Outcome::Fault,
         Outcome::OutOfWork,
         Outcome::OutOfTime,
+        Outcome::Overdue,
         Outcome::OverBudget,
         Outcome::BadAnswer,
         Outcome::Busy,
@@ -334,6 +335,16 @@ fn a_test_written_here_gives_what_the_same_test_as_a_file_gives() {
 const SITE: &str = "../whisper/tests/fixtures/sdk/site";
 const MOMENT: &str = "2026-12-21T09:00:00Z";
 
+/// specs/038-sitemaps-discovery contracts/sdk.md, *Test files*.
+#[test]
+fn a_theme_can_be_shown_a_site_that_keeps_search_engines_out() {
+    let expect =
+        Expect::outcome(Outcome::Completed).context("discovery.robots", "noindex, nofollow");
+    let theme = built("rust", "theme-small");
+    let test = theme.test("a preview").site(SITE).moment(MOMENT).kept_out();
+    run(&test.send(Step::get("/2026/12/first/").expect(expect))).assert_passed();
+}
+
 /// specs/025-theme-runtime FR-028.
 #[test]
 fn a_theme_is_asked_for_the_addresses_of_a_site() {
@@ -393,6 +404,24 @@ fn a_theme_is_asked_for_the_addresses_of_a_site() {
         "{}",
         report.human()
     );
+}
+
+#[test]
+fn a_plugin_reads_the_content_of_a_site() {
+    let plugin = built("rust", "content");
+    let meta =
+        r#"{ "insert": "head-end", "meta": { "name": "resolved", "content": "Soup: Hot" } }"#;
+    let expect = Expect::outcome(Outcome::Completed).proposal(meta).unwrap();
+    let test = plugin
+        .test("describes a recipe")
+        .site(SITE)
+        .moment(MOMENT)
+        .send(
+            Step::content("recipes", "/recipes/soup/")
+                .shows("/recipes/soup/")
+                .expect(expect),
+        );
+    run(&test).assert_passed();
 }
 
 #[test]
@@ -502,6 +531,66 @@ fn a_feed_is_the_themes_or_the_built_in_one() {
         3
     );
     assert_eq!(wrong.differences[0].field, "entries");
+}
+
+/// specs/038-sitemaps-discovery contracts/sdk.md, *Test files*.
+#[test]
+fn an_extension_decides_about_the_sitemap() {
+    let expect = Expect::outcome(Outcome::Completed)
+        .adds("/shop/")
+        .adds("/guides/new/")
+        .leaves_out("/author/ana/")
+        .not_added("nothing", 0);
+    let own = "../whisper/tests/fixtures/sdk/site-seo";
+    let test = |name: &str, expect: Expect| {
+        let test = built("rust", name).test("sitemap");
+        let step = Step::sitemap().expect(expect);
+        run(&test.site(own).moment(MOMENT).send(step))
+    };
+    test("theme-seo", expect).assert_passed();
+    let wrong = test(
+        "theme-seo",
+        Expect::nothing().adds_nothing().leaves_nothing_out(),
+    );
+    let fields = wrong.steps()[0].differences.iter();
+    let fields: Vec<_> = fields.map(|one| one.field.as_str()).collect();
+    assert_eq!(fields, ["adds", "leaves_out"]);
+    assert_eq!(wrong.steps()[0].send, "sitemap");
+    assert!(
+        wrong.human().contains("step 1 (sitemap) adds: "),
+        "{}",
+        wrong.human()
+    );
+    // The site of the other fixtures has nothing at `/no/`.
+    let made: Sitemap = serde_json::from_str(
+        r#"{"adds":[],"leaves_out":["/a/"],"not_added":[{"address":"/no/","reason":"nothing"}]}"#,
+    )
+    .unwrap();
+    let not_added = NotAdded {
+        address: "/no/".to_owned(),
+        reason: "nothing".to_owned(),
+    };
+    assert_eq!(made.not_added, [not_added]);
+    let sitemap = wrong.steps()[0].sitemap.as_ref().unwrap();
+    assert_eq!(sitemap.leaves_out, ["/author/ana/"]);
+}
+
+/// specs/038-sitemaps-discovery contracts/sdk.md, *Test files*.
+#[test]
+fn an_extension_tells_crawlers_what_not_to_read() {
+    let lines = ["Disallow: /search/", "User-agent: GPTBot", "Disallow: /"];
+    let test = |lines: &[&str]| {
+        let step = Step::robots().expect(Expect::outcome(Outcome::Completed).robots(lines));
+        run(&built("rust", "seo").test("robots").send(step))
+    };
+    let good = test(&lines);
+    good.assert_passed();
+    let made = good.steps()[0].robots.as_deref().unwrap();
+    assert_eq!(made, lines);
+    let wrong = test(&["Disallow: /"]).human();
+    let expected =
+        "step 1 (robots) robots: expected [\"Disallow: /\"], found [\"Disallow: /search/\", ";
+    assert!(wrong.contains(expected), "{wrong}");
 }
 
 #[test]

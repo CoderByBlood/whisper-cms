@@ -1,0 +1,16 @@
+# The site that the SEO fixtures are tested on (specs/038-sitemaps-discovery SC-014).
+schema = 1
+
+[site]
+title = "Harbour"
+base_address = "https://example.com/"
+time_zone = "UTC"
+
+[environments]
+production = "main"
+
+[fields.posts.unlisted]
+type = "boolean"
+
+[fields.pages.unlisted]
+type = "boolean"

@@ -196,12 +196,12 @@ const OF_THEME: HostFunction = HostFunction {
     signature: COPY,
 };
 
-/// A function by which a theme asks for published content: what all of them have in common.
+/// A function by which an extension asks for published content: what both of them have in common.
 const OF_CONTENT: HostFunction = HostFunction {
     call: HostCall::ContentFind,
     module: "whispercms:content",
     capability: Some(Capability::ReadContent),
-    only: Some(ExtensionKind::Theme),
+    only: None,
     name: "find",
     signature: COPY,
 };
@@ -332,6 +332,14 @@ impl HostInterface {
             capability: Some(Capability::WaitForServices),
             name: "wait",
             ..OF_SERVICES
+        },
+        HostFunction {
+            call: HostCall::SitemapAnswer,
+            module: "whispercms:sitemap",
+            capability: Some(Capability::GuideCrawlers),
+            only: None,
+            name: "answer",
+            signature: COPY,
         },
     ];
 

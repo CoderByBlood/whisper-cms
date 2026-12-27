@@ -1,6 +1,7 @@
 # Contract: Template Languages
 
-What a template may contain. This feature offers `jinja`. Anything not listed is a problem when the
+What a template may contain, as of this feature; what later features added is noted, and the full list is in
+[the guide](../../../docs/guide/templates.md#the-language). This feature offers `jinja`. Anything that is not permitted is a problem when the
 theme is checked: `template-syntax`, `template-unknown-tag`, or `template-unsafe-output`.
 
 ## `jinja`
@@ -18,8 +19,9 @@ theme is checked: `template-syntax`, `template-unknown-tag`, or `template-unsafe
 - Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`; `and`, `or`, `not`, `in`, `not in`.
 - Joining: `a ~ b` joins text.
 - Shown values: text as it is, numbers in decimal, booleans as `True` and `False` (as in Jinja), and a missing value as nothing.
-- Filters `x|f`, `x|f(a)`, and tests `x is t`, `x is not t`, from the table of research R11.
-- Calls: only `range(n)`, `range(a, b)`, `super()`, and `loop.cycle(a, b)`.
+- Filters `x|f`, `x|f(a)`, and tests `x is t`, `x is not t`, from the table of research R11. Later features added filters, such as `css`; the guide has them all.
+- Calls: only `range(n)`, `range(a, b)`, `super()`, and `loop.cycle(a, b)`; since feature 25 also `asset("…")`, and since feature 34
+  (AD-140) `loop(…)` in a loop that ends in `recursive`.
 
 **Tags**:
 
@@ -37,7 +39,7 @@ theme is checked: `template-syntax`, `template-unknown-tag`, or `template-unsafe
 **Refused**:
 
 - tags: `macro`, `call`, `import`, `from`, `filter`, `autoescape`, `do`, `break`, `continue`, and `set` blocks;
-- names that aren't literal strings in `include` and `extends`, and `include … ignore missing`;
+- names that aren't literal strings in `include` and `extends` (since feature 33 such a name may begin with `parent:`, AD-137), and `include … ignore missing`;
 - method calls, `safe`, and every name starting with `__`.
 
 ## Escaping

@@ -121,6 +121,17 @@ pub enum Record {
     Redirect = b'r',
     /// The body of a pattern, by its name.
     Pattern = b'p',
+    /// A file of the sitemap, by its name. This and [`Self::Made`] come after all that is content.
+    Sitemap = b'x',
+    /// What the sitemap was made from, of which there is one.
+    Made = b'y',
+}
+
+impl Record {
+    /// Whether `key` is that of a record of the sitemap.
+    pub fn is_of_sitemap(key: &[u8]) -> bool {
+        key.first().is_some_and(|sort| *sort >= Self::Sitemap as u8)
+    }
 }
 
 /// The lists of the items of one kind, each the byte after the kind in its entries.
@@ -194,6 +205,11 @@ pub fn redirects_after(after: Option<&str>) -> Range {
     let start = after.map_or_default(|after| format!("{after}\0"));
     let key = |key: &[u8]| record_key(Record::Redirect, key);
     (key(start.as_bytes()), key(&[0xFF]))
+}
+
+/// The keys of the records of the sitemap.
+pub fn sitemap_range() -> Range {
+    (vec![Record::Sitemap as u8], vec![Record::Made as u8, 0xFF])
 }
 
 /// What is stored of `record`: itself, then its length in four bytes. `tantivy` gives the bytes of a

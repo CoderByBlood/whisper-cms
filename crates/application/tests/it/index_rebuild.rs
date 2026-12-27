@@ -131,6 +131,8 @@ impl Site {
                 language: None,
                 components: domain::component::Components::NONE,
                 library: &testkit::content::sample_library(),
+                files: domain::discovery::DiscoveryFiles::default(),
+                icon: None,
             },
             None,
         )
@@ -315,6 +317,8 @@ fn a_post_s_address_takes_its_first_category_or_the_default() {
             language: None,
             components: domain::component::Components::NONE,
             library: &testkit::content::sample_library(),
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     )
@@ -489,6 +493,8 @@ fn a_site_without_content_builds_an_empty_index() {
             language: None,
             components: domain::component::Components::NONE,
             library: &testkit::content::sample_library(),
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     )
@@ -522,6 +528,8 @@ fn a_missing_repository_is_refused_first() {
             language: None,
             components: domain::component::Components::NONE,
             library: &testkit::content::sample_library(),
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     );
@@ -616,7 +624,7 @@ fn a_verified_descendant_covers_the_checked_out_commit() {
 }
 
 #[test]
-fn uncommitted_changes_to_settings_policy_or_content_are_refused() {
+fn uncommitted_changes_to_what_an_index_is_made_of_are_refused() {
     for (path, change) in [
         (
             "content/posts/new.md",
@@ -634,6 +642,12 @@ fn uncommitted_changes_to_settings_policy_or_content_are_refused() {
             "policy/roles.toml",
             UncommittedChange::Added {
                 path: "policy/roles.toml".to_owned(),
+            },
+        ),
+        (
+            "extensions/acme/cards/module.wasm",
+            UncommittedChange::Added {
+                path: "extensions/acme/cards/module.wasm".to_owned(),
             },
         ),
     ] {
@@ -981,6 +995,8 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
             language: None,
             components: domain::component::Components::NONE,
             library: &testkit::content::sample_library(),
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     )

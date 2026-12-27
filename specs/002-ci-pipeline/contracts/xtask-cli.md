@@ -5,8 +5,9 @@ subcommand exits 0 on success, 1 when it ran and found a failure, and 2 on a usa
 
 ## `cargo xtask check` — guardrail order
 
-`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `mobile`, `dependency-graph`,
-`allowlist`, `source-rules`, `deny`, `audit`, `miri`.
+`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`,
+`timing`, `benchmarks`, `mobile`, `dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`,
+`miri`, `accessibility`.
 
 ### `--part <number>/<of>` (new)
 
@@ -18,14 +19,15 @@ part's and merge them), and for a number that is not from 1 to `<of>`.
 
 ### `mobile` (new)
 
-Builds the library of every crate in `admin-client-crates` for every target in the `targets` list
-of `rust-toolchain.toml`: `cargo build --lib --locked --target <target> -p <crate>…`, one run per
+Builds the library of every crate in `admin-client-crates` for every Android and iOS target in the
+`targets` list of `rust-toolchain.toml` (other targets, such as the WebAssembly target of plugins, are
+not built here since 2026-12-21, feature 24): `cargo build --lib --locked --target <target> -p <crate>…`, one run per
 target.
 
 - Fails, per target, with the compiler output, when a build fails.
 - Fails when `admin-client-crates` is empty or malformed; a crate that is not a workspace member
   fails the build, with Cargo's message naming it.
-- Not applicable when `rust-toolchain.toml` lists no targets.
+- Not applicable when `rust-toolchain.toml` lists no Android or iOS target.
 
 ### `miri` (changed)
 

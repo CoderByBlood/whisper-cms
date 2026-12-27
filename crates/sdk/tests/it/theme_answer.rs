@@ -97,6 +97,13 @@ impl Host for Asked {
     fn read(&self, _: &mut [u8]) -> i32 {
         -1
     }
+    fn write_lookup(&self, lookup: &[u8]) -> i32 {
+        self.0.replace(lookup.to_vec());
+        self.1
+    }
+    fn read_lookup(&self, _: &mut [u8]) -> i32 {
+        -1
+    }
 }
 
 impl Site for Asked {
@@ -112,13 +119,6 @@ impl Site for Asked {
     }
     fn answer(&self, _: &[u8]) -> i32 {
         0
-    }
-    fn find(&self, lookup: &[u8]) -> i32 {
-        self.0.replace(lookup.to_vec());
-        self.1
-    }
-    fn read_lookup(&self, _: &mut [u8]) -> i32 {
-        -1
     }
 }
 

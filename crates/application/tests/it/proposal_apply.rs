@@ -503,3 +503,67 @@ fn widgets_and_insertions_have_one_limit() {
     assert_eq!((full[0], full[9]), (Decision::TooLarge, Decision::TooLarge));
     assert_eq!(full[1..9], [Decision::Applied; 8]);
 }
+
+fn canonical(place: Place, address: &str) -> Proposal {
+    let place = place.as_str();
+    let link = format!(r#"{{"rel":"canonical","href":"{address}"}}"#);
+    proposal(&format!(r#"{{"insert":"{place}","link":{link}}}"#))
+}
+
+/// specs/038-sitemaps-discovery FR-022.
+#[test]
+fn a_page_names_one_address_whatever_plugins_propose() {
+    let own = "<link rel=\"canonical\" href=\"https://example.com/blog/a/\">";
+    let page = |head: &str| SitePage {
+        html: format!("<html><head>{head}</head><body></body></html>"),
+        ..post(&[])
+    };
+    let link = |address: &str| format!("<link rel=\"canonical\" href=\"{address}\">");
+    let html = |head: &str| page(head).html;
+    let all = [
+        canonical(Place::HeadEnd, "https://a.example/1"),
+        meta(Place::HeadStart, "m"),
+        canonical(Place::HeadStart, "https://a.example/2"),
+        header("Link", "<https://a.example/3>; rel=canonical"),
+        header("Link", "<https://a.example/4>; rel=preconnect"),
+    ];
+    let decided = [
+        Decision::Applied,
+        Decision::Applied,
+        Decision::Conflict,
+        Decision::Conflict,
+        Decision::Applied,
+    ];
+    let added = "<meta name=\"m\" content=\"x\">";
+    let first = link("https://a.example/1");
+    for head in [
+        String::new(),
+        own.to_owned(),
+        format!("<title>é</title>{own}<meta>{own}{own}"),
+    ] {
+        let (made, decisions) = accepted(page(&head), &all);
+        assert_eq!(decisions, decided);
+        let rest = head.replace(own, "");
+        assert_eq!(made.html, html(&format!("{added}{rest}{first}")));
+        assert_eq!(made.added.len(), 1);
+    }
+
+    // One that is a header takes the place of the page's own as well.
+    let (made, decisions) = accepted(page(own), &all[2..]);
+    let expected = [Decision::Applied, Decision::Conflict, Decision::Applied];
+    assert_eq!(decisions, expected);
+    assert_eq!(made.html, html(&link("https://a.example/2")));
+    let (made, decisions) = accepted(page(own), &all[3..]);
+    assert_eq!(decisions, [Decision::Applied; 2]);
+    assert_eq!((made.html, made.added.len()), (html(""), 2));
+
+    // One that is not accepted, or not for this page, changes nothing.
+    let discarding = AcceptanceRules::refusing([AcceptanceRule::Place(Place::HeadEnd)]);
+    let (made, _) = applied(page(own), &all[..1], &discarding);
+    assert_eq!(made.html, html(own));
+    let elsewhere = proposal(
+        r#"{"insert":"head-end","link":{"rel":"canonical","href":"/x/"},"when":{"path":"/b/"}}"#,
+    );
+    let (made, decisions) = accepted(page(own), &[elsewhere]);
+    assert_eq!((made.html, decisions), (html(own), vec![Decision::NotHere]));
+}

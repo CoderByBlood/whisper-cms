@@ -216,7 +216,11 @@ fn the_limits_are_those_that_are_applied() {
             PageHeader::VALUE % 1_000
         ),
         ValuePath::PARTS.to_string(),
-        LookupLimits::LOOKUPS.to_string(),
+        format!(
+            "{}; {} in one that filters the sitemap",
+            LookupLimits::LOOKUPS,
+            LookupLimits::LOOKUPS_OF_FILTERS
+        ),
         LookupLimits::ITEMS.to_string(),
         LookupLimits::BODIES.to_string(),
         mib(LookupLimits::BODY_BYTES),

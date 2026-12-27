@@ -39,6 +39,7 @@ fn rules() -> IngressRules {
         rate_limit: Some(RateLimit::default()),
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("https://example.com/").unwrap(),
+        kept_out: false,
     }
 }
 

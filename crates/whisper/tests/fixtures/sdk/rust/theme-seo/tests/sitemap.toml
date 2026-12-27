@@ -1,0 +1,12 @@
+format = 1
+site = "../../../site-seo"
+
+[[test]]
+name = "adds its own pages and leaves authors out"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+sitemap = true
+expect.adds = ["/guides/new/", "/shop/"]
+expect.leaves_out = ["/author/ana/"]
+expect.not_added = {}

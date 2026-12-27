@@ -1,5 +1,7 @@
 # CLI Contract: Redirects
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 ## `whisper validate` (changed)
 
 | Code | Where | Example message |
@@ -11,7 +13,8 @@
 | `bad-redirect` | `site.toml`, `redirects[2].to` | `` `redirects[2].to` must not lead below the address it redirects, which it covers `` |
 | `insecure-address` | `site.toml`, `redirects[3].to` | as for other addresses |
 | `credential-in-address` | `site.toml`, `redirects[3].to` | as for other addresses |
-| `redirect-hides-content` | `site.toml`, `redirects[5].from` | `` `/about/` is the address of `content/pages/about.md` `` |
+| `redirect-hides-content` | `site.toml`, `redirects[5].from` | `` `/about/` is the address of `content/pages/about.md` ``; also for the search page and feeds (features 30, 31) |
+| `reserved-address` | `site.toml`, `redirects[6].from` | `` `redirects[6].from` is the address of a file that WhisperCMS writes, `robots.txt` `` (feature 38) |
 
 Each has a help text. Exit statuses are unchanged.
 
@@ -31,7 +34,8 @@ redirect  declared, temporary  https://shop.example.net/winter/
 ```
 
 JSON: `outcome` stays `found`, `redirect`, or `not_found`. A `redirect` gains `reason`
-(`canonical`, `declared`, `automatic`) and `permanent`. `address` is the final address; `target`
+(`canonical`, `declared`, `automatic`, or, since feature 38, `wordpress`, from an address of
+WordPress's sitemap to the sitemap) and `permanent`. `address` is the final address; `target`
 and `page` are absent when it names nothing the site knows.
 
 ## `whisper redirect list [--at MOMENT] [--format human|json]` (new)

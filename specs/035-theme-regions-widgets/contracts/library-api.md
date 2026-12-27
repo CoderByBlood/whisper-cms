@@ -1,5 +1,7 @@
 # Contract: Library
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 | Item | Behaviour |
 | ---- | --------- |
 | `domain::widget::Shown::plain(&self, marked: Option<&str>, is_current: impl Fn(&str) -> bool) -> CleanedHtml` | The plain form; `marked` is the language of the host's own words on a site in another one, and `is_current` says which addresses lead to the page. Pure and total |

@@ -48,6 +48,7 @@ fn at(store: &FakeIndexStore, request: &str, moment: &str) -> String {
             );
             format!("{} {kind} {to} {found}", reason.as_str())
         }
+        Resolution::File(file) => file.path(),
         Resolution::NotFound => "not found".to_owned(),
     }
 }

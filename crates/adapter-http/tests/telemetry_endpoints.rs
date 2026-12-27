@@ -224,6 +224,7 @@ fn each_request_to_an_endpoint_is_recorded_without_anything_that_was_sent() {
         rate_limit: None,
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("https://example.com/").unwrap(),
+        kept_out: false,
     };
     let running = std::thread::spawn(move || {
         let answers = Arc::new(FakeAnswers::default());

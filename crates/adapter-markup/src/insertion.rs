@@ -10,7 +10,7 @@ use domain::html::PermittedHtml;
 use html5ever::buffer_queue::BufferQueue;
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
-    TagKind, Token as Read, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
+    Tag, TagKind, Token as Read, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
 
 use crate::feed::Feeds;
@@ -95,9 +95,16 @@ impl InsertionMarkup for Insertions {
             let starts = found.iter().filter(move |(mark, _)| *mark == wanted);
             starts.map(|(_, start)| *start)
         };
+        let (head_start, head_end) = (all(Mark::Head).next(), all(Mark::HeadEnd).next());
+        // A head may end without its tag: where the body begins.
+        let end = head_end.or(all(Mark::Body).next()).unwrap_or(page.len());
+        let in_head = head_start.map_or(0..0, |start| start..end);
+        let links = all(Mark::Canonical).filter(|at| in_head.contains(at));
+        let canonical = links.filter_map(|at| tag_end(page, at).map(|end| at..end));
         PagePlaces {
-            head_start: all(Mark::Head).next().and_then(|at| tag_end(page, at)),
-            head_end: all(Mark::HeadEnd).next(),
+            canonical: canonical.collect(),
+            head_start: head_start.and_then(|at| tag_end(page, at)),
+            head_end,
             body_start: all(Mark::Body).next().and_then(|at| tag_end(page, at)),
             body_end: all(Mark::BodyEnd).next_back(),
         }
@@ -123,21 +130,32 @@ enum Mark {
     HeadEnd,
     Body,
     BodyEnd,
+    /// A link whose only relation is `canonical`.
+    Canonical,
 }
 
-/// Where the text of `page` looks like a tag of the head or the body, in any case.
+/// Where the text of `page` looks like a tag of the head or the body, or like a link, in any case.
 fn candidates(page: &str) -> impl Iterator<Item = usize> {
     page.match_indices('<').map(|(at, _)| at).filter(move |at| {
         let rest = page.as_bytes().get(at + 1..).unwrap_or_default();
         let name = rest.strip_prefix(b"/").unwrap_or(rest);
         let name = name.get(..4).unwrap_or_default();
-        name.eq_ignore_ascii_case(b"head") || name.eq_ignore_ascii_case(b"body")
+        [b"head", b"body", b"link"]
+            .iter()
+            .any(|one| name.eq_ignore_ascii_case(*one))
     })
 }
 
-/// Finds the tags of the head and the body. The tokenizer does not say where a token begins, so the
+/// Whether the only relation of the link `tag` is `canonical`.
+fn is_canonical(tag: &Tag) -> bool {
+    let mut attributes = tag.attrs.iter();
+    let relation = attributes.find(|one| &*one.name.local == "rel");
+    relation.is_some_and(|one| one.value.trim_ascii().eq_ignore_ascii_case("canonical"))
+}
+
+/// Finds the tags of the head and the body, and links. The tokenizer does not say where a token begins, so the
 /// page is fed to it in parts that begin at the [`candidates`]. The first of them since the token
-/// before is where a tag of the head or body begins.
+/// before is where such a tag begins.
 #[derive(Default)]
 struct Finder {
     /// The first candidate since the last token.
@@ -165,6 +183,7 @@ impl TokenSink for Finder {
             ("head", false) => Some(Mark::HeadEnd),
             ("body", true) => Some(Mark::Body),
             ("body", false) => Some(Mark::BodyEnd),
+            ("link", true) if is_canonical(&tag) => Some(Mark::Canonical),
             _ => None,
         };
         self.found.borrow_mut().extend(mark.zip(pending));

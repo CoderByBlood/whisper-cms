@@ -13,6 +13,7 @@ use application::extensions::{
     load_installed, subscriptions, subscriptions_left_out,
 };
 use application::templates::TemplateEngine;
+use domain::configuration::CrawlerPath;
 use domain::extension::{Access, Capability, Ending, EventName, Need, PluginOrder};
 use domain::policy::{Grants, PolicySet};
 use domain::template::TemplateName;
@@ -266,24 +267,24 @@ fn the_fingerprint_says_what_is_loaded_with_which_grants_and_why_others_are_not(
         FakeSandbox::default().running(&module("acme/a"), [Invocation::ended(Ending::OutOfTime)])
     };
     let none = granting(&[]);
+    let made = |shop: &Shop, sandbox: &FakeSandbox, grants: &PolicySet| {
+        load(shop, sandbox, grants).fingerprint().to_string()
+    };
     let found = [
-        load(&installed(&[]), &sandbox(), &none),
-        load(&one(), &sandbox(), &none),
-        load(&one(), &sandbox(), &policy(&[])),
-        load(&one(), &sandbox(), &policy(&[("acme", &[2])])),
-        load(&one(), &failing(), &none),
-        load(&newer(), &sandbox(), &none),
-        load(&asking(), &sandbox(), &none),
-        load(&asking(), &sandbox(), &granting(&["acme/a"])),
+        made(&installed(&[]), &sandbox(), &none),
+        made(&one(), &sandbox(), &none),
+        made(&one(), &sandbox(), &policy(&[])),
+        made(&one(), &sandbox(), &policy(&[("acme", &[2])])),
+        made(&one(), &failing(), &none),
+        made(&newer(), &sandbox(), &none),
+        made(&asking(), &sandbox(), &none),
+        made(&asking(), &sandbox(), &granting(&["acme/a"])),
     ];
-    let different: HashSet<_> = found
-        .iter()
-        .map(|found| found.fingerprint().to_string())
-        .collect();
+    let different: HashSet<_> = found.iter().collect();
     assert_eq!(different.len(), found.len());
     // A grant that gives nothing changes nothing.
-    let needless = load(&one(), &sandbox(), &granting(&["acme/a"]));
-    assert_eq!(needless.fingerprint(), found[1].fingerprint());
+    let needless = made(&one(), &sandbox(), &granting(&["acme/a"]));
+    assert_eq!(needless, found[1]);
 }
 
 /// A plugin `id` that subscribes to `request.received` and `system.started`, and requests
@@ -509,4 +510,34 @@ fn only_the_theme_that_shows_the_site_is_prepared_tried_and_kept() {
         assert_eq!(sandbox.prepared().len(), kept.len());
         assert_eq!(sandbox.runs().len(), kept.len());
     }
+}
+
+/// specs/038-sitemaps-discovery FR-036.
+#[test]
+fn only_what_is_granted_says_what_crawlers_may_not_read() {
+    let guide = Capability::GuideCrawlers;
+    let stating = |id: &str, more: &str| {
+        let package = plugin(id).manifest_with("\"^0.3\"", "\"^0.3.15\"");
+        (package.requesting(guide, Need::Optional)).stating(more)
+    };
+    let rules = "[discovery]\ndisallow = [\"/cart/\"]\n";
+    let shop = installed(&[
+        ("acme/a", stating("acme/a", rules)),
+        ("acme/b", stating("acme/b", rules)),
+        ("acme/c", stating("acme/c", "")),
+    ]);
+    let granted = ["acme/a", "acme/c"].map(|id| Grants::new(extension(id), vec![guide]).unwrap());
+    let policy = policy(&[("acme", &[1])]).with_grants(granted.to_vec());
+    let found = load(&shop, &FakeSandbox::default(), &policy.unwrap());
+    assert_eq!(loaded(&found), ["acme/a", "acme/b", "acme/c"]);
+    let told = found.crawler_rules();
+    let [(id, rules)] = told.as_slice() else {
+        panic!("{told:?}");
+    };
+    assert_eq!(id.to_string(), "acme/a");
+    let paths = rules.all().disallow().iter();
+    assert_eq!(
+        paths.map(CrawlerPath::as_str).collect::<Vec<_>>(),
+        ["/cart/"]
+    );
 }

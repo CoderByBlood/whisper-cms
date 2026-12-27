@@ -317,6 +317,7 @@
             "widgets",
             "components",
             "media",
+            "discovery",
             "tells_of_visitors"
           ],
           "additionalProperties": false,
@@ -437,6 +438,46 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/component"
+              }
+            },
+            "discovery": {
+              "description": "What it tells crawlers in robots.txt not to read (specs/038-sitemaps-discovery); `null` for one that says nothing.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "disallow",
+                "crawlers"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "disallow": {
+                  "description": "What no crawler may read.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "crawlers": {
+                  "description": "What single crawlers may not read beside that, by their names.",
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": [
+                      "disallow"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "disallow": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
               }
             },
             "media": {
@@ -664,6 +705,7 @@
         "widgets",
         "components",
         "media",
+        "discovery",
         "not_accepted",
         "not_accepted_in_feeds",
         "events",
@@ -876,6 +918,46 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/component"
+          }
+        },
+        "discovery": {
+          "description": "What it tells crawlers in robots.txt not to read (specs/038-sitemaps-discovery); `null` for one that says nothing.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "disallow",
+            "crawlers"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "disallow": {
+              "description": "What no crawler may read.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "crawlers": {
+              "description": "What single crawlers may not read beside that, by their names.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "required": [
+                  "disallow"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "disallow": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "media": {

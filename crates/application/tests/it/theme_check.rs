@@ -173,6 +173,93 @@ fn clashes(routes: &[&str], more: &str, files: &[(&str, &str)]) -> Vec<(ProblemC
         .collect()
 }
 
+/// Routes, the address of each that is something else, and what it is.
+const TAKEN: &[(&str, &str, &str)] = &[
+    (
+        "/robots.txt/",
+        "/robots.txt/",
+        "is a file that WhisperCMS writes, `robots.txt`",
+    ),
+    (
+        "/sitemap.xml/",
+        "/sitemap.xml/",
+        "is a file that WhisperCMS writes, `sitemap.xml`",
+    ),
+    (
+        "/About/",
+        "/about/",
+        "is the address of `content/pages/about.md`",
+    ),
+    (
+        "/{one}/",
+        "/about/",
+        "is the address of `content/pages/about.md`",
+    ),
+    (
+        "/2025/{m}/{d}/first/",
+        "/2025/01/02/first/",
+        "is the address of `content/posts/first.md`",
+    ),
+    ("/recipes/", "/recipes/", "is the listing of `recipes`"),
+    (
+        "/tag/{name}/",
+        "/tag/news/",
+        "is the archive of the tag `news`",
+    ),
+    ("/old/", "/old/", "is redirected (`redirects`)"),
+    (
+        "/moved/{to}/",
+        "/moved/{to}/",
+        "is redirected (`redirects`)",
+    ),
+    (
+        "/category/{name}/x/",
+        "/category/{name}/x/",
+        "is reserved for term archives (`permalinks.category_base`)",
+    ),
+    (
+        "/author/{name}/",
+        "/author/{name}/",
+        "is reserved for author archives (`permalinks.author_base`)",
+    ),
+    ("/search/", "/search/", "is the search page (`search.base`)"),
+    (
+        "/search/{name}/",
+        "/search/{name}/",
+        "is reserved for the search page (`search.base`)",
+    ),
+    (
+        "/feed/",
+        "/feed/",
+        "is the address of a feed (`feeds.base`)",
+    ),
+    (
+        "/feed/{format}/",
+        "/feed/atom/",
+        "is the address of a feed (`feeds.base`)",
+    ),
+    (
+        "/recipes/{x}/rdf/",
+        "/recipes/feed/rdf/",
+        "is the address of a feed (`feeds.base`)",
+    ),
+    (
+        "/projects/page/{n}/",
+        "/projects/page/2/",
+        "has the shape of a numbered page (`permalinks.page_base`)",
+    ),
+    (
+        "/recipes/{year}/{month}/",
+        "/recipes/2026/01/",
+        "has the shape of a date archive",
+    ),
+    (
+        "/media/{file}/",
+        "/media/{file}/",
+        "is below the address of the site's media",
+    ),
+];
+
 /// US6, FR-007.
 #[test]
 fn a_route_that_could_match_an_address_of_the_site_is_a_problem() {
@@ -185,81 +272,7 @@ fn a_route_that_could_match_an_address_of_the_site_is_a_problem() {
         ("content/pages/about.md", page.as_str()),
         ("content/posts/first.md", &first),
     ];
-    for (route, address, why) in [
-        (
-            "/About/",
-            "/about/",
-            "is the address of `content/pages/about.md`",
-        ),
-        (
-            "/{one}/",
-            "/about/",
-            "is the address of `content/pages/about.md`",
-        ),
-        (
-            "/2025/{m}/{d}/first/",
-            "/2025/01/02/first/",
-            "is the address of `content/posts/first.md`",
-        ),
-        ("/recipes/", "/recipes/", "is the listing of `recipes`"),
-        (
-            "/tag/{name}/",
-            "/tag/news/",
-            "is the archive of the tag `news`",
-        ),
-        ("/old/", "/old/", "is redirected (`redirects`)"),
-        (
-            "/moved/{to}/",
-            "/moved/{to}/",
-            "is redirected (`redirects`)",
-        ),
-        (
-            "/category/{name}/x/",
-            "/category/{name}/x/",
-            "is reserved for term archives (`permalinks.category_base`)",
-        ),
-        (
-            "/author/{name}/",
-            "/author/{name}/",
-            "is reserved for author archives (`permalinks.author_base`)",
-        ),
-        ("/search/", "/search/", "is the search page (`search.base`)"),
-        (
-            "/search/{name}/",
-            "/search/{name}/",
-            "is reserved for the search page (`search.base`)",
-        ),
-        (
-            "/feed/",
-            "/feed/",
-            "is the address of a feed (`feeds.base`)",
-        ),
-        (
-            "/feed/{format}/",
-            "/feed/atom/",
-            "is the address of a feed (`feeds.base`)",
-        ),
-        (
-            "/recipes/{x}/rdf/",
-            "/recipes/feed/rdf/",
-            "is the address of a feed (`feeds.base`)",
-        ),
-        (
-            "/projects/page/{n}/",
-            "/projects/page/2/",
-            "has the shape of a numbered page (`permalinks.page_base`)",
-        ),
-        (
-            "/recipes/{year}/{month}/",
-            "/recipes/2026/01/",
-            "has the shape of a date archive",
-        ),
-        (
-            "/media/{file}/",
-            "/media/{file}/",
-            "is below the address of the site's media",
-        ),
-    ] {
+    for (route, address, why) in TAKEN {
         let route = format!("GET {route}");
         let address = address.replace("{to}", "to").replace("{file}", "file");
         let address = address.replace("{name}", "name");
@@ -274,6 +287,9 @@ fn a_route_that_could_match_an_address_of_the_site_is_a_problem() {
         "GET /projects/{name}/",
         "GET /projects/",
         "GET /2025/x/",
+        // There is no icon.
+        "GET /favicon.ico/",
+        "GET /{file}.xml/",
     ];
     assert_eq!(clashes(&free, settings, &files), []);
 }

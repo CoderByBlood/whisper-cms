@@ -137,7 +137,8 @@ anchor.
 ### User Story 5 - Seeing what an item renders to (Priority: P3)
 
 An operator or author prints the HTML of an item from the command line, as visitors would get it at
-a chosen moment, to check it before a theme exists.
+a chosen moment, to check it before a theme exists. Components are printed in their plain form,
+which a theme may replace (since 2026-12-26, feature 36, AD-147).
 
 **Why this priority**: Useful for checking and for tools, but nothing depends on it.
 
@@ -207,8 +208,9 @@ schema.
 - **FR-004**: The result MUST be well formed on its own, so that nothing in a body can end or enclose
   what surrounds it.
 - **FR-005**: A link MUST lead only to a web address (`https` or `http`), an email address, a phone
-  number, an address of the site, or an anchor. An image MUST come from the site or an `https`
-  address. No address may hold a user name or password.
+  number, an address of the site, an anchor, or a medium of a library that the site names, written
+  `library:<name>/<medium>`. An image MUST come from the site, an `https` address, or such a library.
+  No address may hold a user name or password. (Libraries since 2026-12-26, feature 37, AD-149.)
 - **FR-006**: A link to a content file, written as a path from the linking item's file and with an
   optional anchor, MUST lead to the present public address of the item in that file.
 - **FR-007**: A link to a content file whose item visitors do not see at the moment, or that has no
@@ -220,8 +222,10 @@ schema.
   checked, since a theme, a plugin, or a media provider may answer it.
 - **FR-010**: Checking a site MUST report, with file, line, column, and fix: a link to a content file
   that no item has; a relative link or image that is neither a content file nor in `media/`; an
-  address FR-005 does not allow; and an element or attribute that is not permitted. It MUST check
-  every item, also those visitors do not see.
+  address FR-005 does not allow; an element or attribute that is not permitted; and, since
+  2026-12-26 (feature 37, AD-151), a file in `media/` that does not exist, a library that the site
+  does not name, and a picture that has neither a text nor an empty `alt` written in HTML. It MUST
+  check every item, also those visitors do not see.
 - **FR-011**: Every heading MUST have an anchor, unique in the item, made from its text: lowercase
   letters and digits of any script, with hyphens between words, numbered when it repeats. The same
   body MUST always give the same anchors.

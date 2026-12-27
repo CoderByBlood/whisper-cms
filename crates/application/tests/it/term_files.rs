@@ -87,6 +87,8 @@ fn check(files: &FakeContentFiles, front_matter: &FakeFrontMatter) -> CheckedCon
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     )

@@ -59,7 +59,7 @@ it first translates them.
 
 ## R4. Stopping in time
 
-**Decision**: The engine gets work in portions of 1 million units, and stops when one is used up (`call_resumable`). The host looks at the clock and gives the next. After 100 ms it gives none. Measured: the count at the end is the same whatever the portions are; a portion takes at most 1.5 ms,
+**Decision**: The engine gets work in portions of 1 million units, and stops when one is used up (`call_resumable`). The host looks at the clock and gives the next. After 100 ms it gives none (of processor time since AD-158, 2026-12-27; by the clock, 1 s). Measured: the count at the end is the same whatever the portions are; a portion takes at most 1.5 ms,
 so SC-003 holds with room. No thread, no signal, no `unsafe`.
 
 A limit in work that is reached is `out-of-work`, one in time `out-of-time`. Both are failures.

@@ -1,5 +1,7 @@
 # Contract: Commands
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Every command has `--format human|json`. People read results on standard output, and problems and warnings on standard error; JSON is one document on standard output, as `docs/schemas/extension-report.schema.json` says.
 
 ## `whisper extension validate <FOLDER> [--site <REPOSITORY>]`
@@ -12,7 +14,7 @@ requires   host interface ^0.1; this version of WhisperCMS has 0.1.0
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:…
-trust      not checked; name a site with --site
+trust      not checked, like grants; name a site with --site
 ```
 
 With `--site`, the last line is `trust      acme is a trusted publisher of this site`.
@@ -72,6 +74,7 @@ error: acme/gallery 1.2.0 is installed; to install 1.3.0 in its place, add --rep
 | Status | Meaning |
 |--------|---------|
 | 0 | Done, or nothing to do |
+| 1 | `install`: a child theme in the site would not fit the package any more, `child-does-not-fit` (since 2026-12-25, feature 33) |
 | 2 | Wrong use; also a folder inside the site's `extensions/` |
 | 65 | The package is refused, or another version is installed |
 | 66 | The folder, or the site, does not exist or cannot be read |
@@ -93,6 +96,6 @@ extensions  acme/gallery 1.2.0 (plugin), acme/plain 2.0.1 (theme)
 warning: the extension extensions/acme/old is not loaded: `module.wasm` was changed after it was signed (changed-file); `whisper validate` tells more
 ```
 
-When all are refused the line is `extensions  none`. For what lies in `extensions/` outside of any package, the warning begins `something in the folder extensions is not loaded`.
+A theme that does not show the site is `(theme, not used)`, and a child theme that does is `(theme, without code)` (since 2026-12-22 and 2026-12-25, features 25 and 33). When all are refused the line is `extensions  none`. For what lies in `extensions/` outside of any package, the warning begins `something in the folder extensions is not loaded`.
 
-JSON gains `extensions`: `{ "loaded": [{ "id", "version", "kind", "package" }], "refused": [{ "path", "reason", "message" }] }`.
+JSON gains `extensions`: `{ "loaded": [{ "id", "version", "kind", "package" }], "refused": [{ "path", "reason", "message" }] }`. Later features added more, such as `installed`, the themes that are not loaded; `docs/schemas/serve.schema.json` has everything.

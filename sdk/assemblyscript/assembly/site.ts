@@ -1,9 +1,13 @@
-/** What a handler of a theme can ask the host for: what was found, published content, and assets. */
+/**
+ * What a handler can ask the host for: published content, for plugins and themes, and for themes also what was
+ * found, menus, and assets.
+ */
 
 import { Fields, encoded } from "./answer";
 import { contentFind, contentRead, themeAsset, themeFound } from "./host";
 import { log } from "./log";
 import { Json, Kind, parse } from "./json";
+import { Entry } from "./sitemap";
 import { quoted, utf8 } from "./text";
 import {
   Around,
@@ -16,6 +20,7 @@ import {
   bytes,
   found as readFound,
   given,
+  isTheme,
   item as readItem,
   listing as readListing,
   listings as readListings,
@@ -124,17 +129,23 @@ export class Items {
   }
 
   /**
-   * `count` on a page: at most 100, or 20 with bodies. Without it there are as many as on the site's own
-   * listings.
+   * `count` on a page: at most 100, or 20 with bodies or texts. Without it there are as many as on the site's
+   * own listings.
    */
   perPage(count: i32): Items {
     this.asked.set("per_page", count);
     return this;
   }
 
-  /** With their bodies. */
+  /** With their bodies. Only a theme can ask for them: for a plugin the host refuses it, and ends the call. */
   withBodies(): Items {
     this.asked.set("bodies", true);
+    return this;
+  }
+
+  /** With their texts. */
+  withText(): Items {
+    this.asked.set("text", true);
     return this;
   }
 
@@ -168,7 +179,7 @@ function lookUp(lookup: string): Json | null {
   else if (length == -3) site.lastError = "the handler looked up as much as it may";
   else if (length == -4) site.lastError = "the site has no search";
   else if (length == -5) site.lastError = "too many searches run at the same time";
-  else if (length < 0) site.lastError = "content can be looked up only while a route is answered";
+  else if (length < 0) site.lastError = "content can be looked up only while a request is handled";
   if (length < 0) return null;
   const data = bytes(length, (address, capacity) => contentRead(address, capacity));
   const value = data != null ? parse(data, MAX_GIVEN) : null;
@@ -176,7 +187,13 @@ function lookUp(lookup: string): Json | null {
   return value != null && (value.kind == Kind.Object || value.kind == Kind.Array) ? value : null;
 }
 
-/** What a handler can ask the host for. */
+/** The item that `lookup` finds. */
+function itemOf(lookup: Fields): Item | null {
+  const object = lookUp(lookup.json());
+  return object == null ? null : readItem(object);
+}
+
+/** What a handler can ask the host for. Plugins can ask for published content, with the capability `read-content`. */
 export namespace site {
   /** Why the last lookup gave `null`; `null` when it was answered. */
   export let lastError: string | null = null;
@@ -192,12 +209,44 @@ export namespace site {
   }
 
   /**
-   * The published item at `address`, such as `/about/`, with its body; `null` when visitors find none
-   * there, or `lastError` says why.
+   * The published item at `address`, such as `/about/`; `null` when visitors find none there, or `lastError`
+   * says why. For a theme it has its body.
    */
   export function item(address: string): Item | null {
-    const object = lookUp(new Fields().set("item", address).set("body", true).json());
-    return object == null ? null : readItem(object);
+    const lookup = new Fields().set("item", address);
+    if (isTheme()) lookup.set("body", true);
+    return itemOf(lookup);
+  }
+
+  /** The same with its text, and without its body. */
+  export function itemText(address: string): Item | null {
+    return itemOf(new Fields().set("item", address).set("text", true));
+  }
+
+  /**
+   * The item that the page of this request shows, without its body; `null` when it shows something else, or before
+   * that is known, as in `requestReceived`, or when `lastError` says why.
+   */
+  export function shown(): Item | null {
+    return itemOf(new Fields().set("shown", new Fields()));
+  }
+
+  /** The same, with its text. */
+  export function shownText(): Item | null {
+    return itemOf(new Fields().set("shown", new Fields()).set("text", true));
+  }
+
+  /**
+   * The item that `entry` of the sitemap leads to, or `null`: also for something else, such as the archive of a
+   * term. Only the function `sitemap` can ask for it.
+   */
+  export function entryItem(entry: Entry): Item | null {
+    return itemOf(new Fields().set("shown", new Fields().set("entry", entry.number)));
+  }
+
+  /** The same, with its text. */
+  export function entryText(entry: Entry): Item | null {
+    return itemOf(new Fields().set("shown", new Fields().set("entry", entry.number)).set("text", true));
   }
 
   /**

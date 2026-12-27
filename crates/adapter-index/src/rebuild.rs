@@ -15,19 +15,31 @@ use domain::content::PatternName;
 use domain::content::{ContentId, ContentTypes, VisibleFrom};
 use domain::redirect::StoredRedirect;
 use domain::search::{ItemWords, Place};
+use tantivy::indexer::IndexWriterOptions;
 use tantivy::merge_policy::NoMergePolicy;
 use tantivy::schema::{Field, Term};
-use tantivy::{Index, IndexWriter, TantivyDocument, TantivyError};
+use tantivy::{Index, IndexWriter, SegmentReader, TantivyDocument, TantivyError};
 
 use crate::given::{self, GIVEN, GivenWords};
 use crate::layout::{
     LONGEST_KEY, Layout, Record, address_entry, ascending, item_key, plain_entries, record_key,
-    schedule_entry, stored_record, term_key, term_tag, value_tags, visible_entries,
+    schedule_entry, sitemap_range, stored_record, term_key, term_tag, value_tags, visible_entries,
     visible_instant, written_as,
 };
+use crate::lists::{Lists, has_content};
 
 /// The memory in which a rebuild collects records and keys before it writes them.
 const MEMORY: usize = 32 * 1024 * 1024;
+
+/// Who writes into `index`, collecting up to `memory` bytes, with as few threads as there can be: `tantivy` merges
+/// nothing by itself here, and each thread keeps memory of its own.
+pub fn writer(index: &Index, memory: usize) -> Result<IndexWriter, TantivyError> {
+    let options = IndexWriterOptions::builder()
+        .memory_budget_per_thread(memory)
+        .num_worker_threads(1)
+        .num_merge_threads(1);
+    index.writer_with_options(options.build())
+}
 
 /// What an item adds to its record: nothing for any other record.
 #[derive(Default)]
@@ -159,8 +171,7 @@ impl SiteRebuild {
         each: Option<NonZeroUsize>,
     ) -> Result<Self, IndexError> {
         index.tokenizers().register(GIVEN, GivenWords);
-        let writer: Result<IndexWriter, TantivyError> = index.writer_with_num_threads(1, MEMORY);
-        writer
+        writer(index, MEMORY)
             .and_then(|writer| {
                 // Its own merges would run beside ours, and take segments away from it.
                 writer.set_merge_policy(Box::new(NoMergePolicy));
@@ -176,6 +187,29 @@ impl SiteRebuild {
                 each,
                 _lock: lock,
             })
+    }
+
+    /// Takes over the records of `sitemap`, as a segment of their own.
+    pub(crate) fn keep(mut self, sitemap: &Lists) -> Result<Self, IndexError> {
+        let copied = sitemap.keys(&sitemap_range()).and_then(|keys| {
+            keys.iter().try_for_each(|key| {
+                sitemap.record(key).and_then(|record| {
+                    let mut document = TantivyDocument::default();
+                    document.add_bytes(self.layout.key, key);
+                    let record = record.as_deref().unwrap_or_default();
+                    document.add_bytes(self.layout.record, &stored_record(record));
+                    let added = self.writer.add_document(document);
+                    added.map(drop).map_err(unwritable(&self.folder))
+                })
+            })
+        });
+        copied
+            .and_then(|()| {
+                // What is prepared stays, and is committed with all that follows.
+                let prepared = self.writer.prepare_commit().map(drop);
+                prepared.map_err(unwritable(&self.folder))
+            })
+            .map(|()| self)
     }
 
     /// Writes `record` with its `key` and `lookups`, instead of an earlier record with this key.
@@ -291,19 +325,28 @@ impl IndexRebuild for SiteRebuild {
                 // smaller: a failure leaves several segments or old files, which the next rebuild
                 // replaces.
                 if self.each.is_none() {
-                    merge(&mut self.writer);
+                    merge(&mut self.writer, self.layout.key);
                 }
                 drop(self.writer.wait_merging_threads());
             })
     }
 }
 
-/// Makes one segment of all, without deleted records, and removes the files that are not used. A
-/// file that a reader holds open on Windows is removed by a later rebuild.
-fn merge(writer: &mut IndexWriter) {
+/// Makes one segment of all content, without deleted records, and removes the files that are not used.
+/// A sitemap stays in its own. A file that a reader holds open on Windows is removed by a later rebuild.
+fn merge(writer: &mut IndexWriter, key: Field) {
     let merged = writer
         .index()
-        .searchable_segment_metas()
+        .searchable_segments()
+        .and_then(|segments| {
+            let mut content = Vec::new();
+            let read = segments.iter().try_for_each(|segment| {
+                SegmentReader::open(segment)
+                    .and_then(|reader| has_content(&reader, key))
+                    .map(|found| content.extend(found.then(|| segment.meta().clone())))
+            });
+            read.map(|()| content)
+        })
         .and_then(|segments| {
             if segments.len() > 1 || segments.iter().any(tantivy::SegmentMeta::has_deletes) {
                 let ids: Vec<_> = segments.iter().map(tantivy::SegmentMeta::id).collect();

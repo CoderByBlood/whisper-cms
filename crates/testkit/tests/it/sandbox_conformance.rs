@@ -4,6 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use application::extensions::{
     Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, NoSurroundings,
@@ -16,9 +17,10 @@ use domain::proposal::ProposalRefusal;
 use domain::service::CallRefusal;
 use testkit::attackers::{Expected, hostile_handlers};
 use testkit::conformance::{
-    answering, calling, configured, emitting, extension_states, proposing, sandbox, surroundings,
+    answering, calling, configured, deciding, emitting, extension_states, proposing, sandbox,
+    surroundings,
 };
-use testkit::fakes::{FakeExtensionStates, FakeSandbox, FakeSurroundings};
+use testkit::fakes::{FakeExtensionStates, FakeSandbox, FakeShared, FakeSurroundings};
 
 /// A fake that knows the samples of the suite.
 fn fake() -> FakeSandbox {
@@ -65,7 +67,7 @@ fn fake() -> FakeSandbox {
     let of_plugin = emitting::told(EventName::RequestReceived).event;
     let echoed = of_plugin.as_ref().map_or("", Occurrence::data);
     let echoing = [small.data(), small.data(), echoed, echoed, small.data()];
-    reading(calling(answering(emitting(proposing(routed)))))
+    reading(calling(answering(deciding(emitting(proposing(routed))))))
         .running(&samples.echoing, echoing.map(writing))
         .running(&samples.cramped, [writing("untouched")])
         .running(&samples.outside, [Invocation::ended(fault.clone())])
@@ -128,6 +130,19 @@ fn emitting(fake: FakeSandbox) -> FakeSandbox {
         let emitted = if emitted.is_empty() { nothing } else { emitted };
         fake.running(&one.module, results(&one.module))
             .emitting(&one.module, &emitted)
+    })
+}
+
+/// `fake`, which also knows the samples that decide about the sitemap. The suite runs each twice.
+fn deciding(fake: FakeSandbox) -> FakeSandbox {
+    let samples = deciding::decision_samples();
+    let results = |module: &[u8]| -> Vec<Invocation> {
+        let own = samples.iter().filter(|one| one.module == module);
+        own.flat_map(|one| [one.expected.clone(), one.expected.clone()])
+            .collect()
+    };
+    samples.iter().fold(fake, |fake, one| {
+        fake.running(&one.module, results(&one.module))
     })
 }
 
@@ -328,6 +343,8 @@ fn the_fake_states_conform() {
 struct Forgetful;
 
 impl ExtensionStates for Forgetful {
+    type Shared<V: Send + fmt::Debug + 'static> = FakeShared<V>;
+
     fn update<T>(
         &self,
         _: &ExtensionId,

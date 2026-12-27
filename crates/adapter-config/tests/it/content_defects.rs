@@ -38,6 +38,8 @@ fn problems(kind: ContentKind, name: &str, text: &[u8]) -> Vec<Problem> {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
     );
     result.map_or_else(

@@ -1,5 +1,7 @@
 //! The ports of proposals (specs/026-plugin-response-proposals contracts/library-api.md).
 
+use std::ops::Range;
+
 use domain::html::PermittedHtml;
 use domain::proposal::Place;
 
@@ -7,7 +9,7 @@ use crate::feeds::FeedMarkup;
 
 /// Where the places of a page are, as byte offsets of its HTML. One that the page does not have, as
 /// its template leaves out the tag, is `None`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PagePlaces {
     /// After the tag `<head>`.
     pub head_start: Option<usize>,
@@ -17,6 +19,8 @@ pub struct PagePlaces {
     pub body_start: Option<usize>,
     /// Before the last `</body>`.
     pub body_end: Option<usize>,
+    /// Each `<link>` of the head whose only relation is `canonical`, in their order.
+    pub canonical: Vec<Range<usize>>,
 }
 
 impl PagePlaces {

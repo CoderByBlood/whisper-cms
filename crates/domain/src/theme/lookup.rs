@@ -16,12 +16,16 @@ pub struct LookupLimits;
 impl LookupLimits {
     /// The lookups of a call.
     pub const LOOKUPS: usize = 20;
+    /// The lookups of a call that is asked about entries of the sitemap, each of which may need some.
+    pub const LOOKUPS_OF_FILTERS: usize = 100;
     /// The items of one.
     pub const ITEMS: u8 = 100;
-    /// The items of one that gives their bodies.
+    /// The items of one that gives their bodies or texts.
     pub const BODIES: u8 = 20;
-    /// The bytes of the bodies of a call together.
+    /// The bytes of the bodies and texts of a call together.
     pub const BODY_BYTES: usize = 8 << 20;
+    /// The bytes of the text of an item.
+    pub const TEXT: usize = 64 << 10;
     /// The bytes of a lookup, as it is written.
     pub const BYTES: usize = 16 << 10;
     /// The conditions on fields of one lookup.
@@ -36,12 +40,12 @@ pub enum LookupProblem {
     NotJson,
     /// It has a field that lookups do not have, or asks for several things.
     #[error(
-        "a lookup must have only one of `item`, `items`, `around`, `listings`, and `menu`, and no field that \
-         lookups do not have"
+        "a lookup must have only one of `shown`, `item`, `items`, `around`, `listings`, and `menu`, and no \
+         field that lookups do not have"
     )]
     UnknownField,
     /// It asks for items of every kind without words to search for.
-    #[error("a lookup without `item` and `items` must have `words`")]
+    #[error("a lookup without `shown`, `item`, and `items` must have `words`")]
     NoWords,
     /// It asks for items by more than one thing.
     #[error(
@@ -64,17 +68,32 @@ impl LookupProblem {
         field: "below",
         expected: "without `words`, and for a type whose items can be below others",
     };
+
+    /// A plugin asks for HTML in `field`.
+    const fn html(field: &'static str) -> Self {
+        Self::Field {
+            field,
+            expected: "left out in a plugin, which gets `text`",
+        }
+    }
 }
 
 /// A question for published content.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lookup {
+    /// The item that the page shows, or in a filter of the sitemap that of an entry.
+    Shown {
+        /// The number of the entry, from 0.
+        entry: Option<usize>,
+        /// What is wanted of its content.
+        content: Contents,
+    },
     /// The item at an address.
     Item {
         /// The address on the site's host, as the host gives them.
         address: SitePath,
-        /// Whether its body is wanted.
-        body: bool,
+        /// What is wanted of its content.
+        content: Contents,
     },
     /// Items of a kind, or with some words.
     Items(LookupItems),
@@ -84,6 +103,15 @@ pub enum Lookup {
     Listings,
     /// What the location of this name shows, if the theme declares it.
     Menu(String),
+}
+
+/// What of the content of items is wanted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Contents {
+    /// Whether their bodies are.
+    pub body: bool,
+    /// Whether their texts without markup are.
+    pub text: bool,
 }
 
 /// A question for a page of items.
@@ -102,15 +130,15 @@ pub struct LookupItems {
     /// How many are on a page, never more than a lookup may give; `None` for as many as the site's
     /// listings have, or fewer.
     pub per_page: Option<u8>,
-    /// Whether their bodies are wanted.
-    pub bodies: bool,
+    /// What is wanted of their contents.
+    pub contents: Contents,
 }
 
 impl LookupItems {
     /// How many items a page has on a site whose listings have `site`.
     #[must_use]
     pub fn size(&self, site: u8) -> u8 {
-        let most = if self.bodies {
+        let most = if self.contents.body || self.contents.text {
             LookupLimits::BODIES
         } else {
             LookupLimits::ITEMS
@@ -221,22 +249,26 @@ impl Lookup {
                 }),
             };
         }
-        let [item, around, listings] =
-            ["item", "around", "listings"].map(|name| fields.remove(name));
-        let lookup = match (item, around, listings) {
-            (Some(item), None, None) => Self::Item {
-                address: address(&item, "item")?,
-                body: flag(&mut fields, "body")?,
+        let [shown, item, around, listings] =
+            ["shown", "item", "around", "listings"].map(|name| fields.remove(name));
+        let lookup = match (shown, item, around, listings) {
+            (Some(shown), None, None, None) => Self::Shown {
+                entry: entry(shown)?,
+                content: contents(&mut fields, "body")?,
             },
-            (None, Some(around), None) => Self::Around(address(&around, "around")?),
-            (None, None, Some(Json::Bool(true))) => Self::Listings,
-            (None, None, Some(_)) => {
+            (None, Some(item), None, None) => Self::Item {
+                address: address(&item, "item")?,
+                content: contents(&mut fields, "body")?,
+            },
+            (None, None, Some(around), None) => Self::Around(address(&around, "around")?),
+            (None, None, None, Some(Json::Bool(true))) => Self::Listings,
+            (None, None, None, Some(_)) => {
                 return Err(LookupProblem::Field {
                     field: "listings",
                     expected: "true",
                 });
             }
-            (None, None, None) => {
+            (None, None, None, None) => {
                 let kind = fields.remove("items");
                 Self::Items(items(kind.as_ref(), &mut fields)?)
             }
@@ -248,6 +280,50 @@ impl Lookup {
             Err(LookupProblem::UnknownField)
         }
     }
+
+    /// Why a plugin cannot ask this, if it cannot: it gets texts, and no HTML
+    /// (specs/038-sitemaps-discovery research R6).
+    ///
+    /// ```
+    /// use domain::theme::Lookup;
+    ///
+    /// let asks = |json: &str| Lookup::parse(json.as_bytes()).map(|asked| asked.problem_of_plugins().is_none());
+    /// assert_eq!(asks(r#"{"item":"/a/","text":true}"#), Ok(true));
+    /// assert_eq!(asks(r#"{"item":"/a/","body":true}"#), Ok(false));
+    /// ```
+    #[must_use]
+    pub const fn problem_of_plugins(&self) -> Option<LookupProblem> {
+        match self {
+            Self::Shown { content, .. } | Self::Item { content, .. } if content.body => {
+                Some(LookupProblem::html("body"))
+            }
+            Self::Items(items) if items.contents.body => Some(LookupProblem::html("bodies")),
+            _ => None,
+        }
+    }
+}
+
+/// The entry that `shown` names, if it names one.
+fn entry(shown: Json) -> Result<Option<usize>, LookupProblem> {
+    let problem = LookupProblem::Field {
+        field: "shown",
+        expected: "an object with nothing, or with `entry`, the number of an entry from 0",
+    };
+    let Json::Object(mut shown) = shown else {
+        return Err(problem);
+    };
+    let entry = shown.remove("entry");
+    let number = entry.map(|entry| { entry.as_u64() }.and_then(|one| usize::try_from(one).ok()));
+    match number {
+        Some(None) => Err(problem),
+        _ if !shown.is_empty() => Err(problem),
+        number => Ok(number.flatten()),
+    }
+}
+
+/// What of contents is wanted, where the field `body` asks for bodies.
+fn contents(fields: &mut Map<String, Json>, body: &'static str) -> Result<Contents, LookupProblem> {
+    flag(fields, body).and_then(|body| flag(fields, "text").map(|text| Contents { body, text }))
 }
 
 /// What an address in a lookup has to be.
@@ -328,7 +404,7 @@ fn items(
             let number = json.as_u64().filter(|number| *number > 0)?;
             Some(u8::try_from(number).unwrap_or(u8::MAX))
         })?,
-        bodies: flag(fields, "bodies")?,
+        contents: contents(fields, "bodies")?,
     })
 }
 

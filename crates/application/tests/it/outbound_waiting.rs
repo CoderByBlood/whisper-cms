@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 
 use application::extensions::EndpointOutcome;
 use application::extensions::outbound::{
-    Due, HandlerPlace, NoPlace, Origin, Outbound, OutboundLoad, Ready, ServiceCaller, ServiceKeys,
+    Due, HandlerPlace, NoPlace, Origin, OutboundLoad, Ready, ServiceCaller, ServiceKeys,
     service_table,
 };
 use domain::service::{CallFailure, CallRefusal, ServiceAnswer, ServiceCall};
-use testkit::fakes::{FakeHandlerPlaces, FakeSandbox, FakeServiceCaller};
+use testkit::fakes::{FakeHandlerPlaces, FakeOutbound, FakeSandbox, FakeServiceCaller};
 
 use crate::endpoints::{call_at, replied, serving};
 use crate::support::packages::{extension, module};
@@ -58,8 +58,8 @@ fn with<V: ServiceCaller>(waits: bool, sandbox: FakeSandbox, services: V) -> Bus
     bus.with_services(Some((FakeSandbox::default(), services, outbound)))
 }
 
-fn outbound(table: &application::extensions::outbound::ServiceTable) -> Outbound {
-    Outbound::new(table, &ServiceKeys::default())
+fn outbound(table: &application::extensions::outbound::ServiceTable) -> FakeOutbound {
+    FakeOutbound::new(table, &ServiceKeys::default())
 }
 
 fn waited<V: ServiceCaller>(bus: &Bus<V>) -> Vec<Result<(String, Vec<u8>), CallRefusal>> {
@@ -261,7 +261,7 @@ fn check() -> ServiceCall {
 }
 
 /// So many plugins, `acme/p0` and so on, that may each wait for the service.
-fn plugins(count: usize) -> Outbound {
+fn plugins(count: usize) -> FakeOutbound {
     let ids: Vec<_> = (0..count).map(|at| format!("acme/p{at}")).collect();
     let tables = tables(true);
     let plugins: Vec<_> = ids.iter().map(|id| shop(id, &tables)).collect();
@@ -338,7 +338,7 @@ fn nothing_waits_once_the_server_stops_or_without_the_key() {
 
     let tables = "[services.\"pay.example\"]\nwait = true\nkey = { bearer = \"pay\" }\n";
     let table = service_table(&load(&[shop("acme/shop", tables)]));
-    let outbound = Outbound::new(&table, &ServiceKeys::default());
+    let outbound = FakeOutbound::new(&table, &ServiceKeys::default());
     let services = FakeServiceCaller::default();
     let id = extension("acme/shop");
     let waited = outbound.wait(&id, check(), Instant::now()).unwrap();

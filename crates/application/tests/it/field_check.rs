@@ -98,6 +98,8 @@ fn validate_with(
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
     )
 }
@@ -535,6 +537,8 @@ fn check_site(recipes: Vec<(&str, Vec<(Key, Node)>)>) -> CheckedContent {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     )

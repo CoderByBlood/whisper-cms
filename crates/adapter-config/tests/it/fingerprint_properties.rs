@@ -67,7 +67,11 @@ fn values() -> impl Strategy<Value = Values> {
                 description,
                 host,
                 time_zone,
-                environments: environments.into_iter().collect(),
+                // Of several, `production` is the public one.
+                environments: environments
+                    .into_iter()
+                    .chain(["production".to_owned()])
+                    .collect(),
             },
         )
 }

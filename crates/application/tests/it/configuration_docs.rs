@@ -2,8 +2,9 @@
 //! required flag, and default (research R12).
 
 use application::configuration::{
-    CORS_SCHEMA, FIELD_SCHEMA, Field, LIBRARY_SCHEMA, MENU_ENTRY_SCHEMA, ProblemCode,
-    REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA, WIDGET_SCHEMA,
+    CORS_SCHEMA, CRAWLER_SCHEMA, FIELD_SCHEMA, Field, LIBRARY_SCHEMA, MENU_ENTRY_SCHEMA,
+    ProblemCode, REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA,
+    WIDGET_SCHEMA,
 };
 use domain::content::FieldType;
 
@@ -65,6 +66,11 @@ fn the_custom_taxonomy_table_matches_the_schema() {
 #[test]
 fn the_custom_type_table_matches_the_schema() {
     check("\n## Custom content types\n", TYPE_SCHEMA);
+}
+
+#[test]
+fn the_table_of_rules_for_a_crawler_matches_the_schema() {
+    check("\n## Crawlers\n", CRAWLER_SCHEMA);
 }
 
 #[test]

@@ -12,3 +12,4 @@ mod random_searches_timing;
 mod resolve;
 mod same_everywhere;
 mod segments;
+mod sitemap;

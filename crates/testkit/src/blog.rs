@@ -56,13 +56,19 @@ fn body() -> String {
     PARAGRAPH.repeat(40)
 }
 
-/// The address, title, and label of the link `at`.
-fn link(at: usize) -> [String; 3] {
-    [
-        format!("/posts/{at}/"),
-        format!("Post <{at}> & more"),
-        format!("Section {at}"),
-    ]
+/// The address of the link `at`.
+fn address(at: usize) -> String {
+    format!("/posts/{at}/")
+}
+
+/// The title of the post that the link `at` leads to.
+fn title(at: usize) -> String {
+    format!("Post <{at}> & more")
+}
+
+/// What the menu shows for the link `at`.
+fn label(at: usize) -> String {
+    format!("Section {at}")
 }
 
 /// What an ordinary post shows: its text of about 5 KB, five tags, ten related posts, and a menu.
@@ -76,11 +82,10 @@ pub fn post() -> Value {
     });
     let links = |count| {
         let link = |at| {
-            let [url, title, label] = link(at);
             Value::fields([
-                ("url", text(&url)),
-                ("title", text(&title)),
-                ("label", text(&label)),
+                ("url", text(&address(at))),
+                ("title", text(&title(at))),
+                ("label", text(&label(at))),
             ])
         };
         Value::List((0..count).map(link).collect())
@@ -138,14 +143,13 @@ pub fn by_hand() -> String {
     // The menu shows each link's label, and the related posts their titles, in a list.
     let links = |page: &mut String, count, menu: bool| {
         for at in 0..count {
-            let [url, title, label] = link(at);
             let (open, shown, close) = if menu {
-                ("<a href=\"", label, "</a>")
+                ("<a href=\"", label(at), "</a>")
             } else {
-                ("<li><a href=\"", title, "</a></li>")
+                ("<li><a href=\"", title(at), "</a></li>")
             };
             page.push_str(open);
-            escaped(page, &url);
+            escaped(page, &address(at));
             page.push_str("\">");
             escaped(page, &shown);
             page.push_str(close);

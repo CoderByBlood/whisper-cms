@@ -23,6 +23,7 @@ mod respond;
 mod server;
 mod signals;
 mod stream;
+mod text;
 mod tls;
 
 pub use ingress::IngressRules;

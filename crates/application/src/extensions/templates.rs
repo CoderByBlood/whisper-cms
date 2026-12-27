@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use domain::extension::{ExtensionKind, Manifest, PackagePath, Templates};
+use domain::extension::{ExtensionKind, HostRequirement, Manifest, PackagePath, Templates};
 use domain::template::{TemplateLanguage, TemplateName};
 use domain::theme::{
     AssetPath, Offers, Routes,
@@ -24,6 +24,8 @@ pub(super) struct Compiled<T> {
     pub(super) notices: Vec<Notice>,
     /// Those of [`MEDIA_LISTS`] that no template names.
     pub(super) never_named: Vec<&'static str>,
+    /// What the theme's author may want to know of [`later_values`].
+    pub(super) later: Vec<Notice>,
 }
 
 /// The lists of media that an item has on its own page, as templates find them
@@ -37,6 +39,7 @@ impl<T> Compiled<T> {
             problems,
             notices: Vec::new(),
             never_named: Vec::new(),
+            later: Vec::new(),
         }
     }
 }
@@ -120,6 +123,11 @@ pub(super) fn compile_templates<E: TemplateEngine>(
             Compiled {
                 notices,
                 never_named: engine.never_named(&compiled, &MEDIA_LISTS),
+                later: later_values(
+                    &engine.fields_read(&compiled, DISCOVERY),
+                    &theme.host,
+                    folder,
+                ),
                 templates: Some(compiled),
                 problems,
             }
@@ -130,6 +138,41 @@ pub(super) fn compile_templates<E: TemplateEngine>(
             Compiled::nothing(problems)
         }
     }
+}
+
+/// The value with what a page tells search engines and browsers, which came with host interface 0.3.15
+/// (specs/038-sitemaps-discovery/contracts/host-interface.md).
+pub(crate) const DISCOVERY: &str = "discovery";
+
+/// What to know of the templates in `folder` that read something of [`DISCOVERY`], as `read` says, when the theme
+/// says that it works with a `host` that does not have it: once for each template.
+pub(crate) fn later_values<'r>(
+    read: impl IntoIterator<Item = &'r FieldRead>,
+    host: &HostRequirement,
+    folder: &Path,
+) -> Vec<Notice> {
+    let since = host.with_discovery();
+    if since == *host {
+        return Vec::new();
+    }
+    let mut told = BTreeSet::new();
+    let first = { read.into_iter() }.filter(|read| told.insert(&read.template));
+    let notices = first.map(|read| Notice {
+        code: NoticeCode::LaterValue,
+        file: at(folder, &read.template.file()),
+        message: format!(
+            "the template reads `{DISCOVERY}.{name}` at {line}:{column}, which came with host interface 0.3.15, and \
+             the theme says that it works with `{host}`",
+            name = read.field,
+            line = read.line,
+            column = read.column,
+        ),
+        help: format!(
+            "write `host_interface = \"{since}\"` in `extension.toml`, or leave it: an older WhisperCMS writes \
+             nothing there"
+        ),
+    });
+    notices.collect()
 }
 
 /// The places that a theme can declare, as its templates read them.

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1b4aa9e98394cf27bf1923bdbe759684681924dd7db54629767d3edc62610ccd # shrinks to manifest = Manifest { id: ExtensionId { publisher: IdentityName("a"), name: IdentityName("a") }, place: RepositoryPath("extensions/a/a"), version: ExtensionVersion(Version { major: 0, minor: 0, patch: 0 }), kind: Plugin, host: HostRequirement(VersionRange(VersionReq { comparators: [Comparator { op: Caret, major: 0, minor: Some(3), patch: None, pre: Prerelease("") }] })), parent: None, name: None, description: None, license: None, homepage: None, capabilities: {ObserveRequests: Required}, scripts: ScriptSources({}), events: {SitemapEntries}, emits: {}, listens: {}, endpoints: Endpoints({}), services: Services({}), settings: SettingDeclarations([]), routes: None, template_language: None, templates: Templates { hierarchy: false, offers: Offers({}), locations: Locations({}), regions: Locations({}) }, widgets: OfferedWidgets({}), components: OfferedComponents([]), media: None, accepts: AcceptanceRules { pages: {}, feeds: {} } }

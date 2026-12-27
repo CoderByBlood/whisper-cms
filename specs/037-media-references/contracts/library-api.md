@@ -14,7 +14,7 @@
 | `application::media::site_library(ports, top, policy, site) -> Library` | Of the sound, trusted, and granted plugins. Reads nothing if the site names no source |
 | `application::media::list(library, content) -> Vec<ListedSource>` | `whisper library list` |
 | `application::themes::media_not_shown(…)` | The notice `media-not-shown` |
-| `application::content::check_content` | Also checks all references. Lists `media/` only if something local is referenced, and opens no file in it |
+| `application::content::check_content` | Also checks all references. Lists `media/` only if something local is referenced, and opens no file in it but a local `site.icon`, whose beginning it reads (since feature 38) |
 
 ## Ports, changed
 
@@ -28,6 +28,6 @@
 | `TemplateEngine::never_named(templates, words) -> Vec<&str>` | New: those of `words` that no template names, for the notice `media-not-shown` |
 | `IndexRebuild`, `ContentIndex` | An `IndexedItem` has `media`; part of the digest |
 
-Promises for the suites: `content_markup`: a picture for which `picture` gives `None` is as before; an author's `width`, `height`, or `srcset` stays; an address of `Shown` is never markup. `content_files` and `site_repository`: the beginning is that of the whole file, for loose files, packs, and files kept as a difference; an empty file gives nothing; a link is refused. `picture_reader`: known pictures of each format; a damaged, empty, or cut one gives no size and never a panic.
+Promises for the suites: `markup`: a picture for which `picture` gives `None` is as before; an author's `width`, `height`, or `srcset` stays; an address of `Shown` is never markup. `content_files` and `repository`: the beginning is that of the whole file, for loose files, packs, and files kept as a difference; an empty file gives nothing; a link is refused. `picture_reader`: known pictures of each format; a damaged, empty, or cut one gives no size and never a panic.
 
 One new port, with a fake and a suite in `testkit`. No `dyn`.

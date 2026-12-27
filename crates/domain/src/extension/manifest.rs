@@ -10,7 +10,7 @@ use super::{
     MANIFEST_SCHEMA, Requests, Templates, VersionRange, path,
 };
 use crate::component::{Component, OfferedComponents};
-use crate::configuration::{InvalidValue, text};
+use crate::configuration::{CrawlerRules, InvalidValue, text};
 use crate::endpoint::{Endpoint, EndpointMethod, EndpointName, Endpoints, MessageLimit};
 use crate::media::MediaProvider;
 use crate::plugin_event::{
@@ -218,6 +218,8 @@ pub struct Manifest {
     pub components: OfferedComponents,
     /// How it makes the addresses of media with a service; plugins only (specs/037-media-references).
     pub media: Option<MediaProvider>,
+    /// What crawlers may not read because of it (specs/038-sitemaps-discovery FR-036). It allows them nothing.
+    pub crawlers: CrawlerRules,
     /// What it accepts of what plugins propose; only that of a theme matters.
     pub accepts: AcceptanceRules,
 }
@@ -259,6 +261,7 @@ impl Manifest {
             widgets: OfferedWidgets::default(),
             components: OfferedComponents::default(),
             media: None,
+            crawlers: CrawlerRules::default(),
             accepts: AcceptanceRules::default(),
         })
     }
@@ -369,6 +372,7 @@ impl Manifest {
             .chain(widgets)
             .chain(components)
             .chain(media)
+            .chain([self.crawlers.to_toml()])
             .chain(accepts.into_iter().chain(pages))
             .chain(feeds.into_iter().chain(said))
             .collect()

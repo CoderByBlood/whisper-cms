@@ -1,7 +1,8 @@
 # Contract: The Test File
 
 A UTF-8 TOML file, usually `tests/<name>.toml` in a plugin project. `whisper extension test` runs it against the project's built
-package. The same format serves every language.
+package. The same format serves every language. The keys and values here are as of this feature; later features added some, and
+[the guide](../../../docs/guide/extensions.md#test) has all of them.
 
 ```toml
 format = 1
@@ -42,7 +43,7 @@ expect.denied = { log = 1 }
 | `status`, `headers` | integer, table of strings | `200`, `{}` | inputs of `response.answering` |
 | `status`, `bytes`, `complete`, `milliseconds` | integer, integer, boolean, integer | `200`, `0`, `true`, `0` | inputs of `response.sent` |
 | `commit` | string | 40 zeroes | inputs of system events; a full commit id |
-| `expect.outcome` | string | not compared | `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `busy`, `not-loaded`, `not-subscribed`, `quarantined` |
+| `expect.outcome` | string | not compared | `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `busy`, `not-loaded`, `not-subscribed`, `quarantined`. Later features added `bad-answer`, `used-up`, `not-called`, `no-secret`, `too-large`, `unproven`, and, since feature 38 (AD-158), `overdue` |
 | `expect.fault` | string | not compared | text that a fault's reason contains |
 | `expect.lines` | array of `{ level, text }` | not compared | every line, in order; `level` is `debug`, `info`, `warning`, or `error` |
 | `expect.lines-left-out` | integer | not compared | lines over the limit |
@@ -51,7 +52,7 @@ expect.denied = { log = 1 }
 
 **What is refused before anything runs** (exit status 65):
 
-- a key that is not in the table above, or is not valid for the step's event;
+- a key that the format does not have, or that is not valid for the step's event;
 - a value of the wrong type;
 - `format` other than 1;
 - two tests with the same name.

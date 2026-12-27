@@ -12,7 +12,7 @@ use domain::extension::{EventName, ShownText};
 use domain::plugin_event::{LocalEventName, PluginEventName};
 use domain::setting::SettingDeclaration;
 
-use crate::support::{fixture, host_functions, scratch, shape, write};
+use crate::support::{decides_about_the_sitemap, fixture, host_functions, scratch, shape, write};
 
 fn compile(project: &Path) -> Result<Built, ToolchainError> {
     Compilers::new().compile(project, Language::Rust)
@@ -148,6 +148,34 @@ fn media_come_from_the_cargo_manifest() -> Result<(), String> {
     };
     assert_eq!(read("media = 1\n")?, Err(refused));
     Ok(())
+}
+
+/// specs/038-sitemaps-discovery contracts/configuration.md: so do rules for crawlers.
+#[test]
+fn rules_for_crawlers_come_from_the_cargo_manifest() -> Result<(), String> {
+    let compilers = Compilers::default();
+    let root = scratch()?;
+    let read = |rules: &str| -> Result<_, String> {
+        let text = format!("[package.metadata.whispercms.discovery]\n{rules}");
+        package(root.path(), &text, "")?;
+        Ok(compilers.settings(root.path(), Language::Rust))
+    };
+    let good = "disallow = [\"/cart/\"]\ncrawlers.GPTBot = { disallow = [\"/\"] }\n";
+    let settings = read(good)?.map_err(|error| format!("{error:?}"))?;
+    assert_eq!(settings.crawlers.all().disallow().len(), 1);
+    assert_eq!(settings.crawlers.named().len(), 1);
+    let Err(ToolchainError::Refused { reason }) = read("allow = [\"/a/\"]\n")? else {
+        return Err("an unknown setting was read".to_owned());
+    };
+    let setting = "`package.metadata.whispercms.discovery.allow`";
+    assert!(reason.contains(setting), "{reason}");
+    Ok(())
+}
+
+/// specs/038-sitemaps-discovery contracts/sdk.md: only a module with these handlers can answer about the sitemap.
+#[test]
+fn plugins_and_themes_decide_about_the_sitemap() -> Result<(), ToolchainError> {
+    decides_about_the_sitemap("rust", compile)
 }
 
 #[test]

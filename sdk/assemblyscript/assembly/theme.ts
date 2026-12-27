@@ -180,8 +180,17 @@ export class Request {
   }
 }
 
+/** Whether a route is answered. */
+let answers: bool = false;
+
+/** Whether this is a theme that answers a route, and no plugin. */
+export function isTheme(): bool {
+  return answers;
+}
+
 /** Reads the request, whose data has `length` bytes; `null` when no route is answered. */
 export function readRequest(length: i32): Request | null {
+  answers = true;
   const object = given(length, (address, capacity) => themeRequest(address, capacity));
   if (object == null) return null;
   const request = new Request();
@@ -605,6 +614,13 @@ export class Item {
    * missing if the owner of the site chose summaries, or if the feed would be too large.
    */
   body: Html | null = null;
+  /**
+   * The text of its body without markup, its words one space apart, up to 64 KiB: only of what was looked up
+   * with it. It is plain text, and has to be escaped wherever it is shown.
+   */
+  text: string | null = null;
+  /** Whether its text is longer than that. */
+  textCut: bool = false;
 
   /** The item as JSON. */
   json(): string {
@@ -627,6 +643,7 @@ export class Item {
       item.set("media", media);
     }
     if (this.date != null) item.set("sticky", this.sticky);
+    if (this.textCut) item.set("text_cut", true);
     return item
       .set("type", this.type)
       .set("title", this.title)
@@ -646,6 +663,7 @@ export class Item {
       .set("identity", this.identity)
       .set("summary", this.summary)
       .set("body", this.body)
+      .set("text", this.text)
       .json();
   }
 }
@@ -696,6 +714,8 @@ export function item(object: Json): Item {
   item.identity = optional(object, "identity");
   item.summary = html(object, "summary");
   item.body = html(object, "body");
+  item.text = optional(object, "text");
+  item.textCut = truth(object, "text_cut");
   return item;
 }
 

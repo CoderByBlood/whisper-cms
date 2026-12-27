@@ -1,5 +1,7 @@
 # CLI Contract: `whisper rebuild-index`
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 ```text
 whisper rebuild-index [--settings FILE] [--site-dir DIR] [--repository DIR] [--format human|json]
 ```
@@ -13,7 +15,8 @@ The instance is found as `whisper validate` finds it, with the same options and 
    invalid policy is reported as `whisper validate` reports it (78). The policy is read here, before
    step 3, because the content check needs it; when the working copy holds an uncommitted change,
    step 3 refuses it, so a valid policy read here is always the checked-out commit's.
-3. Check the repository's preconditions (research R4): 65.
+3. Check the repository's preconditions (research R4): 65. Uncommitted changes count in `site.toml`
+   and under `policy/`, `content/`, and `extensions/` (the last since 2026-12-27).
 4. Check the content of the checked-out commit; on any problem print the report of
    `whisper validate` and exit 78. The index is untouched.
 5. Rebuild the index (research R3); 75, 73, or 1 on failure, with the previous index unchanged.

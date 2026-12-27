@@ -52,7 +52,7 @@ message that names the defect and its location.
    first.
 4. **Given** a site repository checked out in CI with no local instance settings, **When** CI
    runs `whisper validate` with the path to the site repository, **Then** only the site
-   configuration is checked, and the result is the same as on an operator's machine.
+   repository is checked, and the result is the same as on an operator's machine.
 
 ---
 
@@ -153,8 +153,9 @@ configuration value through local settings; it is rejected as an unknown local s
   naming the expected file and suggesting `whisper init` for a new site.
 - **Malformed file** (not parseable, not UTF-8, a byte-order mark, duplicate keys): reported with
   the file and position; never partially loaded.
-- **Very large file**: settings and site configuration larger than 1 MiB are refused before
-  parsing, so a damaged or hostile file cannot exhaust memory.
+- **Very large file**: settings larger than 1 MiB and a site configuration larger than 4 MiB are
+  refused before parsing, so a damaged or hostile file cannot exhaust memory (`site.toml` changed
+  from 1 MiB on 2026-12-19 by feature 15, so that 10,000 redirects fit).
 - **Site configuration that is a link**: refused, so the repository fully determines the
   configuration. The local settings file may be a link, as container platforms mount it that way.
 - **Schema version newer than this release supports**: refused with a message saying which
@@ -227,8 +228,10 @@ configuration value through local settings; it is rejected as an unknown local s
 
 - **FR-017**: `whisper validate` MUST check the local instance settings and the site configuration
   they point to, and exit 0 when both are valid, reporting the files checked and the fingerprint.
-- **FR-018**: `whisper validate` MUST accept the path of a site repository and then check only its
-  site configuration, needing no local settings, so a site's CI can run it.
+- **FR-018**: `whisper validate` MUST accept the path of a site repository and then check only what
+  is in it, needing no local settings, so a site's CI can run it: its site configuration, and also
+  its policy (since 2026-12-17, feature 05), its content (since 2026-12-17, feature 09), and its
+  extensions (since 2026-12-20, feature 20).
 - **FR-019**: `whisper validate` MUST offer machine-readable output for CI, carrying the same
   problems and fingerprint.
 

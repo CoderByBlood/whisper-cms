@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use application::extensions::{
     Call, Invocation, InvokePorts, Judged, LineLevel, LoadPorts, LoadedExtension, LogLine,
-    NoSurroundings, invoke, invoke_judged, load_installed,
+    NoSurroundings, Spent, invoke, invoke_judged, load_installed,
 };
 use domain::extension::{Capability, Ending, InvocationLimits, Need, PluginOrder, Voice};
 use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
@@ -258,6 +258,49 @@ fn a_slow_extension_is_told_of_once_a_minute() {
         with(20_000_000, Ending::Busy),
     ] {
         assert_eq!(events(&invoking(quick, &[1]), "is slow").len(), 0);
+    }
+}
+
+/// specs/021-extension-sandbox-host FR-007a, FR-023, FR-026: what took long because the computer was busy is told of, but
+/// nobody is held responsible.
+#[test]
+fn a_delay_is_told_of_once_a_minute_and_is_no_failure() {
+    let took = |clock, processor, ending| Invocation {
+        spent: Spent {
+            processor: Duration::from_millis(processor),
+            clock: Duration::from_millis(clock),
+        },
+        ..Invocation::ended(ending)
+    };
+    for (ending, clock) in [(Ending::Completed, 101), (Ending::Overdue, 1_000)] {
+        let gave = took(clock, 2, ending.clone());
+        let captured = invoking(gave, &[1, 1, 1, 1, 1, 1, 2, 62]);
+        let told = events(&captured, "took long by the clock");
+        assert_eq!(told.len(), 2, "{ending}");
+        assert_eq!(told[0].level.as_str(), "WARN");
+        assert_eq!(told[0].fields.get("outcome").unwrap(), ending.as_str());
+        assert!(
+            told[0]
+                .fields
+                .get("milliseconds")
+                .unwrap()
+                .starts_with(&clock.to_string())
+        );
+        for other in ["is slow", "failed", "quarantine"] {
+            assert_eq!(events(&captured, other).len(), 0, "{ending}: {other}");
+        }
+        let outcomes = counted(&captured, "whisper.extension.invocations", "outcome");
+        assert_eq!(outcomes, BTreeMap::from([(ending.as_str(), 8.0)]));
+    }
+    // What it used itself makes it slow, and what it failed by is told as that.
+    for (gave, slow, delayed) in [
+        (took(100, 51, Ending::Completed), 1, 0),
+        (took(100, 50, Ending::Completed), 0, 0),
+        (took(300, 100, Ending::OutOfTime), 0, 0),
+    ] {
+        let captured = invoking(gave, &[1]);
+        assert_eq!(events(&captured, "is slow").len(), slow);
+        assert_eq!(events(&captured, "took long by the clock").len(), delayed);
     }
 }
 

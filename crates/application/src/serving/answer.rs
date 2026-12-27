@@ -1,11 +1,14 @@
 //! The site as a server answers from it (specs/018-server-runtime research R2 and R3): one commit's
 //! index, files, and settings, which do not change while the server runs.
 
+use std::io::{self, Read, Seek, SeekFrom};
 use std::time::Duration;
 
 use domain::address::{Malformed, RequestPath, Resolution, Target};
 use domain::component::Components;
 use domain::configuration::{BaseAddress, SiteConfiguration};
+use domain::content::ContentId;
+use domain::discovery::{DiscoveryFile, SitemapFile};
 use domain::feed::{Feed, FeedFormat, FeedOf};
 use domain::media::{Library, MediaPath};
 use domain::proposal::Detour;
@@ -16,14 +19,17 @@ use jiff::Timestamp;
 
 use super::ports::{
     Answer, AnswerError, Answers, Finding, FoundItem, MediaFile, Place, RenderedItems, SiteFiles,
+    TextFile, UNTIL_WRITTEN,
 };
 use super::view::{AboutSite, Reader, SEARCH_FIELD, Searching, SiteView};
 use crate::configuration::redirects::site_path;
-use crate::extensions::{ExtensionStates, RequestFacts, Sandbox};
+use crate::content::{Asked, ShownItems, look_up_for_plugin};
+use crate::discovery::{ServedDiscovery, SitemapStore, Stored, StoredFile};
+use crate::extensions::{ExtensionStates, LookupRefusal, Reading, RequestFacts, Sandbox};
 use crate::feeds::{self, FeedError};
-use crate::index::ContentIndex;
+use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
-use crate::places::CostlyPlaces;
+use crate::places::Places;
 use crate::proposals::{BeforePage, InsertionMarkup};
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
@@ -32,8 +38,8 @@ use crate::visibility::Visitors;
 
 /// The site a server answers from: all of one commit, so that each answer agrees with every other.
 /// `F` gives its files, `K` keeps rendered content, `P` reads the bodies of its items, and
-/// `S`, `T`, and `E` are what [`Themes`] needs.
-pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> {
+/// `S`, `T`, and `E` are what [`Themes`] needs. `D` keeps its sitemap.
+pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D, Q> {
     /// The index of the commit.
     pub index: I,
     /// The configuration of the commit.
@@ -53,15 +59,19 @@ pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> {
     /// Where renderings are counted.
     pub metrics: M,
     /// The places for searches.
-    pub places: CostlyPlaces,
+    pub places: Q,
     /// What shows it.
     pub themes: Themes<S, T, E>,
+    /// What crawlers get.
+    pub discovery: ServedDiscovery<D>,
 }
 
-impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> ServedSite<I, F, K, P, M, S, T, E> {
+impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D: SitemapStore, Q: Places>
+    ServedSite<I, F, K, P, M, S, T, E, D, Q>
+{
     /// What visitors see at `moment`.
     #[must_use]
-    pub const fn view(&self, moment: Timestamp) -> SiteView<'_, I, K, P, M> {
+    pub fn view(&self, moment: Timestamp) -> SiteView<'_, I, K, P, M, Q> {
         SiteView {
             index: &self.index,
             site: &self.site,
@@ -74,12 +84,15 @@ impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> ServedSite<I, F, K, P, M, 
             turn: self.places.turn(),
             moment,
             reader: Reader::Visitor,
+            kept_out: self.discovery.kept_out().is_some(),
+            icon: self.discovery.icon(),
         }
     }
 }
 
-impl<I, F, K, P, M, S, T, E> Answers for ServedSite<I, F, K, P, M, S, T, E>
+impl<I, F, K, P, M, S, T, E, D, Q> Answers for ServedSite<I, F, K, P, M, S, T, E, D, Q>
 where
+    Q: Places + 'static,
     I: ContentIndex + Send + Sync + 'static,
     F: SiteFiles + 'static,
     K: RenderedItems + 'static,
@@ -89,8 +102,9 @@ where
     T: ExtensionStates + 'static,
     E: TemplateEngine + Send + Sync + 'static,
     E::Templates: Send + Sync,
+    D: SitemapStore + Send + Sync + 'static,
 {
-    type File = F::File;
+    type File = OpenFile<F::File, D::Text>;
 
     /// A file of `media/` or an asset of the theme when there is one, and otherwise what [`Visitors::resolve`] says, as
     /// `whisper address resolve` does. An address outside the site's base address has nothing. A search
@@ -148,7 +162,14 @@ where
                 version: Some(version.to_owned()),
             }));
         }
-        let resolution = Visitors::new(&self.index, moment).resolve(&request)?;
+        let visitors = Visitors::new(&self.index, moment).with_files(self.site.discovery_files());
+        let resolution = match visitors.resolve(&request)? {
+            Resolution::File(file) => match self.for_crawlers(&file, moment)? {
+                Some(file) => return Ok(place(file)),
+                None => Resolution::NotFound,
+            },
+            resolution => resolution,
+        };
         Ok(found(resolution, request, theme.map(ActiveTheme::routes)))
     }
 
@@ -205,6 +226,10 @@ where
                     Err(to) => redirect(&to, true, &asked()),
                 }
             }
+            Place::Text(file) => Answer::Text(file),
+            Place::Unwritten => Answer::Unwritten {
+                retry: UNTIL_WRITTEN,
+            },
             Place::Outside => Answer::NotFound,
             Place::Malformed => Answer::Malformed,
             Place::Media {
@@ -229,8 +254,82 @@ where
         })
     }
 
-    fn open(&self, file: &MediaFile) -> Result<Self::File, AnswerError> {
-        self.files.open(file).map_err(AnswerError::from)
+    fn reading(&self, shown: Option<ContentId>, moment: Timestamp) -> impl Reading {
+        SiteReading {
+            served: self,
+            shown,
+            moment,
+        }
+    }
+
+    fn open(&self, file: &MediaFile, from: u64) -> Result<Self::File, AnswerError> {
+        let opened = self.files.open(file).map_err(AnswerError::from);
+        opened.map(|file| OpenFile::Media(file, Some(from)))
+    }
+
+    fn open_sitemap(
+        &self,
+        file: &SitemapFile,
+        stored: &StoredFile,
+    ) -> Result<Option<Self::File>, AnswerError> {
+        let text = self.discovery.text(file, &stored.tag);
+        text.map(|text| text.map(OpenFile::Sitemap))
+            .map_err(AnswerError::from)
+    }
+}
+
+/// An open file of a [`ServedSite`].
+#[derive(Debug)]
+pub enum OpenFile<F, T> {
+    /// A media file, and where reading it starts, until it did.
+    Media(F, Option<u64>),
+    /// One of the sitemap.
+    Sitemap(T),
+}
+
+impl<F: Read + Seek, T: Read> Read for OpenFile<F, T> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Media(file, from) => match from.take() {
+                Some(from) => file
+                    .seek(SeekFrom::Start(from))
+                    .and_then(|_| file.read(bytes)),
+                None => file.read(bytes),
+            },
+            Self::Sitemap(text) => text.read(bytes),
+        }
+    }
+}
+
+/// What a site has for the plugins of one request.
+struct SiteReading<'a, T> {
+    served: &'a T,
+    /// The item that the page shows, if it shows one.
+    shown: Option<ContentId>,
+    moment: Timestamp,
+}
+
+impl<I, F, K, P, M, S, T, E, D, Q> Reading
+    for SiteReading<'_, ServedSite<I, F, K, P, M, S, T, E, D, Q>>
+where
+    Q: Places,
+    I: ContentIndex,
+    K: RenderedItems,
+    P: ContentMarkup,
+    M: Metrics,
+    S: Sandbox,
+    E: TemplateEngine,
+    D: SitemapStore,
+{
+    fn look_up(
+        &self,
+        lookup: &[u8],
+        shown: bool,
+        asked: &mut Asked,
+    ) -> Result<String, LookupRefusal> {
+        let view = self.served.view(self.moment);
+        let shown = self.shown.as_ref().filter(|_| shown);
+        look_up_for_plugin(&view, ShownItems::Page(shown), lookup, asked)
     }
 }
 
@@ -266,9 +365,42 @@ const AGAIN: Duration = Duration::from_secs(1);
 /// The field of the form of a WordPress theme that holds what is searched for, at the home address.
 const WORDPRESS_FIELD: &str = "s";
 
-impl<I: ContentIndex, F, K, P, M, S: Sandbox, T, E: TemplateEngine>
-    ServedSite<I, F, K, P, M, S, T, E>
+impl<I: ContentIndex, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D: SitemapStore, Q: Places>
+    ServedSite<I, F, K, P, M, S, T, E, D, Q>
 {
+    /// What a crawler gets who asks for `file` at `moment`; `None`: there is no such file.
+    fn for_crawlers(
+        &self,
+        file: &DiscoveryFile,
+        moment: Timestamp,
+    ) -> Result<Option<Place>, IndexError> {
+        Ok(match file {
+            DiscoveryFile::Robots => Some(Place::Text(TextFile::Robots(
+                self.discovery.robots().clone(),
+            ))),
+            DiscoveryFile::Sitemap(file) => match self.discovery.sitemap(moment, file)? {
+                Stored::File(stored) => {
+                    let file = file.clone();
+                    Some(Place::Text(TextFile::Sitemap { file, stored }))
+                }
+                Stored::NoSitemap => Some(Place::Unwritten),
+                Stored::NoFile => None,
+            },
+            DiscoveryFile::FormerSitemap if self.discovery.kept_out().is_none() => {
+                let base = self.site.base_address().path();
+                Some(Place::Elsewhere {
+                    location: format!("{base}{}", SitemapFile::Whole.name()),
+                    permanent: true,
+                })
+            }
+            DiscoveryFile::Icon => self.discovery.icon().map(|icon| Place::Elsewhere {
+                location: icon.original.address.clone(),
+                permanent: false,
+            }),
+            DiscoveryFile::FormerSitemap => None,
+        })
+    }
+
     /// The search page with what `query` searches for as a WordPress theme writes it, if it does and the
     /// site has such a page.
     fn search_page(&self, query: &str) -> Option<String> {
@@ -361,7 +493,8 @@ fn found(resolution: Resolution, path: RequestPath, routes: Option<&Routes>) -> 
             let place = Place::Shown { target, address };
             Finding { item, feed, place }
         }
-        Resolution::NotFound => {
+        // The files that the site has were answered before.
+        Resolution::File(_) | Resolution::NotFound => {
             let own = without_content(routes, &path);
             let feed = own.ok().and_then(|wanted| wanted.feed());
             place(feed, Place::Nothing { path })

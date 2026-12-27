@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 | Item | Crate | Contract |
 | ---- | ----- | -------- |
 | `search::Language::{new, has_rules, as_str}` | domain, new | Refuses what is no code. Pure |

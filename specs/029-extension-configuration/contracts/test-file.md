@@ -11,7 +11,7 @@ name = "a short time to pay"
 settings = { days = 1 }            # for this test, setting by setting before those above
 
 [[test.step]]
-event = "system.started"
+send = "system.started"
 expect = { lines = [{ level = "info", text = "1 days to pay" }] }
 
 [[test]]

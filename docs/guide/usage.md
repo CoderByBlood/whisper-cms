@@ -20,8 +20,11 @@ repository  production  main  d0025bc40615
 integrity   no problems
 extensions  acme/gallery 1.2.0 (plugin) log; events system.started
 index       reused, 1000 posts, 0 pages
+search engines  may list this site
 serving     http://127.0.0.1:8080/  fingerprint sha256:4be1…
 ```
+
+The line `search engines` says whether [search engines may list the site](discovery.md#sites-that-nobody-should-find), and if not, why.
 
 The line `theme` names the theme that shows the site, with how many routes and assets it has: `theme       acme/plain
 1.0.0; routes 11; assets 2`. Otherwise it says `none; the built-in pages are shown`, or `acme/plain, not loaded; the
@@ -340,7 +343,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 15) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 16) in 0.2 s
 ```
 
 When [components](components.md) or patterns in the content cannot be shown, it adds how many, and `whisper validate` finds them.
@@ -357,12 +360,12 @@ It refuses, and leaves the index untouched, when:
 - the site directory holds no repository (run `whisper init` or `whisper pull` first);
 - nothing is checked out, or a working-copy update was interrupted (run `whisper pull` again);
 - the checked-out commit is not one `whisper pull` verified;
-- the working copy has uncommitted changes under `content/`, `policy/`, or in `site.toml`, which it
-  lists, one per line, as `added`, `changed`, or `deleted`: commit or discard them first;
+- the working copy has uncommitted changes under `content/`, `policy/`, `extensions/`, or in `site.toml`,
+  which it lists, one per line, as `added`, `changed`, or `deleted`: commit or discard them first;
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":15,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":16,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -641,7 +644,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.14
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.15
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -697,10 +700,10 @@ A problem of a template is reported with its file, line, and column, and what to
 A [child theme](child-themes.md) is checked together with its parent, which is looked for [as every command does](#the-parent-of-a-child-theme). The report ends with what the child changes:
 
 ```text
-acme/harbour 0.1.0, with its parent whispercms/default 0.1.0
+acme/harbour 0.1.0, with its parent whispercms/default 0.1.4
   overrides templates/parts/footer.html
   adds      templates/category-news.html
-parent     whispercms/default 0.1.0, the one that comes with whisper
+parent     whispercms/default 0.1.4, the one that comes with whisper
 ```
 
 ### `whisper extension seal <FOLDER> [--format human|json]`
@@ -937,7 +940,7 @@ For authors of [child themes](child-themes.md): lists every template, asset, and
 
 ```text
 $ whisper theme parts harbour
-parent     whispercms/default 0.1.0, the one that comes with whisper
+parent     whispercms/default 0.1.4, the one that comes with whisper
 inherited  assets/mode.js
 inherited  assets/site.css
 …

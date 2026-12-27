@@ -108,20 +108,62 @@ impl RenderedContent {
     #[must_use]
     pub fn text(&self) -> String {
         let mut text = String::new();
-        for piece in pieces(&self.html) {
-            match piece {
-                Piece::Text(piece) => text.push_str(piece),
-                Piece::Description(written) => {
-                    text.push(' ');
-                    text.extend(pieces(written).map(|piece| match piece {
-                        Piece::Text(piece) | Piece::Description(piece) => piece,
-                    }));
-                    text.push(' ');
-                }
-            }
-        }
+        each_text(&self.html, &mut |piece| {
+            text.push_str(piece);
+            true
+        });
         text
     }
+
+    /// The words of [`Self::text`], each one space apart, up to `most` bytes, and whether there are more
+    /// (specs/038-sitemaps-discovery research R6). It is plain text, and has to be escaped wherever it is shown.
+    ///
+    /// ```
+    /// use domain::html::RenderedContent;
+    ///
+    /// let html = "<p>Two <b>b</b>oats &amp;</p>\n<p>caf\u{e9}</p>".to_owned();
+    /// let content = RenderedContent { html, outline: Vec::new(), uses: Vec::new() };
+    /// assert_eq!(content.plain_text(100), ("Two boats & caf\u{e9}".to_owned(), false));
+    /// // It never ends within a character.
+    /// assert_eq!(content.plain_text(16), ("Two boats & caf".to_owned(), true));
+    /// ```
+    #[must_use]
+    pub fn plain_text(&self, most: usize) -> (String, bool) {
+        let mut text = String::new();
+        let mut within = false;
+        let whole = each_text(&self.html, &mut |piece| {
+            piece.chars().all(|character| {
+                if character.is_whitespace() {
+                    within = false;
+                    return true;
+                }
+                let apart = !within && !text.is_empty();
+                let fits = text.len() + usize::from(apart) + character.len_utf8() <= most;
+                if fits {
+                    text.extend(apart.then_some(' '));
+                    text.push(character);
+                    within = true;
+                }
+                fits
+            })
+        });
+        (text, !whole)
+    }
+}
+
+/// Gives `take` each piece of the text of `html`, the descriptions of images included and apart, until it wants no
+/// more. Says whether it took all.
+fn each_text(html: &str, take: &mut impl FnMut(&str) -> bool) -> bool {
+    pieces(html).all(|piece| match piece {
+        Piece::Text(piece) => take(piece),
+        Piece::Description(written) => {
+            let described = pieces(written).map(|piece| match piece {
+                Piece::Text(piece) | Piece::Description(piece) => piece,
+            });
+            let mut apart = std::iter::once(" ").chain(described).chain([" "]);
+            apart.all(&mut *take)
+        }
+    })
 }
 
 /// The description in `tag`, if it is one of an image that has one.

@@ -15,9 +15,9 @@ use adapter_wasm::WasmModules;
 use application::extensions::outbound::{NoPlace, Outbound, ServiceKeys, service_table};
 use application::extensions::{
     AnswerFacts, Call, CheckPorts, CheckedPackage, EndpointAsked, EndpointOutcome, EventBus,
-    InvokePorts, Invoked, Keys, LoadedExtension, LoadedExtensions, Operation, OutcomeCall,
-    Registered, RequestFacts, RequestPhases, Sandbox, SentFacts, check_package, endpoint_table,
-    invoke,
+    InvokePorts, Invoked, Keys, LoadedExtension, LoadedExtensions, NoReading, Operation,
+    OutcomeCall, Registered, RequestFacts, RequestPhases, Sandbox, SentFacts, check_package,
+    endpoint_table, invoke,
 };
 use application::proposals::Made;
 use application::serving::FoundItem;
@@ -51,7 +51,7 @@ use crate::{Benchmark, Discarded, expect, text, timed};
 pub const BENCHMARKS: &[Benchmark] = &[
     Benchmark {
         name: "extensions/check",
-        rounds: 6,
+        rounds: 8,
         tolerance: None,
         at_most: None,
         site: None,
@@ -230,13 +230,18 @@ fn endpoint(rounds: u32) -> Result<Duration, String> {
         let message = Proven::needless(found.endpoint, MESSAGE.to_vec());
         let message = message.ok_or("the endpoint needs a proof")?;
         let asked = EndpointAsked::new(&found, &request, Timestamp::UNIX_EPOCH, message);
-        let (proposed, _) = bus.propose(bus.observe(None, || (request.clone(), None)));
+        let (proposed, _) = bus.propose(bus.observe(None, || (request.clone(), None)), &NoReading);
         let answer = |_: &EndpointOutcome| AnswerFacts {
             status: 200,
             headers: Vec::new(),
         };
-        let (answered, outcome) =
-            bus.endpoint(proposed, asked, &mut NoPlace, |outcome| outcome, answer);
+        let (answered, outcome) = bus.endpoint(
+            proposed,
+            asked,
+            &mut NoPlace,
+            (|outcome| outcome, answer),
+            &NoReading,
+        );
         bus.finalize(bus.apply(answered, Made::Endpoint).0, SENT);
         let right = matches!(&outcome, EndpointOutcome::Answered(answer) if answer.status() == 200);
         expect(right, outcome)
@@ -401,8 +406,8 @@ fn service_call(rounds: u32) -> Result<Duration, String> {
             status: 200,
             headers: Vec::new(),
         };
-        let (proposed, _) = bus.propose(bus.observe(None, facts));
-        let (answered, ()) = bus.answer(proposed, || (), answer);
+        let (proposed, _) = bus.propose(bus.observe(None, facts), &NoReading);
+        let (answered, ()) = bus.answer(proposed, || (), answer, &NoReading);
         bus.finalize(bus.apply(answered, Made::Other).0, SENT);
         bus.work(Instant::now());
         let count = completed.0.load(Ordering::Relaxed) - before;
@@ -439,8 +444,8 @@ fn requests(rounds: u32, plugins: Vec<(Package, Vec<u8>)>, heard: u64) -> Result
     };
     let request = || {
         let before = completed.0.load(Ordering::Relaxed);
-        let (proposed, _) = bus.propose(bus.observe(None, facts));
-        let (answered, ()) = bus.answer(proposed, || (), answer);
+        let (proposed, _) = bus.propose(bus.observe(None, facts), &NoReading);
+        let (answered, ()) = bus.answer(proposed, || (), answer, &NoReading);
         bus.finalize(bus.apply(answered, Made::Other).0, SENT);
         completed.0.load(Ordering::Relaxed) - before
     };

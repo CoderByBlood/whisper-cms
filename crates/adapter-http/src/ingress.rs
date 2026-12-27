@@ -41,6 +41,12 @@ const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 /// For how long browsers come back over HTTPS only.
 const ONE_YEAR: HeaderValue = HeaderValue::from_static("max-age=31536000");
 
+/// Tells search engines what to do with an answer.
+pub(crate) const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
+
+/// Not to list an answer, and not to follow its links.
+const NOTHING: HeaderValue = HeaderValue::from_static("noindex, nofollow");
+
 /// What the ingress controller goes by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IngressRules {
@@ -52,6 +58,8 @@ pub struct IngressRules {
     pub cors: CorsRules,
     /// The base address of the site, below which the paths of `cors` are.
     pub base_address: BaseAddress,
+    /// Whether search engines are asked not to list anything of the site.
+    pub kept_out: bool,
 }
 
 /// How a request asks.
@@ -222,6 +230,8 @@ pub(crate) struct Telling {
     sharing: Option<Sharing>,
     /// Whether to come back over HTTPS only.
     encrypted_only: bool,
+    /// Whether search engines are not to list it.
+    kept_out: bool,
 }
 
 impl Telling {
@@ -232,6 +242,10 @@ impl Telling {
         }
         if let Some(sharing) = self.sharing {
             sharing.tell(headers);
+        }
+        if self.kept_out {
+            // Beside what a theme or a plugin says: of several, search engines follow each.
+            headers.append(X_ROBOTS_TAG, NOTHING);
         }
     }
 }
@@ -322,6 +336,7 @@ impl Ingress {
         let telling = Telling {
             sharing: (!redirects).then(|| Sharing::of(&self.rules.cors, base, request, preflight)),
             encrypted_only: !redirects && base.is_encrypted(),
+            kept_out: self.rules.kept_out,
         };
         let (checked, endpoint) = match checked {
             Ok((role, endpoint)) => (Ok(role), endpoint),

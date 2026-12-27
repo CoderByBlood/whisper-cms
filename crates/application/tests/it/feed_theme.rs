@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use application::extensions::Invocation;
-use application::places::CostlyPlaces;
+use application::places::Places as _;
 use application::serving::Answer;
 use application::themes::SitePage;
 use domain::address::Address;
@@ -21,6 +21,7 @@ use domain::extension::{Capability, Ending, Need};
 use domain::feed::{FeedFormat, FeedOf, Identity};
 use domain::template::TemplateName;
 use domain::theme::PageKind;
+use testkit::fakes::FakePlaces;
 use testkit::fakes::{FakeSandbox, FakeTemplates};
 use testkit::packages::Package;
 
@@ -316,7 +317,7 @@ fn a_theme_has_feeds_at_addresses_of_its_own() {
 #[test]
 fn feeds_of_the_theme_share_the_places_of_all_feeds() {
     let mut served = answering(&rss(&[]), FEED);
-    served.places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    served.places = FakePlaces::one();
     let held = served.places.turn().take(Duration::ZERO).unwrap();
     for path in ["/feed/", "/podcast/"] {
         let answer = ask(&served, path, now()).unwrap();

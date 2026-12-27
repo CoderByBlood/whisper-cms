@@ -38,13 +38,14 @@ site is never asked for an answer.
 
 **Acceptance Scenarios**:
 
-1. **Given** a request whose method the server does not offer, **When** it arrives, **Then** it is refused (405) with the
-   methods that are offered.
+1. **Given** a request whose method is not offered at its address, **When** it arrives, **Then** it is refused (405) with
+   the methods that are offered.
 2. **Given** a request without a host, with two, or with one that is not a host name or address, **When** it arrives,
    **Then** it is refused as malformed (400).
 3. **Given** a request whose length is stated wrongly, or twice with different values, **When** it arrives, **Then** it is
-   refused as malformed. **Given** any request with a body, **Then** its connection is closed after the answer, so nothing in
-   it can pass for a second request.
+   refused as malformed. **Given** any request with a body that is not read to its end, **Then** its connection is closed
+   after the answer, so nothing in it can pass for a second request (only endpoints of plugins read one, since 2026-12-24,
+   feature 27).
 4. **Given** a request whose address, headers, or stated body is larger than allowed, **When** it arrives, **Then** it is
    refused as too large (414, 431, or 413) without its body being read.
 5. **Given** any request an ordinary browser, search engine, feed reader, or monitoring tool sends, **When** it arrives,
@@ -266,15 +267,18 @@ gets the same answers.
 - **FR-001**: Every request MUST pass the ingress controller before anything is looked up or any handler runs. There MUST be
   no way around it, also for routes that later features add.
 - **FR-002**: Reading requests (`GET` and `HEAD`) MUST be accepted; every other method MUST be refused with the methods
-  offered, except the advance question of CORS (FR-017).
+  offered, except the advance question of CORS (FR-017). At an endpoint of a plugin, the methods offered are those that the
+  plugin declares there (changed on 2026-12-24 by feature 27, AD-105).
 - **FR-003**: A request MUST be refused as malformed when its host is missing (except in HTTP/1.0), repeated, or not valid;
   when its length is wrong or stated with different values; or when a header that may occur once, and that the server uses, is
   repeated. A length stated twice with the same value counts once, and one beside a body sent in chunks is ignored, as the
   standard allows.
 - **FR-004**: A request's address MUST be limited to 8 KiB, its head to 16 KiB and 100 headers, and its body to 1 MiB. Each
   excess MUST be refused as too large, under the status the standard gives it.
-- **FR-005**: A refused request's body MUST NOT be read, and its connection MUST be closed when it has one, as after
-  every request with a body. Over HTTP/2, only that request MUST be ended, as its connection carries others.
+- **FR-005**: The body of a request that these checks refuse MUST NOT be read, and its connection MUST be closed when it has
+  one, as after every request whose body was not read to its end. Over HTTP/2, only that request MUST be ended, as its
+  connection carries others. Only an endpoint of a plugin reads a body, within its limits (changed on 2026-12-24 by feature
+  27, AD-106).
 - **FR-006**: The checks MUST run in one fixed, documented order, so that a request with several faults always gets the same
   answer.
 - **FR-007**: Refusals MUST be short pages as the server's others, reveal nothing about the installation, and never be
@@ -450,8 +454,8 @@ gets the same answers.
 - The rate limit is on by default: a new site is protected without its owner knowing of the setting. The numbers allow
   several people behind one address to browse pages with many images.
 - One limit covers the whole site. Stricter ones for single routes, such as forms, come with visitor submissions (61).
-- The limits on sizes and connections are fixed. No route reads a body yet, so the body limit only refuses what states a
-  larger one; the first feature that reads bodies (25 or 27) enforces it while reading, and decides whether it is a setting.
+- The limits on sizes and connections are fixed. The body limit refuses what states a larger body. Endpoints of plugins read
+  bodies since 2026-12-24 (feature 27); each has a limit of its own, never a larger one, which holds while the body is read.
 - CORS rules cover reading only, as the server offers nothing else. Rules for other methods and headers come with the
   routes that need them.
 - Only `X-Forwarded-For` is read, which common proxies and load balancers send. `Forwarded`, and what proxies say about the

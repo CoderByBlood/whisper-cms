@@ -33,7 +33,7 @@ pub struct Offered {
 
 impl Offered {
     /// The rules for the content of `site`, whose plugins offer this.
-    pub const fn rules<'a>(&'a self, site: &'a SiteConfiguration) -> SiteRules<'a> {
+    pub fn rules<'a>(&'a self, site: &'a SiteConfiguration) -> SiteRules<'a> {
         SiteRules::of(site)
             .with_components(&self.components)
             .with_library(&self.library)

@@ -14,11 +14,13 @@ use adapter_policy::CedarEngine;
 use adapter_wasm::WasmModules;
 use application::components::{self, components_of};
 use application::configuration::{
-    Invalid, Problem, ProblemCode, check_serving_way, load, load_site,
+    ConfigurationFiles, Invalid, Links, Problem, ProblemCode, check_serving_way, load, load_site,
+    located,
 };
 use application::content::{
     CheckedContent, Formats, SiteRules, check_content, review_front_page, review_templates,
 };
+use application::discovery::{review_declared, review_robots};
 use application::extensions::{
     CheckPorts, CheckedPackage, Notice, PackagePlace, check_installed, review_events,
     review_grants, review_media,
@@ -234,11 +236,13 @@ fn installed(
     };
     let found = check_installed(&ports, &top, set);
     let (missing, mut notices) = set.map_or_default(|set| review_grants(&found, &top, set));
+    notices.extend(set.map_or_default(|set| review_declared(&top, site, &found, set)));
     let file = repository.join(SITE_CONFIGURATION_FILE);
     let (wrong, unchosen) = check_site(&file, site.theme(), &found);
     let clashes = check_addresses((&file, repository), site, &found, content);
     notices.extend(unchosen);
     notices.extend(review_language(&file, site));
+    notices.extend(review_robots(&file, site));
     notices.extend(content.notices.iter().cloned());
     let front = review_front_page(&file, site.permalinks(), content, Timestamp::now());
     notices.extend(front);
@@ -266,6 +270,9 @@ fn installed(
     notices.extend(set.map_or_default(|set| never_accepted(&file, site.theme(), &found, set)));
     let (unfit, events) = set.map_or_default(|set| review_events(&found, &top, set));
     notices.extend(events);
+    // Without the file, which was there a moment ago, they are told without their lines.
+    let source = TomlFiles.read(&file, Links::Refused).ok();
+    let nowhere = source.iter().fold(nowhere, located);
     let misplaced = check_order(&file, site.plugin_order(), &found);
     let settings = found.settings.iter().flat_map(|one| &one.problems);
     let settings = settings.map(|(problem, _)| problem);

@@ -9,8 +9,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::extensions::{
-    AnswerFacts, Call, EventBus, Invocation, InvokePorts, LoadPorts, LoadedExtensions,
-    RequestFacts, RequestPhases, SentFacts, invoke, load_installed,
+    AnswerFacts, Call, EventBus, Invocation, InvokePorts, LoadPorts, LoadedExtensions, NoReading,
+    RequestFacts, RequestPhases, SentFacts, Spent, invoke, load_installed,
 };
 use application::proposals::Made;
 use application::serving::FoundItem;
@@ -80,10 +80,17 @@ fn facts() -> (RequestFacts, Option<FoundItem>) {
 
 /// What `requests` requests give to the extensions `ids`, whose runs end as `endings` say.
 fn dispatching(ids: &[&str], endings: &[(&str, Ending)], requests: usize) -> Captured {
-    let sandbox = endings
+    let gave = |(id, ending): &(_, Ending)| (*id, Invocation::ended(ending.clone()));
+    let gave: Vec<_> = endings.iter().map(gave).collect();
+    dispatching_as(ids, &gave, requests)
+}
+
+/// The same, whose runs give `results`.
+fn dispatching_as(ids: &[&str], results: &[(&str, Invocation)], requests: usize) -> Captured {
+    let sandbox = results
         .iter()
-        .fold(FakeSandbox::default(), |sandbox, (id, ending)| {
-            sandbox.running(&module(id), [Invocation::ended(ending.clone())])
+        .fold(FakeSandbox::default(), |sandbox, (id, result)| {
+            sandbox.running(&module(id), [result.clone()])
         });
     let bus = EventBus::new(
         sandbox,
@@ -105,8 +112,8 @@ fn dispatching(ids: &[&str], endings: &[(&str, Ending)], requests: usize) -> Cap
                 status: 200,
                 headers: vec![],
             };
-            let (proposed, _) = bus.propose(bus.observe(None, facts));
-            let (answered, ()) = bus.answer(proposed, || (), answer);
+            let (proposed, _) = bus.propose(bus.observe(None, facts), &NoReading);
+            let (answered, ()) = bus.answer(proposed, || (), answer, &NoReading);
             bus.finalize(bus.apply(answered, Made::Other).0, sent);
         }
     });
@@ -190,6 +197,33 @@ fn each_dispatch_is_traced_counted_and_timed() {
     let timed = counted(&captured, "whisper.extension.dispatch.duration", &["event"]);
     assert_eq!(timed.len(), 3);
     without_data(&captured);
+}
+
+/// FR-014a: the log says once in a minute that visitors wait, and every such request is counted once.
+#[test]
+fn a_request_whose_handlers_take_long_by_the_clock_is_counted_and_told_of() {
+    let took = |clock| Invocation {
+        spent: Spent {
+            processor: Duration::from_millis(1),
+            clock: Duration::from_millis(clock),
+        },
+        ..Invocation::ended(Ending::Completed)
+    };
+    // Two handlers before the page and two after it.
+    for (each, delays) in [(12, None), (13, Some(3.0)), (30, Some(3.0))] {
+        let both = [("acme/a", took(each)), ("acme/b", took(each))];
+        let captured = dispatching_as(&["acme/a", "acme/b"], &both, 3);
+        let counted = counted(&captured, "whisper.extension.delays", &[]);
+        assert_eq!(counted.get(&vec![]).copied(), delays, "{each}");
+        let told: Vec<_> = captured
+            .events
+            .iter()
+            .filter(|event| event.message.contains("its visitor waited"))
+            .collect();
+        assert_eq!(told.len(), usize::from(delays.is_some()));
+        assert!(told.iter().all(|event| event.level.as_str() == "WARN"));
+        without_data(&captured);
+    }
 }
 
 #[test]

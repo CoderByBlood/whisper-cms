@@ -88,11 +88,17 @@ pub enum NoticeCode {
     LibraryNotUsed,
     /// The site's theme shows no gallery, or no attachments, of items that have them.
     MediaNotShown,
+    /// Rules of an extension for crawlers are not in robots.txt.
+    DiscoveryNotUsed,
+    /// Crawlers do not look for robots.txt where the site is.
+    RobotsElsewhere,
+    /// A template of a theme reads a value that some hosts for which the theme is meant do not have.
+    LaterValue,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 37] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -127,6 +133,9 @@ impl NoticeCode {
         Self::LibraryNotUsable,
         Self::LibraryNotUsed,
         Self::MediaNotShown,
+        Self::DiscoveryNotUsed,
+        Self::RobotsElsewhere,
+        Self::LaterValue,
     ];
 
     /// The stable name in reports.
@@ -167,6 +176,9 @@ impl NoticeCode {
             Self::LibraryNotUsable => "library-not-usable",
             Self::LibraryNotUsed => "library-not-used",
             Self::MediaNotShown => "media-not-shown",
+            Self::DiscoveryNotUsed => "discovery-not-used",
+            Self::RobotsElsewhere => "robots-elsewhere",
+            Self::LaterValue => "later-value",
         }
     }
 }

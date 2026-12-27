@@ -2,6 +2,7 @@
 //! (specs/021-extension-sandbox-host/contracts/library-api.md).
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::time::Duration;
 
 use domain::endpoint::EndpointAnswerLimits;
@@ -16,6 +17,7 @@ use domain::service::CallRefusal;
 use domain::theme::LookupProblem;
 
 use super::outbound::HandlerPlace;
+use crate::shared::Shared;
 
 /// Why a module cannot be run.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -67,6 +69,24 @@ impl Reply {
     ];
 }
 
+/// The time that an invocation took.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Spent {
+    /// That in which a processor worked on it.
+    pub processor: Duration,
+    /// That by the clock, the wait for a place included and that for services aside.
+    pub clock: Duration,
+}
+
+/// It is only measured: invocations that did the same are the same, however long each took.
+impl PartialEq for Spent {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Spent {}
+
 /// What came of running an extension once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -74,6 +94,8 @@ pub struct Invocation {
     pub ending: Ending,
     /// The units of work that it did, those of the host for it included.
     pub work: u64,
+    /// The time that it took.
+    pub spent: Spent,
     /// The lines that it wrote, also those before it failed.
     pub lines: Vec<LogLine>,
     /// How many more it wanted to write than it may.
@@ -104,6 +126,10 @@ impl Invocation {
         Self {
             ending,
             work: 0,
+            spent: Spent {
+                processor: Duration::ZERO,
+                clock: Duration::ZERO,
+            },
             lines: Vec::new(),
             lines_left_out: 0,
             denied: BTreeMap::new(),
@@ -142,6 +168,12 @@ pub enum LookupRefusal {
 /// (specs/028-outbound-network contracts/host-interface.md). It lives as long as one
 /// invocation. What an implementation does not say has no answer.
 pub trait Surroundings {
+    /// How long the invocation may take by the clock, if the limits of one allow as much: what is left for
+    /// it of the time of a request.
+    fn clock(&self) -> Duration {
+        Duration::MAX
+    }
+
     /// The answer to `lookup`, as JSON. It has nothing that visitors do not see.
     ///
     /// # Errors
@@ -379,8 +411,7 @@ pub struct Call {
     pub outcome: Option<OutcomeCall>,
     /// The most units of work that it may do, if the limits of an invocation allow as many.
     pub work: u64,
-    /// The most time that it may take, the wait for a free place included, if the limits of an
-    /// invocation allow as much.
+    /// The most processor time that it may use, if the limits of an invocation allow as much.
     pub time: Duration,
 }
 
@@ -489,7 +520,8 @@ impl Call {
     /// Whether it may make `call`: what its phase allows, but what handles an event of a plugin may
     /// not emit another (specs/081-plugin-events research R5), and at an endpoint and in an outcome may
     /// only read its event, write to the log, and call services that nobody waits for
-    /// (specs/027-plugin-endpoints research R7). When the answer is ready, no service is called any more
+    /// (specs/027-plugin-endpoints research R7), and at an endpoint look for published content
+    /// (specs/038-sitemaps-discovery research R6). When the answer is ready, no service is called any more
     /// (specs/028-outbound-network research R3).
     #[must_use]
     pub fn allows(&self, call: HostCall) -> bool {
@@ -497,6 +529,10 @@ impl Call {
         let during = self.event.as_ref().map(Occurrence::during);
         if call == HostCall::ServiceCall && during == Some(answering) {
             return false;
+        }
+        let looks = matches!(call, HostCall::ContentFind | HostCall::ContentRead);
+        if looks && during == Some(During::Endpoint) {
+            return true;
         }
         match &self.event {
             Some(Occurrence::Plugin {
@@ -601,6 +637,9 @@ impl<S: Sandbox> Sandbox for &S {
 
 /// Remembers the state of each extension while the server runs, and no longer.
 pub trait ExtensionStates: Send + Sync {
+    /// What keeps something else that several threads change, for as long.
+    type Shared<V: Send + fmt::Debug + 'static>: Shared<V>;
+
     /// Applies `change` to the state of `extension`, and gives what it gives. No other change of
     /// this extension's state comes between. An extension that was never changed has
     /// [`ExtensionState::default`].
@@ -615,6 +654,8 @@ pub trait ExtensionStates: Send + Sync {
 
 /// States that are lent.
 impl<S: ExtensionStates> ExtensionStates for &S {
+    type Shared<V: Send + fmt::Debug + 'static> = S::Shared<V>;
+
     fn update<T>(
         &self,
         extension: &ExtensionId,

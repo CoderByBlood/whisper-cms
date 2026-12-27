@@ -37,6 +37,7 @@ fn at(store: &FakeIndexStore, request: &str) -> String {
                 found.map_or_else(|| "nothing known".to_owned(), |found| target(&found.target));
             format!("{} {kind} {to} {found}", reason.as_str())
         }
+        Resolution::File(file) => file.path(),
         Resolution::NotFound => "not found".to_owned(),
     }
 }

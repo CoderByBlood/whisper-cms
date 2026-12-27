@@ -82,7 +82,7 @@ fn whatever_is_wrong_with_the_pair_visitors_are_shown_the_built_in_pages() {
         for asset in ["/assets/site.css", "/assets/mode.js"] {
             assert_eq!(server.get(asset).status, 404, "{code}: {asset}");
         }
-        assert!(server.log().contains(CHILD), "{code}: {}", server.log());
+        server.log_with(&[CHILD]);
         drop(server);
         // The same is told before a commit.
         let (words, report) = validated(&site, 78);

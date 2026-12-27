@@ -1,11 +1,12 @@
 /**
  * The WhisperCMS extension SDK for AssemblyScript: the typed events and commands of host interface
- * 0.3.14, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
+ * 0.3.15, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
  * specs/025-theme-runtime/contracts/sdk-assemblyscript.md).
  *
  * A plugin's `assembly/index.ts` exports a function for each event that it handles, named after
  * it: `requestReceived`, `contentResolved`, `responseAnswering`, `responseSent`, `systemStarted`,
- * `systemStopping`; and `start`, if it has one. What the function of an endpoint is told and answers is in
+ * `systemStopping`; and `start`, if it has one. It, and a theme, can also export `sitemap` and
+ * `sitemapAdditions`, whose types are in `@whispercms/sdk/sitemap`. What the function of an endpoint is told and answers is in
  * `@whispercms/sdk/endpoint`; what is asked of the services of others and told to the function `onOutcome`
  * is in `@whispercms/sdk/service`. The settings that `whispercms.settings` of its `package.json` declares are in
  * `assembly/settings.ts`, which the build writes. A theme's exports a function for each route: `home`,
@@ -19,7 +20,7 @@
  * endpoints `^0.3.4`, that of one that calls services `^0.3.5`, that of one with settings `^0.3.6`, that
  * of a theme with the route `search` `^0.3.7`, that of a theme with a route for feeds `^0.3.8`, and that
  * of a theme that says something about its templates `^0.3.9`, and about menus `^0.3.11`,
- * which `whisper extension build` writes by itself. On a host of before feeds or menus, nothing that a plugin adds to
+ * and that of a plugin that reads published content, and of one that decides about the sitemap, `^0.3.15`, which `whisper extension build` writes by itself. On a host of before feeds or menus, nothing that a plugin adds to
  * them is taken.
  */
 export const HOST_INTERFACE: string = "^0.3";

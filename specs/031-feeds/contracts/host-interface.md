@@ -6,7 +6,7 @@ Older packages work unchanged, and are never asked for a feed.
 
 **Routes**: `GET feed`, `GET feed:rss`, `GET feed:atom`, and `GET feed:rss /podcast/` or `GET feed:atom /news/{name}/` for addresses of the theme's own. The more specific one wins. `fallback` is not asked.
 
-**Every page**: `site.feeds` is `{"rss":"/feed/","atom":"/feed/atom/"}`. `found.feeds` is the same for the front page, a listing, a term, and an author. `site.feeds` is there whenever feeds are on, and `found.feeds` when the page has some.
+**Every page**: `site.feeds` is `{"rss":"/feed/","atom":"/feed/atom/"}`. `found.feeds` is the same for a front page that shows the posts, a listing, a term, and an author. A page that the site chose as its front page has none. `site.feeds` is there whenever feeds are on, and `found.feeds` when the page has some.
 
 **What was found**, for a feed. Every address here, in `site`, and in lookups is a whole one:
 

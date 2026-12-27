@@ -20,9 +20,9 @@ mod snapshot;
 mod words;
 
 pub use codec::{
-    decode_build, decode_content, decode_fields, decode_item, decode_redirect, decode_target,
-    decode_term, encode_build, encode_content, encode_fields, encode_item, encode_redirect,
-    encode_target, encode_term,
+    decode_build, decode_content, decode_fields, decode_item, decode_made, decode_redirect,
+    decode_sitemap_file, decode_target, decode_term, encode_build, encode_content, encode_fields,
+    encode_item, encode_made, encode_redirect, encode_sitemap_file, encode_target, encode_term,
 };
 pub use commit_content::CommitContent;
 pub use history::{FormerAddresses, former_addresses};

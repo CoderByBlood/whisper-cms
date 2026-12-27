@@ -85,6 +85,7 @@ kinds = ["posts"]
 | `environments` | table of strings | yes | — | 1–16 entries. Each name is 1–32 characters: a lowercase letter, then lowercase letters, digits, or `-`. Each value is a Git branch name of 1–100 ASCII letters, digits, `-`, `_`, `.`, and `/`, not starting with `-`, `.`, or `/`, not ending with `/`, `.`, or `.lock`, without `..`, `//`, or `/.`, and not `HEAD`. No two environments may name the same branch. |
 | `site.default_category` | string | no | — | The path of a category, such as `uncategorized` or `news/general`: 1–10 slugs separated by `/`. Posts that list no category are filed under it, and `content/taxonomies/categories.toml` must define it. |
 | `site.theme` | string | no | — | The name of a theme, `publisher/name`: the one [extension](extensions.md) that shows the site. For a [child theme](child-themes.md), name the child; its parent is found by its manifest. Without it, or when it cannot be loaded, the site is shown on WhisperCMS's built-in pages. |
+| `site.icon` | string | no | — | The picture that stands for the site, such as in the tabs of browsers, by its [reference](media.md): a square PNG in `media/` that is at least 512 pixels wide, a medium of a library, or a complete address. |
 | `site.plugin_order` | array of strings | no | — | The names of [plugins](extensions.md), `publisher/name`, that run before all others, in this order: at most 1,000, each once. Plugins that it does not name follow by their full names. When two plugins want the same, the first wins. |
 | `taxonomies` | table | no | — | At most 32 entries, each a [custom taxonomy](#custom-taxonomies) keyed by its slug: 1–32 lowercase letters, digits, and `-`. A slug may not be `categories` or `tags`, which are built in, nor a front-matter field (`title`, `slug`, `status`, `author`, `date`, `updated`, `excerpt`, `featured_image`, `template`, `sticky`, `parent`). |
 | `types` | table | no | — | At most 32 entries, each a [custom content type](#custom-content-types) keyed by its slug: 1–32 lowercase ASCII letters, digits, and `-`. A slug may not be `posts`, `pages`, `taxonomies`, or `patterns`, which are folders of `content/` already, nor a taxonomy's slug. |
@@ -104,12 +105,21 @@ kinds = ["posts"]
 | `feeds.base` | string | no | `"feed"` | A [base](#permalinks): the feed of a page is at its address and `<base>/`. |
 | `feeds.entries` | integer | no | `10` | 1–100. |
 | `feeds.text` | string | no | `"full"` | `full` or `summary`: what a [feed](#feeds) has of each item. |
+| `discovery.search_engines` | boolean | no | `true` | `false` asks search engines not to list anything of the site. |
+| `discovery.public_environment` | string | no | — | The [environment](#search-engines) that search engines may list. Without it, `production`, or the only one. |
+| `sitemap.enabled` | boolean | no | `true` | `false` turns the [sitemap](#sitemap) off. |
+| `sitemap.without_types` | array of strings | no | — | The kinds whose items and listing are not in the [sitemap](#sitemap): `posts`, `pages`, or declared types. |
+| `sitemap.without_taxonomies` | array of strings | no | — | The taxonomies whose archives are not in the [sitemap](#sitemap): `categories`, `tags`, or declared ones. |
+| `sitemap.authors` | boolean | no | `true` | `false` leaves the archives of authors out of the [sitemap](#sitemap). |
+| `robots.disallow` | array of strings | no | — | What no [crawler](#crawlers) may read, each a path such as `/drafts/`. |
+| `robots.allow` | array of strings | no | — | What [crawlers](#crawlers) may read although a shorter path is disallowed. |
+| `robots.crawlers` | table | no | — | Rules for single [crawlers](#crawlers) beside those for all, each a `[robots.crawlers.<name>]` table. |
 | `front_page.page` | string | no | — | The path of the [page at the home address](#the-front-page), such as `welcome` for `content/pages/welcome.md`. The latest posts are there without it. |
 | `front_page.posts` | string | no | — | The path of the page at whose address the latest posts are then. |
 | `menus` | table | no | — | The site's [menus](#menus), each a list of entries, `[[menus.<name>]]`. |
 | `menu_locations` | table of strings | no | — | The menu that each location of the theme shows, by its name. |
 | `regions` | table | no | — | The [widgets](#widgets) in each region of the theme, each a list of them, `[[regions.<region>]]`. |
-| `library` | table | no | — | The places outside the site where [media](media.md) are kept, each a `[library.<name>]` table; at most 32. |
+| `library` | table | no | — | The places outside the site where media are kept, each a `[library.<name>]` table; at most 32. |
 | `media.variants` | string | no | — | The name of the library that makes the variants of the pictures in `media/`. |
 | `redirects` | array of tables | no | — | At most 10,000 [redirects](#redirects), each a `[[redirects]]` table. |
 | `html.attributes` | array of strings | no | — | At most 100 attributes that every element [content may hold](#html-in-content) may have, such as `class`. |
@@ -158,6 +168,12 @@ time_zone = "UTC"
 
 # The theme that shows the site, `publisher/name`; the built-in pages do when none.
 # theme = "publisher/name"
+
+# The picture that stands for the site: a square PNG in `media/`, at least 512 pixels wide.
+# icon = "icon.png"
+
+# The plugins that run first, in this order; the others follow by their full names.
+# plugin_order = ["publisher/name"]
 
 # Each environment's name and the branch that holds it.
 [environments]
@@ -209,6 +225,7 @@ production = "main"
 
 # The search page.
 # [search]
+
 # Whether visitors can search the site.
 # enabled = true
 
@@ -217,6 +234,67 @@ production = "main"
 
 # The kinds whose items the search page does not show.
 # leave_out = []
+
+# The RSS and Atom feeds.
+# [feeds]
+
+# Whether the site has feeds.
+# enabled = true
+
+# The segment after a page's address that names its feed.
+# base = "feed"
+
+# The number of entries that a feed has at most, 1–100.
+# entries = 10
+
+# What a feed has of each item: `full` text, or a `summary`.
+# text = "full"
+
+# What search engines may list.
+# [discovery]
+
+# Whether search engines may list the site.
+# search_engines = true
+
+# The environment that search engines may list; `production`, or the only one, when none.
+# public_environment = "production"
+
+# The addresses that search engines get.
+# [sitemap]
+
+# Whether the site has a sitemap.
+# enabled = true
+
+# The kinds whose items and listing the sitemap does not have.
+# without_types = []
+
+# The taxonomies whose archives the sitemap does not have.
+# without_taxonomies = []
+
+# Whether the sitemap has the archives of authors.
+# authors = true
+
+# What crawlers may read, for robots.txt.
+# [robots]
+
+# What no crawler may read, each a path such as `/drafts/`.
+# disallow = ["/drafts/"]
+
+# What crawlers may read although a shorter path is disallowed.
+# allow = ["/drafts/open/"]
+
+# Rules for single crawlers beside those for all, each a `[robots.crawlers.<name>]` table.
+# [robots.crawlers.GPTBot]
+# disallow = ["/"]
+
+# A page at the home address.
+# [front_page]
+
+# The page at the home address, by its path below content/pages, instead of the latest posts.
+# page = "welcome"
+
+# The page at whose address the latest posts are then, by its path below content/pages.
+# posts = "news"
 
 # The site's menus, each a list of entries, `[[menus.<name>]]`.
 # [menus]
@@ -495,6 +573,64 @@ People follow a feed at its address, and their programs remember which entries t
 
 A theme can [make feeds itself](themes.md#feeds), such as for a podcast, and plugins can [add to them](extensions.md#additions-to-feeds). When one of
 them fails, readers get the feed that WhisperCMS makes.
+
+## Search engines
+
+A site can have several environments, such as `production` and `staging`. Only one of them is meant for the public, and search engines may list
+only that one. It is `production`, or the only environment there is. A site whose public environment has another name says so:
+
+```toml
+[discovery]
+public_environment = "live"
+```
+
+Every other environment asks search engines not to list it, without a setting. When there are several environments and it is not clear which one is
+public, `whisper validate` reports it. `search_engines = false` asks search engines to list nothing, not even the public environment.
+
+## Sitemap
+
+A sitemap tells search engines the address of everything that is published. Parts of it can be left out:
+
+```toml
+[sitemap]
+without_types = ["pages"]
+without_taxonomies = ["tags"]
+authors = false
+```
+
+What is left out has its page as before, and is only not in the sitemap. `enabled = false` turns the sitemap off.
+
+## Crawlers
+
+WhisperCMS writes `/robots.txt`, which tells crawlers what they may read. Without settings they may read everything but the server's own addresses
+below `/_whisper/`. More rules are paths:
+
+```toml
+[robots]
+disallow = ["/drafts/", "/*.pdf$"]
+allow = ["/drafts/open/"]
+
+[robots.crawlers.GPTBot]
+disallow = ["/"]
+```
+
+A path begins with `/` and covers every address that begins with it. `*` stands for anything, and `$` for the end. Where several paths fit, the longest
+one decides. Other characters are written as browsers do, such as `%20` for a space. A path has at most 500 characters.
+
+The rules in `[robots]` hold for all crawlers, also for those with a table of their own. The name of a table is what the crawler calls itself, and
+capitals make no difference. At most 100 crawlers have a table:
+
+| Setting | Type | Required | Default | Rules |
+| --- | --- | --- | --- | --- |
+| `disallow` | array of strings | no | — | What it may not read; `/` for everything. |
+| `allow` | array of strings | no | — | What it may read although a shorter path is disallowed. |
+
+`disallow` and `allow` have at most 100 paths together in each table. As the rules for all are repeated for every name, all of them may take at most
+200 KiB in robots.txt.
+
+These rules are a request that most crawlers follow. They protect nothing, and an address that nobody may read can still be listed by a search
+engine that found it elsewhere. Crawlers look for the file at the top of a host only. A site below a path has none, and `whisper validate` says what
+to add to the one of the host.
 
 ## The front page
 
@@ -842,9 +978,13 @@ redirect leads from, so reports are safe to share. At most 50 problems are liste
 | `wrong-type` | A setting has the wrong kind of value. |
 | `invalid-value` | A setting's value breaks its rule. |
 | `duplicate-branch` | Two environments name the same branch. |
+| `no-public-environment` | The site has several environments, none is `production`, and `discovery.public_environment` does not say which one [search engines](#search-engines) may list. |
+| `unknown-environment` | `discovery.public_environment` names an environment that the site does not have. |
 | `reserved-name` | A declared taxonomy's slug is `categories`, `tags`, or a front-matter field; or a declared type's slug is `posts`, `pages`, `taxonomies`, `patterns`, or a taxonomy's. |
 | `credential-in-address` | An address contains a user name or password. |
 | `insecure-address` | A repository address uses `http://` or `git://`, or a redirect leads to an `http://` address. |
+| `bad-structure` | `permalinks.posts` or a type's `permalink` breaks a rule of [structures](#permalinks), such as one without `{slug}` or with an unknown token. |
+| `same-base` | Two settings give the same [base](#permalinks), such as `permalinks.tag_base` and that of a type or taxonomy. |
 | `redirect-loop` | Redirects lead back to one another, or more than 10 follow one another. |
 | `duplicate-redirect` | Two redirects lead from one address. |
 | `bad-redirect` | A redirect's `from` or `to` is an address it may not have. |

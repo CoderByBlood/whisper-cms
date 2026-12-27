@@ -5,10 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adapter_http::{IngressRules, Limits, Listening, Server};
-use application::serving::Answer;
+use application::discovery::RobotsFile;
+use application::serving::{Answer, TextFile};
 use application::telemetry::MetricKind;
 use application::themes::SitePage;
-use domain::configuration::BaseAddress;
+use domain::configuration::{BaseAddress, Fingerprint};
+use domain::discovery::SitemapFile;
 use domain::feed::FeedFormat;
 use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
 use domain::media::MediaType;
@@ -20,7 +22,7 @@ use testkit::telemetry::capture_process;
 use tracing::Level;
 
 /// Requests, and how each is recorded.
-const REQUESTS: [(&str, &str, &[&str], &str); 20] = [
+const REQUESTS: [(&str, &str, &[&str], &str); 23] = [
     ("GET", "/_whisper/health", &[], "health"),
     ("GET", "/secret-post?secret=2", &[], "page"),
     ("GET", "/secret-post", &["If-None-Match: *"], "not_modified"),
@@ -30,6 +32,9 @@ const REQUESTS: [(&str, &str, &[&str], &str); 20] = [
     ("GET", "/secret-busy?q=secret", &[], "search_busy"),
     ("GET", "/secret-feed", &[], "built_in"),
     ("GET", "/secret-feeds-busy", &[], "feed_busy"),
+    ("GET", "/secret-map", &[], "sitemap"),
+    ("GET", "/secret-robots", &[], "robots"),
+    ("GET", "/secret-map-later", &[], "sitemap_writing"),
     ("HEAD", "/secret-old", &[], "redirect"),
     ("GET", "/secret-file", &[], "media"),
     ("GET", "/secret-file", &["If-None-Match: *"], "not_modified"),
@@ -50,6 +55,14 @@ fn feed(xml: &str) -> SitePage {
         kind: Some(PageKind::Feed(FeedFormat::Rss)),
         ..site_page(xml)
     }
+}
+
+/// The rules for crawlers.
+fn robots() -> Answer {
+    Answer::Text(TextFile::Robots(RobotsFile {
+        tag: Fingerprint::of(b"secret"),
+        text: "secret".to_owned(),
+    }))
 }
 
 fn answers() -> FakeAnswers {
@@ -73,6 +86,14 @@ fn answers() -> FakeAnswers {
             "/secret-feeds-busy",
             Answer::FeedBusy {
                 retry: Duration::from_secs(1),
+            },
+        )
+        .with_sitemap("/secret-map", SitemapFile::Whole, Some("secret"))
+        .with("/secret-robots", robots())
+        .with(
+            "/secret-map-later",
+            Answer::Unwritten {
+                retry: Duration::from_secs(10),
             },
         )
         .searching(
@@ -105,6 +126,7 @@ fn rules() -> IngressRules {
         rate_limit: Some(RateLimit::default()),
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("https://example.com/").unwrap(),
+        kept_out: false,
     }
 }
 

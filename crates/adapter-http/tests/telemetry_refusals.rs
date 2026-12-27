@@ -32,6 +32,7 @@ fn rules(trusted_proxies: TrustedProxies, rate_limit: RateLimit) -> IngressRules
         rate_limit: Some(rate_limit),
         cors: CorsRules::new(vec![CorsRule::named(home, origins).unwrap()]).unwrap(),
         base_address,
+        kept_out: false,
     }
 }
 

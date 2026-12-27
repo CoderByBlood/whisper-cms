@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use application::extensions::{
-    AnswerFacts, Invocation, LookupRefusal, RequestFacts, RequestPhases,
+    AnswerFacts, Invocation, LookupRefusal, NoReading, RequestFacts, RequestPhases,
 };
 use application::menus::{Here, PreparedMenu, for_page, prepare};
 use application::proposals::{Mode, Proposing};
@@ -389,13 +389,13 @@ pub fn page_with(served: &Served, bus: &Bus, path: &str, part: &str) -> (Value, 
         headers: Vec::new(),
     };
     let finding = served.find(path, None, now()).unwrap();
-    let (proposed, before) = bus.propose(bus.observe(None, || (asked(), None)));
+    let (proposed, before) = bus.propose(bus.observe(None, || (asked(), None)), &NoReading);
     let make = || served.answer(finding, &before, asked, now()).unwrap();
     let facts = |_: &Answer| AnswerFacts {
         status: 200,
         headers: Vec::new(),
     };
-    let (answered, answer) = bus.answer(proposed, make, facts);
+    let (answered, answer) = bus.answer(proposed, make, facts, &NoReading);
     let Answer::Page(mut page) = answer else {
         panic!("{path}: {answer:?}");
     };

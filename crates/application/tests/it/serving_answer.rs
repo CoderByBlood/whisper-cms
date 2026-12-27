@@ -2,13 +2,18 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use std::io::Cursor;
+
 use application::content::SiteRules;
 use application::index::IndexError;
-use application::serving::{Answer, AnswerError, Answers as _, FoundItem, MediaError};
+use application::serving::{
+    Answer, AnswerError, Answers as _, FoundItem, MediaError, OpenFile, TextFile,
+};
 use application::visibility::resolve_address;
 use domain::address::{Address, PageNumber, Paged, RequestPath, Resolution, Target};
 use domain::configuration::BaseAddress;
 use domain::content::ContentKind;
+use domain::discovery::DiscoveryFile;
 use domain::redirect::{Declared, Destination, StoredRedirect};
 use domain::repository::EntryKind;
 use domain::theme::PageKind;
@@ -200,7 +205,7 @@ fn a_media_file_is_found_before_anything_else_at_its_address() {
             panic!("{request}");
         };
         assert_eq!((media_type.name(), file.size), (name, size), "{request}");
-        assert!(site.open(&file).is_ok());
+        assert!(site.open(&file, 0).is_ok());
     }
     for nothing in [
         "/media/",
@@ -228,7 +233,7 @@ fn a_media_file_is_found_before_anything_else_at_its_address() {
     site.files = site.files.failing(broken.clone());
     let failed = AnswerError::Media(broken);
     assert_eq!(ask(&site, "/media/a.jpg", LATE), Err(failed.clone()));
-    assert_eq!(site.open(&file).unwrap_err(), failed);
+    assert_eq!(site.open(&file, 0).unwrap_err(), failed);
     assert_eq!(
         failed.to_string(),
         "the site's media cannot be read: broken"
@@ -291,6 +296,10 @@ proptest! {
                     {
                         page.status == 404 && target.page != PageNumber::FIRST
                     }
+                    (Resolution::File(DiscoveryFile::Robots), Answer::Text(file)) => {
+                        matches!(file, TextFile::Robots(_))
+                    }
+                    (Resolution::File(DiscoveryFile::Sitemap(_)), Answer::Unwritten { .. }) => true,
                     (Resolution::NotFound, Answer::BuiltIn(page)) => page.status == 404,
                     (Resolution::NotFound, Answer::NotFound) => !path.starts_with(base.path()),
                     (Resolution::NotFound, Answer::Malformed) => {
@@ -320,4 +329,16 @@ fn nothing_of_the_site_is_at_the_server_s_own_addresses() {
         assert!(matches!(ask(&site, own, LATE), Ok(Answer::BuiltIn(page)) if page.status == 404));
     }
     assert!(Address::new(["_whisper", "health"]).unwrap().is_servers());
+}
+
+#[test]
+fn a_file_of_the_media_and_one_of_the_sitemap_are_read_alike() {
+    let media = |from| OpenFile::Media(Cursor::new(b"a photo".as_slice()), from);
+    for (file, expected) in [
+        (media(None), "a photo"),
+        (media(Some(2)), "photo"),
+        (OpenFile::Sitemap(b"<urlset/>".as_slice()), "<urlset/>"),
+    ] {
+        assert_eq!(std::io::read_to_string(file).unwrap(), expected);
+    }
 }

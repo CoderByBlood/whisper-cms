@@ -7,8 +7,8 @@ use domain::policy::IdentityName;
 use domain::search::Typed;
 use domain::template::Decimal;
 use domain::theme::{
-    Lookup, LookupCondition, LookupItems, LookupLimits, LookupProblem, LookupTest, LookupValue,
-    Selection, SitePath,
+    Contents, Lookup, LookupCondition, LookupItems, LookupLimits, LookupProblem, LookupTest,
+    LookupValue, Selection, SitePath,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -49,7 +49,7 @@ fn an_item_is_asked_for_by_its_address() {
             parse(&lookup),
             Ok(Lookup::Item {
                 address: address.clone(),
-                body
+                content: Contents { body, text: false }
             })
         );
     }
@@ -70,7 +70,7 @@ fn items_are_asked_for_by_kind_and_page() {
             selection: Selection::All,
             page: PageNumber::FIRST,
             per_page: None,
-            bodies: false,
+            contents: Contents::default(),
         }
     );
     let most =
@@ -80,7 +80,7 @@ fn items_are_asked_for_by_kind_and_page() {
         Some(ContentKind::Custom(TypeSlug::new("recipes").unwrap()))
     );
     assert_eq!(
-        (most.page.get(), most.per_page, most.bodies),
+        (most.page.get(), most.per_page, most.contents.body),
         (3, Some(7), true)
     );
     assert_eq!(
@@ -118,6 +118,99 @@ fn a_page_is_never_larger_than_a_lookup_may_give() {
     assert_eq!(size(Some(5), true, 50), Some(5));
     assert_eq!(size(Some(1_000), false, 10), Some(LookupLimits::ITEMS));
     assert_eq!(size(Some(21), true, 10), Some(LookupLimits::BODIES));
+    let texts = items(&json!({"items": "post", "per_page": 100, "text": true})).unwrap();
+    assert_eq!(texts.size(10), LookupLimits::BODIES);
+}
+
+/// What the page shows, or an entry of the sitemap, needs no address (specs/038-sitemaps-discovery
+/// research R6).
+#[test]
+fn what_is_shown_is_asked_for_without_an_address() {
+    let text = Contents {
+        body: false,
+        text: true,
+    };
+    for (lookup, entry, content) in [
+        (json!({"shown": {}}), None, Contents::default()),
+        (json!({"shown": {"entry": 0}}), Some(0), Contents::default()),
+        (
+            json!({"shown": {"entry": 19}, "text": true}),
+            Some(19),
+            text,
+        ),
+        (
+            json!({"shown": {}, "body": true, "text": true}),
+            None,
+            Contents {
+                body: true,
+                text: true,
+            },
+        ),
+    ] {
+        assert_eq!(
+            parse(&lookup),
+            Ok(Lookup::Shown { entry, content }),
+            "{lookup}"
+        );
+    }
+    for shown in [
+        json!(true),
+        json!("/a/"),
+        json!({"entry": -1}),
+        json!({"entry": 1.5}),
+        json!({"entry": null}),
+        json!({"entry": 1, "item": "/a/"}),
+        json!({"address": "/a/"}),
+    ] {
+        assert_eq!(wrong(&json!({ "shown": shown })), "shown", "{shown}");
+    }
+    assert_eq!(wrong(&json!({"shown": {}, "text": 1})), "text");
+    assert_eq!(wrong(&json!({"shown": {}, "body": 1})), "body");
+    for other in [
+        json!({"shown": {}, "item": "/a/"}),
+        json!({"shown": {}, "words": "a"}),
+        json!({"around": "/a/", "text": true}),
+        json!({"listings": true, "text": true}),
+    ] {
+        assert_eq!(parse(&other), Err(LookupProblem::UnknownField), "{other}");
+    }
+}
+
+#[test]
+fn a_plugin_gets_texts_and_no_html() {
+    let problem = |lookup: serde_json::Value| parse(&lookup).unwrap().problem_of_plugins();
+    for lookup in [
+        json!({"shown": {}, "text": true}),
+        json!({"item": "/a/", "text": true}),
+        json!({"items": "post", "text": true}),
+        json!({"around": "/a/"}),
+        json!({"listings": true}),
+        json!({"menu": "primary"}),
+    ] {
+        assert_eq!(problem(lookup.clone()), None, "{lookup}");
+    }
+    for (lookup, field) in [
+        (json!({"shown": {}, "body": true}), "body"),
+        (json!({"item": "/a/", "body": true, "text": true}), "body"),
+        (json!({"items": "post", "bodies": true}), "bodies"),
+    ] {
+        let said = problem(lookup.clone()).unwrap().to_string();
+        assert!(
+            said.contains(field) && said.contains("`text`"),
+            "{lookup}: {said}"
+        );
+    }
+}
+
+/// The numbers of research R6 and of the guide.
+#[test]
+fn a_call_gets_no_more_than_it_may() {
+    let limits = (
+        LookupLimits::LOOKUPS,
+        LookupLimits::TEXT,
+        LookupLimits::BODY_BYTES,
+    );
+    assert_eq!(limits, (20, 64 << 10, 8 << 20));
 }
 
 #[test]
@@ -286,7 +379,7 @@ fn items_are_searched_for_by_words() {
             selection: Selection::All,
             page: PageNumber::FIRST,
             per_page: None,
-            bodies: false,
+            contents: Contents::default(),
         }
     );
     // As on the search page, more than 200 characters do not count.

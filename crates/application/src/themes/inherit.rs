@@ -21,9 +21,9 @@ use crate::configuration::load::read_problems;
 use crate::configuration::walk::{Layer, Walk};
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode, SourceFile};
 use crate::extensions::{
-    CheckError, CheckedPackage, DEFAULTS, MANIFEST_SCHEMA, MEDIA_LISTS, Notice, PARENT_ID,
-    PARENT_VERSION, PackageFiles, Places, RefusedPackage, at, child_defaults, never_used,
-    not_offered, unmatched,
+    CheckError, CheckedPackage, DEFAULTS, DISCOVERY, MANIFEST_SCHEMA, MEDIA_LISTS, Notice,
+    PARENT_ID, PARENT_VERSION, PackageFiles, Places, RefusedPackage, at, child_defaults,
+    later_values, never_used, not_offered, unmatched,
 };
 use crate::templates::{TemplateEngine, TemplateSource};
 
@@ -202,6 +202,7 @@ impl<T> ResolvedTheme<T> {
         whole.events.clone_from(&parent.events);
         whole.templates = self.said.clone();
         whole.accepts = self.accepts.clone();
+        whole.crawlers.clone_from(&parent.crawlers);
         whole
     }
 
@@ -384,6 +385,9 @@ pub fn inherit<E: TemplateEngine>(
                     .filter(|read| !read.original && childs(&read.template));
                 notices.extend(places.undeclared(&templates_said, own, &child.folder));
             }
+            let read = engine.fields_read(templates, DISCOVERY);
+            let own = { read.iter() }.filter(|read| !read.original && childs(&read.template));
+            notices.extend(later_values(own, &child.manifest.host, &child.folder));
             notices
         }),
         child: named_version(&child.manifest),

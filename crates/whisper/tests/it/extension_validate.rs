@@ -46,7 +46,7 @@ fn a_good_package_is_described_with_and_without_a_site() {
     let tenths = (size * 10).div_ceil(1000);
     let described = format!(
         "acme/gallery 1.2.0, a theme by acme\n\
-         requires   host interface ^0.3; this version of WhisperCMS has 0.3.14\n\
+         requires   host interface ^0.3; this version of WhisperCMS has 0.3.15\n\
          files      4, {}.{} KB\n\
          templates  jinja, 1 template\n\
          signed by  {}\n\
@@ -77,7 +77,7 @@ fn a_good_package_is_described_with_and_without_a_site() {
         "format": 1, "outcome": "valid", "extension": {
             "id": "acme/gallery", "version": "1.2.0", "kind": "theme", "publisher": "acme",
             "name": null, "description": null, "license": null, "homepage": null,
-            "requires_host_interface": "^0.3", "host_interface": "0.3.14", "files": 4,
+            "requires_host_interface": "^0.3", "host_interface": "0.3.15", "files": 4,
             "size": size, "signer": acme().key().fingerprint().to_string(),
             "package": fingerprint(&package), "trusted": true, "capabilities": [], "grant": null,
             "templates": { "language": "jinja", "names": ["post"] }, "events": [],
@@ -86,7 +86,8 @@ fn a_good_package_is_described_with_and_without_a_site() {
             "regions": [],
             "widgets": [],
             "components": [],
-                "media": null,
+            "media": null,
+            "discovery": null,
             "not_accepted": [],
             "not_accepted_in_feeds": [],
             "emits": [],
@@ -265,7 +266,7 @@ fn a_package_for_another_host_interface_says_who_has_to_be_updated() {
             .unwrap();
         let folder = shop.offer("gallery", &package);
         let (_, errors) = shop.run(&["validate", &folder], 65);
-        for part in ["error[incompatible-host]", range, "0.3.14", who] {
+        for part in ["error[incompatible-host]", range, "0.3.15", who] {
             assert!(errors.contains(part), "{part} in {errors}");
         }
     }
@@ -414,6 +415,20 @@ fn the_events_of_a_plugin_are_listed_with_what_they_show_and_need() {
             }
         ])
     );
+    // specs/038-sitemaps-discovery contracts/whisper-cli.md: so one that filters the sitemap is seen.
+    let package = Package::plugin("acme/seo", "1.0.0")
+        .subscribing(&["sitemap.entries"])
+        .manifest_with("\"^0.3\"", "\"^0.3.15\"")
+        .requesting(Capability::Log, Need::Required)
+        .requesting(Capability::GuideCrawlers, Need::Required);
+    let folder = shop.offer("seo", &package.signed(&acme()).unwrap());
+    let (report, _) = shop.run(&["validate", &folder], 0);
+    let filters = "sitemap.entries  the kind, address, and date of each entry of the sitemap, before \
+                   it is written  needs guide-crawlers";
+    assert!(report.contains(filters), "{report}");
+    let allows =
+        "guide-crawlers  required  add addresses to the sitemap, leave addresses out of it";
+    assert!(report.contains(allows), "{report}");
     let plain = Package::plugin("acme/plain", "1.0.0")
         .signed(&acme())
         .unwrap();

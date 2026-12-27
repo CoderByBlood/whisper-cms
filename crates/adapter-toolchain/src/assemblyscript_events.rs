@@ -557,8 +557,8 @@ impl Classes {
         format!("{import}{}", classes.concat())
     }
 
-    /// The part of the generated entry that calls the handlers of the events of other plugins, and those of
-    /// the host's, if there are any of the first.
+    /// The part of the generated entry that calls the handlers of the events of other plugins, if there are
+    /// any.
     pub fn entry(&self) -> Option<String> {
         let each = self.listened().map(|class| {
             let (name, handler) = (&class.name, class.handler());
@@ -574,10 +574,7 @@ impl Classes {
                 "\nimport * as events from \"../../assembly/events\";\n\
                  import {{ PLUGIN_EVENT, pluginEvent }} from \"@whispercms/sdk/entry\";\n\n\
                  function whispercms_plugin_event(length: i32): void {{\n  \
-                 const told = pluginEvent(length);\n{}}}\n\n\
-                 export function whispercms_event(event: i32, length: i32): void {{\n  \
-                 if (event == PLUGIN_EVENT) whispercms_plugin_event(length);\n  \
-                 else dispatch(event, length, handlers);\n}}\n",
+                 const told = pluginEvent(length);\n{}}}\n",
                 each.concat()
             )
         })

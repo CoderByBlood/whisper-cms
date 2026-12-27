@@ -12,7 +12,7 @@ reason = "Handlers are chosen per route at runtime"
 plan = "specs/018-server-runtime/plan.md"    # the plan that approved it; must exist
 
 [[unsafe]]
-crate = "adapter-example"                    # package name
+crate = "adapter-example"                    # folder of the crate in `crates/`
 module = "ffi"                               # module path inside the crate; `ffi::sys` allowed
 reason = "Platform API reachable only through FFI"
 plan = "specs/0NN-short-name/plan.md"
@@ -24,6 +24,8 @@ plan = "specs/0NN-short-name/plan.md"
   equals `trait_object`. One entry may cover several identical uses in the same file.
 - An `[[unsafe]]` entry covers every `unsafe` block, function, implementation, trait, and extern
   block in the files of `crate::module`: `src/<module>.rs` or `src/<module>/**`.
+- `crate` is the name of the crate's folder, which for the SDK is not the package name: `sdk`, not
+  `whispercms` (since 2026-12-21, feature 24).
 - Only crates with an `[[unsafe]]` entry may lower the `unsafe_code` lint from `forbid` to `deny`.
 
 ## Failures reported by the `allowlist` guardrail

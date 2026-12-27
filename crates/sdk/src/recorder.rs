@@ -45,6 +45,8 @@ pub struct Recorder {
     request: Option<Vec<u8>>,
     found: Option<Vec<u8>>,
     assets: BTreeMap<String, String>,
+    /// The item that the page shows.
+    shown: Option<Item>,
     /// The items by address, and by kind; `None` when the site does not grant `read-content`.
     at: BTreeMap<String, Item>,
     kinds: BTreeMap<String, Vec<Item>>,
@@ -127,6 +129,14 @@ impl Recorder {
     #[must_use]
     pub fn with_found(mut self, found: &Found) -> Self {
         self.found = Some(found.to_json());
+        self
+    }
+
+    /// The same host, while a page is made that shows `item`. It is given as it is here, with a text or a body or
+    /// without, whatever is asked for, and so are all others.
+    #[must_use]
+    pub fn with_shown(mut self, item: Item) -> Self {
+        self.shown = Some(item);
         self
     }
 
@@ -451,12 +461,53 @@ impl Host for Recorder {
             into,
         )
     }
+
+    fn write_lookup(&self, lookup: &[u8]) -> i32 {
+        if let Some(refused) = self.refusing {
+            return refused;
+        }
+        let asked: Asked = serde_json::from_slice(lookup).unwrap_or_default();
+        if let Some(refused) = self.unsearched.filter(|_| asked.words.is_some()) {
+            return refused;
+        }
+        let found = if asked.shown.is_some() {
+            serde_json::to_vec(&self.shown)
+        } else if let Some(address) = &asked.item {
+            serde_json::to_vec(&self.at.get(address))
+        } else if let Some(address) = &asked.around {
+            serde_json::to_vec(&self.around.get(address))
+        } else if let Some(name) = &asked.menu {
+            serde_json::to_vec(&self.menus.get(name))
+        } else if asked.listings {
+            serde_json::to_vec(&self.listings)
+        } else {
+            let items = match (&asked.below, &asked.items) {
+                (Some(address), _) => self.below.get(address).cloned(),
+                (None, Some(kind)) => self.kinds.get(kind).cloned(),
+                (None, None) => Some(self.kinds.values().flatten().cloned().collect()),
+            };
+            serde_json::to_vec(&items.map(|items| Self::listing(&items, &asked)))
+        };
+        let mut last = self.lookup.borrow_mut();
+        *last = found.unwrap_or_default();
+        i32::try_from(last.len()).unwrap_or(i32::MAX)
+    }
+
+    fn read_lookup(&self, into: &mut [u8]) -> i32 {
+        copy(Some(&self.lookup.borrow()), into)
+    }
+
+    fn write_sitemap(&self, answer: &[u8]) -> i32 {
+        self.answers.borrow_mut().push(answer.to_vec());
+        0
+    }
 }
 
 /// What the recorder heeds of a lookup.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Asked {
+    shown: Option<Value>,
     item: Option<String>,
     items: Option<String>,
     around: Option<String>,
@@ -495,38 +546,5 @@ impl Site for Recorder {
     fn answer(&self, answer: &[u8]) -> i32 {
         self.answers.borrow_mut().push(answer.to_vec());
         0
-    }
-
-    fn find(&self, lookup: &[u8]) -> i32 {
-        if let Some(refused) = self.refusing {
-            return refused;
-        }
-        let asked: Asked = serde_json::from_slice(lookup).unwrap_or_default();
-        if let Some(refused) = self.unsearched.filter(|_| asked.words.is_some()) {
-            return refused;
-        }
-        let found = if let Some(address) = &asked.item {
-            serde_json::to_vec(&self.at.get(address))
-        } else if let Some(address) = &asked.around {
-            serde_json::to_vec(&self.around.get(address))
-        } else if let Some(name) = &asked.menu {
-            serde_json::to_vec(&self.menus.get(name))
-        } else if asked.listings {
-            serde_json::to_vec(&self.listings)
-        } else {
-            let items = match (&asked.below, &asked.items) {
-                (Some(address), _) => self.below.get(address).cloned(),
-                (None, Some(kind)) => self.kinds.get(kind).cloned(),
-                (None, None) => Some(self.kinds.values().flatten().cloned().collect()),
-            };
-            serde_json::to_vec(&items.map(|items| Self::listing(&items, &asked)))
-        };
-        let mut last = self.lookup.borrow_mut();
-        *last = found.unwrap_or_default();
-        i32::try_from(last.len()).unwrap_or(i32::MAX)
-    }
-
-    fn read_lookup(&self, into: &mut [u8]) -> i32 {
-        copy(Some(&self.lookup.borrow()), into)
     }
 }

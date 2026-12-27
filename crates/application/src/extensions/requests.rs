@@ -212,17 +212,22 @@ pub(super) fn events(
             Some(_) => {}
         }
     }
-    if kind == Some(ExtensionKind::Theme) && !elements.is_empty() {
+    // An empty list says nothing, and what is no event is a problem of its own.
+    let of_themes = events
+        .iter()
+        .all(|event| EventName::OF_THEMES.contains(event));
+    if kind == Some(ExtensionKind::Theme) && !of_themes {
         problems.push(
             Problem::new(
                 ProblemCode::ThemeEvents,
                 leaf.file,
-                "a theme subscribes to events, which only plugins do",
+                "a theme subscribes to events that only plugins can have",
             )
             .at(leaf.node.position)
             .setting("events")
             .help(Some(
-                "delete `events`; a theme handles its routes instead, or make it a plugin"
+                "leave only `sitemap.entries` and `sitemap.additions` in `events`; a theme handles its \
+                 routes instead of the others, or make it a plugin"
                     .to_owned(),
             )),
         );
@@ -232,12 +237,17 @@ pub(super) fn events(
         .into_iter()
         .filter(|capability| requests.is_some_and(|requests| !requests.contains_key(capability)));
     for capability in unrequested {
+        let which = if capability == Capability::GuideCrawlers {
+            "events of the sitemap"
+        } else {
+            "events of visitors' requests"
+        };
         let problem = Problem::new(
             ProblemCode::CapabilityNotRequested,
             leaf.file,
             format!(
-                "the manifest subscribes to events of visitors' requests, which need the \
-                 capability `{capability}`, and does not request it"
+                "the manifest subscribes to {which}, which need the capability `{capability}`, and \
+                 does not request it"
             ),
         );
         problems.push(

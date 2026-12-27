@@ -92,6 +92,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
+        let pages = respond::pages();
         Self {
             head_bytes: 16 * 1024,
             address_bytes: 8 * 1024,
@@ -103,7 +104,8 @@ impl Default for Limits {
             visitors: 200_000,
             forgetting: Duration::from_mins(1),
             handshake: Duration::from_secs(15),
-            visitor_answers: 16,
+            // A quarter, however few the machine can make at once.
+            visitor_answers: usize::from(pages / 4),
             visitor_unfinished: 200,
             streams: 100,
             cancelled: 200,
@@ -111,7 +113,7 @@ impl Default for Limits {
             idle_bytes: 256 * 1024,
             unread: Duration::from_secs(30),
             page_bytes: 64 * 1024 * 1024,
-            pages: respond::pages(),
+            pages,
             message_time: Duration::from_secs(30),
             messages: 64 * 1024 * 1024,
             visitor_messages: 4 * 1024 * 1024,

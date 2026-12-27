@@ -8,7 +8,7 @@ use std::path::Path;
 use application::configuration::ProblemCode;
 use application::extensions::{
     CheckError, Invocation, LineLevel, LogLine, TrialLoadPorts, TrialPackage, TrialPorts,
-    TrialReport, load_trial, run_trial,
+    TrialReport, load_trial, run_plugin_trial, run_trial,
 };
 use domain::content::Written;
 use domain::extension::trial::{
@@ -36,7 +36,9 @@ use testkit::fakes::{
 use testkit::packages::{Package, modules};
 
 use crate::endpoints::replied;
+use crate::served::Served;
 use crate::support::packages::{module, places, signed};
+use crate::theme_trial::shown;
 
 const FOLDER: &str = "/p";
 
@@ -47,6 +49,14 @@ fn shape(starts: bool) -> ModuleShape {
         let start = Item::Function("() -> ()".to_owned());
         shape.exports.push(("whispercms_start".to_owned(), start));
     }
+    shape
+}
+
+/// A handler of events and endpoints.
+fn reading_shape() -> ModuleShape {
+    let mut shape = modules::replying_shape();
+    shape.exports.extend(modules::echoing_shape().exports);
+    shape.exports.dedup();
     shape
 }
 
@@ -96,6 +106,7 @@ impl Bench {
                 .shaping(&module("starter"), shape(true))
                 .shaping(&module("handler"), shape(false))
                 .shaping(&module("asked"), modules::replying_shape())
+                .shaping(&module("reader"), reading_shape())
                 .shaping(&module("caller"), calling_shape()),
             sandbox,
             metrics: FakeMetrics::default(),
@@ -128,10 +139,30 @@ impl Bench {
             &TestFile { site: None, tests },
         )
     }
+
+    /// As [`Self::run`], on `served`.
+    pub fn run_on(&self, served: &Served, tests: Vec<Trial>) -> Vec<TrialReport> {
+        let package = self.load().unwrap();
+        let ports = TrialPorts {
+            sandbox: &self.sandbox,
+            states: FakeExtensionStates::default,
+            metrics: &self.metrics,
+            proposing: &proposing(TestFile::BASE, None).unwrap(),
+        };
+        let site = Some("s".to_owned());
+        let media = BTreeSet::new();
+        run_plugin_trial(
+            &ports,
+            &package,
+            &shown(served, &media),
+            &TestFile { site, tests },
+        )
+    }
 }
 
 fn step(name: EventName, expect: Expectation) -> Step {
     Step {
+        shows: None,
         services: Vec::new(),
         sent: Sent::Event(Inputs::defaults(name)),
         expect,
@@ -428,6 +459,7 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
             lines_left_out: 2,
             denied: [(Capability::ObserveRequests, 1)].into(),
             out_of_phase: [(HostCall::EventsRead, 1)].into(),
+            robots: None,
             proposals: Vec::new(),
             refused: BTreeMap::new(),
             emitted: Vec::new(),
@@ -438,6 +470,7 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
             work: 9,
             answer: None,
             reply: None,
+            sitemap: None,
         }
     );
     assert_eq!(
@@ -628,6 +661,7 @@ fn carted(sandbox: FakeSandbox, grants: &[Capability], sent: Sent) -> (Bench, St
         ..trial(
             "events",
             vec![Step {
+                shows: None,
                 sent,
                 services: Vec::new(),
                 expect,
@@ -640,7 +674,7 @@ fn carted(sandbox: FakeSandbox, grants: &[Capability], sent: Sent) -> (Bench, St
 }
 
 /// The event `event` of `acme/shop`, with the values that `cart` uses.
-fn sold(event: &str, during: EventName) -> Sent {
+pub fn sold(event: &str, during: EventName) -> Sent {
     let package = Package::plugin("acme/shop", "1.0.0")
         .subscribing(&["system.started"])
         .requesting(Capability::EmitEvents, Need::Required)
@@ -805,6 +839,7 @@ fn with_secret(secret: Option<&str>, steps: Vec<EndpointSent>) -> Trial {
     let label = SecretLabel::new("signing").unwrap();
     let secret = secret.map(|secret| (label, MadeUpSecret::new(secret).unwrap()));
     let steps = steps.into_iter().map(|sent| Step {
+        shows: None,
         services: Vec::new(),
         sent: Sent::Endpoint(sent),
         expect: Expectation::default(),

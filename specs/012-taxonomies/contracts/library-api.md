@@ -1,5 +1,7 @@
 # Library Contract: Taxonomies
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 The public items this feature adds or changes, and the behavior their tests check. Types are in
 [data-model.md](../data-model.md).
 

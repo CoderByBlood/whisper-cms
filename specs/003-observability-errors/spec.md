@@ -213,7 +213,7 @@ unaffected apart from the bounded flush.
 - **Unknown or misspelled diagnostic filter targets**: accepted, with no effect, as filters may name
   crates that later features add.
 - **The collector is unreachable, slow, or refuses data**: telemetry is held up to a fixed bound,
-  then the oldest is dropped and counted; the command's outcome never depends on export.
+  then what does not fit is dropped, and how much is reported (FR-015); the command's outcome never depends on export.
 - **The collector address uses an insecure transport to a remote host**: allowed only when the
   operator says so explicitly, with a warning; local addresses need no such setting. An encrypted
   (`https`) address is refused until TLS support is added.

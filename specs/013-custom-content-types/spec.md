@@ -48,7 +48,7 @@ routes, or renders content must know about them.
 3. **Given** a folder `content/events/` when no type `events` is declared, **When** the content is
    checked, **Then** it is reported as an unexpected folder, with the closest declared type as the
    fix.
-4. **Given** a declaration whose slug is `posts`, `pages`, `taxonomies`, or not a valid slug,
+4. **Given** a declaration whose slug is `posts`, `pages`, `taxonomies`, `patterns`, or not a valid slug,
    **When** the configuration is checked, **Then** it is refused with its place in `site.toml`.
 5. **Given** a `sticky` field on an item of a hierarchical type, or `parent` on an item of a dated
    type, **When** the content is checked, **Then** the problem says which kind of type has the
@@ -202,7 +202,8 @@ human and JSON form, and check the JSON against its published schema.
 - **FR-001**: A site MAY declare up to 32 custom content types in its site configuration, each with
   a slug, a name, and whether it is **dated** (its items behave as posts: a date, `sticky`, listed
   newest first) or **hierarchical** (its items behave as pages: a `parent`, listed by path). A
-  type's slug may not be `posts`, `pages`, `taxonomies`, or a taxonomy's slug, and is 1–32 ASCII
+  type's slug may not be `posts`, `pages`, `taxonomies`, `patterns` (since 2026-12-26, feature 36,
+  AD-148), or a taxonomy's slug, and is 1–32 ASCII
   lowercase letters and digits with single hyphens between them, so its folder has one spelling on
   every file system.
 - **FR-002**: A custom type's items are Markdown files with front matter in `content/<slug>/`, in
@@ -214,7 +215,8 @@ human and JSON form, and check the JSON against its published schema.
   its type allows.
 - **FR-004**: The field types are: one-line text, multi-line text, integer, decimal number,
   boolean, date, choice (one of up to 100 declared values), address (`https://`), media (a path
-  inside `media/` or an `https://` address, as `featured_image`), and reference (the path of an
+  inside `media/`, an `https://` address, or a medium of a library, and for a picture a text or
+  `decorative`, as `featured_image`; changed on 2026-12-26 by feature 37, AD-149 and AD-151), and reference (the path of an
   item of a named kind). Any field MAY be a list of its type. An item writes its custom fields
   under one front-matter table, `fields`; a custom field anywhere else is an unknown field.
 - **FR-005**: The rules are: minimum and maximum length for text (at most 10,000 characters),

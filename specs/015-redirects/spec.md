@@ -175,9 +175,12 @@ see and check them before and after a change.
   the site, for that address alone or for everything below it, to an address under the site or an
   `https://` address elsewhere, and permanent (the default) or temporary. A redirect of everything
   below an address MUST cover that address too and keep the rest of the path.
-- **FR-007**: Resolving an address MUST answer, in this order: what visitors see there at the
-  moment; a declared redirect from exactly it; the declared redirect of the longest address above
-  it; an automatic redirect; or "not found".
+- **FR-007**: Resolving an address MUST answer, in this order: a file that the site has there for
+  crawlers or browsers, such as `robots.txt`; what visitors see there at the moment, feeds
+  included; a declared redirect from exactly it; the declared redirect of the longest address above
+  it; an automatic redirect; the feed of a page to which a redirect leads; the sitemap, for an
+  address at which WordPress has its own; or "not found". (Feeds since 2026-12-25, feature 31,
+  AD-124; files and the sitemap since 2026-12-27, feature 38.)
 - **FR-008**: A redirect within the site MUST lead to its final address in one step, however many
   redirects were declared or made in between.
 - **FR-009**: An automatic redirect to an item, archive, listing, or numbered page that visitors do
@@ -188,8 +191,10 @@ see and check them before and after a change.
   than 10 declared redirects, other than one that only a request repeating a redirected path in
   itself causes, such as `/blog/blog/…` when `/blog/` and everything below it lead to `/`, which is
   answered "not found"; two redirects from one address; a redirect from the home address or
-  from an address that an item, term archive, or listing has; one to an address below its own when
-  it covers everything below; and a malformed, insecure, or credential-bearing address.
+  from an address that an item, term archive, or listing has; one from the search page or an address
+  below it (since 2026-12-25, feature 30), from a feed of a listing, a term, or an author (since
+  2026-12-25, feature 31), or from a file that the site has for crawlers or browsers (since
+  2026-12-27, feature 38); one to an address below its own when it covers everything below; and a malformed, insecure, or credential-bearing address.
 - **FR-011**: A site MUST be able to turn automatic redirects off. They are on by default.
 - **FR-012**: A site MUST be able to declare at least 10,000 redirects.
 - **FR-013**: Operators MUST be able to list every redirect with its origin, and to see redirects

@@ -183,9 +183,11 @@ check passes.
 
 ### Functional Requirements
 
-- **FR-001**: The repository MUST define one workspace containing exactly these crates: `domain`,
-  `application`, `testkit`, the `whisper` binary, and `xtask`, a development-tooling crate that
-  provides the single local command and is never part of a shipped binary.
+- **FR-001**: The repository MUST define one workspace containing exactly the crates of the engineering
+  standards' layout table: at first `domain`, `application`, `testkit`, the `whisper` binary, and
+  `xtask`, a development-tooling crate that provides the single local command and is never part of a
+  shipped binary (later features added one `adapter-*` crate for each external concern, since
+  2026-12-16, and the extension SDK, on 2026-12-21 by feature 24).
 - **FR-002**: The toolchain MUST be pinned to one stable release, as described in the engineering
   standards, and selected automatically when building in the repository.
 - **FR-003**: The `whisper` binary MUST provide a command-line entry point with `--help` and
@@ -208,8 +210,8 @@ check passes.
 - **FR-009**: A coverage check MUST measure lines, regions, and functions of all workspace code and
   fail below 100 % on any of them.
 - **FR-010**: Checks MUST fail on coverage-exclusion attributes or ignore patterns, on test modules
-  inside implementation sources, and on target-specific conditional code in `domain` and
-  `application`.
+  inside implementation sources, and, in `domain` and `application`, on target-specific conditional
+  code and on state that changes behind a shared reference (the latter since 2026-12-27, AD-159).
 - **FR-011**: A formatting check MUST fail on any file not formatted to the project's rules.
 - **FR-012**: One local command MUST run every guardrail above, report each by name as passed,
   failed, or not applicable, continue after a failure so that all failures are reported, and exit
@@ -224,7 +226,7 @@ check passes.
 
 ### Key Entities
 
-- **Crate layout**: the four crates and the dependency edges allowed between them.
+- **Crate layout**: the crates and the dependency edges allowed between them.
 - **Banned core dependency list**: the crates that must never be reachable from `domain` or
   `application`, kept next to the dependency-graph test.
 - **Allowlist**: reviewed `dyn` and `unsafe` uses, each with its location, reason, and approving
@@ -248,8 +250,10 @@ check passes.
 - **SC-003**: Removing a violation makes the check pass again, with no other change needed.
 - **SC-004**: The skeleton's own code is covered at 100 % of lines, regions, and functions, with no
   exclusions.
-- **SC-005**: The full local check on an unmodified checkout completes in under 5 minutes on a
-  typical developer machine after the first build.
+- **SC-005**: The fast local checks that the engineering standards describe (*Local check*) complete
+  in about ten minutes on a typical developer machine after the first build (changed on 2026-12-27
+  from under 5 minutes for the full check, as features added tests, timing tests, and benchmarks; CI
+  runs every guardrail).
 - **SC-006**: No guardrail is ever silently skipped: every run reports every guardrail by name.
 
 ## Constitution Alignment *(mandatory)*

@@ -238,6 +238,8 @@ fn a_name_that_is_not_unicode_is_refused_by_the_content_check() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
         None,
     );

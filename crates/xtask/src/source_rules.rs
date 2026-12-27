@@ -1,5 +1,5 @@
-//! The `source-rules` guardrail: no test modules in `src/`, no target-specific code in the core,
-//! no coverage exclusions (research R5), no way from the request path to a model, and an
+//! The `source-rules` guardrail: no test modules in `src/`, no target-specific code in the core, nothing
+//! there that changes behind a shared reference, no coverage exclusions (research R5), no way from the request path to a model, and an
 //! `AssemblyScript` SDK whose every export is documented and reached by its fixture plugins
 //! (specs/024-extension-sdk research R17), and that both SDKs repeat what the host decides as it is.
 
@@ -21,6 +21,17 @@ const CORE_CRATES: [&str; 2] = ["domain", "application"];
 const TARGET_IDENTS: [&str; 2] = ["unix", "windows"];
 /// Crates whose error types are untyped catch-alls (research R11 of feature 03).
 const UNTYPED_ERROR_CRATES: [&str; 3] = ["anyhow", "eyre", "color_eyre"];
+/// Types whose values change behind a shared reference. Those that are filled once, and are the same from then
+/// on, such as `OnceLock`, are not among them. Every `Atomic…` is one too.
+const SHARED_STATE: [&str; 7] = [
+    "Mutex",
+    "RwLock",
+    "ReentrantLock",
+    "Condvar",
+    "RefCell",
+    "Cell",
+    "UnsafeCell",
+];
 /// Macros that write to standard output or standard error directly.
 const PRINT_MACROS: [&str; 5] = ["print", "println", "eprint", "eprintln", "dbg"];
 
@@ -38,6 +49,8 @@ enum Use {
     UntypedError { line: usize, what: String },
     /// A macro that prints to standard output or standard error.
     Print { line: usize, name: String },
+    /// Something that can change behind a shared reference.
+    SharedState { line: usize, what: String },
 }
 
 #[derive(Default)]
@@ -76,6 +89,20 @@ impl<'ast> Visit<'ast> for Uses {
         visit::visit_attribute(self, attr);
     }
 
+    fn visit_ident(&mut self, ident: &'ast syn::Ident) {
+        let name = ident.to_string();
+        if SHARED_STATE.contains(&name.as_str()) || is_atomic(&name) {
+            self.shared(ident, name);
+        }
+    }
+
+    fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
+        if matches!(item.mutability, syn::StaticMutability::Mut(_)) {
+            self.shared(&item.ident, "static mut".to_owned());
+        }
+        visit::visit_item_static(self, item);
+    }
+
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         if let syn::UseTree::Path(path) = &item.tree {
             self.untyped(path.ident.span().start().line, &path.ident.to_string());
@@ -109,6 +136,11 @@ impl<'ast> Visit<'ast> for Uses {
                 name: last.ident.to_string(),
             });
         }
+        if let Some(last) = mac.path.segments.last()
+            && last.ident == "thread_local"
+        {
+            self.shared(&last.ident, "thread_local!".to_owned());
+        }
         if mac.path.is_ident("cfg") {
             self.0.push(Use::Cfg {
                 line: mac.path.span().start().line,
@@ -121,6 +153,12 @@ impl<'ast> Visit<'ast> for Uses {
 }
 
 impl Uses {
+    /// Records `what`, named at `ident`, which can change behind a shared reference.
+    fn shared(&mut self, ident: &syn::Ident, what: String) {
+        let line = ident.span().start().line;
+        self.0.push(Use::SharedState { line, what });
+    }
+
     /// Records an untyped error when `ident`, the first segment of a path, names an
     /// `anyhow`-like crate.
     fn untyped(&mut self, line: usize, ident: &str) {
@@ -148,6 +186,12 @@ fn is_error_object(arg: &syn::GenericArgument) -> bool {
         if object.bounds.iter().any(|bound| matches!(bound,
             syn::TypeParamBound::Trait(t)
                 if t.path.segments.last().is_some_and(|s| s.ident == "Error"))))
+}
+
+/// Whether `name` is one of the standard library's atomic types.
+fn is_atomic(name: &str) -> bool {
+    let rest = name.strip_prefix("Atomic");
+    rest.is_some_and(|rest| rest.starts_with(['U', 'I']) || matches!(rest, "" | "Bool" | "Ptr"))
 }
 
 fn is_coverage(ident: &str) -> bool {
@@ -242,6 +286,20 @@ fn source_findings(source: &SourceFile) -> Vec<Finding> {
                             "`{name}!` prints directly; library code reports through `tracing` \
                              and returned errors, and only binaries print (see \
                              docs/contributing/observability.md)"
+                        ),
+                    )
+                })
+                .into_iter()
+                .collect(),
+            Use::SharedState { line, what } => (in_core && in_src)
+                .then(|| {
+                    Finding::new(
+                        "source-rules: shared state in the core",
+                        at(line),
+                        format!(
+                            "`{what}` changes behind a shared reference, which domain and application \
+                             may not do (Principle XV); let an adapter keep it, behind a port such as \
+                             `application::shared::Shared`"
                         ),
                     )
                 })
@@ -345,7 +403,7 @@ const ASSEMBLYSCRIPT_FIXTURES: &str = "crates/whisper/tests/fixtures/sdk/assembl
 /// The file whose exports are what plugins use.
 const ASSEMBLYSCRIPT_INDEX: &str = "index.ts";
 /// The other files whose exports are what plugins use, but for those that the entry calls.
-const ASSEMBLYSCRIPT_USED: [&str; 3] = ["endpoint.ts", "service.ts", "setting.ts"];
+const ASSEMBLYSCRIPT_USED: [&str; 4] = ["endpoint.ts", "service.ts", "setting.ts", "sitemap.ts"];
 /// Where what endpoints may answer is decided, and the two that repeat it for plugins.
 const ENDPOINT_ANSWERS: [&str; 3] = [
     "crates/domain/src/endpoint/answer.rs",
@@ -390,7 +448,7 @@ const DECLARATIONS: [&str; 7] = [
 /// Every export in `sdk` (its sources), and every value of an enumeration that is exported, has a
 /// documentation comment, `/** … */`, above it and its decorators. Every name that plugins can use is named
 /// in one of `fixtures` (the sources of its fixture plugins, with those that the build writes), as a whole
-/// word: the exports of `index.ts`, `endpoint.ts`, `service.ts`, and `setting.ts`, and the members of the namespaces of every source. So is every method of a class that is exported, but not those that the SDK itself
+/// word: the exports of `index.ts`, `endpoint.ts`, `service.ts`, `setting.ts`, and `sitemap.ts`, and the members of the namespaces of every source. So is every method of a class that is exported, but not those that the SDK itself
 /// calls, such as the one that writes a value for the host, nor those that only the generated entry calls.
 #[must_use]
 pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> Vec<Finding> {

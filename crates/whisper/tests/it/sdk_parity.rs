@@ -17,7 +17,7 @@ use adapter_wasm::WasmModules;
 use application::extensions::ModuleReader;
 use domain::content::ContentKind;
 use domain::extension::trial::Inputs;
-use domain::extension::{EventName, HostInterface};
+use domain::extension::{Capability, EventName, HostFunction, HostInterface};
 use domain::feed::FeedFormat;
 use domain::repository::CommitId;
 use serde_json::Value;
@@ -91,10 +91,16 @@ fn sent(data: &str) -> BTreeMap<String, String> {
 #[test]
 fn each_parity_plugin_subscribes_to_every_event_and_imports_every_function() {
     let shop = Shop::new();
-    let all: Vec<&str> = EventName::ALL.iter().map(|event| event.as_str()).collect();
+    let all: Vec<&str> = EventName::SENT.iter().map(|event| event.as_str()).collect();
+    // Those for content are in `plugin_content.rs`, and those for the sitemap in `sitemap_sdk.rs`.
+    let elsewhere = [Capability::ReadContent, Capability::GuideCrawlers];
+    let elsewhere = |function: &HostFunction| {
+        let needs = function.capability;
+        needs.is_some_and(|needs| elsewhere.contains(&needs))
+    };
     let mut functions: Vec<(&str, &str)> = HostInterface::FUNCTIONS
         .iter()
-        .filter(|function| function.only.is_none())
+        .filter(|function| function.only.is_none() && !elsewhere(function))
         .map(|function| (function.module, function.name))
         .collect();
     functions.sort_unstable();

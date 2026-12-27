@@ -6,14 +6,13 @@
 use std::path::Path;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use application::content::{Formats, SiteRules};
 use application::index::{
     ContentIndex as _, IndexError, IndexStore as _, RebuildError, StoredContent, index_files,
 };
 use application::markup::{ContentMarkup, Excess, MarkupReport, MarkupRules, Rendered, Source};
-use application::places::CostlyPlaces;
+use application::places::Places as _;
 use application::serving::{AboutSite, AnswerError, Reader, SiteView};
 use application::visibility::Visitors;
 use domain::component::Components;
@@ -23,6 +22,7 @@ use domain::repository::CommitId;
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use testkit::components::of_plugins;
+use testkit::fakes::FakePlaces;
 use testkit::fakes::{
     FakeContentFiles, FakeIndex, FakeIndexStore, FakeMarkup, FakeMetrics, FakeRenderedItems,
 };
@@ -106,7 +106,7 @@ fn shown(
 ) -> (Result<Option<RenderedContent>, AnswerError>, usize) {
     let markup = Counting::default();
     let site = settings(SITE);
-    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    let places = FakePlaces::one();
     let view = SiteView {
         index,
         site: &site,
@@ -119,6 +119,8 @@ fn shown(
         turn: places.turn(),
         moment,
         reader: Reader::Visitor,
+        kept_out: false,
+        icon: None,
     };
     let content = view.rendered(of).map(|found| found.as_deref().cloned());
     (content, markup.0.into_inner())

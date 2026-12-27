@@ -8,8 +8,10 @@ use std::time::Duration;
 pub struct InvocationLimits {
     /// Its work in units: an instruction is one, and what the host does for it is counted too.
     pub work: u64,
-    /// Its time, the wait for a free place included.
+    /// The time that a processor may work on it. That in which it is paused is not its own.
     pub time: Duration,
+    /// How long it may take by the clock, the wait for a free place included and that for services aside.
+    pub clock: Duration,
     /// The work between two looks at the clock. A call that may do only a part of the work gets as large a
     /// part of this, so that its time is looked at as often.
     pub portion: u64,
@@ -23,7 +25,8 @@ pub struct InvocationLimits {
     pub depth: usize,
     /// The bytes of values and locals on its stack.
     pub stack: usize,
-    /// How many invocations run at the same moment, of all extensions together.
+    /// How many invocations run at the same moment at most, of all extensions together. On a computer with
+    /// fewer processors, only as many as it has.
     pub at_once: usize,
     /// The bytes of one line for the log.
     pub line: usize,
@@ -36,6 +39,7 @@ impl InvocationLimits {
     pub const STANDARD: Self = Self {
         work: 20_000_000,
         time: Duration::from_millis(100),
+        clock: Duration::from_secs(1),
         portion: 200_000,
         memory: 16 << 20,
         table_entries: 50_000,
@@ -60,8 +64,11 @@ pub enum Ending {
     },
     /// It reached the limit of its work.
     OutOfWork,
-    /// It reached the limit of its time.
+    /// It reached the limit of its processor time.
     OutOfTime,
+    /// It was not done after the time that it may take by the clock, although it had not used up its own:
+    /// the computer was busy with something else.
+    Overdue,
     /// It came to its end, and what a theme's handler answered cannot be used
     /// (specs/025-theme-runtime research R9).
     BadAnswer {
@@ -80,7 +87,7 @@ impl Ending {
     #[must_use]
     pub const fn is_failure(&self) -> bool {
         match self {
-            Self::Completed | Self::Busy | Self::UsedUp => false,
+            Self::Completed | Self::Busy | Self::UsedUp | Self::Overdue => false,
             Self::Fault { .. } | Self::OutOfWork | Self::OutOfTime | Self::BadAnswer { .. } => true,
         }
     }
@@ -93,6 +100,7 @@ impl Ending {
             Self::Fault { .. } => "fault",
             Self::OutOfWork => "out-of-work",
             Self::OutOfTime => "out-of-time",
+            Self::Overdue => "overdue",
             Self::BadAnswer { .. } => "bad-answer",
             Self::Busy => "busy",
             Self::UsedUp => "used-up",
@@ -108,6 +116,9 @@ impl std::fmt::Display for Ending {
             Self::Fault { reason } => write!(f, "failed: {reason}"),
             Self::OutOfWork => f.write_str("did more work than an extension may at a time"),
             Self::OutOfTime => f.write_str("took longer than an extension may at a time"),
+            Self::Overdue => {
+                f.write_str("was not done in time, as the computer was busy with other things")
+            }
             Self::BadAnswer { reason } => write!(f, "gave an answer that cannot be used: {reason}"),
             Self::Busy => f.write_str("found no free place, as too many extensions were running"),
             Self::UsedUp => f.write_str("used up what the sender of an event left for it"),

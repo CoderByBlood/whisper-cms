@@ -18,6 +18,16 @@ pub type PluginHandlers<H> = fn(&H, &str, &Values) -> Result<(), ReadError>;
 /// What answers at the endpoints, each given by its number. Only [`plugin!`](crate::plugin) makes one.
 pub type EndpointHandlers<H> = fn(&H, i32, &EndpointRequest) -> Option<Answer>;
 
+/// What decides about the sitemap, given the question of the host. Only [`plugin!`](crate::plugin) and
+/// [`theme!`](crate::theme!) make one.
+pub type SitemapHandler<H> = fn(&H, &[u8]) -> Result<(), ReadError>;
+
+/// The number by which the host asks about entries of the sitemap.
+const ENTRIES: i32 = 8;
+
+/// The number by which the host asks what to add to the sitemap.
+const ADDITIONS: i32 = 9;
+
 /// The number by which the host tells of an event of another plugin.
 const OF_A_PLUGIN: i32 = 7;
 
@@ -54,6 +64,10 @@ pub struct Handlers<H> {
     pub endpoints: Option<EndpointHandlers<H>>,
     /// What came of the calls to the services that [`plugin!`](crate::plugin) lists in `services`.
     pub services: Option<Handler<Outcome, H>>,
+    /// `sitemap.entries`.
+    pub sitemap: Option<SitemapHandler<H>>,
+    /// `sitemap.additions`.
+    pub sitemap_additions: Option<SitemapHandler<H>>,
 }
 
 impl<H> Handlers<H> {
@@ -69,6 +83,8 @@ impl<H> Handlers<H> {
         plugin_events: None,
         endpoints: None,
         services: None,
+        sitemap: None,
+        sitemap_additions: None,
     };
 }
 
@@ -100,6 +116,11 @@ pub fn dispatch<H: Host>(
         SystemStarted::NUMBER => run(host, capacity, handlers.system_started),
         SystemStopping::NUMBER => run(host, capacity, handlers.system_stopping),
         OF_A_PLUGIN => run_plugin_event(host, capacity, handlers.plugin_events),
+        ENTRIES => run_sitemap(host, capacity, ("sitemap.entries", handlers.sitemap)),
+        ADDITIONS => {
+            let handler = ("sitemap.additions", handlers.sitemap_additions);
+            run_sitemap(host, capacity, handler)
+        }
         _ => Ok(()),
     }
 }
@@ -196,6 +217,23 @@ fn run<E: Event, H: Host>(
             Err(Failed)
         }
     }
+}
+
+/// Reads the question `name` about the sitemap, and gives it to its handler, if there is one.
+fn run_sitemap<H: Host>(
+    host: &H,
+    capacity: usize,
+    (name, handler): (&str, Option<SitemapHandler<H>>),
+) -> Result<(), Failed> {
+    let Some(handler) = handler else {
+        return Ok(());
+    };
+    let answered = read_data(host, capacity).and_then(|data| handler(host, &data));
+    answered.map_err(|error| {
+        // The invocation ends now, whether or not the line was taken.
+        let _ = host.error(&format!("`{name}` could not be handled: {error}"));
+        Failed
+    })
 }
 
 /// Reads an event of another plugin, and calls its handler, if there are `handlers`.

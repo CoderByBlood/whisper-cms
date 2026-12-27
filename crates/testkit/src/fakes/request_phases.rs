@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use application::extensions::outbound::HandlerPlace;
 use application::extensions::{
-    AnswerFacts, EndpointAsked, EndpointOutcome, Registered, RequestFacts, RequestPhases,
+    AnswerFacts, EndpointAsked, EndpointOutcome, Reading, Registered, RequestFacts, RequestPhases,
     SentFacts, TraceHeaders,
 };
 use application::proposals::{BeforePage, Made};
@@ -187,7 +187,7 @@ impl RequestPhases for FakeRequestPhases {
         number
     }
 
-    fn proposing(&self, state: &mut usize) -> BeforePage {
+    fn proposing(&self, state: &mut usize, _: &impl Reading) -> BeforePage {
         self.lock().push(Driven::Proposed(*state));
         let Doing {
             detour,
@@ -211,6 +211,7 @@ impl RequestPhases for FakeRequestPhases {
         state: &mut usize,
         asked: EndpointAsked,
         place: &mut impl HandlerPlace,
+        _: &impl Reading,
     ) -> EndpointOutcome {
         self.lock().push(Driven::Served(*state, asked));
         if self.panics.load(Ordering::Relaxed) {
@@ -235,7 +236,7 @@ impl RequestPhases for FakeRequestPhases {
         outcome.unwrap_or(EndpointOutcome::Busy)
     }
 
-    fn answering(&self, state: &mut usize, answer: impl FnOnce() -> AnswerFacts) {
+    fn answering(&self, state: &mut usize, answer: impl FnOnce() -> AnswerFacts, _: &impl Reading) {
         self.lock().push(Driven::Answered(*state, answer()));
     }
 

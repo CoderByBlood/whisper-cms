@@ -11,4 +11,4 @@
 | `extensions::Embedded` implements `PackageFiles` | A package held in memory, read-only. In `whisper`, for the package in the binary |
 | `ThemeSettingFile` | **New port**, `application`: `with_theme(text, id) -> Result<String, NotAdded>`, adds one line and changes no other byte. Adapter in `adapter-config` |
 
-`testkit`: the fake index and the suite `content_index` get `around`; a fake and the suite `theme_setting_file` are new.
+`testkit`: the fake index and the suite `index_store` get `around`; a fake and the suite `theme_setting_file` are new.

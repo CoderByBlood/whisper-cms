@@ -90,10 +90,10 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-075 | The policy names trusted publishers, and no command adds one | Trust is a signed, reviewed decision; a first install takes one more step |
 | AD-076 | Modules are core WebAssembly 2.0 without vectors, limited by counted work | Every platform refuses the same modules, in bounded time and memory |
 | AD-077 | Extensions run in an interpreter, `wasmi`, on every platform | One behaviour everywhere and no code made at run time; 5 to 6 times slower than compiled code |
-| AD-078 | Work is counted in units, and time is a second limit | The same invocation ends in the same place on every machine, and never takes long |
+| AD-078 | Work is counted in units, and time is a second limit (processor time since AD-158) | The same invocation ends in the same place on every machine, and never takes long |
 | AD-079 | A capability is requested in the manifest and granted by name in the policy | An extension never has more than both say; a new capability needs a new grant |
 | AD-080 | Quarantine begins with repeated failures and ends with a trial | One failure does not stop an extension, and a broken one costs next to nothing |
-| AD-081 | A request runs in four phases that are types, and its handlers share a budget in equal, fixed shares | No phase can be skipped or repeated; 20 handlers delay an answer by at most 50 ms |
+| AD-081 | A request runs in phases that are types (four, and five since AD-094), and its handlers share a budget in equal, fixed shares | No phase can be skipped or repeated; 20 handlers take at most 50 ms of processor time |
 | AD-082 | A handler reads its event as canonical JSON through one host call | Any language can read it, the bytes are the same everywhere, and the host writes only where it was asked |
 | AD-083 | Events of requests need `observe-requests` and pass only listed headers | An administrator decides who sees visitors' requests, and nobody sees cookies, credentials, or addresses |
 | AD-084 | Themes' templates are in a language the host owns and the manifest names; `jinja` is rendered by `minijinja` behind a guard of our own | Themes are written in a familiar language, and a second language can come later without changing themes |
@@ -165,6 +165,13 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-150 | A media provider is a declaration, and visitors load from the service | No call, no budget, and no copy |
 | AD-151 | A picture without a text makes content invalid | Everybody learns what a picture shows |
 | AD-152 | The size of a picture is read from its beginning and kept in the index | Texts do not jump, and pages cost nothing more |
+| AD-153 | The sitemap is written when something changes, and stored finished in the content index | Requests only read it, and memory does not grow with the site |
+| AD-154 | One environment is public, and every other asks search engines to stay away | No copy of a site is found by mistake, and nobody has to think of it |
+| AD-155 | Extensions filter the sitemap through typed events, and the host writes the files | Code decides, and no extension can break a file |
+| AD-156 | Rules for all crawlers are repeated for each named one | A rule for one crawler opens nothing to it |
+| AD-157 | Plugins read published content through the lookups of themes | One place decides what is hidden |
+| AD-158 | An extension is judged by processor time, and not by the clock | A busy computer puts no plugin in quarantine and takes nothing from a page; delays are warnings |
+| AD-159 | Adapters keep what threads share; the core says how it changes | The core has no hidden state, and a check keeps it so |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -817,7 +824,7 @@ CI runs on GitHub Actions, and every merge gate is a required status check on `m
 **Consequences:**  
 - The CI feature (02) is achievable without mobile test infrastructure.  
 - Until feature 41, a mobile-only defect in shared crates can be caught only by building, not by tests (R-24).  
-- It is implemented as five required checks (`check` on each desktop platform, `timing` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the `mobile` guardrail of the local check, which compiles libraries without linking and so runs on every runner.  
+- It is implemented as six required checks (`check` on each desktop platform, `timing` and, since AD-063, `benchmarks` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the `mobile` guardrail of the local check, which compiles libraries without linking and so runs on every runner.  
 
 ## 9.41 AD-040 — Name Tools in Engineering Standards, Not the Constitution
 **Context:**  
@@ -1018,7 +1025,7 @@ A content item is a Markdown file under `content/posts/` or `content/pages/`, wh
 Posts and pages must be read from a derived store, not from files, so that requests stay fast (Principle IV, AD-012). The index must be rebuildable from Git at any time, must never show a half-built state, and must describe exactly the content that was verified and checked (Principles I, IV, X). The engine has to be pure Rust, embedded, and build for every desktop and mobile target.
 
 **Decision:**  
-`adapter-index` keeps the content index in the folder `index/` of the site directory, behind the `IndexStore` port of `application`. Its engine is the subject of AD-118; until 2026-12-24 it was `redb`. `rebuild_index` refuses unless the repository's checked-out commit is verified, with no unfinished update and no uncommitted change under `content/`, `policy/`, or in `site.toml`; it then checks the content of that commit, read from Git objects, and writes every item, with its body and its places in every list, in one commit that takes away all that was there before. The commit also holds a build record naming the commit, the schema version, the number of posts and pages, and the time zone. An index of another schema version is reported as stale, and an unreadable one as damaged; both are replaced whole by the next rebuild. Specification: `specs/010-content-index/`.
+`adapter-index` keeps the content index in the folder `index/` of the site directory, behind the `IndexStore` port of `application`. Its engine is the subject of AD-118; until 2026-12-24 it was `redb`. `rebuild_index` refuses unless the repository's checked-out commit is verified, with no unfinished update and no uncommitted change under `content/`, `policy/`, `extensions/` (since 2026-12-27, as components of plugins are part of what the index holds), or in `site.toml`; it then checks the content of that commit, read from Git objects, and writes every item, with its body and its places in every list, in one commit that takes away all that was there before. The commit also holds a build record naming the commit, the schema version, the number of posts and pages, and the time zone. An index of another schema version is reported as stale, and an unreadable one as damaged; both are replaced whole by the next rebuild. Specification: `specs/010-content-index/`.
 
 **Rationale:**  
 - One commit makes a rebuild atomic: until it is done, readers see the previous index, and an interrupted process leaves it untouched (SC-004).  
@@ -1498,6 +1505,9 @@ An extension must not hold a server up. A limit in time alone ends the same invo
 **Decision:**  
 An invocation may do 20 million units of work: one for an instruction, and more for what takes longer. The engine gets them in portions of 200,000, and the host looks at the clock between two and begins none in the last twentieth of the time, so that none takes longer than 100 ms. A call that may do only a part of the work, as a handler of a request may, gets portions that are smaller by as much, so its shorter time holds as well. Both are failures. Making the instance is counted too. 16 invocations run at once; others wait within their own time.
 
+**Changed (2026-12-27):**  
+By AD-158, the 100 ms are processor time, and by the clock an invocation has 1 s. No more invocations run at once than there are processors, and at most 16.
+
 **Rationale:**  
 - What an extension can do is the same everywhere and can be tested by its publisher.  
 - Portions need no thread and no signal, and no `unsafe`.  
@@ -1530,7 +1540,7 @@ Each capability is one module of imports, such as `whispercms:log`. The manifest
 The constitution asks for failing extensions to be put in quarantine. A single failure may come from one odd request. An extension that always fails would cost its whole budget each time.
 
 **Decision:**  
-Five failures within a minute begin a quarantine of a minute. Then one invocation is let through. If it succeeds, the extension is in use; if not, the quarantine is twice as long, up to an hour. The rules are a pure function in `domain`; `adapter-sandbox` keeps the state of each extension in memory.
+Five failures within a minute begin a quarantine of a minute. Then one invocation is let through; another only once that one has ended, or after 5 s without a word of it (1 s until 2026-12-27, which an endpoint that waits for a service could exceed). If it succeeds, the extension is in use; if not, the quarantine is twice as long, up to an hour. The rules are a pure function in `domain`; `adapter-sandbox` keeps the state of each extension in memory.
 
 **Rationale:**  
 - A broken extension is invoked at most ten times in an hour, and one that recovers comes back without anyone.  
@@ -1547,6 +1557,9 @@ Plugins see each request at fixed moments: when it arrives, when its content is 
 **Decision:**  
 `application` has the trait `RequestPhases` with the phases `observe`, `propose`, `apply`, and `finalize`. Each gives a type, `Observed`, `Proposed`, or `Applied`, that only the next takes and nothing else can make, so the compiler refuses an order that skips or repeats one. `adapter-http` is generic over the trait, with no `dyn`; it gathers the facts of a request only when the trait `observes`, runs `finalize` on a blocking thread when the body is dropped, and calls `closing` once when it stops listening. `EventBus` implements it. The handlers of `request.received`, `content.resolved`, and `response.answering` share `RequestBudget::STANDARD`, 40 million units and 50 ms, in equal shares fixed by their number at startup, each at most what one invocation may take; those of `response.sent` have a budget of the same size of their own; system events get the limits of one invocation.
 
+**Changed (2026-12-27):**  
+By AD-094, there is a fifth phase, *answer*, between *propose* and *apply*. By AD-158, the 50 ms are processor time, and all plugins that a request calls have 1 s together by the clock.
+
 **Rationale:**  
 - A mistake in the order is a compile error, not a test that might miss it.  
 - Static dispatch costs nothing when there is no subscription: a site without them costs under 2 % (timing test).  
@@ -1554,7 +1567,7 @@ Plugins see each request at fixed moments: when it arrives, when its content is 
 - Rejected: a pool that each handler draws from until it is empty (the last ones would go without, and the result would depend on the others); a budget for each handler alone (the delay of an answer would grow with the number of extensions).
 
 **Consequences:**  
-- 20 handlers that use all they may delay an answer by at most 50 ms (P-18), and 20 that do nothing by at most 2 ms.  
+- 20 handlers that use all they may take at most 50 ms (P-18; of processor time since AD-158), and 20 that do nothing by at most 2 ms.  
 - A share that is not used, because the extension is in quarantine or no place is free, is given to no one.  
 - With many handlers each gets little, and a heavy one fails and is quarantined sooner.  
 - Proposals (feature 26) fill *apply*; today it does nothing.  
@@ -1804,6 +1817,9 @@ A theme is untrusted code that can fail, be quarantined as a whole (IX.8), or be
 **Decision:**  
 Four templates in the `whisper` program show an item, a listing, and *not found*. They are compiled at the start by the engine that themes use, and rendered with the same data. They are shown whenever `themes::answer` has no page for a page kind, whatever the reason, with `Cache-Control: no-store`. An address of the theme's own has none: it gets a short error page. Every such answer is counted and, for a failure, logged with the route and the reason.
 
+**Changed (2026-12-27):**  
+There are five templates of pages, as feature 30 added the search page, and two of feeds since feature 31, for RSS and Atom.
+
 **Rationale:**  
 - What breaks a theme cannot break them: no untrusted code, no budget, no files of the site.  
 - One rule for a failure, a quarantine, no free place, and no theme.  
@@ -1837,6 +1853,9 @@ The constitution gives the theme the last word on proposals. Asking a theme's ha
 
 **Decision:**  
 The manifest of a theme has the table `accepts` with nine switches: statuses, redirects, headers, content policies, scripts, and each of the four places. A switch is on unless it says `false`. The host applies them.
+
+**Changed (2026-12-27):**  
+For pages there are eleven switches, since features 34 and 35 added `menus` and `widgets`. Feature 31 added eight of their own for feeds, in the table `accepts.feeds`.
 
 **Rationale:**  
 - Rules can be read before a theme is installed, and `whisper validate` can say that a plugin and a theme do not suit each other.  
@@ -2720,3 +2739,130 @@ When the index is made, the first 64 KiB of each local picture that content name
 **Consequences:**  
 - The index has schema version 15.  
 - A picture over 64 MiB, or one whose size cannot be read, has none, which is no problem of the content.
+
+## 9.154 AD-153 — The Sitemap Is Written When Something Changes, and Stored Finished
+**Context:**  
+WordPress makes its sitemap at each request. Here code of plugins can decide about each entry, which for 10,000 items takes seconds. Kept in memory, the sitemap would grow with the site.
+
+**Decision (2026-12-27):**  
+A thread of the server writes all files when something changed that they depend on: content, configuration, extensions with their settings and grants, or what visitors see at the moment. It looks every half minute, and at once at the start. The finished files are in the content index, behind the port `SitemapStore`, with the key that they were made for. A set is stored whole or not at all. Requests read a file in pieces, and get status 503 until the first set is there. Files of another key are never sent. Specification: `specs/038-sitemaps-discovery/`, research R1 to R3.
+
+**Rationale:**  
+- The time of a request does not depend on plugins or on the size of the site.  
+- A restart without a change writes nothing and asks no plugin.  
+- The files are derived, as the rest of the index, so that nothing new has to be backed up.  
+- Rejected: writing at each request; files in memory; a store of its own (IV asks to prefer the one that is there).
+
+**Consequences:**  
+- The index has schema version 16.  
+- An item whose moment comes is in the sitemap within a minute, not at once.  
+- Each change writes everything again (TD-68).
+
+## 9.155 AD-154 — One Environment Is Public, and Every Other Asks Search Engines to Stay Away
+**Context:**  
+Copies of a site for trying things out end up in search results, as somebody forgot a setting.
+
+**Decision (2026-12-27):**  
+The public environment is the one that `discovery.public_environment` names, or `production`, or the only one. If none is, the site is not valid. In every other one, and everywhere with `search_engines = false`, each answer has `X-Robots-Tag: noindex, nofollow`, and there is no sitemap. `robots.txt` lets crawlers read on, as they would not learn of it otherwise. Specification: `specs/038-sitemaps-discovery/`, research R11.
+
+**Rationale:**  
+- A header needs no theme, and works for pictures, feeds, and errors.  
+- Rejected: a setting for each environment (it is forgotten just where it matters).
+
+**Consequences:**  
+- A site with several environments, none of them called `production`, must name its public one.  
+- It protects nothing: the guide says so (R-46 is the opposite mistake).
+
+## 9.156 AD-155 — Extensions Filter the Sitemap Through Typed Events, and the Host Writes the Files
+**Context:**  
+Plugins for WordPress leave items out by custom fields, and add addresses. They get the finished list, and can break it.
+
+**Decision (2026-12-27):**  
+Two events, `sitemap.entries` with up to 20 entries and `sitemap.additions`, go to plugins, and to the theme that shows the site, with the capability `guide-crawlers`. One call takes their answer: numbers to leave out, or addresses to add. The host checks each answer, and adds only what visitors find and the sitemap does not have by itself. If an answer fails, the sitemap is made again without anything of that extension. When a group is too much for one invocation, it is asked about fewer entries. What crawlers may not read is not asked for but declared in the manifest, so that `robots.txt` never waits for code. A link with the relation `canonical` that a plugin proposes takes the place of the one in the page. Specification: `specs/038-sitemaps-discovery/`, research R4, R5, R10.
+
+**Rationale:**  
+- An invocation for each entry would start 10,000 instances; all entries at once would not fit into the limits of one.  
+- With all decisions of an extension or none, the result does not depend on where it failed.  
+- Filters have places of their own in the sandbox, so they never take one from a page.  
+- Rejected: a declaration (it cannot read an item); the files as text (an extension could make them invalid).
+
+**Consequences:**  
+- A failed filter shows what it would have left out (R-47).  
+- Themes have events for the first time, these two and no others. With another theme, what the first one decided is gone, so the guide leaves decisions about content to plugins.
+
+## 9.157 AD-156 — Rules for All Crawlers Are Repeated for Each Named One
+**Context:**  
+A crawler that finds its own name in `robots.txt` ignores the rules for all (RFC 9309). An owner who adds one rule for one crawler would open everything else to it.
+
+**Decision (2026-12-27):**  
+The rules for all, and the server's own addresses, are written again for each crawler with a name. Rules of extensions can only forbid. One that could take away what the owner allows is left out, with a notice, and so is one that shuts out all crawlers. Specification: `specs/038-sitemaps-discovery/`, research R10.
+
+**Rationale:**  
+- It is what an owner means by "all".  
+- Rejected: to explain the standard in the guide (nobody would read it in time).
+
+**Consequences:**  
+- The file grows with each name. The settings have limits, so that it stays below the 500 KiB that every crawler reads.
+
+## 9.158 AD-157 — Plugins Read Published Content Through the Lookups of Themes
+**Context:**  
+A plugin that describes a page, or decides about the sitemap, needs the item with its text and custom fields. Until now only themes could read content (AD-093).
+
+**Decision (2026-12-27):**  
+The capability `read-content` is open to plugins, in handlers before the answer is sent, at endpoints, and in filters. They use the lookups of themes, for the moment of the request. New for both are the item that is shown, and the text of a body without markup, up to 64 KiB. Plugins do not get HTML. Specification: `specs/038-sitemaps-discovery/`, research R6, R7.
+
+**Rationale:**  
+- One place decides what visitors see, and a hidden item looks like one that does not exist.  
+- A lookup is made only when a plugin asks, so others cost nothing more.  
+- Rejected: content in the data of events (every plugin would pay for it).
+
+**Consequences:**  
+- A plugin that also calls services can send away all that is published (R-48).  
+- Endpoints can answer with content.
+
+## 9.159 AD-158 — An Extension Is Judged by Processor Time, and Not by the Clock
+**Context:**  
+AD-078 and AD-081 limited time by the clock. On a busy computer the system pauses threads, for 12 to 60 ms in measurements, and that was counted as the extension's own time. Handlers were stopped after 1 to 9 % of the work that they may do, so visitors got pages without what those handlers add, and five of these in a minute put a plugin in quarantine that had done nothing wrong.
+
+**Decision (2026-12-27):**  
+The limits of 100 ms for an invocation and 50 ms for the handlers of a request are processor time, as the system measures it for the thread. What waits for a place, for a service, or for the processor uses none. By the clock:
+
+- the handlers of a request that take more than 50 ms go on, and the delay is counted (`whisper.extension.delays`) and is a warning in the log;  
+- all plugins that a request calls have 1 s together. What is not done then ends as `overdue`, with a warning, and does not count towards quarantine.
+
+No more invocations run at once than there are processors. Others wait for their turn, up to the same second. Before, 16 took turns on four processors, and the engine's locks, which spin, used up the processor time of who waited for one that was paused.
+
+Work is still counted in units, so that code that never ends is stopped alike everywhere. The clock is looked at first, as processor time is never more than it, so the system is asked for processor time only at the beginning and the end of an invocation, or when the clock is beyond the limit. Specification: `specs/021-extension-sandbox-host/` FR-007, FR-007a, FR-023, and `specs/022-event-bus-phases/` FR-014 to FR-014b.
+
+**Rationale:**  
+- Only what an extension does itself can put it in quarantine.  
+- Those after a slow handler keep their share, as it can use only its own.  
+- Waiting uses no processor time, so that a limit by the clock is still needed; 1 s keeps the constitution's bound on execution time.  
+- Rejected: to forgive those that had done less than half of their work (they would still be stopped, and visitors would still miss what they add).
+
+**Consequences:**  
+- A page can take longer on a computer that is too busy, instead of missing something. The log says so, without blaming anybody.  
+- A thread's processor time is read through `rustix` on macOS and Linux. Windows tells it only in steps of about 16 ms, so there `winsafe` reads the cycles of the thread, which are divided by the most that this computer does in a second. `winsafe` has one owner, which III.3 of the constitution advises against. It has no dependencies, our code needs no `unsafe` with it, and the user approved it.
+
+## 9.160 AD-159 — Adapters Keep What Threads Share; the Core Says How It Changes
+**Context:**  
+XV.3 of the constitution forbids shared mutable state in `domain` and `application`. An audit of all features on 2026-12-27 found some in `application`: the calls to services that wait, the places for searches and feeds, how often plugins are warned about, and the script of a trial, each behind a lock of its own. No check had noticed.
+
+**Decision (2026-12-27):**  
+`application` has two ports for it, and keeps the rules, as plain values and functions:
+
+- `Shared<V>` holds a value that several threads change: `change` applies a function to it, `tell` does so and wakes who waits, and `wait` looks again after each of these. The port `ExtensionStates` names the adapter's type for it, so that all is resolved at compile time.  
+- `Places` lets a few in at once, in the order in which they came. How many, and how long one waits, is the plain value `CostlyPlaces` of `application`; commands, which do one thing after the other, use `Alone`.
+
+`adapter-sandbox` implements them as `Locked` and `FairPlaces`, and `testkit` has a fake and a conformance suite for each. The guardrail `source-rules` refuses locks, condition variables, cells, atomics, `static mut`, and `thread_local!` in `src/` of `domain` and `application`. What is filled once and is the same from then on, such as a `OnceLock`, is allowed, as nobody can see it change.
+
+Constitution 6.0.0 says the same: XV.3 allows what is filled once, and its enforcement names the check.
+
+**Rationale:**  
+- The rules for calls, breakers, and warnings can be read and tested as functions from a state to the next.  
+- A generic port costs nothing when the server runs; `dyn` would have been avoidable, which II.3 forbids.  
+- Rejected: to allow such state in the constitution (nothing would then keep the core free of it); a port for each use (four ports with the same three functions).
+
+**Consequences:**  
+- `SiteView`, `ServedSite`, and `Outbound` have one more type parameter each.  
+- New state that threads share needs an adapter, or one of these two ports.

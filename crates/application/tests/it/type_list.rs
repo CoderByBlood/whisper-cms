@@ -59,6 +59,8 @@ fn list(store: &FakeIndexStore, types: &ContentTypes) -> Result<TypeListing, Lis
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
     )
 }
@@ -132,6 +134,8 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
     );
     assert!(matches!(other_commit, Err(ListError::OtherCommit { .. })));
@@ -150,6 +154,8 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
             language: None,
             components: domain::component::Components::NONE,
             library: domain::media::Library::NONE,
+            files: domain::discovery::DiscoveryFiles::default(),
+            icon: None,
         },
     );
     assert!(matches!(other_zone, Err(ListError::OtherTimeZone { .. })));

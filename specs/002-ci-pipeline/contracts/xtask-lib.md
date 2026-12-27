@@ -1,5 +1,7 @@
 # Contract: `xtask` library API (additions)
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Extends `specs/001-workspace-guardrails/contracts/xtask-lib.md`. Signatures are indicative; the
 documented behavior is binding. Tests in `crates/xtask/tests/` use only these items.
 

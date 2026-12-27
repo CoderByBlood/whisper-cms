@@ -3,11 +3,12 @@
 use std::thread;
 use std::time::Duration;
 
-use application::places::CostlyPlaces;
+use application::places::{CostlyPlaces, Places as _};
+use testkit::fakes::FakePlaces;
 
 #[test]
 fn whatever_holds_a_place_needs_no_second_one() {
-    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
+    let places = FakePlaces::one();
     let place = places.take(CostlyPlaces::PATIENCE).unwrap();
     assert_eq!(places.busy(), (1, 0));
     // Another one has no turn, and what is part of the first has.
@@ -23,7 +24,7 @@ fn whatever_holds_a_place_needs_no_second_one() {
 
 #[test]
 fn who_waits_gets_the_place_that_is_given_back() {
-    let places = CostlyPlaces::with(1, 1, Duration::from_mins(5));
+    let places = FakePlaces::new(1, 1, Duration::from_mins(5));
     let first = places.take(CostlyPlaces::PATIENCE).unwrap();
     thread::scope(|scope| {
         let second = scope.spawn(|| places.take(Duration::from_mins(5)).is_some());
@@ -40,10 +41,18 @@ fn who_waits_gets_the_place_that_is_given_back() {
 
 #[test]
 fn nobody_waits_longer_than_asked_or_allowed() {
-    let patient = CostlyPlaces::with(1, 1, Duration::from_mins(5));
+    let patient = FakePlaces::new(1, 1, Duration::from_mins(5));
     let _place = patient.take(Duration::ZERO).unwrap();
     assert!(patient.take(Duration::ZERO).is_none());
-    let hurried = CostlyPlaces::with(1, 1, Duration::ZERO);
+    let hurried = FakePlaces::new(1, 1, Duration::ZERO);
     let _place = hurried.take(Duration::ZERO).unwrap();
     assert!(hurried.take(Duration::from_mins(5)).is_none());
+}
+
+#[test]
+fn a_turn_can_be_given_to_several() {
+    let places = FakePlaces::one();
+    for turn in std::iter::repeat_n(places.turn(), 2) {
+        assert!(turn.take(Duration::ZERO).is_some());
+    }
 }

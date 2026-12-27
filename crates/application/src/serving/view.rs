@@ -8,6 +8,7 @@ use domain::address::{PageNumber, Target};
 use domain::component::Components;
 use domain::configuration::SiteConfiguration;
 use domain::content::{ContentId, ContentKind, VisibleFrom};
+use domain::discovery::SiteIcon;
 use domain::html::RenderedContent;
 use domain::media::Library;
 use domain::search::{SearchTerms, Typed};
@@ -19,7 +20,7 @@ use crate::content::SiteRules;
 use crate::index::{Among, ContentIndex, IndexError, IndexedItem};
 use crate::markup::ContentMarkup;
 use crate::menus;
-use crate::places::Turn;
+use crate::places::{Places, Turn};
 use crate::proposals::InsertionMarkup;
 use crate::regions;
 use crate::search::{SearchError, SearchPage, SearchQuestion, search, searched_kinds};
@@ -65,7 +66,7 @@ impl AboutSite {
 
 /// What visitors see of a site at one moment, with what helps to show it.
 #[derive(Debug)]
-pub struct SiteView<'a, I, K, P, M> {
+pub struct SiteView<'a, I, K, P, M, Q: Places> {
     /// The index of the commit.
     pub index: &'a I,
     /// The configuration of the commit.
@@ -83,11 +84,15 @@ pub struct SiteView<'a, I, K, P, M> {
     /// Where everything is counted.
     pub metrics: &'a M,
     /// When its searches may run.
-    pub turn: Turn<'a>,
+    pub turn: Turn<'a, Q>,
     /// The moment.
     pub moment: Timestamp,
     /// Where it is read.
     pub reader: Reader,
+    /// Whether search engines are asked not to list it.
+    pub kept_out: bool,
+    /// Its icon.
+    pub icon: Option<&'a SiteIcon>,
 }
 
 /// The field of a form that holds what is searched for, on the search page.
@@ -115,8 +120,9 @@ pub enum Searching {
     Busy,
 }
 
-impl<I, K, P, M> SiteView<'_, I, K, P, M>
+impl<I, K, P, M, Q> SiteView<'_, I, K, P, M, Q>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,

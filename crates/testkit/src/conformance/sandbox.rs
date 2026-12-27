@@ -13,6 +13,7 @@ use domain::extension::{
 use super::answering::{self, answer_samples};
 use super::calling::{self, call_samples};
 use super::configured::{SettingsSample, settings_samples};
+use super::deciding::decision_samples;
 use super::emitting::{self, emission_samples, told};
 use super::proposing::{self, proposal_samples};
 use super::surroundings::{here, route, route_samples};
@@ -168,6 +169,7 @@ pub fn check(sandbox: &impl Sandbox) -> Result<(), String> {
         routes(sandbox),
         proposals(sandbox),
         emissions(sandbox),
+        decisions(sandbox),
         endpoints(sandbox),
         services(sandbox),
         settings(sandbox),
@@ -411,6 +413,20 @@ fn emissions(sandbox: &impl Sandbox) -> Result<(), String> {
                 sample.accepts(&first.0, &first.1) && first == run()
             });
             !conforms
+        })
+        .map(|sample| format!("a handler that {} must end as it must", sample.name))
+        .collect();
+    verdict("Sandbox", failed.iter().map(|rule| (false, rule.as_str())))
+}
+
+/// The rules of `whispercms:sitemap` (specs/038-sitemaps-discovery contracts/host-interface.md): every
+/// sample ends as it must, each time.
+fn decisions(sandbox: &impl Sandbox) -> Result<(), String> {
+    let failed: Vec<_> = decision_samples()
+        .into_iter()
+        .filter(|sample| {
+            let found = twice_with(sandbox, &sample.module, &sample.call, &sample.access());
+            !found.is_some_and(|found| sample.accepts(&found))
         })
         .map(|sample| format!("a handler that {} must end as it must", sample.name))
         .collect();

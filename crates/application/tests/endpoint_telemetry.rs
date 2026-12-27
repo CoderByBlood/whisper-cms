@@ -7,8 +7,8 @@
 
 use application::extensions::outbound::NoPlace;
 use application::extensions::{
-    AnswerFacts, EndpointAsked, EndpointOutcome, Invocation, Keys, Registered, Reply, RequestFacts,
-    RequestPhases, endpoint_table,
+    AnswerFacts, EndpointAsked, EndpointOutcome, Invocation, Keys, NoReading, Registered, Reply,
+    RequestFacts, RequestPhases, endpoint_table,
 };
 use domain::endpoint::Lookup;
 use domain::extension::Ending;
@@ -51,12 +51,18 @@ fn captured(gave: Invocation) -> Captured {
     let message = Proven::needless(found.endpoint, b"secret".to_vec()).unwrap();
     let asked = EndpointAsked::new(&found, &request, Timestamp::UNIX_EPOCH, message);
     let ((), mut captured) = capture(|_| {
-        let (proposed, _) = bus.propose(bus.observe(None, || (request, None)));
+        let (proposed, _) = bus.propose(bus.observe(None, || (request, None)), &NoReading);
         let facts = |_: &EndpointOutcome| AnswerFacts {
             status: 200,
             headers: vec![],
         };
-        let _ = bus.endpoint(proposed, asked, &mut NoPlace, |outcome| outcome, facts);
+        let _ = bus.endpoint(
+            proposed,
+            asked,
+            &mut NoPlace,
+            (|outcome| outcome, facts),
+            &NoReading,
+        );
     });
     captured.metrics = bus.metrics().recorded();
     let text = format!("{captured:?}");

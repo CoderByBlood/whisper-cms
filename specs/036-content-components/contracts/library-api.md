@@ -1,5 +1,7 @@
 # Contract: Library
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 | Item | Behaviour |
 | ---- | --------- |
 | `domain::component::Form::parse(text, values, inside, inline) -> Result<Form, Vec<FormProblem>>` | Every problem with its place. Pure, total, linear in the text |
@@ -23,6 +25,6 @@
 | `ContentMarkup::render(body, rules, source)` | `source` answers addresses, now with the document they are written in, and gives the bodies of patterns. The result has the problems. A mistake never makes it fail; `Excess` is as before for bodies that are too much without components |
 | `ContentIndex::pattern(name)`, `IndexRebuild::put_pattern(name, body)` | The body as written; part of the digest |
 
-Promises that the suite `content_markup` tests for the adapter and the fake: a body without uses gives what it gave; no value becomes markup; insides survive every mistake; anchors are unique; the same input gives the same bytes; ranges of uses fit the HTML.
+Promises that the suite `markup` tests for the adapter and the fake: a body without uses gives what it gave; no value becomes markup; insides survive every mistake; anchors are unique; the same input gives the same bytes; ranges of uses fit the HTML.
 
 No new port and no `dyn`.

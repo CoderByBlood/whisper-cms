@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use application::extensions::outbound::NoPlace;
 use application::extensions::{
@@ -37,6 +38,7 @@ struct State {
     prepared: Vec<Vec<u8>>,
     runs: Vec<(Vec<u8>, Access)>,
     calls: Vec<Call>,
+    clocks: Vec<Duration>,
     replies: Vec<Result<String, LookupRefusal>>,
     answers: Vec<Result<(), ProposalRefusal>>,
     messages: Vec<Vec<u8>>,
@@ -220,6 +222,12 @@ impl FakeSandbox {
         self.lock().calls.clone()
     }
 
+    /// How long each run might take by the clock, in the order of [`Self::calls`].
+    #[must_use]
+    pub fn clocks(&self) -> Vec<Duration> {
+        self.lock().clocks.clone()
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -329,6 +337,7 @@ impl Sandbox for FakeSandbox {
         let mut state = self.lock();
         state.runs.push((module.clone(), access.clone()));
         state.calls.push(call.clone());
+        state.clocks.push(surroundings.clock());
         let message = call.endpoint.is_some().then(|| surroundings.message());
         state.messages.extend(message.map(<[u8]>::to_vec));
         state.replies.extend(replies);

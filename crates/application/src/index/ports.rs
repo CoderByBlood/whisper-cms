@@ -31,8 +31,9 @@ use super::{FieldQuery, Matches, Search};
 /// version 10 is an index of `tantivy` (specs/030-site-search research R15); version 11 keeps the
 /// segment of feeds in its build record (specs/031-feeds research R3); version 12 sorts by a field by
 /// the tags of its values, without lists of their own (docs/arc42 AD-055); version 15 keeps the media of items, with
-/// what is known of the files among them (specs/037-media-references research R10).
-pub const INDEX_SCHEMA_VERSION: u32 = 15;
+/// what is known of the files among them (specs/037-media-references research R10); version 16 can have the
+/// sitemap beside the content (specs/038-sitemaps-discovery research R1).
+pub const INDEX_SCHEMA_VERSION: u32 = 16;
 
 /// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
 /// moment (specs/030-site-search research R17).

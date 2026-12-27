@@ -104,7 +104,7 @@ fn a_built_in_page_gets_the_site_and_what_was_found_and_nothing_of_the_theme() {
         panic!("a context has names");
     };
     let names: Vec<&str> = context.keys().map(AsRef::as_ref).collect();
-    assert_eq!(names, ["found", "site"]);
+    assert_eq!(names, ["discovery", "found", "site"]);
 }
 
 /// The menu that the built-in page for `request` got: each entry on a line, as [`lines`] writes it.

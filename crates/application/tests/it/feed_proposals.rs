@@ -7,7 +7,9 @@
     reason = "test helpers: a failure fails the test"
 )]
 
-use application::extensions::{EventBus, Invocation, RequestFacts, RequestPhases, TraceHeaders};
+use application::extensions::{
+    EventBus, Invocation, NoReading, RequestFacts, RequestPhases, TraceHeaders,
+};
 use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRule, FeedRules};
 use application::proposals::{InsertionMarkup, Made, Mode, PagePlaces, Proposing};
 use application::serving::{Answer, Answers as _};
@@ -68,18 +70,23 @@ fn visit(served: &Served, bus: &impl RequestPhases, path: &str) -> (Answer, Stri
     };
     let finding = served.find(path, None, now()).unwrap();
     let observed = bus.observe(finding.feed, || (asked(), None));
-    let (proposed, before) = bus.propose(observed);
+    let (proposed, before) = bus.propose(observed, &NoReading);
     let make = || {
         let answer = served.answer(finding, &before, asked, now());
         answer.unwrap()
     };
-    let (answered, mut answer) = bus.answer(proposed, make, |answer| match answer {
-        Answer::Page(page) => answer_facts(page),
-        _ => application::extensions::AnswerFacts {
-            status: 500,
-            headers: Vec::new(),
+    let (answered, mut answer) = bus.answer(
+        proposed,
+        make,
+        |answer| match answer {
+            Answer::Page(page) => answer_facts(page),
+            _ => application::extensions::AnswerFacts {
+                status: 500,
+                headers: Vec::new(),
+            },
         },
-    });
+        &NoReading,
+    );
     let (_, trace): (_, TraceHeaders) = match &mut answer {
         Answer::Page(page) => bus.apply(answered, page.made()),
         Answer::Detour { .. } | Answer::NoFeed { .. } => bus.apply(answered, Made::Detour(None)),
@@ -425,7 +432,9 @@ fn detour(bus: &Bus, feed: Option<FeedFormat>) -> Option<Detour> {
         query: None,
         headers: Vec::new(),
     };
-    bus.propose(bus.observe(feed, || (request, None))).1.detour
+    bus.propose(bus.observe(feed, || (request, None)), &NoReading)
+        .1
+        .detour
 }
 
 #[test]

@@ -80,7 +80,7 @@ fn one_trial_decides_about_the_end() {
     assert!(admission.is_some_and(|one| one.is_trial()));
     // No second one beside it.
     let (health, beside) = health.admit(at(61));
-    assert_eq!(beside, Err(at(62)));
+    assert_eq!(beside, Err(at(61) + Health::TRIAL));
     let ended = admission.map(|one| health.after(one, &Ending::Completed, at(61)));
     assert_eq!(
         ended,
@@ -133,16 +133,23 @@ fn a_trial_without_a_place_is_none() {
     assert_eq!(change, Ok(Some(QuarantineChange::Extended { wait })));
 }
 
-/// What uses up a part that another plugin left it is not to blame (specs/081-plugin-events FR-019).
+/// What uses up a part that another plugin left it is not to blame (specs/081-plugin-events FR-019), nor is what the clock
+/// stopped (specs/021-extension-sandbox-host FR-023).
 #[test]
-fn a_part_that_was_used_up_counts_neither_way() {
+fn what_is_nobodys_fault_counts_neither_way() {
+    for ending in [Ending::UsedUp, Ending::Overdue] {
+        counts_neither_way(&ending);
+    }
+}
+
+fn counts_neither_way(ending: &Ending) {
     let working = (0..100).fold(Health::default(), |health, second| {
-        let (health, change) = once(health, &Ending::UsedUp, at(second));
+        let (health, change) = once(health, ending, at(second));
         assert_eq!(change, Ok(None));
         health
     });
     assert_eq!(working, Health::default());
-    let (health, change) = once(resting(Duration::ZERO), &Ending::UsedUp, MINUTE);
+    let (health, change) = once(resting(Duration::ZERO), ending, MINUTE);
     assert_eq!(change, Ok(None));
     let (_, change) = once(health, &Ending::Completed, MINUTE);
     assert_eq!(change, Ok(Some(QuarantineChange::Ended)));
@@ -151,10 +158,13 @@ fn a_part_that_was_used_up_counts_neither_way() {
 #[test]
 fn a_trial_of_which_nothing_is_heard_is_given_up() {
     let (health, lost) = trial(resting(Duration::ZERO), MINUTE);
-    let (health, second) = trial(health, MINUTE + SECOND);
+    let (health, early) = trial(health, MINUTE + at(4));
+    assert_eq!(early, None);
+    let (health, second) = trial(health, MINUTE + Health::TRIAL);
     assert!(second.is_some_and(|one| one.is_trial()));
     // The lost one is heard of after all, and changes nothing.
-    let after = lost.map(|one| health.clone().after(one, &Ending::Completed, at(61)));
+    let end = MINUTE + Health::TRIAL;
+    let after = lost.map(|one| health.clone().after(one, &Ending::Completed, end));
     assert_eq!(after, Some((health, None)));
 }
 

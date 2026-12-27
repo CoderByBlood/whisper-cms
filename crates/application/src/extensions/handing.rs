@@ -2,7 +2,7 @@
 //! (specs/028-outbound-network research R3).
 
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use domain::extension::HostCall;
 use domain::plugin_event::EmitRefusal;
@@ -10,35 +10,38 @@ use domain::policy::ExtensionId;
 use domain::proposal::ProposalRefusal;
 use domain::service::{CallRefusal, Outcome, ServiceCall};
 
-use super::Surroundings;
-use super::outbound::{HandlerPlace, Origin, Outbound, Reserved, ServiceCaller};
+use super::outbound::{Calls, HandlerPlace, Origin, Outbound, Reserved, ServiceCaller};
+use super::reading::{Reading, Reads};
 use super::waits::Waits;
+use super::{LookupRefusal, Surroundings};
 use crate::configuration::walk::shown_up_to;
+use crate::shared::Shared;
 
 /// The most characters of a service that a plugin named, as many as a host may have.
 const HOST: usize = 253;
 
 /// The calls that one handler hands over. They are made only once it came to its end; otherwise
 /// nothing is left of them.
-#[derive(Debug, Default)]
-pub(super) struct Handing<'a> {
+#[derive(Debug)]
+pub(super) struct Handing<'a, L: Shared<Calls>> {
     /// Who takes them, whose they are, and what causes them. Without this, nobody does.
-    to: Option<(&'a Outbound, &'a ExtensionId, Origin)>,
-    taken: Vec<Reserved<'a>>,
+    to: Option<(&'a Outbound<L>, &'a ExtensionId, Origin)>,
+    taken: Vec<Reserved<'a, L>>,
     /// The service of the first call that was refused for each reason, as the plugin wrote it.
     refused: BTreeMap<CallRefusal, String>,
 }
 
-impl<'a> Handing<'a> {
+impl<'a, L: Shared<Calls>> Handing<'a, L> {
     /// What `plugin` hands over to `outbound`, if there is any, in a handler that `origin` caused.
     pub(super) fn new(
-        outbound: Option<&'a Outbound>,
+        outbound: Option<&'a Outbound<L>>,
         plugin: &'a ExtensionId,
         origin: Origin,
     ) -> Self {
         Self {
             to: outbound.map(|outbound| (outbound, plugin, origin)),
-            ..Self::default()
+            taken: Vec::new(),
+            refused: BTreeMap::new(),
         }
     }
 
@@ -94,16 +97,19 @@ fn service_of(head: &[u8]) -> String {
 /// What is around a handler: the message that came to an endpoint, or the outcome of a call, and what
 /// keeps the proposals, events, and calls that it makes.
 #[derive(Debug)]
-pub(super) struct Around<'a, 'b, 'p, W, V, P> {
+pub(super) struct Around<'a, 'b, 'p, W, V, P, R, L: Shared<Calls>> {
+    /// How long the handler may take by the clock.
+    pub(super) clock: Duration,
     pub(super) message: &'a [u8],
     /// The outcome that is handled, also as JSON.
     pub(super) outcome: Option<(&'a Outcome, &'a str)>,
     pub(super) kept: &'a mut W,
-    pub(super) calls: &'a mut Handing<'b>,
-    pub(super) waits: &'a mut Waits<'b, 'p, V, P>,
+    pub(super) calls: &'a mut Handing<'b, L>,
+    pub(super) waits: &'a mut Waits<'b, 'p, V, P, L>,
+    pub(super) reads: Reads<'a, R>,
 }
 
-impl<W, V: ServiceCaller, P: HandlerPlace> Around<'_, '_, '_, W, V, P> {
+impl<W, V: ServiceCaller, P: HandlerPlace, R, L: Shared<Calls>> Around<'_, '_, '_, W, V, P, R, L> {
     /// The outcome that is handled, or else that of the last call that was waited for.
     pub(super) fn last(&self) -> Option<(&Outcome, &str)> {
         let last = || {
@@ -115,12 +121,22 @@ impl<W, V: ServiceCaller, P: HandlerPlace> Around<'_, '_, '_, W, V, P> {
     }
 }
 
-impl<W, V, P> Surroundings for Around<'_, '_, '_, W, V, P>
+impl<W, V, P, R, L> Surroundings for Around<'_, '_, '_, W, V, P, R, L>
 where
+    L: Shared<Calls>,
     W: Surroundings,
     V: ServiceCaller,
     P: HandlerPlace,
+    R: Reading,
 {
+    fn clock(&self) -> Duration {
+        self.clock
+    }
+
+    fn find(&mut self, lookup: &[u8]) -> Result<&str, LookupRefusal> {
+        self.reads.find(lookup)
+    }
+
     fn message(&self) -> &[u8] {
         self.message
     }

@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Rust signatures that tests are written against. Behavior and errors are documented on each item.
 
 ## domain
@@ -12,7 +14,7 @@ pub mod template {
         pub const fn as_str(self) -> &'static str;          // "jinja"
         pub fn named(name: &str) -> Option<Self>;
     }
-    /// A template's name: its path below `templates/` without `.html`, such as `partials/post-summary`.
+    /// A template's name: its path below `templates/` without `.html`, such as `partials/post-summary`; one that ends in `.xml` keeps its ending (feature 31).
     pub struct TemplateName(/* … */);
     impl TemplateName {
         pub fn new(name: &str) -> Result<Self, InvalidValue>;     // no `..`, no leading `/`, the rules of package paths

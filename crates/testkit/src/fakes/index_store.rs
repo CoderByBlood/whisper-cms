@@ -17,12 +17,13 @@ use domain::redirect::StoredRedirect;
 use domain::search::ItemWords;
 use jiff::Timestamp;
 
+use super::sitemap_store::StoredSitemap;
 use crate::plain_search::plain_search;
 
 /// A committed index: its build record, its items, and its terms, by identity, and what each
 /// stored address names, by key.
 #[derive(Clone, Debug)]
-struct Committed {
+pub(super) struct Committed {
     build: IndexBuild,
     items: BTreeMap<ContentId, IndexedItem>,
     terms: BTreeMap<TermId, IndexedTerm>,
@@ -35,16 +36,29 @@ struct Committed {
     unreadable: Option<ContentId>,
     /// The item whose stored content cannot be read, if any.
     unreadable_content: Option<ContentId>,
+    /// The sitemap, which a rebuild leaves away.
+    pub(super) sitemap: Option<StoredSitemap>,
+}
+
+impl Committed {
+    /// The same with `sitemap`.
+    pub(super) fn with_sitemap(self, sitemap: Option<StoredSitemap>) -> Self {
+        Self { sitemap, ..self }
+    }
 }
 
 /// The state every handle on one fake store shares.
 #[derive(Debug, Default)]
-struct Shared {
-    committed: Option<Committed>,
+pub(super) struct Shared {
+    pub(super) committed: Option<Committed>,
     damaged: bool,
-    rebuilding: bool,
+    pub(super) rebuilding: bool,
     failure: Option<Failure>,
     commits: usize,
+    /// How many further steps of writing a sitemap succeed, if they are to fail at all.
+    pub(super) sitemap_steps: Option<usize>,
+    /// Whether the sitemap cannot be read.
+    pub(super) sitemap_damaged: bool,
 }
 
 /// A failure the fake was told to give.
@@ -76,7 +90,7 @@ pub struct FakeIndexStore {
 }
 
 impl FakeIndexStore {
-    fn lock(&self) -> MutexGuard<'_, Shared> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, Shared> {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -116,6 +130,7 @@ impl FakeIndexStore {
             patterns: BTreeMap::new(),
             unreadable: None,
             unreadable_content: None,
+            sitemap: None,
         });
         self
     }
@@ -384,6 +399,7 @@ impl IndexRebuild for FakeRebuild {
             patterns,
             unreadable: None,
             unreadable_content: None,
+            sitemap: None,
         });
         shared.damaged = false;
         shared.commits += 1;

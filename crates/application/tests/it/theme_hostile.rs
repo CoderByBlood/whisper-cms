@@ -90,6 +90,8 @@ pub fn nothing_gets_past_the_rules(seeds: Range<u64>) -> (usize, usize) {
     };
     let body = Value::Html(domain::template::CleanedHtml::from(&body));
     for (_, context) in served.themes.engine.rendered() {
+        // What the page tells search engines is HTML of the host as well.
+        let context = context.and(&Value::fields([("discovery", Value::Bool(true))]));
         assert!(only_the_host_s_html(&context, &body), "{context:?}");
     }
     (pages, redirects)

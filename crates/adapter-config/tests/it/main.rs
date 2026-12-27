@@ -5,6 +5,7 @@ mod conformance;
 mod content;
 mod content_defects;
 mod content_items;
+mod crawler_config;
 mod files;
 mod fingerprint_properties;
 mod front_matter_properties;

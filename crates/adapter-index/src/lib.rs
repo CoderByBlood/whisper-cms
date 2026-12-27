@@ -9,9 +9,11 @@ mod lists;
 mod reader;
 mod rebuild;
 mod search;
+mod sitemap;
 mod store;
 
 pub use folder::IndexFolder;
 pub use reader::SiteReader;
 pub use rebuild::SiteRebuild;
+pub use sitemap::{SiteSitemap, SiteSitemapWriting};
 pub use store::SiteIndex;

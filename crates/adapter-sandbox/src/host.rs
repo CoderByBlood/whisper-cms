@@ -6,10 +6,9 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::sync::Arc;
-use std::time::Instant;
 
 use application::extensions::{Call, LineLevel, LogLine, Occurrence, Reply, Surroundings};
-use domain::extension::{Access, Capability, HostCall, HostInterface, InvocationLimits};
+use domain::extension::{Access, Capability, Ending, HostCall, HostInterface, InvocationLimits};
 use domain::plugin_event::EmitRefusal;
 use domain::proposal::ProposalRefusal;
 use domain::service::CallRefusal;
@@ -17,6 +16,7 @@ use domain::setting::Settings;
 use wasmi::errors::LimiterError;
 use wasmi::{Caller, Error, Extern, Memory, ResourceLimiter};
 
+use crate::clock::Clock;
 use crate::offer::Offered;
 
 /// The answers of functions of the host.
@@ -54,9 +54,10 @@ pub struct Host<'a, S> {
     pub answer: Option<Vec<u8>>,
     /// What it answered last at an endpoint.
     pub reply: Option<Reply>,
-    /// When its time is over, and whether a call to the host that takes long ended after that.
-    pub deadline: Instant,
-    pub late: bool,
+    /// Its time.
+    pub clock: Clock,
+    /// How it ends, if its time was over after a call to the host that takes long.
+    pub over: Option<Ending>,
     /// Whether it is stopped, as it waits for a service.
     pub waits: bool,
     /// The memory that the module exports, once the host has looked for it: it stays the same.
@@ -82,12 +83,12 @@ pub struct Host<'a, S> {
 }
 
 impl<'a, S> Host<'a, S> {
-    /// That of an invocation of `call` with `access` within `limits` and until `deadline`, in `surroundings`.
+    /// That of an invocation of `call` with `access` within `limits` and the time of `clock`, in `surroundings`.
     pub fn new(
         limits: InvocationLimits,
         (call, access): (&'a Call, &'a Access),
         surroundings: &'a mut S,
-        deadline: Instant,
+        clock: Clock,
     ) -> Self {
         Self {
             limits,
@@ -98,8 +99,8 @@ impl<'a, S> Host<'a, S> {
             asset: String::new(),
             answer: None,
             reply: None,
-            deadline,
-            late: false,
+            clock,
+            over: None,
             waits: false,
             exported: None,
             memory: 0,
@@ -309,8 +310,9 @@ pub fn written<'c, 'a, S>(
 
 /// `given`, unless the time was over when the host had done what is not interrupted.
 pub fn in_time<S>(host: &mut Host<'_, S>, given: i32) -> Result<i32, Error> {
-    host.late = Instant::now() >= host.deadline;
-    (!host.late)
+    host.over = host.clock.over();
+    host.over
+        .is_none()
         .then_some(given)
         .ok_or_else(|| Error::new("its time was over after a call to the host"))
 }

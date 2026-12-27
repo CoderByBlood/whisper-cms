@@ -40,6 +40,7 @@ fn served(
         rate_limit: None,
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("https://secret.example/").unwrap(),
+        kept_out: false,
     };
     let answers = Arc::new(FakeAnswers::default());
     let running = std::thread::spawn(move || {

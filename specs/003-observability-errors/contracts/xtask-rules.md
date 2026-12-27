@@ -16,7 +16,7 @@ impl SourceFile { pub fn is_library_code(&self) -> bool; }
 `is_library_code` is true for a `.rs` file under `crates/<name>/src/` when `<name>` is not `xtask`
 and the path in the crate is neither `src/main.rs` nor under `src/bin/`.
 
-Tests (`crates/xtask/tests/source_rules.rs`, extended), at least two forms each (SC-004):
+Tests (`crates/xtask/tests/it/source_rules.rs`, extended), at least two forms each (SC-004):
 
 - `untyped-error`: `use anyhow::Result;`, `fn f() -> anyhow::Result<()>`, `eyre::Report`,
   `Box<dyn std::error::Error>`, `Box<dyn Error + Send + Sync>` in a library file are findings with
@@ -30,5 +30,5 @@ Tests (`crates/xtask/tests/source_rules.rs`, extended), at least two forms each 
 `Category` gains `TelemetryBackend` (`telemetry-backend`); `Category::ALL` lists it.
 `banned-core-crates.toml` gains the four entries in data-model.md.
 
-Tests (`crates/xtask/tests/dependency_graph.rs`, extended): the category parses; a fixture where
+Tests (`crates/xtask/tests/it/dependency_graph.rs`, extended): the category parses; a fixture where
 `application` depends on `tracing-subscriber` is a finding naming the category.

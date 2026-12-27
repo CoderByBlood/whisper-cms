@@ -4,13 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use application::extensions::RequestFacts;
+use application::discovery::StoredFile;
+use application::extensions::{NoReading, Reading, RequestFacts};
 use application::index::IndexError;
 use application::proposals::BeforePage;
-use application::serving::{Answer, AnswerError, Answers, Finding, FoundItem, MediaFile, Place};
+use application::serving::{
+    Answer, AnswerError, Answers, Finding, FoundItem, MediaFile, Place, TextFile,
+};
 use application::themes::SitePage;
 use domain::address::{Address, PageNumber, Paged, Target};
 use domain::configuration::BaseAddress;
+use domain::content::ContentId;
+use domain::discovery::SitemapFile;
 use domain::feed::FeedFormat;
 use domain::media::MediaType;
 use domain::policy::ExtensionId;
@@ -20,6 +25,7 @@ use domain::proposal::{
 use jiff::Timestamp;
 
 use super::site_files::file;
+use super::sitemap_store::stored_file;
 
 /// What a request at one path gets.
 #[derive(Clone, Debug)]
@@ -77,6 +83,10 @@ pub struct FakeAnswers {
     feeds: BTreeSet<String>,
     /// Each file, and the bytes that reading it gives.
     files: Vec<(MediaFile, Vec<u8>)>,
+    /// The files of the sitemap, and the text of each.
+    sitemap: Vec<(SitemapFile, String)>,
+    /// The files of the sitemap that cannot be opened.
+    unreadable: Vec<SitemapFile>,
     asked: Mutex<Vec<(String, Option<String>, Timestamp)>>,
 }
 
@@ -138,6 +148,23 @@ impl FakeAnswers {
             lasting: false,
         };
         self.with(path, answer)
+    }
+
+    /// The same answers with the `file` of the sitemap at `path`, whose text is `text`, or without it is gone
+    /// when it is opened.
+    #[must_use]
+    pub fn with_sitemap(mut self, path: &str, file: SitemapFile, text: Option<&str>) -> Self {
+        let stored = stored_file(text.unwrap_or("gone"));
+        let there = text.map(|text| (file.clone(), text.to_owned()));
+        self.sitemap.extend(there);
+        self.with(path, Answer::Text(TextFile::Sitemap { file, stored }))
+    }
+
+    /// The same answers with the `file` of the sitemap at `path`, which cannot be opened.
+    #[must_use]
+    pub fn with_unreadable_sitemap(mut self, path: &str, file: SitemapFile) -> Self {
+        self.unreadable.push(file.clone());
+        self.with_sitemap(path, file, None)
     }
 
     /// The same answers with an asset of `bytes` at `path`, asked for by the address of its version.
@@ -331,16 +358,40 @@ impl Answers for FakeAnswers {
         }
     }
 
+    fn reading(&self, _: Option<ContentId>, _: Timestamp) -> impl Reading {
+        NoReading
+    }
+
     /// Fails for a file that [`Self::with_file`] did not give.
-    fn open(&self, wanted: &MediaFile) -> Result<Self::File, AnswerError> {
+    fn open(&self, wanted: &MediaFile, from: u64) -> Result<Self::File, AnswerError> {
         self.files
             .iter()
             .find(|(file, _)| file == wanted)
-            .map(|(_, bytes)| Cursor::new(bytes.clone()))
+            .map(|(_, bytes)| {
+                let mut opened = Cursor::new(bytes.clone());
+                opened.set_position(from);
+                opened
+            })
             .ok_or_else(|| {
                 AnswerError::Media(application::serving::MediaError::Damaged {
                     reason: "the fake has no such file".to_owned(),
                 })
             })
+    }
+
+    fn open_sitemap(
+        &self,
+        wanted: &SitemapFile,
+        stored: &StoredFile,
+    ) -> Result<Option<Self::File>, AnswerError> {
+        if self.unreadable.contains(wanted) {
+            return Err(AnswerError::Index(IndexError::Damaged {
+                reason: "the fake was told to fail".to_owned(),
+            }));
+        }
+        let mut files = self.sitemap.iter();
+        let found =
+            files.find(|(file, text)| file == wanted && stored_file(text).tag == stored.tag);
+        Ok(found.map(|(_, text)| Cursor::new(text.clone().into_bytes())))
     }
 }

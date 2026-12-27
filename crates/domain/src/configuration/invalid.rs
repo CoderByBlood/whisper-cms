@@ -289,6 +289,20 @@ pub enum InvalidValue {
     /// Not a kind of content.
     #[error("must be `posts`, `pages`, or a declared type")]
     UnknownKind,
+    /// Not a path of robots.txt (specs/038-sitemaps-discovery).
+    #[error(
+        "must have paths that begin with `/` and have at most 500 visible ASCII characters, without `#`, and with `$` \
+         only at the end"
+    )]
+    CrawlerPath,
+    /// More rules for crawlers than fit into robots.txt (specs/038-sitemaps-discovery).
+    #[error(
+        "makes robots.txt longer than 200 KiB: the rules for all crawlers are repeated for each name"
+    )]
+    CrawlerRulesTooLong,
+    /// Not a taxonomy of the site (specs/038-sitemaps-discovery).
+    #[error("must be `categories`, `tags`, or a declared taxonomy")]
+    UnknownTaxonomy,
     /// A menu that the site does not have (specs/034-navigation-menus contracts/configuration.md).
     #[error("names menu `{menu}`, which does not exist")]
     UnknownMenu {

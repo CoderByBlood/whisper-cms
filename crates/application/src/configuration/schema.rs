@@ -152,6 +152,13 @@ pub const SITE_SCHEMA: &[Field] = &[
         summary: "The theme that shows the site, `publisher/name`; the built-in pages do when none.",
     },
     Field {
+        name: "site.icon",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The picture that stands for the site: a square PNG in `media/`, at least 512 pixels wide.",
+    },
+    Field {
         name: "site.plugin_order",
         kind: FieldKind::StringArray,
         required: false,
@@ -285,6 +292,69 @@ pub const SITE_SCHEMA: &[Field] = &[
         summary: "What a feed has of each item: `full` text, or a `summary`.",
     },
     Field {
+        name: "discovery.search_engines",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether search engines may list the site.",
+    },
+    Field {
+        name: "discovery.public_environment",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The environment that search engines may list; `production`, or the only one, when none.",
+    },
+    Field {
+        name: "sitemap.enabled",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the site has a sitemap.",
+    },
+    Field {
+        name: "sitemap.without_types",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The kinds whose items and listing the sitemap does not have.",
+    },
+    Field {
+        name: "sitemap.without_taxonomies",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The taxonomies whose archives the sitemap does not have.",
+    },
+    Field {
+        name: "sitemap.authors",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the sitemap has the archives of authors.",
+    },
+    Field {
+        name: "robots.disallow",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "What no crawler may read, each a path such as `/drafts/`.",
+    },
+    Field {
+        name: "robots.allow",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "What crawlers may read although a shorter path is disallowed.",
+    },
+    Field {
+        name: "robots.crawlers",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "Rules for single crawlers beside those for all, each a `[robots.crawlers.<name>]` table.",
+    },
+    Field {
         name: "front_page.page",
         kind: FieldKind::String,
         required: false,
@@ -324,7 +394,7 @@ pub const SITE_SCHEMA: &[Field] = &[
         kind: FieldKind::Table,
         required: false,
         default: None,
-        summary: "The places outside the site where [media](media.md) are kept, each a `[library.<name>]` table; at most 32.",
+        summary: "The places outside the site where media are kept, each a `[library.<name>]` table; at most 32.",
     },
     Field {
         name: "media.variants",
@@ -419,6 +489,25 @@ pub const LIBRARY_SCHEMA: &[Field] = &[
         required: false,
         default: None,
         summary: "What the plugin asks for, such as the name of an account.",
+    },
+];
+
+/// The settings of a crawler, a `[robots.crawlers.<name>]` table of `site.toml`
+/// (specs/038-sitemaps-discovery contracts/configuration.md).
+pub const CRAWLER_SCHEMA: &[Field] = &[
+    Field {
+        name: "disallow",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "What it may not read; `/` for everything.",
+    },
+    Field {
+        name: "allow",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "What it may read although a shorter path is disallowed.",
     },
 ];
 

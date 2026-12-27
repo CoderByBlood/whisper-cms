@@ -32,6 +32,9 @@ pub enum Phase {
     Finalize,
     /// Handlers of system events run, outside any request.
     System,
+    /// The sitemap is about to be written, outside any request, and extensions are asked what is in it
+    /// (specs/038-sitemaps-discovery research R4).
+    Sitemap,
 }
 
 impl Phase {
@@ -46,6 +49,7 @@ impl Phase {
         Self::Apply,
         Self::Finalize,
         Self::System,
+        Self::Sitemap,
     ];
 
     /// The name in documentation and logs.
@@ -61,6 +65,7 @@ impl Phase {
             Self::Apply => "apply",
             Self::Finalize => "finalize",
             Self::System => "system",
+            Self::Sitemap => "sitemap",
         }
     }
 
@@ -84,7 +89,8 @@ impl Phase {
                     | Self::Endpoint
                     | Self::Outcome
                     | Self::Finalize
-                    | Self::System,
+                    | Self::System
+                    | Self::Sitemap,
                 HostCall::LogWrite | HostCall::SettingsRead
             ) | (
                 Self::Endpoint,
@@ -112,8 +118,14 @@ impl Phase {
                         | HostCall::ThemeFound
                         | HostCall::ThemeAsset
                         | HostCall::ThemeAnswer
-                        | HostCall::ContentFind
-                        | HostCall::ContentRead
+                )
+                | (
+                    Self::Propose | Self::Answer | Self::Endpoint | Self::Sitemap,
+                    HostCall::ContentFind | HostCall::ContentRead
+                )
+                | (
+                    Self::Sitemap,
+                    HostCall::EventsRead | HostCall::SitemapAnswer
                 )
         )
     }
@@ -162,6 +174,8 @@ pub enum HostCall {
     /// `whispercms:services-wait.wait`. Nothing but the handler of an endpoint may make it, so that no
     /// page ever waits for a service (Principle VI.1).
     ServiceWait,
+    /// `whispercms:sitemap.answer`.
+    SitemapAnswer,
 }
 
 impl HostCall {
@@ -186,6 +200,7 @@ impl HostCall {
         Self::ServiceOutcome,
         Self::ServiceContent,
         Self::ServiceWait,
+        Self::SitemapAnswer,
     ];
 
     /// The name in metrics and documentation.
@@ -211,6 +226,7 @@ impl HostCall {
             Self::ServiceOutcome => "services.outcome",
             Self::ServiceContent => "services.content",
             Self::ServiceWait => "services-wait.wait",
+            Self::SitemapAnswer => "sitemap.answer",
         }
     }
 }
@@ -220,15 +236,19 @@ impl HostCall {
 pub struct RequestBudget {
     /// Units of work, as [`InvocationLimits::work`] counts them.
     pub work: u64,
-    /// Time.
+    /// Processor time.
     pub time: Duration,
+    /// How long they may take by the clock, with every other plugin that the request calls.
+    pub clock: Duration,
 }
 
 impl RequestBudget {
-    /// The budget of every request: about 20 ms of work on an ordinary machine, and at most 50 ms.
+    /// The budget of every request: about 20 ms of work on an ordinary machine, and at most 50 ms of
+    /// processor time.
     pub const STANDARD: Self = Self {
         work: 40_000_000,
         time: Duration::from_millis(50),
+        clock: Duration::from_secs(1),
     };
 
     /// The work and time of each of `handlers` handlers: an equal share, and never more than one

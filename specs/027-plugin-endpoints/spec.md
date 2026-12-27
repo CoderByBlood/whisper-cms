@@ -156,7 +156,7 @@ A developer writes an endpoint in Rust or AssemblyScript, and tests it without t
 - **A header with several signatures**, as services send while they change their secret: one right signature is enough.
 - **A server whose clock is wrong**: refuses signatures with a time. The reason in the log says that the time did not fit.
 - **An endpoint asked while the server stops**: answered if it was accepted before, as every other request.
-- **An endpoint that calls the site's own endpoint**: impossible, as plugins have no network.
+- **An endpoint that calls the site's own endpoint**: possible only if the site grants calls to its own public address, like any other host. The call passes ingress like everybody's (changed on 2026-12-24 by feature 28, AD-109).
 - **A plugin that is removed**: its addresses answer 404 from the next start.
 - **A form on another website that sends to an endpoint**: reaches it, as any caller does. There is no cookie or session that it could misuse.
 
@@ -206,8 +206,8 @@ A developer writes an endpoint in Rust or AssemblyScript, and tests it without t
 - **FR-018**: A handler that fails MUST end only its own invocation, count towards its plugin's quarantine, and give the caller a plain 500. When the plugin is in quarantine, or no place is free in time, the caller MUST get a plain 503 that says when to try again, which MUST NOT count as a failure. Neither MUST tell the caller anything of the plugin.
 - **FR-019**: Endpoints MUST NOT take the places that the theme's pages and the handlers of events need to the point that these wait longer than without them, whatever callers do.
 - **FR-020**: A request to an endpoint MUST have the events `request.received`, `response.answering`, and `response.sent`, in this order, with the endpoint's handler between the first two. A request that is refused before it reaches the event bus has none of them. What these events carry of it MUST NOT have the query. Proposals for it MUST NOT be applied (feature 26).
-- **FR-021**: An endpoint's handler MUST be able to write to the log and to emit plugin events, with the grants that these need. Emitted events MUST follow every rule of feature 81 and be sent before `response.answering`. Every other call, proposals included, MUST be refused as out of phase.
-- **FR-022**: Endpoints MUST NOT be able to change anything that persists (V.2), or reach a model, the network, the file system, another plugin, or an earlier request.
+- **FR-021**: An endpoint's handler MUST be able to write to the log and to emit plugin events, with the grants that these need. Emitted events MUST follow every rule of feature 81 and be sent before `response.answering`. With the grants that these need, it MAY also call services and wait for them (feature 28, AD-109), read its settings (feature 29, AD-116), and read published content (feature 38, AD-157) (changed on 2026-12-27). Every other call, proposals included, MUST be refused as out of phase.
+- **FR-022**: Endpoints MUST NOT be able to change anything that persists (V.2), or reach the network, the file system, another plugin, or an earlier request. The only way out is a service that the site grants, which WhisperCMS calls for them, and which may be a model (changed on 2026-12-24 by feature 28, AD-112).
 
 **SDK, reports, and documentation**
 
@@ -280,7 +280,7 @@ Left out on purpose:
 ## Assumptions
 
 - `GET` and `POST` cover webhooks, callbacks, and addresses for reading. Other methods are for changing things, which nothing can do before change proposals (58).
-- Plugins cannot read the site's published content yet: `read-content` is for themes. Endpoints that serve content come with the features that need them (31, 74).
+- Plugins cannot read the site's published content yet: `read-content` is for themes. Endpoints that serve content come with the features that need them (31, 74). *Since feature 38 they can, also at endpoints, if the site grants `read-content`.*
 - "Media URLs" are pictures that an endpoint makes, and redirects to the site's media. Delivering stored files comes with media providers (37), which also decides about parts of files and content above 1 MiB.
 - Without a network (28), an endpoint cannot ask a service back, for example whether a payment is real.
 - Settings of a plugin (29), such as which currency a shop uses, are not available to endpoints yet.

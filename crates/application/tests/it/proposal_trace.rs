@@ -1,7 +1,7 @@
 //! What a developer is shown of a request in development mode (specs/026-plugin-response-proposals
 //! US6, contracts/http.md, *Development mode*).
 
-use application::extensions::{Invocation, RequestPhases, TraceHeaders};
+use application::extensions::{Invocation, NoReading, RequestPhases, TraceHeaders};
 use application::proposals::{Made, Mode, Proposing};
 use application::themes::{Chosen, SitePage};
 use domain::extension::{Ending, HostCall};
@@ -20,12 +20,12 @@ const RECEIVED: [&str; 1] = ["request.received"];
 /// The page `html` of the theme's route `post`, as `bus` shows it to a visitor of `/a/`, with what was
 /// proposed instead of it, and the headers of the trace.
 pub fn visit(bus: &Bus, html: &str) -> (SitePage, Option<Detour>, TraceHeaders) {
-    let (proposed, before) = bus.propose(bus.observe(None, || facts("/a/")));
+    let (proposed, before) = bus.propose(bus.observe(None, || facts("/a/")), &NoReading);
     let made = || SitePage {
         route: Some("GET post".to_owned()),
         ..site_page(html)
     };
-    let (answered, mut page) = bus.answer(proposed, made, answer_facts);
+    let (answered, mut page) = bus.answer(proposed, made, answer_facts, &NoReading);
     let (_, trace) = bus.apply(answered, Made::Page(&mut page));
     (page, before.detour, trace)
 }
@@ -173,8 +173,8 @@ fn only_what_the_theme_answers_is_traced() {
     let sandbox = || making(FakeSandbox::default(), "acme/a", &[r#"{"status":410}"#]);
     let trace = |mode, made: Made<'_>| {
         let bus = traced(&[("acme/a", &RECEIVED)], sandbox(), mode);
-        let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")));
-        let (answered, _) = bus.answer(proposed, || site_page(PAGE), answer_facts);
+        let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")), &NoReading);
+        let (answered, _) = bus.answer(proposed, || site_page(PAGE), answer_facts, &NoReading);
         bus.apply(answered, made).1
     };
     let names = |trace: TraceHeaders| trace.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
@@ -218,8 +218,8 @@ fn templates(mode: Mode, tried: &[String]) -> [Option<String>; 2] {
         })),
         ..site_page(PAGE)
     };
-    let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")));
-    let (answered, _) = bus.answer(proposed, || page.clone(), answer_facts);
+    let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")), &NoReading);
+    let (answered, _) = bus.answer(proposed, || page.clone(), answer_facts, &NoReading);
     let (_, trace) = bus.apply(answered, Made::Page(&mut page));
     ["x-whisper-template", "x-whisper-template-theme"].map(|name| header(&trace, name))
 }
@@ -278,8 +278,8 @@ fn told_of(
         ..proposing("https://example.com/", rules.cloned()).unwrap()
     };
     let bus = bus_of(&[("acme/a", &RECEIVED[..])], sandbox, judging);
-    let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")));
-    let (answered, _) = bus.answer(proposed, || site_page(PAGE), answer_facts);
+    let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")), &NoReading);
+    let (answered, _) = bus.answer(proposed, || site_page(PAGE), answer_facts, &NoReading);
     let (_, trace) = bus.apply(answered, answer);
     header(&trace, "x-whisper-proposals").unwrap()
 }

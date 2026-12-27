@@ -61,7 +61,7 @@ contact = "admin@example.com"
 | any | both | any | any | refused: `two_certificates` |
 
 `http_listen` with an address and `additional_hosts` without a certificate are refused as having no effect (`no_effect`); the same address for both ports as `same_port`; and an automatic certificate for a base address that
-is an IP address or has no dot as `host_not_nameable`, as no authority gives one.
+is an IP address or has no dot as `host_not_nameable`, as no authority gives one. An additional host that is the host of the base address is refused as `host_twice`.
 
 ## Problems
 

@@ -456,7 +456,7 @@ impl Lists {
         if asked.terms.sought().is_empty() {
             return Ok((Vec::new(), 0));
         }
-        let segments = self.searcher.segment_readers().iter();
+        let segments = self.segments.iter();
         let seen: Result<Vec<Seen<'_>>, _> = segments
             .zip(&self.remembered)
             .map(|(segment, remembered)| Seen::new(segment, remembered, asked.by))

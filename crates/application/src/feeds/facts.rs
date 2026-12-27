@@ -8,12 +8,13 @@ use domain::template::{CleanedHtml, Value};
 
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
+use crate::places::Places;
 use crate::serving::{AnswerError, RenderedItems, SiteView};
 use crate::telemetry::Metrics;
 use domain::theme::PageKind;
 use domain::theme::hierarchy::Step;
 
-use crate::themes::facts::{Named, fields, text};
+use crate::themes::facts::{Named, Room, fields, text};
 
 /// What was found at an address, for a theme and for the built-in templates.
 #[derive(Clone, Debug)]
@@ -56,8 +57,9 @@ impl From<Value> for Found {
     }
 }
 
-impl<I, K, P, M> SiteView<'_, I, K, P, M>
+impl<I, K, P, M, Q> SiteView<'_, I, K, P, M, Q>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,
@@ -79,7 +81,7 @@ where
             [dates.date(), dates.updated()].into_iter().flatten()
         });
         let updated = updated.map(ContentDate::instant).max();
-        let mut room = FeedLimits::TEXTS;
+        let mut room = Room::bodies(FeedLimits::TEXTS);
         let items = entries
             .iter()
             .map(|entry| self.item(entry, Some(&mut room)))

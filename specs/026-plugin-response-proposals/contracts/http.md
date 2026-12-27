@@ -2,7 +2,8 @@
 
 | Asked for | Proposals that apply |
 |-----------|----------------------|
-| a page of the active theme | header, insertion |
+| a page of the active theme | header, insertion; since features 34 and 35 also entries of menus and widgets |
+| a feed, of the active theme or built in, on a site with an active theme (since feature 31) | header, insertion in the places of feeds, status, redirect |
 | content, nothing, or an address of the theme's own | status, redirect |
 | a redirect of the site, media, an asset, health, a refused request | none |
 | a built-in page | none |
@@ -19,6 +20,8 @@ On every answer that the active theme or a detour gives, its own redirects and 3
 
 ```text
 X-Whisper-Route: post
+X-Whisper-Template: post used
+X-Whisper-Template-Theme: acme/plain
 X-Whisper-Handlers: acme/seo request.received completed 0.4ms, beta/ads response.answering failed 0.2ms
 X-Whisper-Proposals: acme/seo meta head-end applied, acme/seo header x-robots-tag conflict, beta/x status discarded
 ```
@@ -26,6 +29,7 @@ X-Whisper-Proposals: acme/seo meta head-end applied, acme/seo header x-robots-ta
 - Decisions: `applied`, `discarded` (by the theme), `conflict`, `no-place`, `not-here` (its condition), `too-large`, `no-theme`.
 - An entry has the plugin, the kind, the name of a header or the place of an insertion, and the decision.
 - Refused proposals come last, as `refused:` and the name of the reason, with `3x` after it when there were three.
+- `X-Whisper-Template` (since feature 32) has the names that were tried when WhisperCMS chose the template, and `X-Whisper-Template-Theme` (since feature 33) the theme that the template is from.
 - A header with nothing to say is left out.
 - Each header has at most 4,096 bytes; what does not fit is `+N more`.
-- No value of a header, HTML, address, or query is in them. Without the mode, none of the three is ever sent.
+- No value of a header, HTML, address, or query is in them. Without the mode, none of these headers is ever sent.

@@ -1,5 +1,7 @@
 # Library Contract: Permalinks and URL Resolution
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 Public signatures added or changed. Types are in [data-model.md](../data-model.md); every error
 and rule below is tested through these signatures only (Principle XVI).
 
@@ -75,7 +77,7 @@ pub fn check_content(..) -> CheckedContent;   // adds address-collision, reserve
 - `by_author`: the items of a dated `kind` by `author` visible at `moment`, newest first.
 - `Visitors::resolve` takes a request already parsed with the site's base address, so a malformed
   request never reaches it, and follows research R5 steps 2–6: a hidden item, an empty date or author archive or
-  listing, an unknown term, a page beyond the last, and a malformed request are `NotFound`, alike;
+  listing (but for the listing of the posts, since feature 32), an unknown term, a page beyond the last, and a malformed request are `NotFound`, alike;
   a request written otherwise than its target's canonical address is `Redirect`. The same index,
   moment, and request always give the same resolution.
 - The `index_store` conformance suite checks `by_address`, `between`, and `by_author` against a

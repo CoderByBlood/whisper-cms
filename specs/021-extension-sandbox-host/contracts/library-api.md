@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 ## Ports (`application::extensions`)
 
 ```rust
@@ -13,7 +15,8 @@ pub trait Sandbox: Send + Sync {
     /// Makes `module` ready. Runs nothing of it. Error: the engine does not accept it, with the reason.
     fn prepare(&self, module: &[u8]) -> Result<Self::Module, SandboxError>;
     /// Runs `entry` once in a new instance, which is gone afterwards. An entry point that the module lacks completes at once.
-    /// Never panics, and returns `TIME` plus 10 ms after the call at the latest. Waits for a free place within that time.
+    /// Never panics. Ends the call after `TIME` of processor time, or after `CLOCK`, 1 second by the clock, in which waiting for a service does not
+    /// count, and returns at most 10 ms later. Waits for a free place within `CLOCK`. (Since 2026-12-27, feature 38, AD-158.)
     /// Same module, entry, and access: same result and work, unless time ran out or there was no place.
     fn run(&self, module: &Self::Module, entry: EntryPoint, access: &Access) -> Invocation;
 }
@@ -61,7 +64,7 @@ pub fn grant_advice(policy: &PolicySet, id: &ExtensionId, requests: &Requests) -
 
 | Metric | Labels |
 |--------|--------|
-| `whisper.extension.invocations` (counter) | `entry`: `start`; `outcome`: `completed`, `fault`, `out-of-work`, `out-of-time`, `busy`, `quarantined` |
+| `whisper.extension.invocations` (counter) | `entry`: `start`, `event`, `route`, `endpoint`, `outcome`; `outcome`: `completed`, `fault`, `out-of-work`, `out-of-time`, `overdue`, `bad-answer`, `used-up`, `busy`, `quarantined` |
 | `whisper.extension.invocation.duration` (histogram, seconds) | `entry` |
 | `whisper.extension.denials` (counter) | `capability` |
 | `whisper.extension.quarantines` (counter) | `change`: `began`, `extended`, `ended` |

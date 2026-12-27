@@ -19,16 +19,18 @@ use domain::theme::{
 };
 
 use super::compose::Forms;
-use super::lookup::Asking;
-use super::{ActiveTheme, Themes};
+use super::lookup::OfTheme;
+use super::{ActiveTheme, Beside, Themes};
+use crate::content::{Asker, Asking, ShownItems};
 use crate::extensions::{
     Call, ExtensionStates, Invocation, InvokePorts, Judged, RequestFacts, RouteCall, Sandbox,
     invoke_judged,
 };
 use crate::feeds::{FeedSource, Found, Handed, checked};
-use crate::index::ContentIndex;
+use crate::index::{ContentIndex, IndexError};
 use crate::markup::ContentMarkup;
 use crate::menus::{Here, PageMenus, for_page};
+use crate::places::Places;
 use crate::proposals::{InsertionMarkup, Made, decide_entries, decide_widgets};
 use crate::regions::{self, PageRegions};
 use crate::serving::{AnswerError, Reader, RenderedItems, Searched, SiteView};
@@ -244,14 +246,15 @@ enum Without {
 /// # Errors
 ///
 /// [`AnswerError`] when the site itself cannot be read.
-pub fn answer<S, T, E, I, K, P, M>(
+pub fn answer<S, T, E, I, K, P, M, Q>(
     themes: &Themes<S, T, E>,
-    site: &SiteView<'_, I, K, P, M>,
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'_>,
     asked: &RequestFacts,
     suggested: Suggested<'_>,
 ) -> Result<Shown, AnswerError>
 where
+    Q: Places,
     S: Sandbox,
     T: ExtensionStates,
     E: TemplateEngine,
@@ -264,14 +267,15 @@ where
 }
 
 /// As [`answer`], and also how it came about.
-pub(crate) fn answer_watched<'a, S, T, E, I, K, P, M>(
+pub(crate) fn answer_watched<'a, S, T, E, I, K, P, M, Q>(
     themes: &'a Themes<S, T, E>,
-    site: &SiteView<'_, I, K, P, M>,
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'a>,
     asked: &RequestFacts,
     suggested: Suggested<'_>,
 ) -> Result<Watched<'a>, AnswerError>
 where
+    Q: Places,
     S: Sandbox,
     T: ExtensionStates,
     E: TemplateEngine,
@@ -301,7 +305,8 @@ where
             step,
         } = found(site, kind.as_ref(), of_theme, route.is_some())?;
         let theme = themes.active.as_ref().filter(|_| route.is_some());
-        let places = page_places((theme, suggested), site, (of_theme, kind.as_ref()), asked)?;
+        let page = (of_theme, kind.as_ref(), &value);
+        let places = page_places((theme, suggested), site, page, asked)?;
         let page = Page {
             themes,
             site,
@@ -346,17 +351,14 @@ where
                         ..Found::from(page.found.clone())
                     })
                 };
-                let menu = main_menu(site, wanted, asked);
                 found.and_then(|Found { value, feed, .. }| {
                     let works = why == WithoutTheme::NoRoute && themes.works();
                     let source = feed.filter(|_| works).map(|handed| {
                         let entries = handed.entries.clone();
                         Box::new(FeedSource::new(handed, entries, vec![value.clone()]))
                     });
-                    menu.map(|menu| {
-                        let shown = (&value, menu.as_ref(), source);
-                        (page.built_in(kind, shown, why), None)
-                    })
+                    beside(site, wanted, asked, &value)
+                        .map(|beside| (page.built_in(kind, (&value, beside, source), why), None))
                 })
             }
             (Told::Without(_, Without::Reason(reason)), None) => {
@@ -419,13 +421,15 @@ impl Wanted<'_> {
     }
 }
 
-/// What the places of a theme show on a page.
+/// What a page of a theme shows beside what was found.
 #[derive(Default)]
 struct PagePlaces {
     /// Its locations; `None` when it has none.
     menus: Option<PageMenus>,
     /// Its regions; `None` when it has none.
     regions: Option<PageRegions>,
+    /// What the page tells search engines; `None` in a feed.
+    discovery: Option<Value>,
 }
 
 impl PagePlaces {
@@ -434,19 +438,22 @@ impl PagePlaces {
         let menus = self.menus.as_ref().map(|menus| ("menus", menus.value()));
         let regions = self.regions.as_ref();
         let regions = regions.map(|regions| ("regions", regions.value()));
-        menus.into_iter().chain(regions).collect()
+        let discovery = self.discovery.clone().map(|value| ("discovery", value));
+        menus.into_iter().chain(regions).chain(discovery).collect()
     }
 }
 
 /// What the locations and regions of `theme` show to those who asked for `wanted`, a page of `kind`, with
-/// `asked`, and with which entries and widgets that plugins have `suggested`. Nothing in a feed.
-fn page_places<L, C, I, K, P, M>(
+/// `asked`, and with which entries and widgets that plugins have `suggested`, and what the page tells search
+/// engines, with what was `found`. Nothing in a feed.
+fn page_places<L, C, I, K, P, M, Q>(
     (theme, suggested): (Option<&ActiveTheme<L, C>>, Suggested<'_>),
-    site: &SiteView<'_, I, K, P, M>,
-    (wanted, kind): (&Wanted<'_>, Option<&PageKind>),
+    site: &SiteView<'_, I, K, P, M, Q>,
+    (wanted, kind, found): (&Wanted<'_>, Option<&PageKind>, &Value),
     asked: &RequestFacts,
 ) -> Result<PagePlaces, AnswerError>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
@@ -455,10 +462,14 @@ where
     let Some(theme) = theme.filter(|_| wanted.feed().is_none()) else {
         return Ok(PagePlaces::default());
     };
+    let discovery = discovery(site, wanted, found)?;
     let said = theme.templates_said();
     let (locations, regions) = (&said.locations, &said.regions);
     if locations.all().is_empty() && regions.all().is_empty() {
-        return Ok(PagePlaces::default());
+        return Ok(PagePlaces {
+            discovery,
+            ..PagePlaces::default()
+        });
     }
     let base = site.site.base_address();
     let page = here(wanted, &asked.path, base);
@@ -486,7 +497,11 @@ where
         };
         regions::for_page(&prepared.regions, regions.all().keys(), &given, here)
     });
-    Ok(PagePlaces { menus, regions })
+    Ok(PagePlaces {
+        menus,
+        regions,
+        discovery,
+    })
 }
 
 /// The `page` that was `asked` for, if a link can lead to it.
@@ -497,13 +512,57 @@ fn at<'a>(page: Option<&'a AddressKey>, asked: &'a RequestFacts) -> Option<Here<
     })
 }
 
+/// What the page for `wanted` tells search engines, with what was `found`; `None` in a feed.
+fn discovery<I, K, P, M, Q>(
+    site: &SiteView<'_, I, K, P, M, Q>,
+    wanted: &Wanted<'_>,
+    found: &Value,
+) -> Result<Option<Value>, IndexError>
+where
+    Q: Places,
+    I: ContentIndex,
+    K: RenderedItems,
+    P: ContentMarkup,
+    M: Metrics,
+{
+    let page = wanted.feed().is_none();
+    page.then(|| {
+        site.metadata(wanted, found)
+            .map(|metadata| metadata.value())
+    })
+    .transpose()
+}
+
+/// What a built-in page for `wanted` gets beside what was `found`.
+fn beside<I, K, P, M, Q>(
+    site: &SiteView<'_, I, K, P, M, Q>,
+    wanted: &Wanted<'_>,
+    asked: &RequestFacts,
+    found: &Value,
+) -> Result<Beside, AnswerError>
+where
+    Q: Places,
+    I: ContentIndex,
+    K: RenderedItems,
+    P: ContentMarkup + InsertionMarkup,
+    M: Metrics,
+{
+    main_menu(site, wanted, asked).and_then(|menu| {
+        let discovery = discovery(site, wanted, found);
+        discovery
+            .map(|discovery| [("menu", menu), ("discovery", discovery)])
+            .map_err(AnswerError::from)
+    })
+}
+
 /// The entries of the menu in the header of a built-in page, if the site assigned one to `primary`. None in a feed.
-fn main_menu<I, K, P, M>(
-    site: &SiteView<'_, I, K, P, M>,
+fn main_menu<I, K, P, M, Q>(
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'_>,
     asked: &RequestFacts,
 ) -> Result<Option<Value>, AnswerError>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
@@ -556,13 +615,14 @@ fn route<'a, L, C>(
 }
 
 /// The value of what was found, with what only themes show if it is `for_theme`.
-fn found<I, K, P, M>(
-    site: &SiteView<'_, I, K, P, M>,
+fn found<I, K, P, M, Q>(
+    site: &SiteView<'_, I, K, P, M, Q>,
     kind: Option<&PageKind>,
     wanted: &Wanted<'_>,
     for_theme: bool,
 ) -> Result<Found, AnswerError>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
@@ -586,11 +646,12 @@ where
 }
 
 /// The step of `wanted` in the template hierarchy; `None` for a feed, and for an address of a theme's own.
-pub(crate) fn step_of<I, K, P, M>(
-    site: &SiteView<'_, I, K, P, M>,
+pub(crate) fn step_of<I, K, P, M, Q>(
+    site: &SiteView<'_, I, K, P, M, Q>,
     wanted: &Wanted<'_>,
 ) -> Result<Option<Step>, AnswerError>
 where
+    Q: Places,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup + InsertionMarkup,
@@ -600,9 +661,9 @@ where
 }
 
 /// What one page is made from.
-struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M> {
+struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M, Q: Places> {
     themes: &'a Themes<S, T, E>,
-    site: &'a SiteView<'a, I, K, P, M>,
+    site: &'a SiteView<'a, I, K, P, M, Q>,
     /// The value of the site.
     about: Value,
     /// The value of what was found.
@@ -619,8 +680,9 @@ struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M> {
     span: &'a tracing::Span,
 }
 
-impl<S, T, E, I, K, P, M> Page<'_, S, T, E, I, K, P, M>
+impl<S, T, E, I, K, P, M, Q> Page<'_, S, T, E, I, K, P, M, Q>
 where
+    Q: Places,
     S: Sandbox,
     T: ExtensionStates,
     E: TemplateEngine,
@@ -677,7 +739,16 @@ where
             states: &self.themes.states,
             metrics: self.site.metrics,
         };
-        let mut asking = Asking::new(self.site, theme.assets(), self.places.menus.as_ref());
+        let shown = match wanted {
+            Wanted::Page(Some(Paged {
+                target: Target::Item(id),
+                ..
+            })) => Some(id),
+            _ => None,
+        };
+        let theirs = Asker::Theme(self.places.menus.as_ref());
+        let asking = Asking::new(self.site, theirs, ShownItems::Page(shown));
+        let mut asking = OfTheme::new(asking, theme.assets());
         let now = self.themes.began.elapsed();
         let (judged, invocation) = invoke_judged(
             &ports,
@@ -685,7 +756,7 @@ where
             &call,
             &mut asking,
             now,
-            |result, asking| match &asking.failed {
+            |result, asking| match asking.asked.failed() {
                 Some(error) => Ok(Err(error.clone())),
                 None => self.judge(theme, result, asking, (route, kind)).map(Ok),
             },
@@ -713,7 +784,7 @@ where
         &self,
         theme: &ActiveTheme<S::Module, E::Templates>,
         result: &Invocation,
-        asking: &Asking<'_, I, K, P, M>,
+        asking: &OfTheme<'_, I, K, P, M, Q>,
         (route, kind): (String, Option<PageKind>),
     ) -> Result<(Shown, Of), String> {
         let says = |problem: AnswerProblem| problem.to_string();
@@ -849,7 +920,7 @@ where
     fn sendable(
         &self,
         made: String,
-        asking: &Asking<'_, I, K, P, M>,
+        asking: &OfTheme<'_, I, K, P, M, Q>,
     ) -> Result<(String, Option<Box<FeedSource>>), String> {
         let Some(feed) = &self.feed else {
             return Ok((made, None));
@@ -867,12 +938,12 @@ where
             .map_err(|fault| format!("the feed breaks a rule at {fault}"))
     }
 
-    /// The built-in page of `kind` with what was `found` and the entries of a `menu`, which is shown because of
+    /// The built-in page of `kind` with what was `found` and other values `beside` it, which is shown because of
     /// `why`. A `feed` is for one that plugins can add to.
     fn built_in(
         &self,
         kind: PageKind,
-        (found, menu, feed): (&Value, Option<&Value>, Option<Box<FeedSource>>),
+        (found, beside, feed): (&Value, Beside, Option<Box<FeedSource>>),
         why: WithoutTheme,
     ) -> Shown {
         let Some(pages) = &self.themes.built_in else {
@@ -880,7 +951,7 @@ where
                 reason: "there are no built-in pages".to_owned(),
             };
         };
-        let values = (found, &self.about, menu);
+        let values = (found, &self.about, beside);
         let zone = self.site.site.time_zone();
         pages
             .render(&self.themes.engine, self.site.metrics, &kind, values, zone)

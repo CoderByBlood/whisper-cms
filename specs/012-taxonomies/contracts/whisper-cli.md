@@ -1,5 +1,7 @@
 # CLI Contract: `whisper taxonomy list`, and taxonomies in `validate` and `rebuild-index`
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 ## `whisper taxonomy list`
 
 ```text
@@ -8,9 +10,9 @@ whisper taxonomy list [--settings FILE] [--site-dir DIR] [--repository DIR] [--a
 ```
 
 Options, the moment, the order of work, refusals, and exit statuses are those of `whisper content
-list` (specs/011-publishing-states/contracts/whisper-cli.md), with one more refusal: an index built
-with other taxonomy declarations or another default category (65, `other_taxonomies`, "the content
-index was built with other taxonomies; run `whisper rebuild-index`").
+list` (specs/011-publishing-states/contracts/whisper-cli.md). An index built with other taxonomy
+declarations or another default category is refused as built with another configuration (65,
+`other_configuration`; changed on 2026-12-18 by feature 13, before `other_taxonomies`).
 
 ### Human output
 
@@ -77,4 +79,4 @@ site.toml:12:1: reserved-name: `taxonomies.tags` is a built-in taxonomy
 ## `whisper rebuild-index`
 
 Unchanged options and statuses. The report gains `terms` (the number of terms indexed); the human
-form adds `N terms`. `schema_version` is 3.
+form adds `N terms`. `schema_version` rises, as with every change of the index's layout.

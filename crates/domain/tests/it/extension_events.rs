@@ -40,7 +40,7 @@ const FORBIDDEN: [&str; 7] = [
 #[test]
 fn every_event_has_its_name_number_and_family() {
     let numbers: Vec<_> = EventName::ALL.iter().map(|one| one.number()).collect();
-    assert_eq!(numbers, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 8, 9]);
     for one in EventName::ALL {
         assert_eq!(EventName::named(one.as_str()), Some(*one));
         assert_eq!(one.to_string(), one.as_str());
@@ -53,13 +53,14 @@ fn every_event_has_its_name_number_and_family() {
             )
         );
         assert!(one.shows().starts_with(char::is_lowercase));
-        assert_eq!(one.of_a_request(), one.needs().is_some());
+        let observes = one.needs() == Some(Capability::ObserveRequests);
+        assert_eq!(one.of_a_request(), observes);
     }
     let families: Vec<_> = EventName::ALL.iter().map(|one| one.family()).collect();
     assert_eq!(
         families,
         [
-            "request", "content", "response", "response", "system", "system"
+            "request", "content", "response", "response", "system", "system", "sitemap", "sitemap"
         ]
     );
     for none in ["", "request", "Request.Received", "init", "system.started "] {
@@ -78,7 +79,9 @@ fn each_event_is_handled_in_its_phase() {
             Phase::Propose,
             Phase::Finalize,
             Phase::System,
-            Phase::System
+            Phase::System,
+            Phase::Sitemap,
+            Phase::Sitemap
         ]
     );
 }
@@ -87,7 +90,11 @@ fn each_event_is_handled_in_its_phase() {
 fn request_time_events_need_observe_requests_and_system_events_nothing() {
     let needs: Vec<_> = EventName::ALL.iter().map(|one| one.needs()).collect();
     let observe = Some(Capability::ObserveRequests);
-    assert_eq!(needs, [observe, observe, observe, observe, None, None]);
+    let guide = Some(Capability::GuideCrawlers);
+    assert_eq!(
+        needs,
+        [observe, observe, observe, observe, None, None, guide, guide]
+    );
 }
 
 #[test]
@@ -285,85 +292,102 @@ fn each_phase_allows_its_calls() {
             (phase.as_str(), calls)
         })
         .collect();
-    assert_eq!(
-        allowed,
-        [
-            ("start", vec!["log.write", "settings.read"]),
-            ("observe", vec![]),
-            (
-                "propose",
-                vec![
-                    "log.write",
-                    "settings.read",
-                    "events.read",
-                    "response.propose",
-                    "script.propose",
-                    "plugin-events.emit",
-                    "services.call",
-                ]
-            ),
-            (
-                "answer",
-                vec![
-                    "log.write",
-                    "settings.read",
-                    "theme.request",
-                    "theme.found",
-                    "theme.asset",
-                    "theme.answer",
-                    "content.find",
-                    "content.read",
-                ]
-            ),
-            (
-                "endpoint",
-                vec![
-                    "log.write",
-                    "settings.read",
-                    "plugin-events.emit",
-                    "endpoint.request",
-                    "endpoint.message",
-                    "endpoint.answer",
-                    "services.call",
-                    "services.outcome",
-                    "services.content",
-                    "services-wait.wait",
-                ]
-            ),
-            (
-                "outcome",
-                vec![
-                    "log.write",
-                    "settings.read",
-                    "plugin-events.emit",
-                    "services.call",
-                    "services.outcome",
-                    "services.content",
-                ]
-            ),
-            ("apply", vec![]),
-            (
-                "finalize",
-                vec![
-                    "log.write",
-                    "settings.read",
-                    "events.read",
-                    "plugin-events.emit",
-                    "services.call"
-                ]
-            ),
-            (
-                "system",
-                vec![
-                    "log.write",
-                    "settings.read",
-                    "events.read",
-                    "plugin-events.emit",
-                    "services.call"
-                ]
-            ),
-        ]
-    );
+    assert_eq!(allowed, documented());
+}
+
+/// The table of the phases (specs/022-event-bus-phases research R6), with those of later features.
+fn documented() -> Vec<(&'static str, Vec<&'static str>)> {
+    vec![
+        ("start", vec!["log.write", "settings.read"]),
+        ("observe", vec![]),
+        (
+            "propose",
+            vec![
+                "log.write",
+                "settings.read",
+                "events.read",
+                "content.find",
+                "content.read",
+                "response.propose",
+                "script.propose",
+                "plugin-events.emit",
+                "services.call",
+            ],
+        ),
+        (
+            "answer",
+            vec![
+                "log.write",
+                "settings.read",
+                "theme.request",
+                "theme.found",
+                "theme.asset",
+                "theme.answer",
+                "content.find",
+                "content.read",
+            ],
+        ),
+        (
+            "endpoint",
+            vec![
+                "log.write",
+                "settings.read",
+                "content.find",
+                "content.read",
+                "plugin-events.emit",
+                "endpoint.request",
+                "endpoint.message",
+                "endpoint.answer",
+                "services.call",
+                "services.outcome",
+                "services.content",
+                "services-wait.wait",
+            ],
+        ),
+        (
+            "outcome",
+            vec![
+                "log.write",
+                "settings.read",
+                "plugin-events.emit",
+                "services.call",
+                "services.outcome",
+                "services.content",
+            ],
+        ),
+        ("apply", vec![]),
+        (
+            "finalize",
+            vec![
+                "log.write",
+                "settings.read",
+                "events.read",
+                "plugin-events.emit",
+                "services.call",
+            ],
+        ),
+        (
+            "system",
+            vec![
+                "log.write",
+                "settings.read",
+                "events.read",
+                "plugin-events.emit",
+                "services.call",
+            ],
+        ),
+        (
+            "sitemap",
+            vec![
+                "log.write",
+                "settings.read",
+                "events.read",
+                "content.find",
+                "content.read",
+                "sitemap.answer",
+            ],
+        ),
+    ]
 }
 
 /// Principle VI.1: only what the handler of an endpoint waits for may delay a visitor.

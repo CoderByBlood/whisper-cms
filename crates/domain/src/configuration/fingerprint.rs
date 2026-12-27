@@ -4,10 +4,9 @@ use std::fmt::{self, Write as _};
 
 use sha2::{Digest, Sha256};
 
-use super::FeedSettings;
-use super::SiteConfiguration;
+use super::{Discovery, FeedSettings, SiteConfiguration, SitemapSettings};
 use crate::address::Permalinks;
-use crate::content::ContentId;
+use crate::content::{ContentId, ContentKind, TaxonomySlug};
 use crate::ingress::RateLimit;
 
 /// Identifies a site configuration's values, whatever their formatting: comments, whitespace, key
@@ -149,6 +148,7 @@ impl SiteConfiguration {
             .into_iter()
             .chain(self.search_lines())
             .chain(self.feed_lines())
+            .chain(self.discovery_lines())
             .chain(self.extension_lines())
             .chain(declared)
             .chain(types)
@@ -224,6 +224,46 @@ impl SiteConfiguration {
             .into_iter()
             .filter(|(_, value)| value.is_some())
             .map(|(key, value)| (key.to_owned(), value))
+    }
+
+    /// The lines of what crawlers are told, only when they are not the defaults
+    /// (specs/038-sitemaps-discovery data-model.md).
+    fn discovery_lines(&self) -> impl Iterator<Item = (String, Option<String>)> {
+        let Discovery {
+            search_engines,
+            public,
+        } = self.discovery();
+        let SitemapSettings {
+            enabled,
+            without_types,
+            without_taxonomies,
+            authors,
+        } = self.sitemap();
+        let off = |on: &bool| (!on).then(|| "false".to_owned());
+        let list = |names: Vec<&str>| (!names.is_empty()).then(|| names.join(","));
+        let types = without_types.iter().map(ContentKind::folder).collect();
+        let taxonomies = without_taxonomies.iter().map(TaxonomySlug::as_str);
+        [
+            ("discovery.search_engines", off(search_engines)),
+            (
+                "discovery.public_environment",
+                public.as_ref().map(ToString::to_string),
+            ),
+            ("robots", self.crawler_lines()),
+            ("sitemap.enabled", off(enabled)),
+            ("sitemap.without_types", list(types)),
+            ("sitemap.without_taxonomies", list(taxonomies.collect())),
+            ("sitemap.authors", off(authors)),
+        ]
+        .into_iter()
+        .filter(|(_, value)| value.is_some())
+        .map(|(key, value)| (key.to_owned(), value))
+    }
+
+    /// What the owner says that crawlers may read, as robots.txt says it.
+    fn crawler_lines(&self) -> Option<String> {
+        let rules = self.crawlers();
+        (!rules.is_empty()).then(|| crate::discovery::robots(rules, &[], None).text)
     }
 
     /// The line of the rate limit, only when it is not the default one

@@ -119,6 +119,45 @@ fn target_specific_cfg_outside_the_core_is_allowed() {
 }
 
 #[test]
+fn state_that_changes_behind_a_shared_reference_is_a_finding_in_the_core() {
+    let cases = [
+        "use std::sync::{Arc, Mutex};\n",
+        "struct S(std::sync::RwLock<u8>);\n",
+        "struct S(std::sync::ReentrantLock<u8>);\n",
+        "use std::sync::Condvar as Bell;\n",
+        "struct S(std::cell::RefCell<u8>);\n",
+        "struct S(std::cell::Cell<u8>);\n",
+        "struct S(core::cell::UnsafeCell<u8>);\n",
+        "use std::sync::atomic::AtomicU64;\n",
+        "use std::sync::atomic::AtomicBool;\n",
+        "static mut COUNT: u8 = 0;\n",
+        "thread_local! { static COUNT: u8 = 0; }\n",
+    ];
+    for name in ["domain", "application"] {
+        for text in cases {
+            let path = format!("crates/{name}/src/lib.rs");
+            let expected = finding("shared state in the core", &format!("{path}:1"));
+            assert_eq!(source_findings(&path, text), [expected], "{text}");
+        }
+    }
+}
+
+#[test]
+fn shared_state_elsewhere_and_what_is_filled_once_is_allowed() {
+    let state = "use std::sync::Mutex;\n";
+    for path in [
+        "crates/adapter-x/src/lib.rs",
+        "crates/domain/tests/it/main.rs",
+    ] {
+        assert_eq!(source_findings(path, state), Vec::new(), "{path}");
+    }
+    let once = "use std::sync::{LazyLock, OnceLock};\nuse std::cell::OnceCell;\nstatic A: u8 = 1;\n\
+                struct Atomicity;\n";
+    let path = "crates/application/src/lib.rs";
+    assert_eq!(source_findings(path, once), Vec::new());
+}
+
+#[test]
 fn a_predicate_breaking_both_rules_gives_both_findings() {
     assert_eq!(
         source_findings(

@@ -83,6 +83,7 @@ fn at(store: &FakeIndexStore, request: &str, moment: Timestamp) -> String {
             let to = to.strip_prefix("https://example.com").unwrap();
             format!("{} {to}", if permanent { 301 } else { 302 })
         }
+        Resolution::File(file) => file.path(),
         Resolution::NotFound => "404".to_owned(),
     }
 }

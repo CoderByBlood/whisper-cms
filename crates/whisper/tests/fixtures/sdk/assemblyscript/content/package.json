@@ -1,0 +1,22 @@
+{
+  "name": "content",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Looks up published content in every phase that can.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/content",
+    "name": "Content",
+    "optional": [
+      "log",
+      "read-content"
+    ],
+    "endpoints": {
+      "ask": {
+        "description": "Answers with what a lookup gave.",
+        "method": "GET",
+        "path": "ask/{what}"
+      }
+    }
+  }
+}

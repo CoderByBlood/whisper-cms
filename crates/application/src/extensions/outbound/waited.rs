@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 use domain::policy::ExtensionId;
 use domain::service::{CallFailure, CallRefusal, Outcome, ServiceAnswer, ServiceCall};
 
-use super::{Outbound, Ready, ServiceCaller, Target, Turned, span_of};
+use super::{Calls, Outbound, Ready, ServiceCaller, Target, Turned, span_of};
+use crate::shared::Shared;
 
 /// Room for one call that its handler waits for. It is given back when this is dropped.
 #[derive(Debug)]
-pub struct Waited<'a> {
-    outbound: &'a Outbound,
+pub struct Waited<'a, L: Shared<Calls>> {
+    outbound: &'a Outbound<L>,
     /// The place of the plugin among the callers.
     at: usize,
     plugin: &'a ExtensionId,
@@ -20,7 +21,7 @@ pub struct Waited<'a> {
     call: Arc<ServiceCall>,
 }
 
-impl Outbound {
+impl<L: Shared<Calls>> Outbound<L> {
     /// Takes room for `call`, for which a handler of `plugin` waits, at `now`.
     ///
     /// # Errors
@@ -31,18 +32,19 @@ impl Outbound {
         plugin: &'a ExtensionId,
         call: ServiceCall,
         now: Instant,
-    ) -> Result<Waited<'a>, CallRefusal> {
+    ) -> Result<Waited<'a, L>, CallRefusal> {
         let (at, target) = self.target(plugin, &call)?;
         if !target.grant.wait() {
             return Err(CallRefusal::Service);
         }
-        let mut state = self.lock();
-        let (waits, stopped) = (state.waits, state.stopped);
-        let queue = state.queues.get_mut(at).filter(|_| !stopped);
-        let queue = queue.ok_or(CallRefusal::Room)?;
-        queue.room.wait(&self.shares, waits, call.held(), now)?;
-        state.waits += 1;
-        drop(state);
+        self.state.change(|state| {
+            let (waits, stopped) = (state.waits, state.stopped);
+            let queue = state.queues.get_mut(at).filter(|_| !stopped);
+            let queue = queue.ok_or(CallRefusal::Room)?;
+            queue.room.wait(&self.shares, waits, call.held(), now)?;
+            state.waits += 1;
+            Ok(())
+        })?;
         Ok(Waited {
             outbound: self,
             at,
@@ -53,7 +55,7 @@ impl Outbound {
     }
 }
 
-impl Waited<'_> {
+impl<L: Shared<Calls>> Waited<'_, L> {
     /// Lets `caller` make the call in `time` at most, and waits for what comes of it.
     pub fn outcome<V: ServiceCaller>(&self, caller: &V, time: Duration) -> Outcome {
         let span = span_of(self.plugin, &self.call);
@@ -76,10 +78,10 @@ impl Waited<'_> {
     ) -> Result<Outcome, CallFailure> {
         let target = self.target;
         let service = self.call.service();
-        let mut state = self.outbound.lock();
-        let (key, leave) = state.leave(self.at, service, &target.key, Instant::now())?;
-        let id = state.next_id();
-        drop(state);
+        let ((key, leave), id) = self.outbound.state.change(|state| {
+            let leave = state.leave(self.at, service, &target.key, Instant::now())?;
+            Ok((leave, state.next_id()))
+        })?;
         let (tell, told) = mpsc::channel();
         let ready = Ready {
             id,
@@ -113,11 +115,12 @@ impl Waited<'_> {
 /// How much later than it has to a [`ServiceCaller`] may say that the time is over.
 const LATE: Duration = Duration::from_millis(100);
 
-impl Drop for Waited<'_> {
+impl<L: Shared<Calls>> Drop for Waited<'_, L> {
     fn drop(&mut self) {
-        let mut state = self.outbound.lock();
-        state.waits -= 1;
-        let queue = state.queues.get_mut(self.at);
-        let _ = queue.map(|queue| queue.room.waited(self.call.held()));
+        self.outbound.state.change(|state| {
+            state.waits -= 1;
+            let queue = state.queues.get_mut(self.at);
+            let _ = queue.map(|queue| queue.room.waited(self.call.held()));
+        });
     }
 }

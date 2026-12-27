@@ -160,10 +160,12 @@ fn the_default_theme_shows_a_site_whose_theme_has_wrong_settings() {
         assert_eq!(page.status, 200);
         assert!(page.text().contains("Who we are"));
         assert_eq!(page.text().contains(mark), by_theme, "{}", page.text());
-        let warned = server
-            .log()
-            .contains("the site is shown on the built-in pages");
-        assert_eq!(warned, !by_theme, "{}", server.log());
+        let warning = "the site is shown on the built-in pages";
+        if by_theme {
+            assert!(!server.log().contains(warning), "{}", server.log());
+        } else {
+            server.log_with(&[warning]);
+        }
     }
 }
 

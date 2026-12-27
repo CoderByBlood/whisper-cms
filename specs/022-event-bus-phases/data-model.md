@@ -50,7 +50,8 @@ a declared type.
 | Field | Type | Constraints |
 |-------|------|-------------|
 | `work` | `u64` | 40,000,000 |
-| `time` | `Duration` | 50 ms |
+| `time` | `Duration` | 50 ms of processor time |
+| `clock` | `Duration` | 1 s by the clock, with every other plugin that the request calls (since AD-158) |
 
 `share(n) -> (u64, Duration)`: `(min(work / n, InvocationLimits::work), min(time / n, InvocationLimits::time))` (FR-014, FR-015).
 

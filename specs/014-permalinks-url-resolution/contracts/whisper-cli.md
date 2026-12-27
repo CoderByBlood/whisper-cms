@@ -1,5 +1,7 @@
 # CLI Contract: Permalinks and URL Resolution
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 ## `whisper validate` (changed)
 
 Checks `[permalinks]`, each type's `base` and `permalink`, and each taxonomy's `base` in
@@ -17,6 +19,8 @@ help:
 | `address-collision` | an item | `` `/category/news/` is also the archive of the category `news` `` |
 | `reserved-address` | an item | `` `/author/` is reserved for author archives (`permalinks.author_base`) `` |
 | `reserved-address` | an item | `` `/2026/12/` has the shape of a date archive `` |
+| `address-collision` | an item | `` `/search/` is also the search page (`search.base`) `` (feature 30) |
+| `reserved-address` | an item | `` `/feed/` is the address of a feed (`feeds.base`) `` (feature 31) |
 | `no-address` | a post | `` the post has no category and the site no default category, so `{category}` has no value `` |
 
 Exit statuses are unchanged.
@@ -62,6 +66,8 @@ JSON follows `docs/schemas/address-resolution.schema.json`:
 
 `target.type` is `item` (with `kind` and `path`), `term` (`taxonomy`, `path`), `listing`
 (`kind`), `date` (`kind`, `year`, and `month` and `day` when given), or `author` (`kind`, `name`).
+Later features added `search` (30), `feed` (`format`, and `of`, the target it belongs to; 31), and
+`file` (`file`: `sitemap`, `robots`, or `icon`; 38), which has no `page`.
 For `not_found`, `target`, `page`, and `address` are absent.
 
 Exit 0 for `found`, `redirect`, and `not_found`. Refusals, as `content list`: bad options (2);

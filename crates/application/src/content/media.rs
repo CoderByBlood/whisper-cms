@@ -93,7 +93,7 @@ fn named(value: &Value) -> Option<&str> {
 }
 
 /// The help for the medium in `node`, if it begins with `media:` for `library:`.
-pub(super) fn meant(node: &Node) -> Option<String> {
+pub(crate) fn meant(node: &Node) -> Option<String> {
     let (begins, rest) = named(&node.value)?.split_once(':')?;
     let meant = format!("library:{rest}");
     let is_one = begins.eq_ignore_ascii_case("media") && MediaReference::parse(&meant).is_ok();

@@ -345,7 +345,7 @@ where
     let ran = spawn_blocking(move || {
         let ran = inside.in_scope(|| {
             let asked = (asked, &mut place);
-            run(&visiting, &asks.wanted, request, asked, kind)
+            run(&visiting, &asks.wanted, (request, moment), asked, kind)
         });
         drop((place, taken));
         tell_held(&visiting.metrics, &visiting.endpoints.messages);
@@ -401,11 +401,11 @@ struct Kind {
     proven: bool,
 }
 
-/// Runs the phases of `request`, in which the handler is `asked`. Blocks.
-fn run<A, P: RequestPhases, C, M>(
+/// Runs the phases of `request`, which came at `moment`, in which the handler is `asked`. Blocks.
+fn run<A: Answers, P: RequestPhases, C, M>(
     site: &Site<A, P, C, M>,
     wanted: &Admitted,
-    request: RequestFacts,
+    (request, moment): (RequestFacts, Timestamp),
     (asked, place): (EndpointAsked, &mut TakenPlace),
     kind: Kind,
 ) -> ((Ended, Page), Option<Applied<P::State>>) {
@@ -417,15 +417,21 @@ fn run<A, P: RequestPhases, C, M>(
     };
     let observed = phases.observe(None, || (told, None));
     // Only pages can be elsewhere.
-    let (proposed, _) = phases.propose(observed);
+    let reading = site.answers.reading(None, moment);
+    let (proposed, _) = phases.propose(observed, &reading);
     let make = |outcome| match outcome {
         EndpointOutcome::Answered(answer) => of_plugin(answer, wanted, kind),
         EndpointOutcome::Failed { reason } => (Ended::Failed, site.failed(&reason)),
         EndpointOutcome::Quarantined { retry } => (Ended::Quarantined, pages::not_now(Some(retry))),
         EndpointOutcome::Busy => (Ended::Busy, pages::not_now(Some(SOON))),
     };
-    let (answered, (ended, mut page)) =
-        phases.endpoint(proposed, asked, place, make, |(_, page)| facts(page));
+    let (answered, (ended, mut page)) = phases.endpoint(
+        proposed,
+        asked,
+        place,
+        (make, |(_, page): &_| facts(page)),
+        &reading,
+    );
     let (applied, trace) = phases.apply(answered, Made::Endpoint);
     show(trace, page.headers_mut());
     ((ended, page), Some(applied))

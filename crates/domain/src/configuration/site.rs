@@ -3,13 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::{FeedSettings, InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
+use super::{
+    CrawlerRules, Discovery, FeedSettings, InvalidValue, KeptOut, NoPublic, SETTINGS_SCHEMA,
+    SITE_SCHEMA, SitemapSettings,
+};
 use crate::address::{Address, Addresses, Permalinks};
 use crate::content::{ContentKind, ContentTypes, Taxonomies};
+use crate::discovery::DiscoveryFiles;
 use crate::extension::{MANIFEST_SCHEMA, PluginOrder};
 use crate::html::PermittedHtml;
 use crate::ingress::{CorsRules, RateLimit};
-use crate::media::LibrarySources;
+use crate::media::{LibrarySources, MediaReference};
 use crate::menu::Menus;
 use crate::policy::ExtensionId;
 use crate::redirect::Redirects;
@@ -448,6 +452,22 @@ impl Environments {
             .find(|(name, _)| name.as_str() == environment)
             .map(|(_, branch)| branch)
     }
+
+    /// The one environment that search engines may list: the one that the site has `named`, or else
+    /// `production`, or else the only one there is (specs/038-sitemaps-discovery FR-015).
+    ///
+    /// # Errors
+    ///
+    /// [`NoPublic::Unknown`] when the site does not have the one named, and [`NoPublic::Unclear`] when
+    /// there are several and none is known to be it.
+    pub fn public(&self, named: Option<&EnvironmentName>) -> Result<&EnvironmentName, NoPublic> {
+        let of = |wanted: &str| self.0.keys().find(|name| name.as_str() == wanted);
+        let only = || self.0.keys().next().filter(|_| self.0.len() == 1);
+        match named {
+            Some(named) => of(named.as_str()).ok_or(NoPublic::Unknown),
+            None => of("production").or_else(only).ok_or(NoPublic::Unclear),
+        }
+    }
 }
 
 /// A site's shared, versioned configuration (data-model.md "Site configuration").
@@ -470,9 +490,13 @@ pub struct SiteConfiguration {
     language: Option<Language>,
     search_leaves_out: BTreeSet<ContentKind>,
     feeds: FeedSettings,
+    discovery: Discovery,
+    sitemap: SitemapSettings,
+    crawlers: CrawlerRules,
     menus: Menus,
     regions: Regions,
     library: LibrarySources,
+    icon: Option<MediaReference>,
 }
 
 impl SiteConfiguration {
@@ -504,9 +528,13 @@ impl SiteConfiguration {
             language: None,
             search_leaves_out: BTreeSet::new(),
             feeds: FeedSettings::default(),
+            discovery: Discovery::default(),
+            sitemap: SitemapSettings::default(),
+            crawlers: CrawlerRules::default(),
             menus: Menus::default(),
             regions: Regions::default(),
             library: LibrarySources::default(),
+            icon: None,
         }
     }
 
@@ -643,6 +671,87 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn feeds(&self) -> &FeedSettings {
         &self.feeds
+    }
+
+    /// The same configuration, which search engines may list as `discovery` says
+    /// (specs/038-sitemaps-discovery data-model.md).
+    #[must_use]
+    pub fn with_discovery(self, discovery: Discovery) -> Self {
+        Self { discovery, ..self }
+    }
+
+    /// Whether search engines may list the site, and the environment it names for them.
+    #[must_use]
+    pub const fn discovery(&self) -> &Discovery {
+        &self.discovery
+    }
+
+    /// The one environment that search engines may list, whether they may list anything or not.
+    ///
+    /// # Errors
+    ///
+    /// As [`Environments::public`].
+    pub fn public_environment(&self) -> Result<&EnvironmentName, NoPublic> {
+        self.environments.public(self.discovery.public.as_ref())
+    }
+
+    /// Why search engines are asked not to list what a server of `environment` answers; `None` when they
+    /// may (specs/038-sitemaps-discovery FR-014, FR-015).
+    #[must_use]
+    pub fn kept_out(&self, environment: &EnvironmentName) -> Option<KeptOut> {
+        if !self.discovery.search_engines {
+            Some(KeptOut::Setting)
+        } else if self.public_environment() == Ok(environment) {
+            None
+        } else {
+            Some(KeptOut::Environment)
+        }
+    }
+
+    /// Which files for crawlers and browsers the site has, in whatever environment.
+    #[must_use]
+    pub fn discovery_files(&self) -> DiscoveryFiles {
+        DiscoveryFiles {
+            sitemap: self.sitemap.enabled,
+            top_of_host: self.base_address.path() == "/",
+            icon: self.icon.is_some(),
+        }
+    }
+
+    /// The same configuration, whose icon is `icon` (specs/038-sitemaps-discovery FR-024).
+    #[must_use]
+    pub fn with_icon(self, icon: Option<MediaReference>) -> Self {
+        Self { icon, ..self }
+    }
+
+    /// The picture that stands for the site.
+    #[must_use]
+    pub const fn icon(&self) -> Option<&MediaReference> {
+        self.icon.as_ref()
+    }
+
+    /// The same configuration, whose robots.txt has these rules (specs/038-sitemaps-discovery FR-011).
+    #[must_use]
+    pub fn with_crawlers(self, crawlers: CrawlerRules) -> Self {
+        Self { crawlers, ..self }
+    }
+
+    /// What the owner says that crawlers may read.
+    #[must_use]
+    pub const fn crawlers(&self) -> &CrawlerRules {
+        &self.crawlers
+    }
+
+    /// The same configuration, whose sitemap has what `sitemap` says.
+    #[must_use]
+    pub fn with_sitemap(self, sitemap: SitemapSettings) -> Self {
+        Self { sitemap, ..self }
+    }
+
+    /// What the sitemap has.
+    #[must_use]
+    pub const fn sitemap(&self) -> &SitemapSettings {
+        &self.sitemap
     }
 
     /// The same configuration with `menus` (specs/034-navigation-menus data-model.md).

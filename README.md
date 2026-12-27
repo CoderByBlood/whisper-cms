@@ -48,11 +48,17 @@ a specification, becomes a plan, then tasks, then code.
 | `docs/guide/usage.md` | Using the `whisper` commands, from creating a site to serving it. |
 | `docs/guide/configuration.md` | The site configuration and local instance settings: schemas, custom taxonomies, content types, and fields, permalinks, locations, and problem codes. |
 | `docs/guide/content.md` | Posts, pages, and custom content types: folders, both front matter formats, fields and custom fields, dates, the page hierarchy, taxonomies and their terms, limits, and problem codes. |
+| `docs/guide/components.md` | Components and patterns in the text of posts: using them, offering them in a plugin, and showing them in a theme. |
 | `docs/guide/https.md` | Certificates that the server obtains, those of your own, and servers behind a proxy. |
 | `docs/guide/secrets.md` | The secrets store, where its protection key comes from, the `whisper secret` commands, backup, and exit statuses. |
 | `docs/guide/policy.md` | Identities, roles, the action catalogue, Cedar policies, grants of extensions, and the policy files' problem codes. |
 | `docs/guide/extensions.md` | Installing, writing, testing, and publishing plugins, with the manifest, the sandbox, and the host interface. |
 | `docs/guide/default-theme.md` | The theme that comes with WhisperCMS: a new site, a page at its front, and whom the site trusts. |
+| `docs/guide/menus.md` | Making menus for a site, and showing them in a theme. |
+| `docs/guide/media.md` | Pictures, galleries, and files to download, from the site or a service. |
+| `docs/guide/discovery.md` | The sitemap, `robots.txt`, keeping a site out of search results, and the icon. |
+| `docs/guide/widgets.md` | Placing widgets beside the content, showing them in a theme, and offering them in a plugin. |
+| `docs/guide/child-themes.md` | Changing some parts of another theme, without code. |
 | `docs/guide/themes.md` | Choosing, writing, and testing a theme. |
 | `docs/guide/templates.md` | The language of a theme's templates. |
 | `docs/schemas/` | JSON Schemas of what commands print with `--format json`: serving, addresses, redirects, rendered content, content types, and reports and tests of extensions and themes. |
@@ -64,7 +70,7 @@ a specification, becomes a plan, then tasks, then code.
 | `docs/diagrams/` | Rendered SVGs — generated, never edited by hand. |
 | `crates/` | The Cargo workspace, listed below. |
 | `sdk/assemblyscript/` | The extension SDK for AssemblyScript. |
-| `package.json`, `index.ts`, `endpoint.ts`, `entry.ts` | What makes this repository installable as the npm package `@whispercms/sdk`. |
+| `package.json`, `index.ts`, `endpoint.ts`, `entry.ts`, `service.ts`, `sitemap.ts` | What makes this repository installable as the npm package `@whispercms/sdk`. |
 | `allowlist.toml`, `deny.toml` | Reviewed `dyn` and `unsafe` uses, and the dependency policy. |
 | `benchmark-explanations.toml` | Why a benchmark costs more than it did. |
 | `scripts/` | Documentation and project tooling. |
@@ -80,6 +86,7 @@ a specification, becomes a plan, then tasks, then code.
 | `adapter-http` | The web server. |
 | `adapter-index` | The content index. |
 | `adapter-markup` | Turns Markdown into safe HTML. |
+| `adapter-outbound` | Calls services for plugins, through a proxy if there is one. |
 | `adapter-policy` | Evaluates policy with Cedar. |
 | `adapter-sandbox` | Runs extensions in WebAssembly sandboxes. |
 | `adapter-secrets` | The encrypted secrets store. |

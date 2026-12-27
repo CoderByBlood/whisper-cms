@@ -66,7 +66,7 @@ Quality
 |  | Ensure error transparency. | 100 % of recoverable errors produce actionable messages. | Manual and automated UI tests. |
 |  | Keep model access under administrator control. | 100 % of model capabilities granted only after explicit confirmation. | Automated UI tests + manifest audit. |
 |  | Make administration accessible. | Admin clients and the default theme meet WCAG 2.2 AA. | Automated accessibility checks + manual audit with assistive technologies. |
-|  | Localize administration. | Admin client UI fully localizable, including right-to-left layouts; extension SDK supports translatable strings. Multilingual content remains out of core scope. | Automated UI tests in a right-to-left locale + pseudo-localization. |
+|  | Localize administration. | Admin client UI fully localizable, including right-to-left layouts (feature 44); extension SDK offers translatable strings (feature 53). Multilingual content remains out of core scope. | Automated UI tests in a right-to-left locale + pseudo-localization. |
 | **DX** | Provide type-safe extension API. | 0 runtime panics caused by plugin API misuse. | Compile-time checks in both SDKs (misuse is a compile error or a typed result) + integration tests of built plugins. |
 |  | Support fast feedback loop. | `cargo test` completes in < 60 s on dev hardware. | CI metrics. |
 |  | Verify every line through contracts. | 100 % line, region, and function coverage reached only through contract tests; no exclusions. | Merged CI coverage across the platform matrix + scheduled mutation testing. |
@@ -75,14 +75,15 @@ Quality
 |  | Make agent work traceable. | 100 % of agent tasks record trigger, model interactions, change proposals, and outcome. | Integration tests on agent traces. |
 
 ## 10.4 Quality Scenarios
+Scenarios about agents, models, change proposals, and updates while a server runs are for planned parts ([5.1](05_building_block_view.md#planned-parts)), and are met with their features.
 
 ### 10.4.1 Safety Scenarios
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
 | **S-01** | Malicious plugin attempts to leave its sandbox. | No module has a way to files, the network, or other memory; a use of a capability that is not granted is denied and logged; the site continues serving requests (AD-077, AD-079). Tests with modules made to break out on every platform, and a million random ones in the timing test. |
-| **S-02** | Admin modifies core settings incorrectly. | Validation fails; transaction rolled back; invalid commit rejected by Git hook. |
+| **S-02** | Admin modifies core settings incorrectly. | `whisper validate` reports every mistake with its line. If such a commit reaches a server anyway, it does not start on it, and exits with status 78 before it listens. A commit whose signer may not change the settings is never served. |
 | **S-03** | A request with a missing, repeated, or malformed header, a method that is not offered, or too large an address, head, or body reaches the server. | The ingress controller refuses it with its own status before anything is looked up for it: the contract tests' fake site is asked for nothing (AD-068). |
-| **S-04** | Unauthorized theme attempts privileged API. | Policy check denies action; incident recorded. |
+| **S-04** | Unauthorized theme attempts privileged API. | It has only the functions of the capabilities that its manifest requests and the policy grants. Any other call is denied, counted in `whisper.extension.denials`, and logged (AD-079). |
 | **S-05** | Request-path handler attempts a model request. | Model gateway is not available on the request path; request denied and logged; response completes without model interaction. |
 | **S-06** | Agent requests a model without a granted model capability. | Model gateway denies the request; incident recorded; no credentials exposed. |
 | **S-07** | Model output leads an agent to propose a change outside its extension's capabilities. | Model output treated as untrusted; core rejects the change proposal on schema, capability, and policy checks; nothing is applied; failure logged. |
@@ -108,9 +109,9 @@ Quality
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
 | **P-01** | Site receives 100 concurrent visitors. | Async non-blocking handlers maintain < 50 ms p95 latency. |
-| **P-02** | Plugin emits heavy computation. | It is stopped after 20 million units of work or 100 ms (AD-078), or sooner when it handles a request's event and its share of the request's budget is used up (AD-081); while extensions attack, 95 % of requests are answered in under 50 ms (timing test). |
+| **P-02** | Plugin emits heavy computation. | It is stopped after 20 million units of work or 100 ms of processor time (AD-078, AD-158), or sooner when it handles a request's event and its share of the request's budget is used up (AD-081); while extensions attack, 95 % of requests are answered in under 50 ms (timing test). |
 | **P-03** | Idle instance with no traffic. | Memory footprint < 50 MB without extensions, and at most 1.5 times its module and 100 KB more for each loaded one of ordinary code; CPU near 0 %. |
-| **P-04** | Large content rebuild (10 000 pages). | Batched content-index updates + incremental Git commits complete within 60 s. |
+| **P-04** | Large content rebuild (10 000 pages). | `whisper rebuild-index` replaces the index in one step, within 60 s (the index timing test). It writes nothing to Git. |
 | **P-05** | Agent task is slow, or the model endpoint is unavailable, while the site serves traffic. | No request waits on the task; p95 latency stays < 50 ms; task ends within its budget and the failure is logged. |
 | **P-06** | No agentic extension is installed. | Agent runtime and model gateway stay idle; overhead stays within the target for zero-cost optional features. |
 | **P-07** | A commit changes site configuration while the site serves traffic. | A new instance starts on the commit; traffic switches only once it is ready; p95 latency stays within target and the running instance's configuration never changes. |
@@ -124,12 +125,12 @@ Quality
 | **P-15** | A million visitors with different addresses each send a request. | The server's memory grows by at most 16 MB (the same timing test; AD-069). |
 | **P-16** | 50 visitors at a time read a site of 10,000 posts over HTTPS, with HTTP/1.1 or HTTP/2. | 95 % of answers take under 50 ms, and an idle server takes under 50 MB (the timing test of HTTPS). |
 | **P-17** | A visitor attacks over HTTP/2: rapid cancelling, endless headers, floods of frames, or unread answers. | The others' answers still take under 50 ms for 95 %, and memory grows by at most 16 MB (the same timing test; AD-071). |
-| **P-18** | 20 plugins handle every request's events. | Handlers that use all they may delay an answer by at most 50 ms, the budget of a request; handlers that do nothing add at most 2 ms; without subscriptions, events cost under 2 % (AD-081; the timing test `events_timing` and the benchmark `extensions/dispatch`). |
+| **P-18** | 20 plugins handle every request's events. | Handlers that use all they may take at most 50 ms of processor time, the budget of a request, and at most 1 s by the clock on a busy computer (AD-158); handlers that do nothing add at most 2 ms; without subscriptions, events cost under 2 % (AD-081; the timing test `events_timing` and the benchmark `extensions/dispatch`). |
 | **P-19** | A theme renders an ordinary post page, or a template tries to do endless work or write an endless page. | The page renders in under 1 ms at the 95th percentile, in at most four times the instructions that the same page written by hand in Rust takes; a template that would do more work or write more than 8 MiB is stopped within 100 ms and takes at most 8 MiB more memory (AD-084; `templates_timing`, the benchmarks `templates/render` and `templates/by-hand`). |
 | **P-20** | 50 visitors at a time ask for the pages of a theme that looks up other content for each. | 95 % are answered in under 50 ms, handler, lookups, and rendering included (`theme_timing`). |
 | **P-21** | The active theme fails for every request, or loops. | Visitors get the built-in pages, 95 % of them in under 50 ms; once the theme is in quarantine it costs nothing more. Media, redirects, and plugins are not held up (AD-096; `theme_timing`). |
 | **P-22** | 20 plugins propose a header and a notice for every page. | The answer takes at most 5 ms longer than without plugins. Plugins that propose nothing cost no more than plugins that only watch (AD-097; `proposals_timing`). |
-| **P-23** | A plugin emits an event of 1 KB for every request, and 20 plugins listen. | 95 % of requests take at most 3 ms longer than without them. No request waits more than 50 ms for handlers, whatever plugins emit. Without events of plugins, an answer costs what it did before (AD-104; `plugin_events_timing`, benchmark `extensions/emit`). |
+| **P-23** | A plugin emits an event of 1 KB for every request, and 20 plugins listen. | 95 % of requests take at most 3 ms longer than without them. No request spends more than 50 ms of processor time on handlers, whatever plugins emit. Without events of plugins, an answer costs what it did before (AD-104; `plugin_events_timing`, benchmark `extensions/emit`). |
 | **P-24** | 50 callers at a time send messages of 10 KB to an endpoint; then 100 callers send as slowly as they can, to handlers that never end or crash. | 95 % of the answers to the first take less than 50 ms. During the second, 95 % of the pages do, and none fails (AD-106; `endpoints_timing`). A site without endpoints is as fast as before (benchmarks `serving/request` and `serving/endpoint`). |
 | **P-25** | 50 visitors at a time search a site of 10,000 posts of 10 KB; then ten of them send the costliest searches without a pause. | 95 % of the searches take under 50 ms, and the costliest under 200 ms. Beside costly searches, 95 % of the pages take under 50 ms (AD-122; `search_timing`). A site without a search costs what it did before (benchmarks). |
 | **P-26** | 50 readers at a time ask for the feeds of a site, those of the theme with additions of plugins among them, while visitors read pages. | 95 % of the feeds and 95 % of the pages take under 50 ms (AD-129; `feeds_timing`, benchmark `serving/feed`). A site without feeds costs what it did before. |
@@ -139,6 +140,8 @@ Quality
 | **P-30** | A site with 10,000 posts has one widget of each kind on every page, and 50 visitors ask at the same time. | 95 % of the pages are answered within 50 ms (AD-143; `regions_timing`). A site without widgets costs what it did before (benchmarks). |
 | **P-31** | Every one of 10,000 posts has five components, and 50 visitors ask at the same time, through built-in pages and through a theme with a form for each. | 95 % of the pages are answered within 50 ms (AD-147; `components_timing`, benchmark `rendering/components`). A site without components costs what it did before (benchmarks). |
 | **P-32** | Every one of 10,000 posts has 20 pictures, of the site and of a service, and 50 visitors ask at the same time. | 95 % of the pages are answered within 50 ms, and nothing asks the service (AD-150, AD-152; `media_timing`, benchmark `rendering/pictures`). A site of 10,000 posts with 50,000 files in `media/` is validated in at most 10 % more time than before (`media_timing`). |
+| **P-33** | 50 crawlers read the sitemap of a site with 10,000 posts at the same time. | 95 % of the files are answered within 50 ms, and so are the pages of others meanwhile. With 100,000 items the server keeps nothing of it in memory between requests, and 50 crawlers at once add at most 10 MB (AD-153; `sitemap_timing`, benchmark `serving/sitemap`). |
+| **P-34** | A plugin reads the item of every page and proposes a description and a preview, and 50 visitors ask at the same time; another reads each of 10,000 items to filter the sitemap. | 95 % of the pages are answered within 50 ms, also while the sitemap is written. It is ready within a minute, and the server starts no later (AD-155, AD-157; `plugin_content_timing`, benchmark `plugins/content`). |
 
 ### 10.4.3 User Experience Scenarios
 | ID | Scenario | Response / Mechanism |
@@ -159,6 +162,8 @@ Quality
 | **U-14** | A plugin is removed whose components stand in many posts, and is installed again. | Visitors read every word that stands inside them, and no tag. `whisper validate` names the posts. Afterwards the components are back without a change of content (AD-146; `component_gone`). |
 | **U-15** | The plugin is taken away that provides the media of 200 posts, and is installed again. | Visitors read every word, and the text of each picture. `whisper validate` says which library cannot be used and how many items use it. Afterwards every medium is back without a change of content (AD-150; `library_pages`). |
 | **U-16** | An author publishes a picture without a text. | `whisper validate` names the file, the line, and the column, and the commit is not served (AD-151; `media_mistakes`). |
+| **U-17** | An owner serves the environment `staging`. | Every answer asks search engines to stay away, and there is no sitemap, without any setting. The server says so at its start, with the reason (AD-154; `kept_out`). |
+| **U-18** | A plugin that filters the sitemap fails. | The sitemap has no decision of it, and is complete otherwise. The log names the plugin, and it is asked again when something changes (AD-155; `sitemap_plugins`). |
 
 ### 10.4.4 Developer Experience Scenarios
 | ID | Scenario | Response / Mechanism |

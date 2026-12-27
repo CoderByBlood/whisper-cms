@@ -15,7 +15,7 @@ license = "Apache-2.0"
 homepage = "https://acme.example/gallery"
 ```
 
-Settings and rules: [data-model.md](../data-model.md), *Manifest*. An unknown setting is refused with a suggestion. `capabilities`, `events`, `routes`, `configuration`, and `agents` are refused with `not-supported-yet`.
+Settings and rules: [data-model.md](../data-model.md), *Manifest*. An unknown setting is refused with a suggestion. `agents` is refused with `not-supported-yet`. (`capabilities`, `events`, `routes`, and settings were refused as well until features 21, 22, 25, and 29 brought them, from 2026-12-20 to 2026-12-24.)
 
 `docs/guide/extensions.md` has the table of settings, and a test compares it with the schema.
 

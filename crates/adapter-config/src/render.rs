@@ -4,14 +4,15 @@ use domain::address::Permalinks;
 use domain::media::LibrarySources;
 use domain::menu::{Entry, MenuTarget, Menus};
 use domain::widget::{Heading, Kind, Regions, Widget};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
 use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA};
 use application::policy::Identities;
 use domain::configuration::{
-    FeedSettings, InstanceSettings, KeySourceSettings, OutboundSettings, RepositorySource,
-    ServerSettings, SiteConfiguration,
+    CrawlerPath, CrawlerRules, Discovery, FeedSettings, InstanceSettings, KeySourceSettings,
+    OutboundSettings, RepositorySource, ServerSettings, SiteConfiguration, SitemapSettings,
 };
 use domain::content::{ContentId, ContentKind, ContentTypes, FieldDeclaration, FieldValue};
 use domain::html::PermittedHtml;
@@ -77,6 +78,7 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     comment(&mut text, SITE_SCHEMA, "site.theme");
     text.push_str(&theme);
     text.push('\n');
+    icon_line(&mut text, site);
     plugin_order(&mut text, site);
     comment(&mut text, SITE_SCHEMA, "environments");
     text.push_str("[environments]\n");
@@ -113,6 +115,9 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     permalinks_table(&mut text, site);
     search_table(&mut text, site);
     feeds_table(&mut text, site);
+    discovery_table(&mut text, site.discovery());
+    sitemap_table(&mut text, site.sitemap());
+    robots_tables(&mut text, site.crawlers());
     front_page_table(&mut text, site);
     menu_tables(&mut text, site.menus());
     region_tables(&mut text, site.regions());
@@ -122,6 +127,14 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     rate_limit_table(&mut text, site.rate_limit());
     cors_tables(&mut text, site);
     text
+}
+
+/// Appends the setting `site.icon`, or an example, commented out.
+fn icon_line(text: &mut String, site: &SiteConfiguration) {
+    comment(text, SITE_SCHEMA, "site.icon");
+    let icon = site.icon().map(ToString::to_string);
+    let (mark, icon) = { icon.as_deref() }.map_or(("# ", "icon.png"), |own| ("", own));
+    let _ = writeln!(text, "{mark}icon = {}", quote(icon));
 }
 
 /// Appends the order of the plugins, or an example of one.
@@ -262,6 +275,93 @@ fn feeds_table(text: &mut String, site: &SiteConfiguration) {
     ] {
         comment(text, SITE_SCHEMA, &format!("feeds.{name}"));
         let _ = writeln!(text, "{prefix}{name} = {value}");
+    }
+}
+
+/// Appends the `[discovery]` table with every setting of `discovery`, commented out when all are the
+/// defaults, with an example of an environment when it names none.
+fn discovery_table(text: &mut String, discovery: &Discovery) {
+    let whole = if *discovery == Discovery::default() {
+        "# "
+    } else {
+        ""
+    };
+    let (named, public) = discovery
+        .public
+        .as_ref()
+        .map_or(("# ", "production"), |public| ("", public.as_str()));
+    let _ = write!(
+        text,
+        "\n# What search engines may list.\n{whole}[discovery]\n"
+    );
+    comment(text, SITE_SCHEMA, "discovery.search_engines");
+    let _ = writeln!(text, "{whole}search_engines = {}", discovery.search_engines);
+    comment(text, SITE_SCHEMA, "discovery.public_environment");
+    let _ = writeln!(text, "{named}public_environment = {}", quote(public));
+}
+
+/// Appends the `[sitemap]` table with every setting of `sitemap`, commented out when all are the
+/// defaults.
+fn sitemap_table(text: &mut String, sitemap: &SitemapSettings) {
+    let prefix = if *sitemap == SitemapSettings::default() {
+        "# "
+    } else {
+        ""
+    };
+    let list = |names: Vec<String>| format!("[{}]", names.join(", "));
+    let types = sitemap.without_types.iter();
+    let types = types.map(|kind| quote(kind.folder())).collect();
+    let taxonomies = sitemap.without_taxonomies.iter();
+    let taxonomies = taxonomies.map(|slug| quote(slug.as_str())).collect();
+    let _ = write!(
+        text,
+        "\n# The addresses that search engines get.\n{prefix}[sitemap]\n"
+    );
+    for (name, value) in [
+        ("enabled", sitemap.enabled.to_string()),
+        ("without_types", list(types)),
+        ("without_taxonomies", list(taxonomies)),
+        ("authors", sitemap.authors.to_string()),
+    ] {
+        comment(text, SITE_SCHEMA, &format!("sitemap.{name}"));
+        let _ = writeln!(text, "{prefix}{name} = {value}");
+    }
+}
+
+/// Appends the `[robots]` table with the `rules` for all crawlers, and a table for each crawler with its own, or
+/// examples, commented out.
+fn robots_tables(text: &mut String, rules: &CrawlerRules) {
+    let all = rules.all();
+    let _ = write!(
+        text,
+        "\n# What crawlers may read, for robots.txt.\n{}[robots]\n",
+        if rules.is_empty() { "# " } else { "" }
+    );
+    for (name, paths, example) in [
+        ("disallow", all.disallow(), "/drafts/"),
+        ("allow", all.allow(), "/drafts/open/"),
+    ] {
+        comment(text, SITE_SCHEMA, &format!("robots.{name}"));
+        paths_line(text, name, paths, Some(example));
+    }
+    comment(text, SITE_SCHEMA, "robots.crawlers");
+    if rules.named().is_empty() {
+        text.push_str("# [robots.crawlers.GPTBot]\n# disallow = [\"/\"]\n");
+    }
+    for (crawler, rules) in rules.named() {
+        let _ = writeln!(text, "[robots.crawlers.{crawler}]");
+        paths_line(text, "disallow", rules.disallow(), None);
+        paths_line(text, "allow", rules.allow(), None);
+    }
+}
+
+/// Appends the list `name` of `paths`; when it is empty the `example`, commented out, if there is one.
+fn paths_line(text: &mut String, name: &str, paths: &BTreeSet<CrawlerPath>, example: Option<&str>) {
+    let own: Vec<_> = paths.iter().map(|path| quote(path.as_str())).collect();
+    if !own.is_empty() {
+        let _ = writeln!(text, "{name} = [{}]", own.join(", "));
+    } else if let Some(example) = example {
+        let _ = writeln!(text, "# {name} = [{}]", quote(example));
     }
 }
 

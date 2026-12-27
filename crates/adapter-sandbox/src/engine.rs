@@ -2,16 +2,19 @@
 //! (specs/021-extension-sandbox-host/research.md R1 to R5).
 
 use std::fmt;
+use std::num::NonZero;
 use std::sync::Arc;
+use std::thread::available_parallelism;
 use std::time::Instant;
 
-use application::extensions::{Call, Invocation, Sandbox, SandboxError, Surroundings};
+use application::extensions::{Call, Invocation, Sandbox, SandboxError, Spent, Surroundings};
 use domain::extension::{Access, Ending, InvocationLimits};
 use wasmi::{
     CompilationMode, Config, CustomFuelCosts, Engine, Error, Func, Module, OperatorCost, Store,
     TypedResumableCall, Val, WasmParams,
 };
 
+use crate::clock::Clock;
 use crate::host::{Host, TAKEN, link};
 use crate::offer::{Offered, Wanted, wanted};
 use crate::places::{Held, Places};
@@ -27,16 +30,23 @@ pub struct WasmSandbox {
 }
 
 impl Default for WasmSandbox {
-    /// A sandbox with the limits of servers.
+    /// A sandbox with the limits of servers. No more run in it at once than there are processors: others
+    /// would only take turns with them, and the engine's locks keep a processor busy while who holds one
+    /// is paused.
     fn default() -> Self {
-        Self::new(InvocationLimits::STANDARD)
+        let limits = InvocationLimits::STANDARD;
+        let processors = available_parallelism().map_or(1, NonZero::get);
+        Self {
+            places: Places::new(limits.at_once.min(processors)),
+            limits,
+        }
     }
 }
 
 impl WasmSandbox {
     /// A sandbox with `limits`.
     #[must_use]
-    pub const fn new(limits: InvocationLimits) -> Self {
+    pub fn new(limits: InvocationLimits) -> Self {
         Self {
             places: Places::new(limits.at_once),
             limits,
@@ -55,18 +65,21 @@ pub struct PreparedModule {
     wanted: Arc<[Wanted]>,
     /// Whether it asks for the functions of each of [`GROUPS`], which cost every invocation if they are
     /// offered.
-    asks: [bool; 6],
+    asks: [bool; 8],
 }
 
 /// The modules of functions that are only offered to a module that asks for them: those of themes, those
-/// that propose, that which emits, those of endpoints, those of services, and that which reads settings. [`Run::play`] offers them in this order.
-const GROUPS: [&[&str]; 6] = [
+/// that look for content, those that propose, that which emits, those of endpoints, those of services, that which reads settings, and that which decides about
+/// the sitemap. [`Run::play`] offers them in this order.
+const GROUPS: [&[&str]; 8] = [
     &crate::theme::MODULES,
+    &crate::content::MODULES,
     &crate::proposals::MODULES,
     &crate::events::MODULES,
     &crate::endpoint::MODULES,
     &crate::services::MODULES,
     &crate::settings::MODULES,
+    &crate::sitemap::MODULES,
 ];
 
 impl fmt::Debug for PreparedModule {
@@ -106,21 +119,31 @@ impl Sandbox for WasmSandbox {
         surroundings: &mut impl Surroundings,
     ) -> Invocation {
         let time = call.time.min(self.limits.time);
+        let clock = surroundings.clock().min(self.limits.clock);
         let began = Instant::now();
-        let deadline = began + time;
-        let Some(place) = self.places.hold(deadline) else {
-            return Invocation::ended(Ending::Busy);
+        let place = match self.places.within(began, clock) {
+            Ok(place) => place,
+            Err(ending) => {
+                let clock = began.elapsed();
+                return Invocation {
+                    spent: Spent {
+                        clock,
+                        ..Spent::default()
+                    },
+                    ..Invocation::ended(ending)
+                };
+            }
         };
+        let clock = Clock::new(began, time, clock);
         let budget = call.work.min(self.limits.work);
         let mut run = Run {
             store: Store::new(
                 &module.engine,
-                Host::new(self.limits, (call, access), surroundings, deadline),
+                Host::new(self.limits, (call, access), surroundings, clock),
             ),
             portion: portion(&self.limits, budget),
             budget,
             rest: budget,
-            last_look: began + time.saturating_sub(time / RESERVE),
             place,
         };
         let ending = run.play(module, call, access);
@@ -129,6 +152,7 @@ impl Sandbox for WasmSandbox {
         Invocation {
             ending,
             work,
+            spent: host.clock.spent(),
             lines: host.lines,
             lines_left_out: host.lines_left_out,
             denied: host.denied,
@@ -141,10 +165,6 @@ impl Sandbox for WasmSandbox {
         }
     }
 }
-
-/// The part of its time that a call does not begin another portion in, as one over this: what it began
-/// before then ends in time, also on a machine that takes several times as long as others.
-const RESERVE: u32 = 20;
 
 /// The work between two looks at the clock of a call that may do `budget`: as large a part of the whole
 /// portion as this is of the whole work, and at least one unit.
@@ -207,8 +227,6 @@ struct Run<'a, S> {
     budget: u64,
     /// The work that the store has not got yet.
     rest: u64,
-    /// When it gets no more work, although some is left.
-    last_look: Instant,
     /// Its place among the invocations that run.
     place: Held<'a>,
 }
@@ -222,14 +240,25 @@ impl<'a, S: Surroundings> Run<'a, S> {
         self.store.limiter(|host| host);
         let mut offered = Offered::new(&mut self.store, &module.wanted);
         link(&mut offered, access);
-        let [themed, proposes, emits, answers, calls, reads] = module.asks;
-        let more: [(bool, Offer<'a, S>); 6] = [
+        let [
+            themed,
+            looks,
+            proposes,
+            emits,
+            answers,
+            calls,
+            reads,
+            decides,
+        ] = module.asks;
+        let more: [(bool, Offer<'a, S>); 8] = [
             (themed, crate::theme::link),
+            (looks, crate::content::link),
             (proposes, crate::proposals::link),
             (emits, crate::events::link),
             (answers, crate::endpoint::link),
             (calls, crate::services::link),
             (reads, crate::settings::link),
+            (decides, crate::sitemap::link),
         ];
         for (_, link) in more.into_iter().filter(|(asks, _)| *asks) {
             link(&mut offered, access);
@@ -282,7 +311,7 @@ impl<'a, S: Surroundings> Run<'a, S> {
                     continue;
                 }
                 Ok(TypedResumableCall::HostTrap(trap)) => {
-                    return trapped(self.store.data().late, trap.host_error());
+                    return trapped(self.store.data().over.clone(), trap.host_error());
                 }
                 Err(error) => return ending(&error),
             };
@@ -292,8 +321,8 @@ impl<'a, S: Surroundings> Run<'a, S> {
             if missing > self.rest {
                 return Ending::OutOfWork;
             }
-            if Instant::now() >= self.last_look {
-                return Ending::OutOfTime;
+            if let Some(ending) = self.store.data().clock.over_soon() {
+                return ending;
             }
             let more = missing.max(self.portion).min(self.rest);
             self.rest -= more;
@@ -306,14 +335,10 @@ impl<'a, S: Surroundings> Run<'a, S> {
     /// Waits for a service without a place, and lets the time stand still meanwhile. Gives whether it has
     /// a place again.
     fn wait(&mut self) -> bool {
-        let began = Instant::now();
         let host = self.store.data_mut();
         host.waits = false;
-        let goes_on = host.surroundings.waited(&mut self.place);
-        let waited = began.elapsed();
-        host.deadline += waited;
-        self.last_look += waited;
-        goes_on
+        let (surroundings, place) = (&mut *host.surroundings, &mut self.place);
+        host.clock.stand_still(|| surroundings.waited(place))
     }
 
     /// The work that the instance can do before it is paused.
@@ -335,13 +360,9 @@ impl<'a, S: Surroundings> Run<'a, S> {
     }
 }
 
-/// How a call ended that a function of the host stopped with `error`, as it was `late` or otherwise.
-fn trapped(late: bool, error: &Error) -> Ending {
-    if late {
-        Ending::OutOfTime
-    } else {
-        ending(error)
-    }
+/// How a call ended that a function of the host stopped with `error`, as its time was `over` or otherwise.
+fn trapped(over: Option<Ending>, error: &Error) -> Ending {
+    over.unwrap_or_else(|| ending(error))
 }
 
 /// How an invocation ended that `error` ended. Work that is used up is no error: the engine pauses.

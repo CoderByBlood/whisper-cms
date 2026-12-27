@@ -15,6 +15,8 @@ enum Entry {
     File(Vec<u8>),
     Link,
     Unreadable(String),
+    /// A file that is there and cannot be read, for this reason.
+    Closed(String),
     Other,
 }
 
@@ -63,6 +65,12 @@ impl FakeContentFiles {
     #[must_use]
     pub fn with_unreadable(self, path: &Path, reason: &str) -> Self {
         self.with(path, Entry::Unreadable(reason.to_owned()))
+    }
+
+    /// A fake in which `path` is a file that cannot be read, for `reason`.
+    #[must_use]
+    pub fn with_closed(self, path: &Path, reason: &str) -> Self {
+        self.with(path, Entry::Closed(reason.to_owned()))
     }
 
     /// A fake in which `path` is neither a file, a folder, nor a link.
@@ -114,7 +122,7 @@ impl ContentFiles for FakeContentFiles {
             }
             let kind = match entry {
                 Entry::Folder => continue,
-                Entry::File(_) => EntryKind::File,
+                Entry::File(_) | Entry::Closed(_) => EntryKind::File,
                 Entry::Link => EntryKind::Link,
                 Entry::Unreadable(reason) => EntryKind::Unreadable(reason.clone()),
                 Entry::Other => EntryKind::Other,
@@ -142,6 +150,9 @@ impl ContentFiles for FakeContentFiles {
                 Err(ReadError::TooLarge { limit })
             }
             Some(Entry::File(bytes)) => Ok(bytes.clone()),
+            Some(Entry::Closed(reason)) => Err(ReadError::Unreadable {
+                reason: reason.clone(),
+            }),
             Some(_) => Err(ReadError::Unreadable {
                 reason: "it is not a file".to_owned(),
             }),

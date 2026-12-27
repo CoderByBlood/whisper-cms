@@ -14,9 +14,10 @@ use jiff::Timestamp;
 use super::super::endpoints::{self, EndpointAsked};
 use super::super::outbound::Origin;
 use super::super::{
-    Call, ExtensionStates, Invocable, Invocation, InvokePorts, Judged, RequestFacts, Sandbox,
+    Call, ExtensionStates, Invocable, Invocation, InvokePorts, Judged, Reading, RequestFacts,
+    Sandbox,
 };
-use super::services::{Handled, Played};
+use super::services::{Handled, Played, Script};
 use super::{joined, result};
 use crate::proposals::{Collector, InsertionMarkup, KeptSnippets, Proposing};
 use crate::telemetry::Metrics;
@@ -72,14 +73,24 @@ impl Refused {
     }
 }
 
-/// Answers what is `asking` as a server with this one `extension` does, with the services that are
-/// `played`.
+/// The endpoints that a server with this one `extension` has.
+pub(super) fn endpoints<L>(extension: &Invocable<'_, L>) -> EndpointTable {
+    let granted = extension.access.granted();
+    let manifest = extension.manifest;
+    let own = granted
+        .contains(&Capability::ServeEndpoints)
+        .then(|| (manifest.id().clone(), manifest.endpoints.clone()));
+    EndpointTable::new(own)
+}
+
+/// Answers what is `asking` as a server with this one `extension` does, when it reads `reading`, with the services that
+/// are `played`.
 pub(super) fn ask<S, T, M, X, N>(
     invoke: &InvokePorts<'_, S, T, M>,
     proposing: &Proposing<X, N>,
     extension: &Invocable<'_, S::Module>,
     asking: &Asking<'_>,
-    played: Played,
+    given: (&impl Reading, Played<T::Shared<Script>>),
 ) -> StepResult
 where
     S: Sandbox,
@@ -89,11 +100,7 @@ where
     N: KeptSnippets,
 {
     let (manifest, sent) = (extension.manifest, asking.sent);
-    let granted = extension.access.granted();
-    let own = granted
-        .contains(&Capability::ServeEndpoints)
-        .then(|| (manifest.id().clone(), manifest.endpoints.clone()));
-    let table = EndpointTable::new(own);
+    let table = endpoints(extension);
     let (path, query) = sent.parts();
     let path = format!("{}{}{path}", EndpointTable::PLACE, manifest.id());
     let found = match table.find(&path, &sent.method) {
@@ -119,7 +126,7 @@ where
     };
     let asked = EndpointAsked::new(&found, &request, asking.moment, message);
     let asked = (&found, asked, &*sent.method, asking.now);
-    answered(invoke, proposing, extension, asked, played)
+    answered(invoke, proposing, extension, asked, given)
 }
 
 /// The headers of the request to `endpoint`: those of the proof, if it is signed, and those of the test,
@@ -190,7 +197,7 @@ fn answered<S, T, M, X, N>(
     proposing: &Proposing<X, N>,
     extension: &Invocable<'_, S::Module>,
     (found, asked, method, now): (&Found<'_>, EndpointAsked, &str, Duration),
-    mut played: Played,
+    (reading, mut played): (&impl Reading, Played<T::Shared<Script>>),
 ) -> StepResult
 where
     S: Sandbox,
@@ -209,6 +216,7 @@ where
         message: &message,
         outcome: None,
         origin,
+        reading: (reading, false),
         now,
     };
     let judge = |ran: &Invocation| endpoints::answer(ran, &proposing.base);

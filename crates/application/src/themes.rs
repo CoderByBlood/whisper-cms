@@ -18,7 +18,7 @@ pub use active::{ActiveTheme, Themes};
 pub use answer::{Chosen, Shown, SitePage, Suggested, Wanted, WithoutTheme, answer};
 pub(crate) use answer::{answer_watched, step_of};
 pub use author::{Part, Share, TakeError, listed, taken};
-pub use built_in::BuiltInPages;
+pub use built_in::{Beside, BuiltInPages};
 pub use check::{
     NotShown, check_addresses, check_order, check_site, media_not_shown, never_accepted,
     unused_forms,

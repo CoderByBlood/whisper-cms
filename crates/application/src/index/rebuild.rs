@@ -13,6 +13,7 @@ use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentSet, ContentTypes, MAX_PAGE_LEVELS,
     Page, Taxonomies, TermSet, VisibleFrom,
 };
+use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::policy::PolicySet;
 use domain::repository::{CommitId, RepositoryPath, UncommittedChange};
 use domain::search::Vocabulary;
@@ -150,7 +151,7 @@ pub enum RebuildError {
         /// The checked-out commit.
         commit: CommitId,
     },
-    /// The working copy has uncommitted changes to the site's settings, policy, or content.
+    /// The working copy has uncommitted changes to the site's settings, policy, content, or extensions.
     #[error("the working copy has uncommitted changes; commit or discard them first")]
     Uncommitted(Vec<UncommittedChange>),
     /// The content is not valid.
@@ -232,7 +233,7 @@ fn outcome(result: Result<(), &RebuildError>) -> &'static str {
 /// Rebuilds the index of `store` from the commit `repository` has checked out, read from its Git
 /// tree, after checking in order that something is checked out, that no working-copy update is
 /// unfinished, that the commit is verified, and that the working copy has no uncommitted change
-/// to `site.toml`, `policy/`, or `content/`. The content is then checked as `whisper validate`
+/// to `site.toml`, `policy/`, `content/`, or `extensions/`. The content is then checked as `whisper validate`
 /// checks it, against `rules`, and authors checked when `policy` is given; only valid content is
 /// written, every item of every kind with its body, its final HTML, and its terms, in identity order, then every
 /// term with the numbers of items of each kind holding it, and committed whole. Opens span `whisper.index.rebuild`, and records `whisper.index.items` by kind and
@@ -582,11 +583,17 @@ fn ready(repository: &impl SiteRepository) -> Result<CommitId, RebuildError> {
             commit: held.commit,
         });
     }
-    let watched: Vec<RepositoryPath> =
-        [SITE_CONFIGURATION_FILE, POLICY_DIRECTORY, CONTENT_DIRECTORY]
-            .into_iter()
-            .filter_map(|name| RepositoryPath::new(name).ok())
-            .collect();
+    // What plugins offer is part of the index too, so an uncommitted one would make it differ.
+    let watched = [
+        SITE_CONFIGURATION_FILE,
+        POLICY_DIRECTORY,
+        CONTENT_DIRECTORY,
+        EXTENSIONS_DIRECTORY,
+    ];
+    let watched = watched.into_iter();
+    let watched: Vec<RepositoryPath> = watched
+        .filter_map(|name| RepositoryPath::new(name).ok())
+        .collect();
     let changes = repository.uncommitted(&watched)?;
     if changes.is_empty() {
         Ok(held.commit)

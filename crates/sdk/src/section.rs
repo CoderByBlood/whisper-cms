@@ -9,13 +9,15 @@ use crate::setting::DeclaredSetting;
 
 /// The name of each event as `plugin!` takes it and as a manifest has it, in the order of their
 /// numbers.
-const EVENTS: [(&str, &str); 6] = [
+const EVENTS: [(&str, &str); 8] = [
     ("request_received", "request.received"),
     ("content_resolved", "content.resolved"),
     ("response_answering", "response.answering"),
     ("response_sent", "response.sent"),
     ("system_started", "system.started"),
     ("system_stopping", "system.stopping"),
+    ("sitemap", "sitemap.entries"),
+    ("sitemap_additions", "sitemap.additions"),
 ];
 
 /// How the first line begins.
@@ -41,6 +43,12 @@ pub const fn section_len(
     let mut length = HOST_KEY.len() + HOST_INTERFACE.len() + 1;
     length += declared_len(events) + endpoints_len(endpoints) + services_len(services);
     length += settings_len(settings);
+    length + events_len(handled)
+}
+
+/// The length of the lines for the `handled` events.
+pub(crate) const fn events_len(handled: &[&str]) -> usize {
+    let mut length = 0;
     let mut events: &[(&str, &str)] = &EVENTS;
     while let [(name, event), rest @ ..] = events {
         if names(handled, name) {
@@ -85,6 +93,16 @@ pub const fn section<const N: usize>(
     rest = put(rest, HOST_KEY);
     rest = put(rest, HOST_INTERFACE);
     rest = put(rest, "\n");
+    let rest = put_events(rest, handled);
+    let rest = declare(rest, declared);
+    let rest = declare_endpoints(rest, endpoints);
+    let rest = declare_services(rest, services);
+    let _ = declare_settings(rest, SETTING, settings);
+    section
+}
+
+/// Writes a line for each of the `handled` events.
+pub(crate) const fn put_events<'a>(mut rest: &'a mut [u8], handled: &[&str]) -> &'a mut [u8] {
     let mut events: &[(&str, &str)] = &EVENTS;
     while let [(name, event), more @ ..] = events {
         if names(handled, name) {
@@ -93,11 +111,7 @@ pub const fn section<const N: usize>(
         }
         events = more;
     }
-    let rest = declare(rest, declared);
-    let rest = declare_endpoints(rest, endpoints);
-    let rest = declare_services(rest, services);
-    let _ = declare_settings(rest, SETTING, settings);
-    section
+    rest
 }
 
 /// How the line of an event begins that the plugin emits, and of one that it listens to.

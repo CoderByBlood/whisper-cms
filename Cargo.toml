@@ -69,6 +69,9 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 rustls = "0.23"
 proptest = "1"
 tempfile = "3"
+# With the C library, as its own way of asking Linux for the time crashes under `valgrind`, which the benchmarks need.
+rustix = { version = "1.1", default-features = false, features = ["std", "time", "use-libc"] }
+winsafe = { version = "0.0.29", default-features = false, features = ["kernel"] }
 # Policy (specs/005-policy-engine/plan.md, Dependency Register).
 cedar-policy = { version = "4.16", default-features = false }
 miette = { version = "7", default-features = false }
@@ -140,6 +143,11 @@ miri-toolchain = "nightly-2026-12-14"
 # The lint table every crate inherits (docs/contributing/engineering-standards.md, Principles XIV and XV).
 # Line tables are enough for file and line numbers in panics and backtraces; full debug info only
 # makes every test binary slower to link, most of all on Windows. Coverage does not use it.
+# Each crate is compiled as one unit, not in 16 parts: the program has a sixth less code, and as nearly all of
+# it is in memory while it runs, an idle server takes 5 MB less (specs/038-sitemaps-discovery progress).
+[profile.release]
+codegen-units = 1
+
 [profile.dev]
 debug = "line-tables-only"
 

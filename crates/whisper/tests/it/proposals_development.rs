@@ -195,11 +195,11 @@ fn a_start_says_that_the_mode_is_on() {
     for (args, line) in [
         (
             &["--development"][..],
-            "\ndevelopment answers show what plugins do\nserving ",
+            "\ndevelopment answers show what plugins do\nsearch engines ",
         ),
         (
             &["--development", "--dry-run"],
-            "\ndevelopment dry run: answers show what plugins would do\nserving ",
+            "\ndevelopment dry run: answers show what plugins would do\nsearch engines ",
         ),
         (&[], "\nserving "),
     ] {

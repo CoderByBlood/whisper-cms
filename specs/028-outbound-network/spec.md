@@ -189,7 +189,7 @@ A company lets its servers reach the internet only through a proxy. The administ
 
 **Calling**
 
-- **FR-006**: A handler MUST be able to hand over a background call in every phase that permits emitting plugin events, also when it handles a plugin event, and in the handler for answers. It MUST be told at once whether the call was taken, or why not. A call MUST be made only after its handler came to its end.
+- **FR-006**: A handler MUST be able to hand over a background call in every phase that permits emitting plugin events, except while `response.answering` is handled, when the answer is ready; also when it handles a plugin event, and in the handler for answers. It MUST be told at once whether the call was taken, or why not. A call MUST be made only after its handler came to its end.
 - **FR-007**: A call MUST have a method of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, or `DELETE`, a path with a query, headers, a message of at most 1 MiB, and a note of at most 4 KiB for the plugin itself, which is not sent.
 - **FR-008**: Calls MUST be encrypted, and the service's certificate MUST be checked. Only an internal host MAY be called without encryption, and only if its grant says so.
 - **FR-009**: Headers that steer the connection, name the host, or could pass for WhisperCMS MUST NOT be set by plugins; the list MUST be documented. Every call MUST name WhisperCMS and the plugin as its sender, and MUST NOT tell anything of a visitor that the plugin did not put there.

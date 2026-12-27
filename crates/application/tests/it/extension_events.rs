@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::extensions::{
-    AnswerFacts, Applied, EventBus, Invocation, LoadPorts, LoadedExtensions, RequestEvents,
-    RequestFacts, RequestPhases, SentFacts, load_installed, subscriptions,
+    AnswerFacts, Applied, EventBus, Invocation, LoadPorts, LoadedExtensions, NoReading,
+    RequestEvents, RequestFacts, RequestPhases, SentFacts, Spent, load_installed, subscriptions,
 };
 use application::proposals::Made;
 use application::serving::FoundItem;
@@ -193,8 +193,8 @@ fn answer() -> AnswerFacts {
 
 /// A request up to the moment before it is sent: with an item, or without.
 fn up_to_sending(bus: &Bus, item: bool) -> Applied<RequestEvents> {
-    let (proposed, _) = bus.propose(bus.observe(None, || facts(item)));
-    let (answered, ()) = bus.answer(proposed, || (), |()| answer());
+    let (proposed, _) = bus.propose(bus.observe(None, || facts(item)), &NoReading);
+    let (answered, ()) = bus.answer(proposed, || (), |()| answer(), &NoReading);
     bus.apply(answered, Made::Other).0
 }
 
@@ -209,7 +209,7 @@ const SENT: SentFacts = SentFacts {
 fn each_phase_runs_its_handlers_in_order_with_their_shares() {
     let bus = bus(site());
     let observed = bus.observe(None, || facts(true));
-    let (proposed, _) = bus.propose(observed);
+    let (proposed, _) = bus.propose(observed, &NoReading);
     let share = (10_000_000, Duration::from_micros(12_500));
     let event = |id: &str, event: &str, (work, time): (u64, Duration)| {
         (id.to_owned(), event.to_owned(), work, time)
@@ -223,7 +223,7 @@ fn each_phase_runs_its_handlers_in_order_with_their_shares() {
         ]
     );
     // The answer is made after these, and before anyone hears of it.
-    let (answered, before) = bus.answer(proposed, || ran(&bus).len(), |_| answer());
+    let (answered, before) = bus.answer(proposed, || ran(&bus).len(), |_| answer(), &NoReading);
     assert_eq!(before, 3);
     assert_eq!(
         ran(&bus).last(),
@@ -325,12 +325,13 @@ fn without_subscriptions_nothing_is_gathered_or_run() {
         facts(true)
     });
     let (answered, ()) = bus.answer(
-        bus.propose(observed).0,
+        bus.propose(observed, &NoReading).0,
         || (),
         |()| {
             asked.set(true);
             answer()
         },
+        &NoReading,
     );
     bus.finalize(bus.apply(answered, Made::Other).0, SENT);
     bus.started();
@@ -353,12 +354,13 @@ fn only_what_was_sent_is_heard_without_handlers_before_the_answer() {
         facts(true)
     });
     let (answered, ()) = bus.answer(
-        bus.propose(observed).0,
+        bus.propose(observed, &NoReading).0,
         || (),
         |()| {
             asked.set(true);
             answer()
         },
+        &NoReading,
     );
     assert!(bus.finalizes());
     bus.finalize(bus.apply(answered, Made::Other).0, SENT);
@@ -382,7 +384,12 @@ fn nothing_of_one_request_reaches_the_handlers_of_the_next() {
         status: 404,
         headers: Vec::new(),
     };
-    let (second, ()) = bus.answer(bus.propose(second).0, || (), missing);
+    let (second, ()) = bus.answer(
+        bus.propose(second, &NoReading).0,
+        || (),
+        missing,
+        &NoReading,
+    );
     let (second, _) = bus.apply(second, Made::Other);
     bus.finalize(first, SENT);
     let before = bus.sandbox().calls().len();
@@ -538,4 +545,37 @@ fn finalizing_takes_no_time_when_nobody_hears_what_was_sent() {
     let before = ran(&bus).len();
     bus.finalize(applied, SENT);
     assert_eq!(ran(&bus).len(), before);
+}
+
+/// FR-014b: whatever a request's handlers took is not left for those after them, and nobody is held responsible.
+#[test]
+fn the_handlers_of_a_request_have_a_second_by_the_clock_together() {
+    let took = |milliseconds| Invocation {
+        spent: Spent {
+            processor: Duration::from_millis(1),
+            clock: Duration::from_millis(milliseconds),
+        },
+        ..Invocation::ended(Ending::Completed)
+    };
+    let sandbox = FakeSandbox::default()
+        .running(&module("acme/a"), [took(300)])
+        .running(&module("acme/b"), [took(500)])
+        .running(&module("acme/d"), [took(400)]);
+    let bus = EventBus::new(
+        sandbox,
+        FakeExtensionStates::default(),
+        FakeMetrics::default(),
+        site(),
+        CommitId::parse(&"ab".repeat(20)).unwrap(),
+        proposing("https://example.com/", None).unwrap(),
+    );
+    for _ in 0..2 {
+        let applied = up_to_sending(&bus, true);
+        bus.finalize(applied, SENT);
+    }
+    let left: Vec<_> = bus.sandbox().clocks();
+    let left: Vec<_> = left.iter().map(Duration::as_millis).collect();
+    let alone = Duration::MAX.as_millis();
+    // Received by `a` and `b`, resolved by `d`, answering by `a`; and when it is sent, no visitor waits.
+    assert_eq!(left, [1_000, 700, 200, 0, alone].repeat(2));
 }

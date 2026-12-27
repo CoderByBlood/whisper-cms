@@ -6,6 +6,7 @@ use std::fmt::{self, Write as _};
 
 use super::{Capability, Phase, PluginOrder};
 use crate::content::ContentKind;
+use crate::discovery::{Answered, Entry};
 use crate::feed::FeedFormat;
 use crate::plugin_event::{EventShape, PluginEventName, PluginSubscription};
 use crate::policy::ExtensionId;
@@ -26,6 +27,10 @@ pub enum EventName {
     SystemStarted,
     /// The server was asked to stop, and refuses new requests.
     SystemStopping,
+    /// Some entries are about to be written into the sitemap (specs/038-sitemaps-discovery research R4).
+    SitemapEntries,
+    /// The sitemap is about to be written, and other addresses can be added.
+    SitemapAdditions,
 }
 
 impl EventName {
@@ -37,7 +42,23 @@ impl EventName {
         Self::ResponseSent,
         Self::SystemStarted,
         Self::SystemStopping,
+        Self::SitemapEntries,
+        Self::SitemapAdditions,
     ];
+
+    /// The events that a step of a test can send. For the others it writes a sitemap
+    /// (specs/038-sitemaps-discovery contracts/sdk.md).
+    pub const SENT: &'static [Self] = &[
+        Self::RequestReceived,
+        Self::ContentResolved,
+        Self::ResponseAnswering,
+        Self::ResponseSent,
+        Self::SystemStarted,
+        Self::SystemStopping,
+    ];
+
+    /// The events that a theme can subscribe to as well as a plugin.
+    pub const OF_THEMES: [Self; 2] = [Self::SitemapEntries, Self::SitemapAdditions];
 
     /// The name in manifests, reports, and metrics.
     #[must_use]
@@ -49,6 +70,8 @@ impl EventName {
             Self::ResponseSent => "response.sent",
             Self::SystemStarted => "system.started",
             Self::SystemStopping => "system.stopping",
+            Self::SitemapEntries => "sitemap.entries",
+            Self::SitemapAdditions => "sitemap.additions",
         }
     }
 
@@ -65,7 +88,8 @@ impl EventName {
         Self::ALL.iter().copied().find(|one| one.as_str() == name)
     }
 
-    /// The number that the host passes to `whispercms_event`: 1 to 6, in the order of [`Self::ALL`].
+    /// The number that the host passes to `whispercms_event`, in the order of [`Self::ALL`]. There is no 7: that
+    /// is [an event of a plugin](crate::plugin_event::PluginEvent::NUMBER).
     #[must_use]
     pub const fn number(self) -> i32 {
         match self {
@@ -75,17 +99,19 @@ impl EventName {
             Self::ResponseSent => 4,
             Self::SystemStarted => 5,
             Self::SystemStopping => 6,
+            Self::SitemapEntries => 8,
+            Self::SitemapAdditions => 9,
         }
     }
 
-    /// Its family: `request`, `content`, `response`, or `system`.
+    /// Its family: `request`, `content`, `response`, `system`, or `sitemap`.
     #[must_use]
     pub fn family(self) -> &'static str {
         self.as_str().split('.').next().unwrap_or_default()
     }
 
     /// The capability that subscribing to it needs, if any: request-time events tell what visitors
-    /// ask for.
+    /// ask for, and those of the sitemap decide what search engines find.
     #[must_use]
     pub const fn needs(self) -> Option<Capability> {
         match self {
@@ -94,6 +120,7 @@ impl EventName {
             | Self::ResponseAnswering
             | Self::ResponseSent => Some(Capability::ObserveRequests),
             Self::SystemStarted | Self::SystemStopping => None,
+            Self::SitemapEntries | Self::SitemapAdditions => Some(Capability::GuideCrawlers),
         }
     }
 
@@ -106,13 +133,14 @@ impl EventName {
             }
             Self::ResponseSent => Phase::Finalize,
             Self::SystemStarted | Self::SystemStopping => Phase::System,
+            Self::SitemapEntries | Self::SitemapAdditions => Phase::Sitemap,
         }
     }
 
     /// Whether it is dispatched for a request, while a visitor may wait.
     #[must_use]
     pub const fn of_a_request(self) -> bool {
-        self.needs().is_some()
+        matches!(self.needs(), Some(Capability::ObserveRequests))
     }
 
     /// What it shows an extension, for the administrator who decides.
@@ -127,6 +155,10 @@ impl EventName {
             Self::ResponseSent => "the status and size of each response, and how long it took",
             Self::SystemStarted => "that the server is ready, and the commit it serves",
             Self::SystemStopping => "that the server stops, and the commit it served",
+            Self::SitemapEntries => {
+                "the kind, address, and date of each entry of the sitemap, before it is written"
+            }
+            Self::SitemapAdditions => "that the sitemap is about to be written",
         }
     }
 }
@@ -268,6 +300,47 @@ impl Event {
         }
     }
 
+    /// [`EventName::SitemapEntries`] for the first of `entries`, on a site with this `origin`, such as
+    /// `https://example.com`: at most [`Answered::ENTRIES`], and as many as fit. Gives also how many these
+    /// are, which is never 0 if there are any.
+    #[must_use]
+    pub fn entries<'a>(
+        entries: impl IntoIterator<Item = &'a Entry>,
+        origin: &str,
+    ) -> (Self, usize) {
+        let mut data = String::from("{\"entries\":[");
+        let mut count = 0;
+        for entry in entries.into_iter().take(Answered::ENTRIES) {
+            let written = entry_data(entry, origin);
+            // The comma before it, and the end.
+            if data.len() + written.len() + 3 > EventLimits::EVENT {
+                break;
+            }
+            if count > 0 {
+                data.push(',');
+            }
+            data.push_str(&written);
+            count += 1;
+        }
+        data.push_str("]}");
+        let event = Self {
+            name: EventName::SitemapEntries,
+            data,
+            cut: Vec::new(),
+        };
+        (event, count)
+    }
+
+    /// [`EventName::SitemapAdditions`] for the question with this `number`, from 0.
+    #[must_use]
+    pub fn additions(number: usize) -> Self {
+        Self {
+            name: EventName::SitemapAdditions,
+            data: format!("{{\"number\":{number}}}"),
+            cut: Vec::new(),
+        }
+    }
+
     /// Which event it is.
     #[must_use]
     pub const fn name(&self) -> EventName {
@@ -285,6 +358,31 @@ impl Event {
     pub fn cut(&self) -> &[String] {
         &self.cut
     }
+}
+
+/// An `entry` of the sitemap of the site with this `origin`, as JSON. Its address is shorter than 2,048
+/// characters, so it always fits into an event.
+fn entry_data(entry: &Entry, origin: &str) -> String {
+    let address = entry.address();
+    let address = address.strip_prefix(origin).unwrap_or(address);
+    let text = |value: &str| {
+        let escaped: String = value.chars().map(escape).collect();
+        format!("\"{escaped}\"")
+    };
+    let kind = entry.kind();
+    let mut data = format!("{{\"kind\":\"{}\"", kind.as_str());
+    if let Some(of) = kind.of() {
+        let _ = write!(data, ",\"type\":{}", text(of));
+    }
+    let _ = write!(data, ",\"address\":{}", text(address));
+    if let Some(changed) = entry.changed() {
+        let _ = write!(data, ",\"changed\":\"{changed}\"");
+    }
+    if let Some(items) = entry.items() {
+        let _ = write!(data, ",\"items\":{items}");
+    }
+    data.push('}');
+    data
 }
 
 /// Makes the data of one event: an object whose values are added in the documented order.

@@ -14,13 +14,19 @@ first that fails decides. They hold for HTTP/1.1 and HTTP/2 and in every way of 
 | 5 | An address over 8 KiB, query included | 414 | `Cache-Control: no-store` | short page |
 | 6 | A stated body over 1 MiB | 413 | `Cache-Control: no-store`, `Connection: close` | short page |
 | 7 | `OPTIONS` with `Origin` and `Access-Control-Request-Method` | 204 | `Cache-Control: no-store`, and when permitted the headers below | none |
-| 8 | Another method than `GET` and `HEAD` | 405 | `Allow: GET, HEAD` | short page |
+| 8 | Below `/_whisper/`, but not the health address: no endpoint of a plugin has this address | 404 | as in feature 18 | short page |
+| 8 | …an endpoint has it, but not with this method | 405 | `Allow`: the methods of the endpoints there, `Cache-Control: no-store` | short page |
+| 8 | Elsewhere: another method than `GET` and `HEAD` | 405 | `Allow: GET, HEAD`, `Cache-Control: no-store` | short page |
 | 9 | `/_whisper/health` | as in feature 18 | | |
-| 10 | Over HTTPS: an additional host | 301 | `Location`: the same path and query at the base address's origin | short page |
+| 10 | Over HTTPS: an additional host | 301, or 308 for another method than `GET` and `HEAD`, which only endpoints have | `Location`: the same path and query at the base address's origin | short page |
+| 11 | An endpoint of a plugin | as in [feature 27](../../027-plugin-endpoints/contracts/http.md) | | |
 | 11 | Anything else | as in feature 18 | | |
 
+The rows about endpoints, and 308, are of 2026-12-24 (feature 27, AD-105).
+
 - `Retry-After` is 1 or more, and a request after that time is answered.
-- A request with a body, of any size, closes its connection; the body is not read.
+- A request with a body, of any size, closes its connection; the body is not read. Only an endpoint of a plugin reads one, and
+  then the connection stays open (changed on 2026-12-24 by feature 27, AD-106).
 - A length stated twice with the same value counts once. A length beside `chunked` is ignored.
 - A request that `hyper` could not read (2) uses no allowance.
 - Without a certificate, the host is checked for its form only and changes no answer.

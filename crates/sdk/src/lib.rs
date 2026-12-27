@@ -1,4 +1,4 @@
-//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.14,
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.15,
 //! [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk), and [`theme`], with which
 //! a theme answers visitors' requests (specs/025-theme-runtime).
 //!
@@ -37,13 +37,15 @@ mod recorder;
 mod section;
 mod service;
 mod setting;
+pub mod site;
+pub mod sitemap;
 pub mod theme;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 mod widget;
 
 pub use answer::{Answer, ContentType, EndpointHeader};
-pub use dispatch::{EndpointHandlers, Handler, Handlers, PluginHandlers};
+pub use dispatch::{EndpointHandlers, Handler, Handlers, PluginHandlers, SitemapHandler};
 pub use element::{Anywhere, Belongs, Element, InEntry, InFeed, OfEntry, OfFeed};
 pub use endpoint::{Endpoint, EndpointRequest, Signature};
 pub use events::{
@@ -72,7 +74,8 @@ pub use widget::Widget;
 /// services `^0.3.5`, that of one with settings `^0.3.6`, that of a theme with the route `search` `^0.3.7`,
 /// that of a theme with a route for feeds `^0.3.8`, and that of a theme that says something about its templates
 /// `^0.3.9`, and about menus `^0.3.11`, that of a plugin that offers widgets and of a theme with
-/// regions for them `^0.3.12`, and that of a plugin with components `^0.3.13`, which
+/// regions for them `^0.3.12`, and that of a plugin with components `^0.3.13`, of one that
+/// provides media `^0.3.14`, and of one that reads published content or decides about the sitemap `^0.3.15`, which
 /// `whisper extension build` writes by itself.
 /// On a host of before feeds, menus, or widgets, nothing that a plugin adds to them is taken.
 ///
@@ -92,6 +95,7 @@ pub mod __private {
     pub use crate::section::{section, section_len};
     pub use crate::service::{DeclaredService, check_service, check_services};
     pub use crate::setting::{DeclaredSetting, object, types};
+    pub use crate::sitemap::{decide, gather};
     #[cfg(target_arch = "wasm32")]
     pub use crate::wasm::{
         Wasm, endpoint_export, event_export, outcome_export, route_export, start_export,

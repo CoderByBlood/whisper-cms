@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 
 use application::extensions::{Call, Invocation, LookupRefusal, RouteCall, Surroundings};
-use domain::extension::{Access, Capability, Ending, EntryPoint, HostCall, InvocationLimits, Need};
+use domain::extension::{
+    Access, Capability, Ending, EntryPoint, Event, HostCall, InvocationLimits, Need,
+};
 use domain::plugin_event::EmitRefusal;
 use domain::proposal::ProposalRefusal;
 use domain::service::CallRefusal;
@@ -131,10 +133,14 @@ impl RouteSample {
     #[must_use]
     pub fn call(&self) -> Call {
         let limits = InvocationLimits::STANDARD;
-        if self.entry == EntryPoint::Route {
-            Call::route(route(), &limits)
-        } else {
-            Call::start(&limits)
+        match self.entry {
+            EntryPoint::Route => Call::route(route(), &limits),
+            EntryPoint::Endpoint => super::answering::asked(),
+            EntryPoint::Event => {
+                let event = Event::request("GET", "/a/", None, None, &[]);
+                Call::event(event, limits.work, limits.time)
+            }
+            _ => Call::start(&limits),
         }
     }
 
@@ -193,10 +199,10 @@ fn module(entry: EntryPoint, pages: u32, body: &str) -> Vec<u8> {
             quoted(BUSY)
         )
     };
-    let parameters = if entry == EntryPoint::Route {
-        "(param $number i32) (param $length i32)"
-    } else {
+    let parameters = if entry == EntryPoint::Start {
         ""
+    } else {
+        "(param $number i32) (param $length i32)"
     };
     modules::text(&format!(
         r#"(module
@@ -229,10 +235,81 @@ fn gives(name: &str, arguments: &[i32], result: i32) -> String {
 
 /// The handlers that every sandbox must run alike in the surroundings [`here`]: each function of
 /// `whispercms:theme` and `whispercms:content` with each of its results
-/// (specs/025-theme-runtime contracts/host-interface.md).
+/// (specs/025-theme-runtime contracts/host-interface.md), and those of the latter also in the handlers of
+/// plugins (specs/038-sitemaps-discovery contracts/host-interface.md).
 #[must_use]
 pub fn route_samples() -> Vec<RouteSample> {
-    [answering(), vec![unsearched()], refused(), faulty()].concat()
+    [
+        answering(),
+        vec![unsearched()],
+        refused(),
+        faulty(),
+        plugins(),
+    ]
+    .concat()
+}
+
+/// Handlers of plugins that look for content: when an event of a request is handled, and at an endpoint.
+fn plugins() -> Vec<RouteSample> {
+    let end = Invocation::ended(Ending::Completed);
+    let size = |text: &str| i32::try_from(text.len()).unwrap_or_default();
+    let find = gives("find", &[0, size(LOOKUP)], size(FOUND));
+    let reads = gives("read", &[1_000, 100], 0)
+        + &find
+        + &gives("read", &[1_000, 1], size(FOUND))
+        + &gives("read", &[1_000, 100], size(FOUND))
+        // The answer is where it was asked for, and nowhere else.
+        + "(call $is (i32.load8_u (i32.const 1000)) (i32.const 123))"
+        + &gives("find", &[300, size(OFF)], -4)
+        + &gives("find", &[400, size(BUSY)], -5);
+    let more = format!(
+        "(loop {find} (local.set $i (i32.add (local.get $i) (i32.const 1)))
+            (br_if 0 (i32.lt_u (local.get $i) (i32.const {}))))
+         {}",
+        LookupLimits::LOOKUPS,
+        gives("find", &[0, size(LOOKUP)], -3)
+    );
+    let denied = gives("find", &[0, 0], -2) + &gives("read", &[0, 0], -2);
+    let wrong = gives("find", &[100, 8], 0);
+    let samples = |entry: EntryPoint| {
+        let sample = |name: &'static str, body: &str, expected: Invocation| RouteSample {
+            name,
+            module: module(entry, 1, body),
+            entry,
+            granted: true,
+            expected,
+        };
+        let worked = |work| Invocation {
+            work,
+            ..end.clone()
+        };
+        let fault = Invocation::ended(Ending::Fault {
+            reason: "cannot be asked".to_owned(),
+        });
+        [
+            sample("looks up an item for a plugin", &reads, worked(30_000)),
+            sample(
+                "looks up more for a plugin than a call may",
+                &more,
+                worked(210_000),
+            ),
+            RouteSample {
+                granted: false,
+                ..sample(
+                    "looks up what a plugin may not read",
+                    &denied,
+                    Invocation {
+                        denied: BTreeMap::from([(Capability::ReadContent, 2)]),
+                        ..end.clone()
+                    },
+                )
+            },
+            sample("asks what is no lookup for a plugin", &wrong, fault),
+        ]
+    };
+    [EntryPoint::Event, EntryPoint::Endpoint]
+        .map(samples)
+        .concat()
 }
 
 /// A sample in a route, with a memory of one page.

@@ -1,5 +1,7 @@
 # Contract: Library API
 
+> Signatures and sample output are as this feature built them. Later features changed some; the documentation in the code is what counts.
+
 | Item | Crate | Contract |
 |------|-------|----------|
 | `proposal::*` | domain | [data-model.md](../data-model.md). `Proposal::parse(&[u8], &ProposalRules, clean) -> Result<Proposal, ProposalRefusal>`, where `clean` is `FnOnce(&str) -> Option<String>`; `Proposal::parse_script(&[u8], &ScriptSources)`; `Proposal::of_a_test(&Json, &ProposalRules, clean)`, for which every script address is granted. Pure |

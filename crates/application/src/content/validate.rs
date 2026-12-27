@@ -11,8 +11,9 @@ use domain::content::{
     ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FieldName, Page, Post, Slug,
     Taxonomies, Taxonomy, TaxonomySlug, TermPath,
 };
+use domain::discovery::DiscoveryFiles;
 use domain::html::PermittedHtml;
-use domain::media::{Attachments, Gallery, Library, Medium};
+use domain::media::{Attachments, Gallery, Library, MediaReference, Medium};
 use domain::policy::IdentityName;
 use domain::redirect::Redirects;
 use domain::search::Language;
@@ -78,12 +79,16 @@ pub struct SiteRules<'a> {
     pub components: &'a Components,
     /// The sources of media that it names (specs/037-media-references research R8).
     pub library: &'a Library,
+    /// The files for crawlers that it has (specs/038-sitemaps-discovery research R15).
+    pub files: DiscoveryFiles,
+    /// The icon that it names (specs/038-sitemaps-discovery research R14).
+    pub icon: Option<&'a MediaReference>,
 }
 
 impl<'a> SiteRules<'a> {
     /// The rules of `site`, as if it named no source of media and no plugin had components.
     #[must_use]
-    pub const fn of(site: &'a SiteConfiguration) -> Self {
+    pub fn of(site: &'a SiteConfiguration) -> Self {
         Self {
             zone: site.time_zone(),
             taxonomies: site.taxonomies(),
@@ -95,6 +100,8 @@ impl<'a> SiteRules<'a> {
             language: site.language(),
             components: Components::NONE,
             library: Library::NONE,
+            files: site.discovery_files(),
+            icon: site.icon(),
         }
     }
 

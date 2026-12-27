@@ -5,7 +5,8 @@
 //! specs/027-plugin-endpoints/contracts/test-file.md,
 //! specs/028-outbound-network/contracts/test-file.md,
 //! specs/029-extension-configuration/contracts/test-file.md,
-//! specs/036-content-components/contracts/sdk.md): TOML read into a [`TestFile`], with every problem
+//! specs/036-content-components/contracts/sdk.md,
+//! specs/038-sitemaps-discovery/contracts/sdk.md): TOML read into a [`TestFile`], with every problem
 //! at its line and column.
 
 mod services;
@@ -18,9 +19,11 @@ use application::configuration::{Key, Node, Position, ProblemCode, Value};
 use application::extensions::trial_settings;
 use domain::configuration::BaseAddress;
 use domain::content::{ContentDate, ContentKind, TypeSlug};
+use domain::discovery::NotAdded;
 use domain::extension::trial::{
-    ComponentUse, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, GivenSettings,
-    Inputs, Level, Line, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
+    ComponentUse, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, ExpectedSitemap, Get,
+    GivenSettings, Inputs, Level, Line, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile,
+    Trial,
 };
 use domain::extension::{Capability, EventName, ExtensionKind, HostCall, Manifest};
 use domain::feed::FeedFormat;
@@ -56,20 +59,22 @@ impl fmt::Display for TestFileProblem {
     }
 }
 
-/// What plugins propose for the page of a theme, as a test file has it.
+/// What plugins propose for a page of a site, as a test file has it.
 #[derive(Clone, Copy, Debug)]
 pub struct WrittenProposal<'a> {
-    /// The folder of the site that the theme shows, as the file has it.
+    /// The folder of the site, as the file has it.
     pub site: &'a str,
     /// The path that is asked for.
     pub path: &'a str,
+    /// Whether the page is already made when it is proposed.
+    pub made: bool,
     /// The proposal.
     pub json: &'a Json,
 }
 
 /// Reads `text` as a test file of the extension that `manifest` describes. `load` gives the content of a
 /// file that a step names, by its path from the folder of the test file, or says why not. `check` reads a proposal for
-/// a page of a theme with the rules of its site, and gives `None` when that site cannot be read, which
+/// a page of a site with the rules of that site, and gives `None` when that site cannot be read, which
 /// is no problem of the file.
 ///
 /// # Errors
@@ -118,9 +123,10 @@ const SHOWN_KEYS: [&str; 2] = ["html", "problems"];
 
 /// The keys of a file, a test, and an expectation.
 const FILE_KEYS: [&str; 4] = ["format", "site", "settings", "test"];
-const TEST_KEYS: [&str; 10] = [
+const TEST_KEYS: [&str; 11] = [
     "name",
     "moment",
+    "kept_out",
     "secrets",
     "grants",
     "scripts",
@@ -187,6 +193,9 @@ const REPLY_KEYS: [&str; 9] = [
     "refused_calls",
 ];
 
+/// What only a step that writes the sitemap expects as well.
+const SITEMAP_KEYS: [&str; 3] = ["adds", "leaves_out", "not_added"];
+
 /// The inputs of `event`.
 const fn inputs_of(event: EventName) -> &'static [&'static str] {
     match event {
@@ -194,8 +203,25 @@ const fn inputs_of(event: EventName) -> &'static [&'static str] {
         EventName::ContentResolved => &["kind", "address"],
         EventName::ResponseAnswering => &["status", "feed", "headers"],
         EventName::ResponseSent => &["status", "feed", "bytes", "complete", "milliseconds"],
-        EventName::SystemStarted | EventName::SystemStopping => &["commit"],
+        // No step sends those about the sitemap, so nobody asks for their inputs.
+        EventName::SystemStarted
+        | EventName::SystemStopping
+        | EventName::SitemapEntries
+        | EventName::SitemapAdditions => &["commit"],
     }
+}
+
+/// The event `name`, if a step can send it.
+fn sent(name: &str) -> Option<EventName> {
+    EventName::named(name).filter(|event| EventName::SENT.contains(event))
+}
+
+/// Whether a handler of `event` can know which item the page shows.
+const fn shows_a_page(event: EventName) -> bool {
+    matches!(
+        event,
+        EventName::ContentResolved | EventName::ResponseAnswering
+    )
 }
 
 /// The entries of `node`'s table, if it has them.
@@ -435,9 +461,16 @@ where
             })
             .collect();
         let file = TestFile { site, tests };
-        if get(entries, "site").is_none() && file.asks() {
-            let message = "a file with a `get` step must name the folder of its site with `site`";
-            self.problem(root.position, message.to_owned());
+        let wants = if file.asks() {
+            Some("get")
+        } else {
+            let writes = file.tests.iter().any(Trial::writes_sitemap);
+            writes.then_some("sitemap")
+        };
+        if let Some(step) = wants.filter(|_| get(entries, "site").is_none()) {
+            let message =
+                format!("a file with a `{step}` step must name the folder of its site with `site`");
+            self.problem(root.position, message);
         }
         file
     }
@@ -447,13 +480,10 @@ where
         self.manifest.kind == ExtensionKind::Theme
     }
 
-    /// The folder of a site, which only a theme shows.
+    /// The folder of the site that a theme shows, or that a plugin reads.
     fn site(&mut self, node: &Node) -> Option<String> {
         let site = self.string(node, "`site`")?;
-        if !self.theme() {
-            let message = "`site` is only for the tests of a theme".to_owned();
-            self.problem(node.position, message);
-        } else if site.trim().is_empty() {
+        if site.trim().is_empty() {
             self.problem(node.position, "`site` must not be empty".to_owned());
         }
         Some(site)
@@ -471,6 +501,16 @@ where
             self.problem(node.position, message);
         }
         moment.map(|moment| moment.instant())
+    }
+
+    /// Whether search engines are kept out of the site of a test, as `node` says.
+    fn kept_out(&mut self, node: &Node) -> bool {
+        if !self.theme() {
+            let message =
+                "`kept_out` is for tests of themes: a plugin is not told of it".to_owned();
+            self.problem(node.position, message);
+        }
+        self.boolean(node, "`kept_out`").unwrap_or_default()
     }
 
     fn trial(&mut self, node: &Node) -> Trial {
@@ -513,6 +553,7 @@ where
             self.expectation(start, "`start`", &EXPECT_KEYS, nothing)
         });
         let moment = get(entries, "moment").and_then(|node| self.moment(node, "moment"));
+        let kept_out = get(entries, "kept_out").is_some_and(|node| self.kept_out(node));
         let secrets = get(entries, "secrets").map_or_default(|secrets| self.secrets(secrets));
         self.secrets = secrets.keys().cloned().collect();
         let steps = get(entries, "step").map_or_else(Vec::new, |steps| {
@@ -525,6 +566,7 @@ where
         let trial = Trial {
             name,
             moment,
+            kept_out,
             secrets,
             grants,
             scripts,
@@ -534,10 +576,21 @@ where
             steps,
             component: None,
         };
-        if get(entries, "moment").is_none() && (trial.asks() || trial.calls()) {
-            let key = if trial.asks() { "get" } else { "call" };
+        let timed = if trial.asks() {
+            Some("a test with a `get` step")
+        } else if trial.calls() {
+            Some("a test with a `call` step")
+        } else if trial.writes_sitemap() {
+            Some("a test with a `sitemap` step")
+        } else if !self.site.is_empty() && !self.theme() {
+            // What visitors see of a site depends on when they look.
+            Some("a test with a `site`")
+        } else {
+            None
+        };
+        if let Some(what) = timed.filter(|_| get(entries, "moment").is_none()) {
             let message = format!(
-                "a test with a `{key}` step must say when it is asked with `moment`, such as \
+                "{what} must say when it is asked with `moment`, such as \
                  `moment = 2026-12-21T09:00:00Z`"
             );
             self.problem(node.position, message);
@@ -745,13 +798,21 @@ where
         if let Some(address) = get(entries, "call") {
             return self.call(entries, address);
         }
-        let names: Vec<&str> = EventName::ALL.iter().map(|one| one.as_str()).collect();
+        if let Some(sitemap) = get(entries, "sitemap") {
+            return self.sitemap(entries, sitemap);
+        }
+        if let Some(robots) = get(entries, "robots") {
+            return self.robots(entries, robots);
+        }
+        let names: Vec<&str> = EventName::SENT.iter().map(|one| one.as_str()).collect();
         let missing = "a step must name the event it sends with `send`, the address that a theme answers \
-                       with `get`, or that of an endpoint with `call`";
+                       with `get`, or that of an endpoint with `call`, or say `sitemap = true` or \
+                       `robots = true`";
         if let Some(send) = get(entries, "send").filter(|_| self.theme()) {
             let message = "a theme handles no events; ask for an address with `get`".to_owned();
             self.problem(send.position, message);
             return Step {
+                shows: None,
                 sent: Sent::Event(Inputs::defaults(EventName::RequestReceived)),
                 services: Vec::new(),
                 expect: Expectation::default(),
@@ -762,16 +823,17 @@ where
         }
         let event = self
             .required(entries, "send", node.position, missing)
-            .and_then(|send| self.named(send, "`send`", &names, EventName::named));
+            .and_then(|send| self.named(send, "`send`", &names, sent));
         let name = event.unwrap_or(EventName::RequestReceived);
         let inputs = inputs_of(name);
         // The inputs of an unknown event are not checked again.
-        let all: Vec<&str> = EventName::ALL
+        let all: Vec<&str> = EventName::SENT
             .iter()
             .flat_map(|one| inputs_of(*one).iter().copied())
             .collect();
         let allowed: Vec<&str> = ["send", "services", "expect"]
             .into_iter()
+            .chain(shows_a_page(name).then_some("shows"))
             .chain(if event.is_some() {
                 inputs.to_vec()
             } else {
@@ -789,6 +851,7 @@ where
             self.expectation(expect, "`expect`", &keys, &inputs)
         });
         Step {
+            shows: self.shows(entries, name),
             sent: Sent::Event(inputs),
             services: self.services(entries),
             expect,
@@ -797,16 +860,16 @@ where
 
     /// The step with `entries` that sends the event `name` of another plugin, which `send` names.
     fn plugin_event(&mut self, entries: &[(Key, Node)], send: &Node, name: &str) -> Step {
-        let keys = ["send", "values", "during", "services", "expect"];
+        let keys = ["send", "values", "during", "shows", "services", "expect"];
         self.keys(entries, &keys, "a step with an event of another plugin");
-        let names: Vec<&str> = EventName::ALL.iter().map(|one| one.as_str()).collect();
+        let names: Vec<&str> = EventName::SENT.iter().map(|one| one.as_str()).collect();
         let usual = if self.observes {
             EventName::ContentResolved
         } else {
             EventName::SystemStarted
         };
         let during = get(entries, "during")
-            .and_then(|node| self.named(node, "`during`", &names, EventName::named))
+            .and_then(|node| self.named(node, "`during`", &names, sent))
             .unwrap_or(usual);
         let expect = get(entries, "expect").map_or_else(Expectation::default, |expect| {
             let keys = [&EXPECT_KEYS[..], &EVENT_KEYS].concat();
@@ -826,6 +889,7 @@ where
             None
         };
         Step {
+            shows: self.shows(entries, during),
             // Of a file with a problem, nothing is sent.
             sent: event.map_or_else(
                 || Sent::Event(Inputs::defaults(during)),
@@ -834,6 +898,27 @@ where
             services: self.services(entries),
             expect,
         }
+    }
+
+    /// The address of the item that the page shows during `event`, by the step with `entries`.
+    fn shows(&mut self, entries: &[(Key, Node)], event: EventName) -> Option<String> {
+        let node = get(entries, "shows")?;
+        let address = self.string(node, "`shows`")?;
+        let wrong = if !address.starts_with('/') {
+            format!("`shows` must be the address of an item that begins with `/`, not `{address}`")
+        } else if self.site.is_empty() {
+            "a file with `shows` must name the folder of its site with `site`".to_owned()
+        } else if !shows_a_page(event) {
+            format!(
+                "during `{}` nobody can know what the page shows; `shows` is for `content.resolved` and \
+                 `response.answering`",
+                event.as_str()
+            )
+        } else {
+            return Some(address);
+        };
+        self.problem(node.position, wrong);
+        None
     }
 
     /// Notes that `node` names an event `name` that the manifest does not `have`, but those of `names`.
@@ -962,6 +1047,7 @@ where
                 .collect()
         });
         Step {
+            shows: None,
             sent: Sent::Get(Get {
                 address: text,
                 headers: headers.unwrap_or_default(),
@@ -969,6 +1055,74 @@ where
             }),
             services: Vec::new(),
             expect,
+        }
+    }
+
+    /// The step with `entries` that writes the sitemap, as `whether` says.
+    fn sitemap(&mut self, entries: &[(Key, Node)], whether: &Node) -> Step {
+        self.keys(entries, &["sitemap", "expect"], "a `sitemap` step");
+        if self.boolean(whether, "`sitemap`") == Some(false) {
+            let message = "`sitemap` must be `true`".to_owned();
+            self.problem(whether.position, message);
+        }
+        let expect = get(entries, "expect").map_or_default(|expect| {
+            let keys = [&EXPECT_KEYS[..], &SITEMAP_KEYS].concat();
+            let nothing = &Inputs::defaults(EventName::SystemStarted);
+            self.expectation(expect, "`expect`", &keys, nothing)
+        });
+        Step {
+            shows: None,
+            sent: Sent::Sitemap,
+            services: Vec::new(),
+            expect,
+        }
+    }
+
+    /// The step with `entries` that asks what robots.txt says, as `whether` says.
+    fn robots(&mut self, entries: &[(Key, Node)], whether: &Node) -> Step {
+        self.keys(entries, &["robots", "expect"], "a `robots` step");
+        if self.boolean(whether, "`robots`") == Some(false) {
+            let message = "`robots` must be `true`".to_owned();
+            self.problem(whether.position, message);
+        }
+        let expect = get(entries, "expect").map_or_default(|expect| {
+            let keys = ["outcome", "robots"];
+            let nothing = &Inputs::defaults(EventName::SystemStarted);
+            self.expectation(expect, "`expect`", &keys, nothing)
+        });
+        Step {
+            shows: None,
+            sent: Sent::Robots,
+            services: Vec::new(),
+            expect,
+        }
+    }
+
+    /// What `entries` expect of the sitemap.
+    fn expected_sitemap(&mut self, entries: &[(Key, Node)]) -> ExpectedSitemap {
+        let mut addresses = |name: &str| {
+            let node = get(entries, name)?;
+            let items = self.array(node, &format!("`{name}`"));
+            let mut all = BTreeSet::new();
+            for item in items {
+                let address = self.string(item, &format!("an address of `{name}`"));
+                let address = address.unwrap_or_else(|| "/".to_owned());
+                if !address.starts_with('/') {
+                    let message =
+                        format!("an address of `{name}` must begin with `/`, not `{address}`");
+                    self.problem(item.position, message);
+                }
+                all.insert(address);
+            }
+            Some(all)
+        };
+        let (adds, leaves_out) = (addresses("adds"), addresses("leaves_out"));
+        let reasons: Vec<&str> = NotAdded::ALL.iter().map(|one| one.as_str()).collect();
+        ExpectedSitemap {
+            adds,
+            leaves_out,
+            not_added: get(entries, "not_added")
+                .map(|node| self.counts(node, "`not_added`", &reasons, NotAdded::named)),
         }
     }
 
@@ -999,6 +1153,7 @@ where
         let expect =
             get(entries, "expect").map_or_else(Expectation::default, |expect| self.reply(expect));
         Step {
+            shows: None,
             sent: Sent::Endpoint(EndpointSent {
                 address: text.unwrap_or_default(),
                 method: method.unwrap_or_else(|| EndpointSent::METHOD.to_owned()),
@@ -1211,6 +1366,7 @@ where
         let read = (self.check)(&WrittenProposal {
             site: &self.site,
             path,
+            made: false,
             json: &json,
         })?;
         from.zip(self.taken(item, read))
@@ -1229,11 +1385,28 @@ where
     /// The proposals that a plugin must make of the event of `inputs`, each as the host would have it.
     fn expected_proposals(&mut self, node: &Node, inputs: &Inputs) -> Vec<Proposal> {
         let items = self.array(node, "`proposals`");
+        let (path, made) = (inputs.path(), inputs.page_is_made());
+        if !self.site.is_empty() {
+            let read = |item: &Node| {
+                let (site, json) = (&*self.site, &json(item));
+                (self.check)(&WrittenProposal {
+                    site,
+                    path,
+                    made,
+                    json,
+                })
+            };
+            let read: Vec<_> = items.iter().map(read).collect();
+            let read = items.iter().zip(read);
+            return read
+                .filter_map(|(item, read)| self.taken(item, read?))
+                .collect();
+        }
         BaseAddress::parse(TestFile::BASE).map_or_default(|base| {
             let rules = ProposalRules {
                 base: &base,
-                path: inputs.path(),
-                made: inputs.page_is_made(),
+                path,
+                made,
             };
             // What is inserted is compared as it is: whether a site permits it, the run tells.
             let read =
@@ -1328,6 +1501,14 @@ where
             decisions,
             answer: self.answer(entries),
             reply: ExpectedReply::default(),
+            sitemap: self.expected_sitemap(entries),
+            robots: get(entries, "robots").map(|node| {
+                let items = self.array(node, "`robots`");
+                let lines = items.iter();
+                lines
+                    .filter_map(|item| self.string(item, "a line of `robots`"))
+                    .collect()
+            }),
         }
     }
 

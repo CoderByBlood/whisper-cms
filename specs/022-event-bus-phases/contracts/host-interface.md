@@ -7,10 +7,11 @@ For modules of extensions. `docs/guide/extensions.md` gets this as its reference
 | Export | Type | When |
 |--------|------|------|
 | `whispercms_start` | `() -> ()` | As in 0.2.0 |
-| `whispercms_event` | `(event: i32, length: i32) -> ()` | For each event the manifest subscribes to. Required when `events` is not empty; refused when it is |
+| `whispercms_event` | `(event: i32, length: i32) -> ()` | For each event the manifest subscribes to. Required when `events` or `listens` is not empty; refused when both are empty (`listens` since 2026-12-23, feature 81) |
 
 `event`: 1 `request.received`, 2 `content.resolved`, 3 `response.answering`, 4 `response.sent`, 5 `system.started`,
-6 `system.stopping`. `length`: the bytes of its data.
+6 `system.stopping`; 7 an event of another plugin (since 2026-12-23, feature 81), 8 `sitemap.entries`, 9 `sitemap.additions` (since
+2026-12-27, feature 38). `length`: the bytes of its data.
 
 ## What the module may call
 
@@ -43,8 +44,10 @@ need = "required"
 
 ## Budgets
 
-Handlers of `request.received`, `content.resolved`, and `response.answering` share 40 million units and 50 ms per request, in equal
-shares, each at most the limits of one invocation; handlers of `response.sent` have a budget of the same size; system events get the
+Handlers of `request.received`, `content.resolved`, and `response.answering` share 40 million units and 50 ms of processor time per request, in equal
+shares, each at most the limits of one invocation. By the clock, the plugins of a request together take at most 1 second, the time in which
+they wait for a service aside; what is not done by then is stopped as `overdue`, which is no failure (changed on 2026-12-27 by feature 38,
+AD-158). The handlers of `response.sent` have a budget of the same size; system events get the
 limits of one invocation.
 
 ## The example

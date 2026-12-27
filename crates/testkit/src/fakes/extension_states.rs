@@ -1,10 +1,13 @@
 //! The fake of the `ExtensionStates` port.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
 use application::extensions::{ExtensionState, ExtensionStates};
 use domain::policy::ExtensionId;
+
+use super::FakeShared;
 
 /// Keeps every state behind one lock.
 #[derive(Debug, Default)]
@@ -14,6 +17,8 @@ pub struct FakeExtensionStates {
 }
 
 impl ExtensionStates for FakeExtensionStates {
+    type Shared<V: Send + fmt::Debug + 'static> = FakeShared<V>;
+
     fn update<T>(
         &self,
         extension: &ExtensionId,

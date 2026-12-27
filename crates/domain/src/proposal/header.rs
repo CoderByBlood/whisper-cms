@@ -132,6 +132,13 @@ impl AddedHeader {
         self.0.value()
     }
 
+    /// Whether it says what the one address of the page is.
+    #[must_use]
+    pub fn is_canonical(&self) -> bool {
+        self.name() == "link"
+            && relation(self.value()).is_some_and(|one| one.eq_ignore_ascii_case("canonical"))
+    }
+
     /// What becomes of it when the page has one of the same name.
     #[must_use]
     pub fn joining(&self) -> Joining {
