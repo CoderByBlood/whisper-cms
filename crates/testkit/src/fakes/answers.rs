@@ -88,6 +88,8 @@ pub struct FakeAnswers {
     sitemap: Vec<(SitemapFile, String)>,
     /// The files of the sitemap that cannot be opened.
     unreadable: Vec<SitemapFile>,
+    /// What is answered at a path only when it is asked for the first time.
+    formers: Vec<(String, Answer)>,
     asked: Mutex<Vec<(String, Option<String>, Timestamp)>>,
     commit: ServedCommit,
 }
@@ -176,6 +178,13 @@ impl FakeAnswers {
         let there = text.map(|text| (file.clone(), text.to_owned()));
         self.sitemap.extend(there);
         self.with(path, Answer::Text(TextFile::Sitemap { file, stored }))
+    }
+
+    /// The same answers, but for `former` when `path` is asked for the first time.
+    #[must_use]
+    pub fn after(mut self, path: &str, former: Answer) -> Self {
+        self.formers.push((path.to_owned(), former));
+        self
     }
 
     /// The same answers with the `file` of the sitemap at `path`, which cannot be opened.
@@ -335,7 +344,12 @@ impl Answers for FakeAnswers {
     ) -> Result<Answer, AnswerError> {
         let RequestFacts { path, query, .. } = asked();
         let script = self.scripts.get(&path);
+        let mut former = self.formers.iter().filter(|(at, _)| *at == path);
+        let former = former.find(|_| self.lock().iter().all(|(asked, ..)| *asked != path));
         self.lock().push((path, query, moment));
+        if let Some((_, former)) = former {
+            return Ok(former.clone());
+        }
         let page_there = matches!(script, Some(Scripted::Answer(Answer::Page(_))));
         if let Some(detour) = before.detour.as_ref().filter(|_| page_there) {
             return Ok(match detour {

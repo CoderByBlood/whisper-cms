@@ -10,7 +10,7 @@
 
 All three kinds of files have `ETag`, `Cache-Control: no-cache`, and a `Content-Length`; `If-None-Match` gives 304. Only `GET` and `HEAD`. A query changes nothing. Plugins receive the events of these requests, and their proposals change nothing.
 
-While the first sitemap after a change is written: 503 with `Retry-After: 10` and `Cache-Control: no-store`, for every address of a sitemap file. The same if another sitemap takes the place of the one that is asked for before its text was opened. Never for robots.txt.
+While the first sitemap after a change is written: 503 with `Retry-After: 10` and `Cache-Control: no-store`, for every address of a sitemap file. If another sitemap takes the place of the one that is asked for before its text was opened, the new one is given (since 2026-12-28, feature 39); only if that one is replaced as well, the answer is this 503. Never for robots.txt.
 
 ## robots.txt
 

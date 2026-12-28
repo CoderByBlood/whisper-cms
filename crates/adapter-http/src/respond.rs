@@ -491,6 +491,7 @@ fn answer_and_observe<A, P, C, M>(
 where
     A: Current,
     P: RequestPhases,
+    C: Fn() -> Timestamp,
 {
     let (now, phases) = (site.answers.now(), &site.phases);
     let answers = &*now;
@@ -507,10 +508,21 @@ where
     let reading = answers.reading(shown, moment);
     let (proposed, before) = phases.propose(observed, &reading);
     let make = || {
-        let made = finding
-            .and_then(|finding| answers.answer(finding, &before, asked, moment))
-            .map_err(|error| error.to_string())
-            .and_then(|answer| prepare(answers, &site.references, answer, wanted, sizes));
+        let prepared = |answers: &A::Answers, finding: Result<Finding, _>, moment| {
+            finding
+                .and_then(|finding| answers.answer(finding, &before, asked, moment))
+                .map_err(|error| error.to_string())
+                .and_then(|answer| prepare(answers, &site.references, answer, wanted, sizes))
+        };
+        let made = match prepared(answers, finding, moment) {
+            // Another sitemap may have come since the request did, so the one there is now is given, if any.
+            Ok(Prepared::Other((Outcome::SitemapWriting, _))) => {
+                let (now, moment) = (site.answers.now(), (site.clock)());
+                let finding = now.find(wanted.path(), wanted.query(), moment);
+                prepared(&now, finding, moment)
+            }
+            made => made,
+        };
         made.unwrap_or_else(|reason| {
             let page = failed(&site.references, &reason);
             Prepared::Other((Outcome::Failed, page.map(Content::Ready)))

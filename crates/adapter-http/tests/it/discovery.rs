@@ -110,6 +110,27 @@ fn a_file_of_a_sitemap_that_was_replaced_is_asked_for_again() {
     assert_eq!(reply.header("etag"), None);
 }
 
+/// There is always a sitemap when one takes the place of another, so no crawler is sent away for it: neither one
+/// whose file was replaced before it was opened, nor one who asked before the moment of the new one.
+#[test]
+fn a_sitemap_that_takes_the_place_of_another_is_given_at_once() {
+    let former = TextFile::Sitemap {
+        file: SitemapFile::Whole,
+        stored: StoredFile {
+            tag: Fingerprint::of(b"the former one"),
+            length: 14,
+        },
+    };
+    let retry = Duration::from_secs(10);
+    for former in [Answer::Text(former), Answer::Unwritten { retry }] {
+        let answers = FakeAnswers::default()
+            .with_sitemap("/sitemap.xml", SitemapFile::Whole, Some(SITEMAP))
+            .after("/sitemap.xml", former);
+        let reply = Running::new(answers).get("/sitemap.xml");
+        assert_eq!((reply.status, reply.text()), (200, SITEMAP.to_owned()));
+    }
+}
+
 #[test]
 fn while_it_is_written_a_crawler_is_asked_to_come_back() {
     let site = site();
