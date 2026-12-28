@@ -20,6 +20,10 @@ pub(crate) fn guardrail<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
     }
 }
 
+/// Leaves out the optimization that test builds give libraries: nothing runs what is built here, and it
+/// would be done again for each target.
+const PLAIN: &str = r#"profile.dev.package."*".opt-level=0"#;
+
 /// Whether a target triple is an Android or iOS platform; iPadOS uses the iOS targets.
 fn is_mobile(target: &str) -> bool {
     target
@@ -51,16 +55,18 @@ fn plan(root: &Path) -> Result<Vec<Planned>, Outcome> {
     Ok(targets
         .iter()
         .map(|target| {
-            let args = ["build", "--lib", "--locked", "--target", target]
-                .into_iter()
-                .map(str::to_owned)
-                .chain(
-                    settings
-                        .admin_client_crates
-                        .iter()
-                        .flat_map(|name| ["-p".to_owned(), name.clone()]),
-                )
-                .collect();
+            let args = [
+                "build", "--lib", "--locked", "--config", PLAIN, "--target", target,
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .chain(
+                settings
+                    .admin_client_crates
+                    .iter()
+                    .flat_map(|name| ["-p".to_owned(), name.clone()]),
+            )
+            .collect();
             Planned::new("cargo", args, target.clone())
         })
         .collect())

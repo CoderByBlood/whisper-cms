@@ -94,8 +94,8 @@ fn every_target_is_built_once_with_every_admin_client_crate() -> Result<(), Stri
     assert_eq!(
         locked(&runner.calls).clone(),
         vec![
-            "cargo build --lib --locked --target aarch64-apple-ios -p domain -p application",
-            "cargo build --lib --locked --target x86_64-linux-android -p domain -p application",
+            r#"cargo build --lib --locked --config profile.dev.package."*".opt-level=0 --target aarch64-apple-ios -p domain -p application"#,
+            r#"cargo build --lib --locked --config profile.dev.package."*".opt-level=0 --target x86_64-linux-android -p domain -p application"#,
         ]
     );
     Ok(())
@@ -125,7 +125,9 @@ fn targets_that_are_not_android_or_ios_are_not_built() -> Result<(), String> {
     );
     assert_eq!(
         locked(&runner.calls).clone(),
-        vec!["cargo build --lib --locked --target aarch64-apple-ios -p domain -p application"]
+        vec![
+            r#"cargo build --lib --locked --config profile.dev.package."*".opt-level=0 --target aarch64-apple-ios -p domain -p application"#
+        ]
     );
     Ok(())
 }
