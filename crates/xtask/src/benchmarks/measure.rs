@@ -1,8 +1,12 @@
 //! Building the benchmark program at a commit and measuring with it
 //! (specs/017-performance-benchmarks/research.md R1, R4, R5).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::thread;
 
 use serde::Deserialize;
 
@@ -18,6 +22,10 @@ pub(super) const PROGRAM_SOURCE: &str = "crates/whisper/tests/benchmarks/main.rs
 /// The least work a benchmark must do, in instructions: what differs between two runs of a
 /// process is then under 1 % of it.
 const LEAST_WORK: u64 = 40_000_000;
+
+/// How many benchmarks are counted at a time: as many as a runner of CI has processors. Instructions are the
+/// same however busy the machine is; times are not, so those are taken one at a time.
+const AT_ONCE: usize = 4;
 
 /// Runs `program` in `dir` and gives its output, or a message with the command and why it failed.
 pub(super) fn ran<R: ToolRunner>(
@@ -177,18 +185,42 @@ impl Program {
         runner: &R,
         chosen: &[&BenchmarkDescription],
     ) -> Result<Vec<Measurement>, String> {
-        let costs = chosen
-            .iter()
-            .map(|description| self.cost(runner, description))
-            .collect::<Result<Vec<u64>, String>>()?;
+        let costs = self.costs(runner, chosen)?;
         let names: Vec<&str> = chosen.iter().map(|one| one.name.as_str()).collect();
         let measured = |(cost, (name, time))| Measurement { name, cost, time };
         self.times(runner, &names)
             .map(|times| costs.into_iter().zip(times).map(measured).collect())
     }
 
+    /// The instructions of a round of each of `chosen`, in their order.
+    fn costs<R: ToolRunner>(
+        &self,
+        runner: &R,
+        chosen: &[&BenchmarkDescription],
+    ) -> Result<Vec<u64>, String> {
+        let next = AtomicUsize::new(0);
+        let (sender, results) = mpsc::channel();
+        thread::scope(|scope| {
+            for _ in 0..AT_ONCE.min(chosen.len()) {
+                let (sender, next) = (sender.clone(), &next);
+                scope.spawn(move || {
+                    let mut place = next.fetch_add(1, Ordering::Relaxed);
+                    while let Some(description) = chosen.get(place) {
+                        // The receiver is there until all have ended.
+                        let _ = sender.send((place, self.cost(runner, description)));
+                        place = next.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+        drop(sender);
+        let by_place: BTreeMap<usize, _> = results.into_iter().collect();
+        by_place.into_values().collect()
+    }
+
     /// The instructions of a round of `description`: those of the process with its rounds, less
-    /// those without, so that starting and setting up do not count.
+    /// those without, so that starting and setting up do not count. One after the other, as both may
+    /// write to the same folder of a site.
     fn cost<R: ToolRunner>(
         &self,
         runner: &R,

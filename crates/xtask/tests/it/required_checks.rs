@@ -3,7 +3,9 @@
 
 use crate::temp;
 
-use std::cell::RefCell;
+use std::sync::Mutex;
+
+use crate::locked::locked;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -191,14 +193,14 @@ type Answer = fn(&[&str]) -> Result<ToolOutput, ToolError>;
 /// Answers `gh` with a function of its arguments and records each call.
 struct Gh {
     answer: Answer,
-    calls: RefCell<Vec<String>>,
+    calls: Mutex<Vec<String>>,
 }
 
 impl Gh {
     fn new(answer: Answer) -> Self {
         Self {
             answer,
-            calls: RefCell::new(Vec::new()),
+            calls: Mutex::new(Vec::new()),
         }
     }
 }
@@ -206,7 +208,7 @@ impl Gh {
 impl ToolRunner for Gh {
     fn run(&self, program: &str, args: &[&str], _dir: &Path) -> Result<ToolOutput, ToolError> {
         assert_eq!(program, "gh");
-        self.calls.borrow_mut().push(args.join(" "));
+        locked(&self.calls).push(args.join(" "));
         (self.answer)(args)
     }
 }
@@ -249,7 +251,7 @@ fn applying_writes_the_ruleset_and_reports_unreported_checks() -> Result<(), Str
     assert_eq!(update.id, 6_402_346);
     assert_eq!(update.unreported, vec!["coverage"]);
     assert_eq!(update.current, Vec::<String>::new());
-    let calls = gh.calls.borrow().clone();
+    let calls = locked(&gh.calls).clone();
     assert_eq!(calls[0], "api repos/o/r/rulesets");
     assert_eq!(calls[1], "api repos/o/r/rulesets/6402346");
     assert!(
@@ -272,7 +274,7 @@ fn a_dry_run_writes_nothing() -> Result<(), String> {
     let root = workspace("required-dry")?;
     let gh = Gh::new(github);
     apply_required_checks(&required()?, &root, &gh, true)?;
-    assert!(gh.calls.borrow().iter().all(|call| !call.contains("PUT")));
+    assert!(locked(&gh.calls).iter().all(|call| !call.contains("PUT")));
     assert!(!root.join("target").exists());
     Ok(())
 }
@@ -394,7 +396,7 @@ fn the_command_shows_applies_and_dry_runs() -> Result<(), String> {
     let gh = Gh::new(github);
     let dry = required_checks_command(&root, file, true, true, &gh)?;
     assert!(dry.starts_with("would write ruleset 6402346:\n{"), "{dry}");
-    assert!(gh.calls.borrow().iter().all(|call| !call.contains("PUT")));
+    assert!(locked(&gh.calls).iter().all(|call| !call.contains("PUT")));
     let applied = required_checks_command(&root, file, true, false, &Gh::new(github))?;
     assert!(applied.contains("now requires 2 checks"), "{applied}");
     let with_checks = |args: &[&str]| {

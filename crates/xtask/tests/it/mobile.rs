@@ -3,7 +3,9 @@
 
 use crate::temp;
 
-use std::cell::RefCell;
+use std::sync::Mutex;
+
+use crate::locked::locked;
 use std::path::Path;
 
 use xtask::{GuardrailName, Outcome, Report, ToolError, ToolOutput, ToolRunner, check};
@@ -14,7 +16,7 @@ use temp::temp_workspace;
 struct Recorder {
     failing: &'static [&'static str],
     missing: bool,
-    calls: RefCell<Vec<String>>,
+    calls: Mutex<Vec<String>>,
 }
 
 impl Recorder {
@@ -22,16 +24,14 @@ impl Recorder {
         Self {
             failing,
             missing: false,
-            calls: RefCell::new(Vec::new()),
+            calls: Mutex::new(Vec::new()),
         }
     }
 }
 
 impl ToolRunner for Recorder {
     fn run(&self, program: &str, args: &[&str], _dir: &Path) -> Result<ToolOutput, ToolError> {
-        self.calls
-            .borrow_mut()
-            .push(format!("{program} {}", args.join(" ")));
+        locked(&self.calls).push(format!("{program} {}", args.join(" ")));
         if self.missing {
             return Err(ToolError::NotFound {
                 program: program.to_owned(),
@@ -92,7 +92,7 @@ fn every_target_is_built_once_with_every_admin_client_crate() -> Result<(), Stri
         report.render()
     );
     assert_eq!(
-        runner.calls.borrow().clone(),
+        locked(&runner.calls).clone(),
         vec![
             "cargo build --lib --locked --target aarch64-apple-ios -p domain -p application",
             "cargo build --lib --locked --target x86_64-linux-android -p domain -p application",
@@ -124,7 +124,7 @@ fn targets_that_are_not_android_or_ios_are_not_built() -> Result<(), String> {
         report.render()
     );
     assert_eq!(
-        runner.calls.borrow().clone(),
+        locked(&runner.calls).clone(),
         vec!["cargo build --lib --locked --target aarch64-apple-ios -p domain -p application"]
     );
     Ok(())

@@ -4,6 +4,8 @@
 // Shared by the test modules below.
 #[path = "support/fixtures.rs"]
 mod fixtures;
+#[path = "support/locked.rs"]
+mod locked;
 #[path = "support/temp.rs"]
 mod temp;
 

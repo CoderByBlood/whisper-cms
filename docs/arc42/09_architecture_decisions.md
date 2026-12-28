@@ -919,7 +919,7 @@ Both files are TOML with a `schema` version. `adapter-config` parses them with t
 
 **Consequences:**  
 - `gix` brings duplicate versions of a few small crates; each is a reviewed `skip` in `deny.toml` with a reason.  
-- Only `adapter-git` depends on `gix`, and the `dependency-graph` guardrail keeps Git out of `domain` and `application`.  
+- Only `adapter-git` depends on `gix`, and `testkit`, which writes the commits of tests with it; the `dependency-graph` guardrail keeps Git out of `domain` and `application`.  
 - Later Git features (reading, signature verification, synchronization) grow the same crate.
 
 ## 9.47 AD-046 — Cedar Evaluates Policy; Owners Author TOML

@@ -4,7 +4,10 @@
 
 use crate::temp;
 
-use std::cell::RefCell;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
+
+use crate::locked::locked;
 use std::path::{Path, PathBuf};
 
 use xtask::{
@@ -491,7 +494,7 @@ type Answer = Result<ToolOutput, ToolError>;
 /// `feed`, started from `beef`, whose two benchmarks cost the same at both.
 struct Machine {
     /// What was run: the folder's last part, `>`, and the command line.
-    ran: RefCell<Vec<String>>,
+    ran: Mutex<Vec<String>>,
     /// The program that was built, which exists so that it can be copied.
     built: PathBuf,
     /// The answer to a command line that holds the first text, instead of the usual one.
@@ -558,9 +561,7 @@ impl ToolRunner for Machine {
             })
             .collect::<Vec<_>>()
             .join(" ");
-        self.ran
-            .borrow_mut()
-            .push(format!("{}> {line}", folder(dir)));
+        locked(&self.ran).push(format!("{}> {line}", folder(dir)));
         if let Some((_, answer)) = self.answers.iter().find(|(text, _)| line.contains(text)) {
             return answer.clone();
         }
@@ -608,7 +609,7 @@ impl Machine {
         ];
         let root = temp_workspace(&format!("benchmarks-{name}"), &files)?;
         let machine = Self {
-            ran: RefCell::new(Vec::new()),
+            ran: Mutex::new(Vec::new()),
             built: root.join("built"),
             answers,
         };
@@ -617,8 +618,7 @@ impl Machine {
 
     /// Where `text` is first in what was run.
     fn place(&self, text: &str) -> Option<usize> {
-        self.ran
-            .borrow()
+        locked(&self.ran)
             .iter()
             .position(|line| line.contains(text))
     }
@@ -652,6 +652,65 @@ fn message(outcome: &Outcome) -> String {
     }
 }
 
+/// `commands` with those that count next to each other sorted by benchmark, each benchmark's in their order.
+fn in_order_of_benchmarks<'a>(commands: &[&'a str]) -> Vec<&'a str> {
+    let benchmark = |line: &str| {
+        let counts = line.starts_with("valgrind --tool");
+        counts.then(|| line.rsplit(' ').nth(1).unwrap_or_default().to_owned())
+    };
+    let mut sorted = commands.to_vec();
+    for run in
+        sorted.chunk_by_mut(|one, next| benchmark(one).is_some() == benchmark(next).is_some())
+    {
+        run.sort_by_key(|line| benchmark(line));
+    }
+    sorted
+}
+
+/// A machine on which counting `a/x` ends only once `b/y` is being counted, or after ten seconds.
+struct Beside {
+    machine: Machine,
+    other: Mutex<bool>,
+    began: Condvar,
+    /// Whether `b/y` was counted beside `a/x`, each time.
+    met: Mutex<Vec<bool>>,
+}
+
+impl ToolRunner for Beside {
+    fn run(&self, program: &str, args: &[&str], dir: &Path) -> Answer {
+        if program == "valgrind" && args.contains(&"b/y") {
+            *locked(&self.other) = true;
+            self.began.notify_all();
+        }
+        if program == "valgrind" && args.contains(&"a/x") {
+            let waited = self.began.wait_timeout_while(
+                locked(&self.other),
+                Duration::from_secs(10),
+                |began| !*began,
+            );
+            let (began, _) = waited.unwrap_or_else(PoisonError::into_inner);
+            locked(&self.met).push(*began);
+        }
+        self.machine.run(program, args, dir)
+    }
+}
+
+#[test]
+fn benchmarks_are_counted_at_the_same_time() -> Result<(), String> {
+    let (machine, root) = Machine::new("beside", "", Vec::new())?;
+    let beside = Beside {
+        machine,
+        other: Mutex::new(false),
+        began: Condvar::new(),
+        met: Mutex::new(Vec::new()),
+    };
+    let outcome = benchmarks_guardrail(&root, "linux", &beside);
+    assert_eq!(notes(&outcome).matches("unchanged").count(), 2);
+    // Without the rounds and with them, for the change and for its base.
+    assert_eq!(*locked(&beside.met), [true; 4]);
+    Ok(())
+}
+
 #[test]
 fn the_guardrail_measures_the_change_and_its_base() -> Result<(), String> {
     let (machine, outcome) = guarded("both", "", Vec::new())?;
@@ -659,7 +718,7 @@ fn the_guardrail_measures_the_change_and_its_base() -> Result<(), String> {
     assert!(notes.starts_with("base beef\n"), "{notes}");
     assert!(notes.contains("500,000"), "{notes}");
     assert_eq!(notes.matches("unchanged").count(), 2, "{notes}");
-    let ran = machine.ran.borrow().clone();
+    let ran = locked(&machine.ran).clone();
     let commands: Vec<&str> = ran
         .iter()
         .map(|line| {
@@ -667,6 +726,8 @@ fn the_guardrail_measures_the_change_and_its_base() -> Result<(), String> {
                 .map_or(line.as_str(), |(_, rest)| rest)
         })
         .collect();
+    // Benchmarks are counted at the same time, so only what is done for each is in order.
+    let commands = in_order_of_benchmarks(&commands);
     let repository = machine.built.parent().and_then(Path::file_name);
     let repository = repository.unwrap_or_default().to_string_lossy();
     let id = format!("{}-{repository}", std::process::id());
@@ -730,7 +791,7 @@ fn the_guardrail_applies_on_linux_only() -> Result<(), String> {
                 if reason.contains("Linux only") && reason.contains("benchmarks (linux)")),
             "{outcome:?}"
         );
-        assert!(machine.ran.borrow().is_empty());
+        assert!(locked(&machine.ran).is_empty());
     }
     Ok(())
 }
@@ -944,7 +1005,7 @@ fn times_are_given_on_every_platform() -> Result<(), String> {
             Ok("benchmark      time\na/x        10.50 ns\nb/y        20.00 ns\n".to_owned()),
             "{os}"
         );
-        let ran = machine.ran.borrow();
+        let ran = locked(&machine.ran);
         assert!(ran.iter().all(|line| !line.contains("valgrind")), "{ran:?}");
         assert!(ran.iter().all(|line| !line.contains("git")), "{ran:?}");
         assert!(
@@ -965,7 +1026,7 @@ fn a_name_is_a_benchmark_or_a_group() -> Result<(), String> {
         let (machine, printed) = commanded(name, "macos", None, names, Vec::new())?;
         assert!(printed.is_ok(), "{printed:?}");
         let at = machine.place("--time");
-        let line = at.and_then(|at| machine.ran.borrow().get(at).cloned());
+        let line = at.and_then(|at| locked(&machine.ran).get(at).cloned());
         assert!(line.is_some_and(|line| line.ends_with(timed)), "{name}");
     }
     for base in [None, Some("main")] {

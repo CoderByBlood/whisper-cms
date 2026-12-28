@@ -150,7 +150,8 @@ stay out of extensions' reach (feature 06, FR-016).
   (`crates/whisper/tests/benchmarks/`), so the `tests` guardrail runs each once, in a debug build, and
   a broken one fails there. The `benchmarks` guardrail builds them in release at the working tree and at
   the merge base with `main`, and counts the instructions of each with Valgrind, which gives the same
-  number on a busy machine as on an idle one. No numbers are kept in the repository.
+  number on a busy machine as on an idle one: so it counts four benchmarks at a time, and takes their
+  times one after the other. No numbers are kept in the repository.
   - A benchmark fails when it takes over 5 % more instructions than at the base. One whose cost varies
     for a good reason may state another tolerance, with that reason, of at most 10 %.
   - A benchmark may also state a bound: at most so many times the instructions of another benchmark of
@@ -286,11 +287,12 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   bundled time zone database (so every platform accepts the same names), and `sha2` (the
   configuration fingerprint); `domain` also uses `serde_json`, for the JSON that themes and the host
   exchange (specs/025-theme-runtime); `application` uses `strsim` for "did you mean" suggestions. Only
-  `adapter-config` parses TOML (`toml`), and only `adapter-git` uses Git (`gix`, default features
-  off, with `sha1`, `parallel`, `index`, `credentials`, and the blocking network client over
+  `adapter-config` parses TOML (`toml`), and only `adapter-git` uses Git in the program (`gix`,
+  default features off, with `sha1`, `parallel`, `index`, `credentials`, and the blocking network client over
   `reqwest` with rustls, `aws-lc-rs`, and the platform's trust store), so the file format and the
-  Git library stay replaceable. `adapter-git` also uses `reqwest` directly, to trust one extra root
-  certificate. `testkit`'s HTTPS Git server uses `rustls` and `rcgen` (default
+  Git library stay replaceable. `testkit` uses `gix` too, to write the commits of fixtures without
+  starting `git` four times for each, which is slow on Windows; a test holds them equal to those that
+  `git` makes. `adapter-git` also uses `reqwest` directly, to trust one extra root certificate. `testkit`'s HTTPS Git server uses `rustls` and `rcgen` (default
   features off, with `aws_lc_rs` and `pem`), and runs Git's own `git http-backend`. The rules for the
   files themselves are in [configuration.md](../guide/configuration.md).
 - **Policy:** only `adapter-policy` uses Cedar (`cedar-policy`, default features off, so its

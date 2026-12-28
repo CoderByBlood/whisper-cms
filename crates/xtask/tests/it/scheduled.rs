@@ -3,7 +3,9 @@
 
 use crate::temp;
 
-use std::cell::RefCell;
+use std::sync::Mutex;
+
+use crate::locked::locked;
 use std::path::Path;
 
 use xtask::{
@@ -20,25 +22,25 @@ type Answer = fn(&str, &[&str]) -> Result<ToolOutput, ToolError>;
 /// Answers with a function of the program and its arguments, and records every call.
 struct Fake {
     answer: Answer,
-    calls: RefCell<Vec<Vec<String>>>,
+    calls: Mutex<Vec<Vec<String>>>,
 }
 
 impl Fake {
     fn new(answer: Answer) -> Self {
         Self {
             answer,
-            calls: RefCell::new(Vec::new()),
+            calls: Mutex::new(Vec::new()),
         }
     }
 
     fn calls(&self) -> Vec<Vec<String>> {
-        self.calls.borrow().clone()
+        locked(&self.calls).clone()
     }
 }
 
 impl ToolRunner for Fake {
     fn run(&self, program: &str, args: &[&str], _dir: &Path) -> Result<ToolOutput, ToolError> {
-        self.calls.borrow_mut().push(
+        locked(&self.calls).push(
             std::iter::once(program)
                 .chain(args.iter().copied())
                 .map(str::to_owned)
