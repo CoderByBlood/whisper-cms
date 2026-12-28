@@ -12,6 +12,10 @@ pub const MAX_REQUEST: usize = 2048;
 /// base address is (specs/018-server-runtime research R8).
 pub const HEALTH_ADDRESS: &str = "/_whisper/health";
 
+/// The path at which a server takes notices that something was pushed to its repository, from the top of its host
+/// whatever the base address is (specs/039-live-content-updates contracts/http.md).
+pub const NOTICE_ADDRESS: &str = "/_whisper/repository/notice";
+
 /// The first segment of the addresses that are the server's own, as keys write it.
 pub(super) const SERVER: &str = "_whisper";
 
@@ -129,6 +133,19 @@ impl AddressKey {
                 .collect::<Vec<_>>()
                 .join("/"),
         )
+    }
+
+    /// The key that [`Self::as_str`] gave as `stored`. Any other text is the key of no address.
+    ///
+    /// ```
+    /// # use domain::address::{Address, AddressKey};
+    /// let key = Address::new(["Docs", "install"])?.key();
+    /// assert_eq!(AddressKey::stored(key.as_str()), key);
+    /// # Ok::<(), domain::configuration::InvalidValue>(())
+    /// ```
+    #[must_use]
+    pub fn stored(stored: &str) -> Self {
+        Self(stored.to_owned())
     }
 
     /// The key, as stored.

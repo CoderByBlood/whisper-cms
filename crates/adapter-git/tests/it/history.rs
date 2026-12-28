@@ -255,7 +255,7 @@ fn only_commits_are_held_and_missing_history_is_damage() {
             .map(drop),
     );
     damaged(clone.first_parents(&orphan, &first).map(drop));
-    damaged(clone.line(&orphan).map(drop));
+    damaged(clone.line(&orphan, None).map(drop));
     damaged(clone.changed_paths(&gone).map(drop));
     damaged(clone.changed_paths(&orphan).map(drop));
     damaged(clone.changed_paths(&treeless).map(drop));
@@ -290,7 +290,7 @@ fn objects_that_cannot_be_read_are_damage() {
     damaged(clone.changed_paths(&broken).map(drop));
     damaged(clone.changed_files(&bad, Some(&first), &[]).map(drop));
     damaged(clone.changed_files(&first, Some(&bad), &[]).map(drop));
-    damaged(clone.line(&broken).map(drop));
+    damaged(clone.line(&broken, None).map(drop));
     damaged(clone.commits(&[], &broken).map(drop));
     damaged(clone.holds(&unreadable).map(drop));
 }
@@ -432,5 +432,8 @@ fn a_shallow_clone_has_no_line() {
         .unwrap()
         .unwrap();
     let tip = clone.head(&branch("main")).unwrap().unwrap();
-    assert!(matches!(clone.line(&tip), Err(GitError::Damaged { .. })));
+    assert!(matches!(
+        clone.line(&tip, None),
+        Err(GitError::Damaged { .. })
+    ));
 }

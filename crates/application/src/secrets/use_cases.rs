@@ -1,7 +1,9 @@
 //! The use cases of the secrets store. Each runs in a `whisper.secrets.operation` span and counts
 //! itself in `whisper.secrets.operations`; neither ever holds a value (research R11, FR-019).
 
-use domain::configuration::EnvironmentName;
+use domain::configuration::{EnvironmentName, InvalidValue};
+use domain::notice::{NoticeSecret, NoticeSender};
+use domain::proof::ProofKey;
 use domain::secrets::{ProtectionKey, SecretName, SecretRecord, SecretValue, Secrets};
 use jiff::Timestamp;
 use tracing::Span;
@@ -28,6 +30,8 @@ pub enum TrustedReader {
     ServiceKeys,
     /// Tells the proxy that the server reaches others through who the server is (feature 28).
     OutboundProxy,
+    /// Checks the notices of the host of the repository (feature 39).
+    Notices,
 }
 
 impl TrustedReader {
@@ -42,6 +46,7 @@ impl TrustedReader {
             Self::EndpointProofs => "endpoint_proofs",
             Self::ServiceKeys => "service_keys",
             Self::OutboundProxy => "outbound_proxy",
+            Self::Notices => "notices",
         }
     }
 }
@@ -65,7 +70,8 @@ pub struct NewSecret<'a> {
 ///
 /// # Errors
 ///
-/// [`SecretsError::Reserved`] for a name that only the server writes;
+/// [`SecretsError::Reserved`] for a name that only the server writes; [`SecretsError::Unfit`] for a secret of
+/// notices that could be guessed;
 /// [`SecretsError::UnknownEnvironment`] for an environment the site does not define;
 /// [`SecretsError::Full`] when the store holds the most secrets it may; or the errors of
 /// [`KeySource`] and [`SecretsStore`]. Nothing is written unless the whole change succeeds.
@@ -88,7 +94,13 @@ pub fn set_secret(
         if name == SecretName::automatic_certificate() {
             Err(SecretsError::Reserved { name })
         } else {
-            put(store, keys, environment, name, value, now)
+            let fits = if name == SecretName::notice() {
+                NoticeSecret::check(&value)
+            } else {
+                Ok(())
+            };
+            { fits.map_err(|reason| unfit(name.clone(), reason)) }
+                .and_then(|()| put(store, keys, environment, name, value, now))
         }
     });
     finish(metrics, &span, "set", result.as_ref().err());
@@ -234,6 +246,31 @@ pub fn read_secret(
         });
     finish(metrics, &span, "read", result.as_ref().err());
     result
+}
+
+/// What checks the notices that `sender` sends to the server of `environment`.
+///
+/// # Errors
+///
+/// Those of [`read_secret`], and [`SecretsError::Unfit`] for a secret that could be guessed.
+pub fn notice_key(
+    store: &impl SecretsStore,
+    keys: &impl KeySource,
+    metrics: &impl Metrics,
+    environment: &EnvironmentName,
+    sender: NoticeSender,
+) -> Result<ProofKey, SecretsError> {
+    let name = SecretName::notice();
+    let reader = TrustedReader::Notices;
+    read_secret(store, keys, metrics, reader, environment, &name).and_then(|value| {
+        NoticeSecret::new(value)
+            .and_then(|secret| secret.key(sender))
+            .map_err(|reason| unfit(name, reason))
+    })
+}
+
+const fn unfit(name: SecretName, reason: InvalidValue) -> SecretsError {
+    SecretsError::Unfit { name, reason }
 }
 
 /// Re-seals the store with a new protection key, without changing any secret; afterwards the old

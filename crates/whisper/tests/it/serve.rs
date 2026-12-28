@@ -15,6 +15,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use crate::living::git;
 use crate::process::{command, text};
 use crate::serving::{Serving, whisper};
 use crate::site_repository::{
@@ -88,15 +89,16 @@ fn the_first_start_clones_and_indexes_and_the_next_reuses() {
     assert_eq!(first.get("/").status, 200);
     first.kill();
 
-    let second = Serving::start(&site, &[]);
+    let second = Serving::pulled(&site, &[]);
     assert_eq!(second.report["index"], "reused");
     assert_eq!(second.report["fingerprint"], fingerprint);
     second.kill();
 
-    // Another commit is another state, and is fetched by the start itself.
+    // Another commit is another state, once somebody pulled it.
     site.commit("main", &[("content/posts/hello.md", HELLO), ("a", b"a")]);
-    let third = Serving::start(&site, &[]);
-    assert_eq!(third.report["index"], "built");
+    let third = Serving::pulled(&site, &[]);
+    // Nothing but content could differ, so the index is brought to it (specs/039-live-content-updates).
+    assert_eq!(third.report["index"], "updated");
     assert_ne!(third.report["fingerprint"], fingerprint);
     third.kill();
 }
@@ -196,7 +198,10 @@ fn what_does_not_stop_the_start_is_a_warning() {
     let address = taken.local_addr().unwrap().to_string();
     let site = pulled(ONE);
     let verified = site.head("main");
-    let bad = site.commit_by("bo", "main", &[("site.toml", b"schema = 1\n")]);
+    let bad = site.commit_by("bo", "main", &[("README.md", b"Another\n")]);
+    // Somebody got it without `whisper pull`, which would have refused it.
+    let origin = site.origin.display().to_string();
+    git(&site, &["pull", "--quiet", "--ff-only", &origin, "main"]);
     let output = serve(&site, &["--listen", &address], &[]);
     assert_status(&output, 69);
     let errors = text(&output.stderr);
@@ -204,25 +209,15 @@ fn what_does_not_stop_the_start_is_a_warning() {
     assert!(errors.contains(&said), "{errors}");
     assert!(text(&output.stdout).contains(short(&verified)));
 
-    // A history that was rewritten.
-    let site = pulled(ONE);
-    let verified = site.head("main");
+    // Neither a remote with another history nor one that is gone keeps it from starting: it is not asked before.
     site.git.rewrite(&site.origin, "main").unwrap();
-    let output = serve(&site, &["--listen", &address], &[]);
-    assert_status(&output, 69);
-    let errors = text(&output.stderr);
-    assert!(errors.contains("history was rewritten"), "{errors}");
-    assert!(text(&output.stdout).contains(short(&verified)));
-
-    // The remote is gone.
-    site.settings("https://127.0.0.1:1/site.git", "");
-    let output = serve(&site, &["--listen", &address], &[]);
-    assert_status(&output, 69);
-    let errors = text(&output.stderr);
-    assert!(
-        errors.contains("warning: the remote cannot be used, so the site is served as it was"),
-        "{errors}"
-    );
+    for remote in [&origin, "https://127.0.0.1:1/site.git"] {
+        site.settings(remote, "");
+        let output = serve(&site, &["--listen", &address], &[]);
+        assert_status(&output, 69);
+        assert!(text(&output.stdout).contains(short(&verified)));
+        assert!(!text(&output.stderr).contains("warning"), "{output:?}");
+    }
 }
 
 #[test]
@@ -297,6 +292,7 @@ fn a_commit_that_is_not_valid_is_refused_with_its_problems() {
     ] {
         let site = pulled(ONE);
         site.commit("main", &[(file, bytes)]);
+        assert_status(&site.pull(&[]), 0);
         refused(&site, &[], 78, "invalid", said);
     }
 }
@@ -378,7 +374,7 @@ fn a_start_after_one_that_was_killed_while_it_moved_a_branch_is_a_normal_start()
 /// The fingerprint of the fixed site below, which every platform must give. It changes with the
 /// program's index schema and with what is indexed; then start the test, see that only that changed,
 /// and write the new one here.
-const FIXED: &str = "sha256:48638e13def4e747a38ce956af00f8db5f8447aba673c55ce9adb17961bc2ba9";
+const FIXED: &str = "sha256:27558c2368e981305c03b55c8c21c8fea93fb42417a98df93ddce7cb7fe3e834";
 
 /// A commit of the `git fast-import` stream of the fixed site.
 fn fixed_commit(time: u32, from: &str, files: &[(&str, &str)]) -> String {

@@ -43,9 +43,10 @@ mod sitemap_store;
 mod surroundings;
 mod templates;
 mod theme_setting_file;
+mod told_store;
 mod toolchain;
 
-pub use answers::{FakeAnswers, Gate, menu_entry, page, plugin_widget, site_page};
+pub use answers::{FakeAnswers, Gate, menu_entry, page, plugin_widget, served_commit, site_page};
 pub use certificate_authority::{Asked, FakeCertificateAuthority};
 pub use certificate_files::FakeCertificateFiles;
 pub use certificate_use::{FakeCertificateUse, fake_pair};
@@ -88,4 +89,5 @@ pub use sitemap_store::FakeSitemapWriting;
 pub use surroundings::FakeSurroundings;
 pub use templates::{FakeCompiled, FakeTemplates};
 pub use theme_setting_file::FakeThemeSetting;
+pub use told_store::FakeTold;
 pub use toolchain::{FakeProject, FakeToolchain};

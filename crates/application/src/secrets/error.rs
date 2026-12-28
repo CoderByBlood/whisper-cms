@@ -67,6 +67,14 @@ pub enum SecretsError {
         /// The secret.
         name: SecretName,
     },
+    /// The value cannot be what the secret is for.
+    #[error("the value of `{name}` {reason}")]
+    Unfit {
+        /// The secret.
+        name: SecretName,
+        /// The rule that it breaks.
+        reason: InvalidValue,
+    },
     /// The site configuration does not define the environment.
     #[error(
         "the site has no environment `{environment}`; its environments are {}",
@@ -123,6 +131,7 @@ impl SecretsError {
             Self::UnsupportedVersion { .. } => "unsupported_version",
             Self::Missing { .. } => "missing",
             Self::Reserved { .. } => "reserved",
+            Self::Unfit { .. } => "unfit",
             Self::UnknownEnvironment { .. } => "unknown_environment",
             Self::InvalidEnvironment { .. } => "invalid_environment",
             Self::Full { .. } => "full",

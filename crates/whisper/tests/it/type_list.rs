@@ -191,6 +191,7 @@ fn an_index_that_does_not_match_the_site_is_refused_with_65() {
                 not_shown: application::index::UsesNotShown::default(),
                 language: None,
                 former_page_bases: Vec::new(),
+                line: 1,
                 digest: domain::configuration::Fingerprint::of(b"index"),
             })
             .unwrap();

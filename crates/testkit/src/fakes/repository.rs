@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use application::repository::{
     Beginning, BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials,
@@ -18,8 +19,8 @@ use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::policy::SigningKey;
 use domain::repository::{
     BlobId, CheckedOut, CommitId, EntryKind, EnvironmentHead, FileChange, IntegrityProblem,
-    IntegrityReport, LineCommit, ObjectKind, RepositoryPath, TreeEntry, UncommittedChange,
-    VerifiedRecord, WorkingCopyUpdate,
+    IntegrityReport, LineCommit, ObjectId, ObjectKind, RepositoryPath, TreeEntry,
+    UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 use domain::secrets::SecretValue;
 
@@ -139,11 +140,21 @@ struct Remote {
     default: Option<BranchName>,
     token: Option<String>,
     unreachable: bool,
+    slow: bool,
+}
+
+impl Remote {
+    /// The commit of each of `branches`, if it has the branch.
+    fn heads(&self, branches: &[BranchName]) -> Vec<(BranchName, Option<CommitId>)> {
+        let head = |branch: &BranchName| (branch.clone(), self.branches.get(branch).cloned());
+        branches.iter().map(head).collect()
+    }
 }
 
 /// One clone in memory.
 #[derive(Debug, Default)]
 struct Local {
+    new: bool,
     branches: BTreeMap<BranchName, CommitId>,
     tracking: BTreeMap<BranchName, CommitId>,
     head: Option<BranchName>,
@@ -344,7 +355,7 @@ impl FakeRepositories {
     }
 
     /// Makes the next call of `operation` fail with `error`. Operations are `open`, `clone`,
-    /// `head`, `checked_out`, `fetch`, `contains`, `holds`, `first_parents`, `commits`,
+    /// `head`, `checked_out`, `fetch`, `remote_heads`, `finish`, `contains`, `holds`, `first_parents`, `commits`,
     /// `changed_paths`, `verified`, `record_verified`, `move_branches`, `update_working_copy`,
     /// `verify`, `list`, `read`, `line`, `changed_files`, and `read_blob`.
     pub fn fail(&self, operation: &'static str, error: GitError) {
@@ -354,6 +365,11 @@ impl FakeRepositories {
     /// Makes the call after the next `calls` calls fail with `error`, whatever its operation.
     pub fn fail_after(&self, calls: usize, error: GitError) {
         self.shared.lock().scheduled = Some((calls, error));
+    }
+
+    /// Forgets the calls made so far.
+    pub fn forget_calls(&self) {
+        self.shared.lock().calls.clear();
     }
 
     /// The operations called so far, in order.
@@ -464,6 +480,13 @@ impl FakeRemote {
         id
     }
 
+    /// Removes `branch`.
+    pub fn remove(&self, branch: &BranchName) {
+        let mut world = self.shared.lock();
+        let remote = world.remotes.get_mut(&self.key);
+        remote.map(|remote| remote.branches.remove(branch));
+    }
+
     /// The commit of `branch`, if the remote has it.
     #[must_use]
     pub fn head(&self, branch: &BranchName) -> Option<CommitId> {
@@ -493,6 +516,12 @@ impl FakeRemote {
     pub fn require_token(&self, token: &str) {
         let mut world = self.shared.lock();
         world.remotes.entry(self.key.clone()).or_default().token = Some(token.to_owned());
+    }
+
+    /// Makes the remote send its commits too slowly, or as fast as it should again.
+    pub fn set_slow(&self, slow: bool) {
+        let mut world = self.shared.lock();
+        world.remotes.entry(self.key.clone()).or_default().slow = slow;
     }
 
     /// Makes the remote unreachable, or reachable again.
@@ -545,6 +574,7 @@ impl SiteRepositories for FakeRepositories {
                     commit: start.clone(),
                 })?;
             let local = Local {
+                new: true,
                 working: world.working(start),
                 tracking: BTreeMap::from([(branch.clone(), commit.clone())]),
                 fetched: BTreeSet::from([commit]),
@@ -758,11 +788,14 @@ impl SiteRepository for FakeRepository {
     ) -> Result<Vec<(BranchName, Option<CommitId>)>, GitError> {
         self.shared.enter("fetch").and_then(|mut world| {
             let fetched: Vec<(BranchName, Option<CommitId>)> =
-                world.remote(source, credentials).map(|remote| {
-                    branches
-                        .iter()
-                        .map(|branch| (branch.clone(), remote.branches.get(branch).cloned()))
-                        .collect()
+                world.remote(source, credentials).and_then(|remote| {
+                    if remote.slow {
+                        return Err(GitError::TooSlow {
+                            address: key(source),
+                            limit: Duration::from_mins(10),
+                        });
+                    }
+                    Ok(remote.heads(branches))
                 })?;
             world.local(&self.path).map(|local| {
                 local
@@ -778,10 +811,31 @@ impl SiteRepository for FakeRepository {
         })
     }
 
+    fn remote_heads(
+        &self,
+        source: &RepositorySource,
+        branches: &[BranchName],
+        credentials: &impl RemoteCredentials,
+    ) -> Result<Vec<(BranchName, Option<CommitId>)>, GitError> {
+        self.shared.enter("remote_heads").and_then(|world| {
+            { world.remote(source, credentials) }.map(|remote| remote.heads(branches))
+        })
+    }
+
     fn contains(&self, descendant: &CommitId, ancestor: &CommitId) -> Result<bool, GitError> {
         self.shared
             .enter("contains")
             .map(|world| world.contains(descendant, ancestor))
+    }
+
+    fn unfinished(&self) -> bool {
+        let mut world = self.shared.lock();
+        world.local(&self.path).is_ok_and(|local| local.new)
+    }
+
+    fn finish(&self) -> Result<(), GitError> {
+        { self.shared.enter("finish") }
+            .and_then(|mut world| world.local(&self.path).map(|local| local.new = false))
     }
 
     fn move_branches(&self, moves: &[BranchMove]) -> Result<(), GitError> {
@@ -1066,13 +1120,14 @@ impl SiteRepository for FakeRepository {
         Ok(Beginning::of(bytes, most))
     }
 
-    fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {
+    fn line(&self, tip: &CommitId, known: Option<&CommitId>) -> Result<Vec<LineCommit>, GitError> {
         self.shared.enter("line").and_then(|world| {
             let mut line = Vec::new();
             let mut next = Some(tip.clone());
             while let Some(id) = next {
                 let commit = world.held(&self.path, &id)?;
-                next = commit.parents.first().cloned();
+                let parent = commit.parents.first().cloned();
+                next = parent.filter(|_| known != Some(&id));
                 line.push(LineCommit::new(id, commit.seconds));
             }
             line.reverse();
@@ -1111,6 +1166,27 @@ impl SiteRepository for FakeRepository {
                 .collect();
             changes.sort_by(|a, b| a.path.cmp(&b.path));
             Ok(changes)
+        })
+    }
+
+    fn objects(
+        &self,
+        commit: &CommitId,
+        paths: &[RepositoryPath],
+    ) -> Result<Vec<Option<ObjectId>>, GitError> {
+        self.shared.enter("objects").and_then(|world| {
+            let files = &world.held(&self.path, commit)?.files;
+            let of = |path: &RepositoryPath| {
+                let under = std::slice::from_ref(path);
+                let all = files.iter().filter(|(name, _)| under_one(name, under));
+                // What is in a folder is named by its place there, wherever that is.
+                let all: Vec<_> = all
+                    .map(|(name, file)| (name.strip_prefix(path.as_str()), file))
+                    .collect();
+                let id = blob_id(format!("{all:?}").as_bytes());
+                (!all.is_empty()).then(|| ObjectId::from_bytes(*id.as_bytes()))
+            };
+            Ok(paths.iter().map(of).collect())
         })
     }
 

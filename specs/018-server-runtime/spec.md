@@ -205,12 +205,12 @@ item it links to become visible and see it made anew, once.
 
 - **FR-001**: `whisper serve` MUST start a server for one environment of the instance, found through the same
   settings, options, and variables as the other commands.
-- **FR-002**: Startup MUST follow one fixed order: get the repository (clone it, or bring it up to date with a
-  configured remote); check its integrity and that every environment's commits are verified; load the
+- **FR-002**: Startup MUST follow one fixed order: get the repository (clone it if there is none yet; a start does not pull, changed by feature 39); check its integrity and that every environment's commits are verified; load the
   configuration and the policy; check and index the content; then listen. A failed step MUST end startup, and
   nothing may listen before the last step.
-- **FR-003**: A remote that cannot be reached, or refuses the credentials, MUST be a warning when the repository is
-  present, and an error when it must be cloned. Without a configured remote, nothing is contacted.
+- **FR-003**: A remote that cannot be reached, or refuses the credentials, MUST be a warning in the log when the repository is
+  present, and an error when it must be cloned. When it is present, the remote is asked once after the start whether it has
+  something new, and nothing waits for that (changed by feature 39). Without a configured remote, nothing is contacted.
 - **FR-004**: The server MUST serve only a verified commit, and report each refused one with its reason.
 - **FR-005**: Every problem MUST be reported as the existing commands report it, with the same exit statuses. An
   address that cannot be listened on MUST be named, with the reason.

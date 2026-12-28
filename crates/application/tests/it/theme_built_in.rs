@@ -19,6 +19,7 @@ use testkit::fakes::{FakeSandbox, FakeTemplates};
 use crate::history::published;
 use crate::menu_prepare::{lines, menus, primary, with_menus};
 use crate::region_prepare::with_sidebar;
+use crate::served::themes;
 use crate::served::{Served, ask};
 use crate::themed::{now, post, rendered, says, site, theme_module, themed};
 
@@ -171,13 +172,13 @@ fn a_built_in_page_that_cannot_be_made_is_a_failure() {
         ("feed.rss.xml", ""),
         ("feed.atom.xml", ""),
     ];
-    served.themes.built_in = BuiltInPages::compile(&engine, &sources);
+    themes(&mut served).built_in = BuiltInPages::compile(&engine, &sources);
     let answer = ask(&served, "/about/", now()).unwrap();
     assert!(
         matches!(&answer, Answer::ThemeFailed { reason } if reason.contains("item:1:1")),
         "{answer:?}"
     );
-    served.themes.built_in = None;
+    themes(&mut served).built_in = None;
     let answer = ask(&served, "/", now()).unwrap();
     assert!(matches!(answer, Answer::ThemeFailed { .. }), "{answer:?}");
 }
@@ -221,7 +222,7 @@ fn an_answer_is_ready_for_the_moment_a_quarantine_ends() {
         assert!(matches!(answer, Answer::BuiltIn(_)), "{answer:?}");
     }
     // A minute later, a trial that succeeds ends it.
-    served.themes.began = served
+    themes(&mut served).began = served
         .themes
         .began
         .checked_sub(Duration::from_secs(61))

@@ -146,6 +146,8 @@ impl<I: ContentIndex> Known for Now<'_, '_, I> {
         found(self.visitors.index.pattern(name), &mut self.failed)
     }
 
+    fn leads_to(&mut self, _: &RepositoryPath) {}
+
     fn pixels_of(&mut self, path: &RepositoryPath) -> Option<PictureSize> {
         self.item.facts(path)?.pixels
     }

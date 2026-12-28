@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
 use super::{Capability, Phase, PluginOrder};
-use crate::content::ContentKind;
+use crate::content::{ContentChange, ContentKind};
 use crate::discovery::{Answered, Entry};
 use crate::feed::FeedFormat;
 use crate::plugin_event::{EventShape, PluginEventName, PluginSubscription};
@@ -31,6 +31,8 @@ pub enum EventName {
     SitemapEntries,
     /// The sitemap is about to be written, and other addresses can be added.
     SitemapAdditions,
+    /// Visitors find published content different (specs/039-live-content-updates research R13).
+    ContentChanged,
 }
 
 impl EventName {
@@ -44,6 +46,7 @@ impl EventName {
         Self::SystemStopping,
         Self::SitemapEntries,
         Self::SitemapAdditions,
+        Self::ContentChanged,
     ];
 
     /// The events that a step of a test can send. For the others it writes a sitemap
@@ -55,6 +58,7 @@ impl EventName {
         Self::ResponseSent,
         Self::SystemStarted,
         Self::SystemStopping,
+        Self::ContentChanged,
     ];
 
     /// The events that a theme can subscribe to as well as a plugin.
@@ -72,6 +76,7 @@ impl EventName {
             Self::SystemStopping => "system.stopping",
             Self::SitemapEntries => "sitemap.entries",
             Self::SitemapAdditions => "sitemap.additions",
+            Self::ContentChanged => "content.changed",
         }
     }
 
@@ -101,6 +106,7 @@ impl EventName {
             Self::SystemStopping => 6,
             Self::SitemapEntries => 8,
             Self::SitemapAdditions => 9,
+            Self::ContentChanged => 10,
         }
     }
 
@@ -111,7 +117,7 @@ impl EventName {
     }
 
     /// The capability that subscribing to it needs, if any: request-time events tell what visitors
-    /// ask for, and those of the sitemap decide what search engines find.
+    /// ask for, those of the sitemap decide what search engines find, and changes tell what is published.
     #[must_use]
     pub const fn needs(self) -> Option<Capability> {
         match self {
@@ -121,6 +127,7 @@ impl EventName {
             | Self::ResponseSent => Some(Capability::ObserveRequests),
             Self::SystemStarted | Self::SystemStopping => None,
             Self::SitemapEntries | Self::SitemapAdditions => Some(Capability::GuideCrawlers),
+            Self::ContentChanged => Some(Capability::FollowContent),
         }
     }
 
@@ -132,7 +139,7 @@ impl EventName {
                 Phase::Propose
             }
             Self::ResponseSent => Phase::Finalize,
-            Self::SystemStarted | Self::SystemStopping => Phase::System,
+            Self::SystemStarted | Self::SystemStopping | Self::ContentChanged => Phase::System,
             Self::SitemapEntries | Self::SitemapAdditions => Phase::Sitemap,
         }
     }
@@ -159,6 +166,9 @@ impl EventName {
                 "the kind, address, and date of each entry of the sitemap, before it is written"
             }
             Self::SitemapAdditions => "that the sitemap is about to be written",
+            Self::ContentChanged => {
+                "the kind and address of each published item that appears, changes, or is taken away"
+            }
         }
     }
 }
@@ -337,6 +347,52 @@ impl Event {
         Self {
             name: EventName::SitemapAdditions,
             data: format!("{{\"number\":{number}}}"),
+            cut: Vec::new(),
+        }
+    }
+
+    /// At most so many changes are told at once.
+    pub const CHANGES: usize = 50;
+
+    /// [`EventName::ContentChanged`] for `changes`, in as many parts as they need, in their order: each has at most
+    /// [`Self::CHANGES`]. No part for no changes.
+    #[must_use]
+    pub fn changed(changes: &[ContentChange]) -> Vec<Self> {
+        // The names around the changes, and two numbers.
+        const AROUND: usize = 80;
+        let mut parts: Vec<(usize, String)> = Vec::new();
+        for change in changes {
+            let written = change.to_json();
+            let fits = |(count, part): &&mut (usize, String)| {
+                let long = part.len() + 1 + written.len() + AROUND;
+                *count < Self::CHANGES && long <= EventLimits::EVENT
+            };
+            if let Some((count, part)) = parts.last_mut().filter(fits) {
+                *count += 1;
+                part.push(',');
+                part.push_str(&written);
+            } else {
+                parts.push((1, written));
+            }
+        }
+        let all = parts.len();
+        let event =
+            |(part, (_, changes)): (usize, (usize, String))| Self::part(&changes, part, all);
+        (1..).zip(parts).map(event).collect()
+    }
+
+    /// The only part that tells `changes`, or as many of them as one part can. A test may tell none.
+    pub(super) fn only_part(changes: &[ContentChange]) -> Self {
+        let changes = changes.get(..Self::CHANGES).unwrap_or(changes);
+        let written: Vec<String> = changes.iter().map(ContentChange::to_json).collect();
+        Self::part(&written.join(","), 1, 1)
+    }
+
+    /// The `part` of `parts` that tells `changes`, which are JSON.
+    fn part(changes: &str, part: usize, parts: usize) -> Self {
+        Self {
+            name: EventName::ContentChanged,
+            data: format!("{{\"changes\":[{changes}],\"part\":{part},\"parts\":{parts}}}"),
             cut: Vec::new(),
         }
     }

@@ -4,8 +4,9 @@
 use serde_json::{Value, json};
 use whispercms::feed::Format;
 use whispercms::{
-    ContentResolved, Event, ReadError, RequestHeaders, RequestReceived, ResponseAnswering,
-    ResponseHeaders, ResponseSent, SystemStarted, SystemStopping,
+    Change, ContentChange, ContentChanged, ContentResolved, Event, ReadError, RequestHeaders,
+    RequestReceived, ResponseAnswering, ResponseHeaders, ResponseSent, SystemStarted,
+    SystemStopping,
 };
 
 type TestResult = Result<(), ReadError>;
@@ -319,6 +320,62 @@ fn a_missing_or_mistyped_value_is_named() {
     );
 }
 
+/// specs/039-live-content-updates contracts/host-interface.md.
+#[test]
+fn changed_content_is_read_as_the_host_sends_it() -> Result<(), ReadError> {
+    let data = br#"{"changes":[{"change":"published","kind":"post","address":"/a/"},{"change":"changed","kind":"page","address":"/b/","former":"/c/"},{"change":"removed","kind":"recipes","address":"/recipes/d/"}],"part":2,"parts":3}"#;
+    let event = ContentChanged::from_json(data)?;
+    let of = |change, kind: &str, address: &str, former: Option<&str>| ContentChange {
+        change,
+        kind: kind.to_owned(),
+        address: address.to_owned(),
+        former: former.map(str::to_owned),
+    };
+    let changes = vec![
+        of(Change::Published, "post", "/a/", None),
+        of(Change::Changed, "page", "/b/", Some("/c/")),
+        of(Change::Removed, "recipes", "/recipes/d/", None),
+    ];
+    let expected = ContentChanged {
+        changes,
+        part: 2,
+        parts: 3,
+    };
+    assert_eq!(event, expected);
+    assert_eq!(event.to_json(), data);
+    assert!(ContentChanged::from_json(b"{").is_err());
+    for (data, why) in [
+        (json!({}), "changes is missing"),
+        (json!({"changes": 1}), "changes is not a list"),
+        (json!({"changes": [1]}), "changes has what is not an object"),
+        (json!({"changes": [{}]}), "change is missing"),
+        (
+            json!({"changes": [{"change": "moved"}]}),
+            "change is not what can become of an item",
+        ),
+        (
+            json!({"changes": [{"change": "removed"}]}),
+            "kind is missing",
+        ),
+        (
+            json!({"changes": [{"change": "removed", "kind": "post"}]}),
+            "address is missing",
+        ),
+        (
+            json!({"changes": [{"change": "changed", "kind": "post", "address": "/", "former": 1}]}),
+            "former is not text",
+        ),
+        (
+            json!({"changes": [], "part": -1}),
+            "part is not a whole number of 0 or more",
+        ),
+        (json!({"changes": [], "part": 1}), "parts is missing"),
+    ] {
+        assert_eq!(reason::<ContentChanged>(&data), why, "{data}");
+    }
+    Ok(())
+}
+
 #[test]
 fn each_event_has_its_name_and_number() {
     let all = [
@@ -328,6 +385,7 @@ fn each_event_has_its_name_and_number() {
         (ResponseSent::NAME, ResponseSent::NUMBER),
         (SystemStarted::NAME, SystemStarted::NUMBER),
         (SystemStopping::NAME, SystemStopping::NUMBER),
+        (ContentChanged::NAME, ContentChanged::NUMBER),
     ];
     assert_eq!(
         all,
@@ -338,6 +396,7 @@ fn each_event_has_its_name_and_number() {
             ("response.sent", 4),
             ("system.started", 5),
             ("system.stopping", 6),
+            ("content.changed", 10),
         ]
     );
 }

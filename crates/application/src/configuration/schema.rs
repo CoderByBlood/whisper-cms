@@ -957,6 +957,13 @@ pub const SETTINGS_SCHEMA: &[Field] = &[
         summary: "Other host names that lead to the site; their visitors are sent to its base address.",
     },
     Field {
+        name: "server.notices.from",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "Whose notices of new commits `whisper serve` takes: `github`, `gitlab`, or `forgejo`. The secret is `repository.notice`.",
+    },
+    Field {
         name: "server.certificate.chain",
         kind: FieldKind::String,
         required: false,

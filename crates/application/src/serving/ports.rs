@@ -1,6 +1,7 @@
 //! The ports of serving and the values they carry (specs/018-server-runtime
 //! contracts/library-api.md).
 
+use std::collections::BTreeSet;
 use std::io::{Read, Seek};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,7 +15,7 @@ use domain::html::RenderedContent;
 use domain::media::{MediaType, ServedPath};
 use domain::proposal::ErrorStatus;
 use domain::redirect::Destination;
-use domain::repository::BlobId;
+use domain::repository::{BlobId, CommitId};
 use jiff::Timestamp;
 
 use crate::discovery::{RobotsFile, StoredFile};
@@ -196,6 +197,14 @@ pub trait RenderedItems: Send + Sync {
         moment: Timestamp,
         make: impl FnOnce() -> Result<KeptPrepared, E>,
     ) -> Result<Arc<Prepared>, E>;
+
+    /// A store of its own that starts with the content of the items that this one keeps, but for those in `changed`:
+    /// nothing else, as a change of one item can change any listing, menu, or widget. It has the same limit. Neither gets what is put into
+    /// the other afterwards, so that whoever still answers from the former site cannot bring back what has changed.
+    #[must_use]
+    fn without(&self, changed: &BTreeSet<ContentId>) -> Self
+    where
+        Self: Sized;
 }
 
 /// What is on many pages and the same on all of them, but for the marks of the page that it is on. It holds
@@ -406,6 +415,25 @@ pub enum AnswerError {
     Excess(Excess),
 }
 
+/// The site as it is now. A server asks once for each request, which sees that state and no other, however long it
+/// takes (specs/039-live-content-updates research R7).
+pub trait Current: Send + Sync + 'static {
+    /// The site.
+    type Answers: Answers;
+
+    /// What requests that come now are answered from.
+    fn now(&self) -> Arc<Self::Answers>;
+}
+
+/// A site that stays as it is.
+impl<T: Answers> Current for Arc<T> {
+    type Answers = T;
+
+    fn now(&self) -> Self {
+        Self::clone(self)
+    }
+}
+
 /// What a server asks for each request.
 pub trait Answers: Send + Sync + 'static {
     /// An open file: a media file, or one of the sitemap.
@@ -438,6 +466,9 @@ pub trait Answers: Send + Sync + 'static {
         asked: impl FnOnce() -> RequestFacts,
         moment: Timestamp,
     ) -> Result<Answer, AnswerError>;
+
+    /// The commit that all of it is of.
+    fn commit(&self) -> &CommitId;
 
     /// What visitors see at `moment`, for the plugins of a request for a page that shows the item `shown`, if it
     /// shows one. It is asked for nothing unless a plugin asks.

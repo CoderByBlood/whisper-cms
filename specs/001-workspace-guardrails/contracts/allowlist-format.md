@@ -16,6 +16,7 @@ crate = "adapter-example"                    # folder of the crate in `crates/`
 module = "ffi"                               # module path inside the crate; `ffi::sys` allowed
 reason = "Platform API reachable only through FFI"
 plan = "specs/0NN-short-name/plan.md"
+no_miri = "It only calls a C library"        # optional: why Miri cannot check the module
 ```
 
 ## Matching
@@ -27,6 +28,9 @@ plan = "specs/0NN-short-name/plan.md"
 - `crate` is the name of the crate's folder, which for the SDK is not the package name: `sdk`, not
   `whispercms` (since 2026-12-21, feature 24).
 - Only crates with an `[[unsafe]]` entry may lower the `unsafe_code` lint from `forbid` to `deny`.
+
+- An `[[unsafe]]` entry may say in `no_miri` why Miri cannot check its module. The `miri` guardrail leaves out a crate
+  only if each of its entries does, and names what it left out (since 2026-12-28, feature 39).
 
 ## Failures reported by the `allowlist` guardrail
 

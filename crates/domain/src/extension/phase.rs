@@ -30,7 +30,7 @@ pub enum Phase {
     /// The response is written; handlers of `response.sent` run, and everything of the request is
     /// discarded.
     Finalize,
-    /// Handlers of system events run, outside any request.
+    /// Handlers of system events and of changed content run, outside any request.
     System,
     /// The sitemap is about to be written, outside any request, and extensions are asked what is in it
     /// (specs/038-sitemaps-discovery research R4).
@@ -120,7 +120,7 @@ impl Phase {
                         | HostCall::ThemeAnswer
                 )
                 | (
-                    Self::Propose | Self::Answer | Self::Endpoint | Self::Sitemap,
+                    Self::Propose | Self::Answer | Self::Endpoint | Self::System | Self::Sitemap,
                     HostCall::ContentFind | HostCall::ContentRead
                 )
                 | (

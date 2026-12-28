@@ -107,7 +107,7 @@ fn remove(path: &Path) -> io::Result<()> {
 }
 
 /// The file at `path`, made if need be.
-fn open(path: &Path) -> io::Result<File> {
+pub fn open(path: &Path) -> io::Result<File> {
     File::options()
         .create(true)
         .truncate(false)

@@ -17,7 +17,8 @@ use std::fmt;
 use jiff::Timestamp;
 
 use super::{Capability, Ending, Event, EventName, HostCall, Requests};
-use crate::content::ContentKind;
+use crate::address::Address;
+use crate::content::{ContentChange, ContentKind};
 use crate::feed::FeedFormat;
 use crate::plugin_event::{Emission, EmitRefusal, PluginEvent};
 use crate::policy::ExtensionId;
@@ -249,6 +250,11 @@ pub enum Inputs {
         /// The commit that was served.
         commit: CommitId,
     },
+    /// `content.changed`.
+    Changed {
+        /// What visitors find different: as many as one event tells, of which a test sends one.
+        changes: Vec<ContentChange>,
+    },
 }
 
 impl Inputs {
@@ -296,6 +302,9 @@ impl Inputs {
                 Self::Started { commit }
             }
             EventName::SystemStopping => Self::Stopping { commit },
+            EventName::ContentChanged => Self::Changed {
+                changes: vec![ContentChange::published(ContentKind::Post, Address::home())],
+            },
         }
     }
 
@@ -309,6 +318,7 @@ impl Inputs {
             Self::Sent { .. } => EventName::ResponseSent,
             Self::Started { .. } => EventName::SystemStarted,
             Self::Stopping { .. } => EventName::SystemStopping,
+            Self::Changed { .. } => EventName::ContentChanged,
         }
     }
 
@@ -355,6 +365,7 @@ impl Inputs {
             } => Event::sent(*status, *feed, *bytes, *complete, *milliseconds),
             Self::Started { commit } => Event::started(commit),
             Self::Stopping { commit } => Event::stopping(commit),
+            Self::Changed { changes } => Event::only_part(changes),
         }
     }
 }

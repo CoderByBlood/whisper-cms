@@ -7,7 +7,7 @@ use std::process::Command;
 
 use serde_json::Value;
 use whispercms_test::{
-    Answer, Called, Difference, Error, Expect, Level, Line, NotAdded, Outcome, Plugin,
+    Answer, Called, Change, Difference, Error, Expect, Level, Line, NotAdded, Outcome, Plugin,
     RefusedSetting, Reply, Report, Service, Sitemap, Step, StepResult, Test, Whisper,
 };
 
@@ -149,6 +149,11 @@ fn a_failing_test_panics_with_the_report_for_people() {
 fn every_event_can_be_sent() {
     let plugin = built("rust", "hello");
     let not_subscribed = || Expect::outcome(Outcome::NotSubscribed);
+    let changes = [
+        Change::published("post", "/a/"),
+        Change::changed("page", "/b/").from("/c/"),
+        Change::removed("post", "/d/"),
+    ];
     let test = plugin
         .test("every event")
         .send(Step::content("page", "/about/").expect(not_subscribed()))
@@ -164,7 +169,8 @@ fn every_event_can_be_sent() {
                 .expect(not_subscribed()),
         )
         .send(Step::started(COMMIT).expect(not_subscribed()))
-        .send(Step::stopping(COMMIT).expect(not_subscribed()));
+        .send(Step::stopping(COMMIT).expect(not_subscribed()))
+        .send(Step::changed(&changes).expect(not_subscribed()));
     let report = run(&test);
     report.assert_passed();
     let sent: Vec<&str> = report
@@ -180,6 +186,7 @@ fn every_event_can_be_sent() {
             "response.sent",
             "system.started",
             "system.stopping",
+            "content.changed",
         ]
     );
 }

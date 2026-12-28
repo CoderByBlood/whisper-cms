@@ -1,18 +1,22 @@
 //! The site as a server answers from it (specs/018-server-runtime research R2 and R3): one commit's
-//! index, files, and settings, which do not change while the server runs.
+//! index, files, and settings. It never changes: a server goes over to another as a whole
+//! (specs/039-live-content-updates research R7).
 
+use std::collections::BTreeSet;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::Arc;
 use std::time::Duration;
 
 use domain::address::{Malformed, RequestPath, Resolution, Target};
 use domain::component::Components;
 use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::content::ContentId;
-use domain::discovery::{DiscoveryFile, SitemapFile};
+use domain::discovery::{DiscoveryFile, SiteIcon, SitemapFile};
 use domain::feed::{Feed, FeedFormat, FeedOf};
 use domain::media::{Library, MediaPath};
 use domain::proposal::Detour;
 use domain::redirect::Destination;
+use domain::repository::CommitId;
 use domain::search::Typed;
 use domain::theme::{PageKind, Routes, SitePath};
 use jiff::Timestamp;
@@ -21,13 +25,16 @@ use super::ports::{
     Answer, AnswerError, Answers, Finding, FoundItem, MediaFile, Place, RenderedItems, SiteFiles,
     TextFile, UNTIL_WRITTEN,
 };
+use super::start::ServedState;
 use super::view::{AboutSite, Reader, SEARCH_FIELD, Searching, SiteView};
 use crate::configuration::redirects::site_path;
+use crate::content::SiteRules;
 use crate::content::{Asked, ShownItems, look_up_for_plugin};
-use crate::discovery::{ServedDiscovery, SitemapStore, Stored, StoredFile};
+use crate::discovery::{ServedDiscovery, SitemapStore, Sources, Stored, StoredFile};
 use crate::extensions::{ExtensionStates, LookupRefusal, Reading, RequestFacts, Sandbox};
 use crate::feeds::{self, FeedError};
 use crate::index::{ContentIndex, IndexError};
+use crate::live::Published;
 use crate::markup::ContentMarkup;
 use crate::places::Places;
 use crate::proposals::{BeforePage, InsertionMarkup};
@@ -59,11 +66,95 @@ pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D, Q> {
     /// Where renderings are counted.
     pub metrics: M,
     /// The places for searches.
-    pub places: Q,
+    pub places: Arc<Q>,
     /// What shows it.
-    pub themes: Themes<S, T, E>,
+    pub themes: Arc<Themes<S, T, E>>,
     /// What crawlers get.
     pub discovery: ServedDiscovery<D>,
+    /// Which commit it is of.
+    pub state: ServedState,
+    /// The moment from which on visitors get it.
+    pub since: Timestamp,
+}
+
+/// What a server that goes over to another commit has of it.
+#[derive(Debug)]
+pub struct NextCommit<I, F> {
+    /// Its index.
+    pub index: I,
+    /// Its media files and assets.
+    pub files: F,
+    /// The icon that visitors get, if there is one.
+    pub icon: Option<SiteIcon>,
+    /// The version of `WhisperCMS`.
+    pub version: &'static str,
+}
+
+impl<
+    I: ContentIndex,
+    F,
+    K: RenderedItems,
+    P: Clone,
+    M: Clone,
+    S: Sandbox,
+    T,
+    E: TemplateEngine,
+    D: SitemapStore,
+    Q,
+> ServedSite<I, F, K, P, M, S, T, E, D, Q>
+{
+    /// What visitors see at `moment`.
+    pub fn published(&self, moment: Timestamp) -> Published<'_, I, P> {
+        Published {
+            visitors: Visitors::new(&self.index, moment),
+            rules: SiteRules::of(&self.site)
+                .with_components(&self.components)
+                .with_library(&self.library),
+            markup: &self.markup,
+        }
+    }
+
+    /// The site at the commit of `next`, which has the same configuration, from the moment `since` on. Every item whose
+    /// record or HTML may differ is among the `changed`. Extensions, templates, and places stay in use, and so does the
+    /// content of the items that did not change.
+    #[must_use]
+    pub fn at(
+        &self,
+        next: NextCommit<I, F>,
+        changed: &BTreeSet<ContentId>,
+        since: Timestamp,
+    ) -> Self {
+        let NextCommit {
+            index,
+            files,
+            icon,
+            version,
+        } = next;
+        let build = index.build();
+        let sources = Sources {
+            site: &self.site,
+            environment: &self.state.environment,
+            extensions: &self.state.settled.extensions,
+            content: &build.digest,
+            version,
+        };
+        Self {
+            site: self.site.clone(),
+            components: self.components.clone(),
+            library: self.library.clone(),
+            about: AboutSite::default(),
+            files,
+            rendered: self.rendered.without(changed),
+            markup: self.markup.clone(),
+            metrics: self.metrics.clone(),
+            places: Arc::clone(&self.places),
+            themes: Arc::clone(&self.themes),
+            discovery: self.discovery.at(sources.key(), icon),
+            state: self.state.at(build.commit.clone(), &build.digest),
+            since,
+            index,
+        }
+    }
 }
 
 impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D: SitemapStore, Q: Places>
@@ -252,6 +343,10 @@ where
                 permanent,
             },
         })
+    }
+
+    fn commit(&self) -> &CommitId {
+        &self.state.commit
     }
 
     fn reading(&self, shown: Option<ContentId>, moment: Timestamp) -> impl Reading {

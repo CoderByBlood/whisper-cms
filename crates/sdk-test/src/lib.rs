@@ -71,4 +71,4 @@ pub use report::{
     Sitemap, StepResult,
 };
 pub use service::Service;
-pub use test::{Expect, Given, Plugin, Step, Test};
+pub use test::{Change, Expect, Given, Plugin, Step, Test};

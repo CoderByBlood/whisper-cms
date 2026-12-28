@@ -12,7 +12,7 @@ mod structure;
 mod target;
 
 pub use front::{FrontPage, InForce};
-pub use path::{Address, AddressKey, HEALTH_ADDRESS, MAX_REQUEST};
+pub use path::{Address, AddressKey, HEALTH_ADDRESS, MAX_REQUEST, NOTICE_ADDRESS};
 pub(crate) use path::{checked, encode, fold};
 pub use pattern::{Matched, Pattern};
 pub(crate) use request::unescape;

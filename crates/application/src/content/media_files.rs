@@ -27,6 +27,8 @@ pub struct MediaFiles {
     stored: BTreeMap<String, String>,
     /// Those that they do not: links, what is no file, and what has a part that starts with `.`.
     hidden: BTreeSet<String>,
+    /// Why the folder could not be read, so that it seems to have none.
+    failure: Option<ReadError>,
 }
 
 /// What is wrong with the name of a file.
@@ -47,7 +49,10 @@ impl MediaFiles {
         // Collected before they are put in order, which is quicker than one at a time.
         let (mut all_served, mut hidden) = (Vec::new(), Vec::new());
         let entries = files.entries(&top.join(MEDIA_DIRECTORY));
-        let entries = entries.unwrap_or_default().into_iter();
+        let failure = { entries.as_ref().err() }.filter(|error| **error != ReadError::NotFound);
+        let failure = failure.cloned();
+        let entries = entries.unwrap_or_default();
+        let entries = entries.into_iter();
         // One whose name is no text can be named nowhere.
         for entry in entries.filter(|entry| entry.path.to_str().is_some()) {
             let mut stored = MEDIA_DIRECTORY.to_owned();
@@ -71,7 +76,13 @@ impl MediaFiles {
             served: all_served.into_iter().collect(),
             stored: stored_otherwise,
             hidden: hidden.into_iter().collect(),
+            failure,
         }
+    }
+
+    /// Why the folder could not be read, if so.
+    pub(crate) const fn failure(&self) -> Option<&ReadError> {
+        self.failure.as_ref()
     }
 
     /// Whether visitors get the file `path`.

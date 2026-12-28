@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use application::configuration::ProblemCode;
+use application::configuration::{ProblemCode, ReadError};
 use application::extensions::{
-    CommitPackages, InstalledExtensions, RefusedPackage, Trust, check_installed,
+    CheckPorts, CommitPackages, Entries, InstalledExtensions, PackageFiles, RefusedPackage, Trust,
+    check_installed,
 };
 use application::repository::SiteRepositories;
 use domain::configuration::{BranchName, RepositorySource};
@@ -136,6 +137,50 @@ fn what_is_no_package_is_refused_by_name() {
             name("pipe", ProblemCode::UnexpectedFile),
         ]
     );
+}
+
+/// Files of which one folder cannot be read any more once it was found.
+struct Shut<'a>(&'a FakePackageFiles, PathBuf);
+
+impl PackageFiles for Shut<'_> {
+    fn entries(&self, root: &Path, most: usize) -> Result<Entries, ReadError> {
+        if root == self.1 {
+            return Err(ReadError::Unreadable {
+                reason: "it is locked".to_owned(),
+            });
+        }
+        self.0.entries(root, most)
+    }
+    fn read(&self, path: &Path, limit: u64) -> Result<Vec<u8>, ReadError> {
+        self.0.read(path, limit)
+    }
+}
+
+#[test]
+fn a_package_whose_folder_cannot_be_read_any_more_is_refused() {
+    let shop = Shop::new(installed(&[
+        ("acme/a", plugin("acme/a")),
+        ("acme/b", plugin("acme/b")),
+    ]));
+    let ports = shop.ports();
+    let shut = Shut(&shop.files, Path::new(TOP).join("acme/b"));
+    let ports = CheckPorts {
+        files: &shut,
+        documents: ports.documents,
+        verifier: ports.verifier,
+        modules: ports.modules,
+        metrics: ports.metrics,
+        templates: ports.templates,
+        settings: None,
+    };
+    let found = check_installed(&ports, Path::new(TOP), Some(&acme()));
+    assert_eq!(loaded(&found), ["acme/a"]);
+    assert_eq!(
+        refused(&found),
+        [("extensions/acme/b", ProblemCode::Unreadable)]
+    );
+    let message = found.refused[0].message();
+    assert!(message.contains("it is locked"), "{message}");
 }
 
 #[test]

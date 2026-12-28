@@ -5,8 +5,8 @@ use std::cell::Cell;
 
 use whispercms::__private::{Failed, dispatch, panic_line, start};
 use whispercms::{
-    ContentResolved, Event, Handlers, Host, Level, Recorder, RequestReceived, ResponseAnswering,
-    ResponseSent, SystemStarted, SystemStopping,
+    ContentChange, ContentChanged, ContentResolved, Event, Handlers, Host, Level, Recorder,
+    RequestReceived, ResponseAnswering, ResponseSent, SystemStarted, SystemStopping,
 };
 
 /// A recorder that counts the reads of the event.
@@ -59,6 +59,9 @@ fn handlers() -> Handlers<Counting> {
         }),
         system_stopping: Some(|stopping, host| {
             let _ = host.info(&stopping.commit);
+        }),
+        content_changed: Some(|changed, host| {
+            let _ = host.info(&changed.changes.len().to_string());
         }),
         plugin_events: None,
         endpoints: None,
@@ -118,6 +121,11 @@ fn a_handled_event_is_read_once_and_given_to_its_handler() {
         cut: Vec::new(),
     };
     assert_eq!(run(&stopping, &all), (Ok(()), vec!["c2".to_owned()], 1));
+    let changed = ContentChanged {
+        changes: vec![ContentChange::default(); 2],
+        ..ContentChanged::default()
+    };
+    assert_eq!(run(&changed, &all), (Ok(()), vec!["2".to_owned()], 1));
 }
 
 #[test]

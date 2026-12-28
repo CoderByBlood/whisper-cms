@@ -53,8 +53,10 @@ pub enum Stored {
     File(StoredFile),
 }
 
-/// Where the sitemap of a site is stored: in its content index, of which it is no part. A rebuild of
-/// the index removes it. Any number of processes may read it, also while it is written.
+/// Where the sitemap of a site is stored: beside its content index, on which it does not depend. It is
+/// written while the index is, and stays when that is built again or changed, as it says itself what it was
+/// made for. Any number of processes may read it, also while it is written
+/// (specs/039-live-content-updates research R6).
 pub trait SitemapStore {
     /// One writing in progress.
     type Writing: SitemapWriting;
@@ -67,7 +69,7 @@ pub trait SitemapStore {
     ///
     /// # Errors
     ///
-    /// [`IndexError::Missing`] when there is no index, and [`IndexError::Damaged`].
+    /// [`IndexError::Damaged`].
     fn made(&self) -> Result<Option<Made>, IndexError>;
 
     /// The `file` of the last sitemap that was committed, if that [is for](Made::is_for) `key` at `now`.
@@ -96,8 +98,7 @@ pub trait SitemapStore {
     ///
     /// # Errors
     ///
-    /// [`IndexError::InUse`] while the index is rebuilt or another sitemap is written, in this process or
-    /// another, [`IndexError::Missing`] when there is no index of the present schema, and
+    /// [`IndexError::InUse`] while another sitemap is written, in this process or another, and
     /// [`IndexError::Unwritable`].
     fn write(&self) -> Result<Self::Writing, IndexError>;
 }

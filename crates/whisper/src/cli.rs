@@ -1,6 +1,7 @@
 //! The command line (contracts/whisper-cli.md).
 
 use std::net::SocketAddr;
+use std::num::NonZero;
 use std::path::PathBuf;
 
 use adapter_telemetry::{LogFilter, LogFormat};
@@ -934,6 +935,16 @@ pub struct ServeArgs {
     /// Run plugins and show what would become of their proposals, but apply none.
     #[arg(long, requires = "development")]
     pub dry_run: bool,
+
+    /// How long a minute is, in milliseconds: between two looks at the repository, and of every pause that is given in
+    /// minutes. Tests of the server do not wait that long; for a site it is always a minute.
+    #[arg(
+        long,
+        hide = true,
+        value_name = "MILLISECONDS",
+        default_value = "60000"
+    )]
+    pub minute: NonZero<u32>,
 
     /// How to write the report.
     #[arg(long, value_name = "FORMAT", default_value = "human")]

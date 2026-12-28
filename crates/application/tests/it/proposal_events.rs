@@ -17,7 +17,6 @@ use domain::extension::{Capability, Ending, HostCall, Need, PluginOrder};
 use domain::feed::FeedFormat;
 use domain::policy::Grants;
 use domain::proposal::{AcceptanceRules, Detour, ProposalRefusal};
-use domain::repository::CommitId;
 use testkit::fakes::{
     FakeExtensionStates, FakeInsertionMarkup, FakeKeptSnippets, FakeMetrics, FakePackageFiles,
     FakeSandbox, proposing, site_page,
@@ -36,12 +35,18 @@ fn load(plugins: &[(&str, &[&str])]) -> LoadedExtensions<Vec<u8>> {
     let files = plugins
         .iter()
         .fold(FakePackageFiles::default(), |files, (id, events)| {
-            let package = Package::plugin(id, "1.0.0")
+            let mut package = Package::plugin(id, "1.0.0");
+            let mut host = "\"^0.3.12\"";
+            if events.contains(&"content.changed") {
+                package = package.requesting(Capability::FollowContent, Need::Required);
+                host = "\"^0.3.16\"";
+            }
+            let package = package
                 .subscribing(events)
                 .requesting(Capability::Log, Need::Required)
                 .requesting(Capability::ObserveRequests, Need::Required)
                 .requesting(Capability::ProposeResponses, Need::Optional)
-                .manifest_with("\"^0.3\"", "\"^0.3.12\"")
+                .manifest_with("\"^0.3\"", host)
                 .stating(
                     "[widgets.offers]\ndescription = \"x\"\n[widgets.note]\ndescription = \"x\"\n",
                 )
@@ -50,7 +55,11 @@ fn load(plugins: &[(&str, &[&str])]) -> LoadedExtensions<Vec<u8>> {
         });
     let mut shop = Shop::new(files);
     let grants = plugins.iter().map(|(id, _)| {
-        let mut granted = vec![Capability::Log, Capability::ObserveRequests];
+        let mut granted = vec![
+            Capability::Log,
+            Capability::ObserveRequests,
+            Capability::FollowContent,
+        ];
         if *id != "acme/mute" {
             granted.push(Capability::ProposeResponses);
         }
@@ -95,12 +104,11 @@ pub fn bus_of<X: InsertionMarkup, K: KeptSnippets>(
     sandbox: FakeSandbox,
     judging: Proposing<X, K>,
 ) -> EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics, X, K> {
-    let commit = CommitId::parse(&"ab".repeat(20)).unwrap();
     let states = FakeExtensionStates::default();
     let extensions = load(plugins);
     assert_eq!(extensions.loaded.len(), plugins.len());
     let metrics = FakeMetrics::default();
-    EventBus::new(sandbox, states, metrics, extensions, commit, judging)
+    EventBus::new(sandbox, states, metrics, extensions, judging)
 }
 
 fn bus(plugins: &[(&str, &[&str])], sandbox: FakeSandbox) -> Bus {

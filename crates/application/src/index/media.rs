@@ -1,7 +1,7 @@
 //! What a rebuild learns of the files in `media/` that items reference: how large they are, and the width and height
 //! of pictures (specs/037-media-references research R5).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -10,6 +10,7 @@ use domain::media::{LocalFacts, Medium, PictureSize, Sort, turned};
 use domain::repository::RepositoryPath;
 
 use super::rebuild::RebuildError;
+use crate::configuration::ReadError;
 use crate::content::{ContentFiles, MediaFiles, MediaFolder};
 use crate::media::PictureReader;
 use crate::repository::{Beginning, GitError};
@@ -54,14 +55,16 @@ impl<'a, F: ContentFiles, P: PictureReader> Files<'a, F, P> {
     }
 
     fn look_at(&self, path: &RepositoryPath) -> Result<Option<LocalFacts>, RebuildError> {
+        let damaged = |error: &ReadError| GitError::Damaged {
+            reason: format!("{path}: {error:?}"),
+        };
         let Some(file) = self.folder.place(path.as_str()) else {
-            return Ok(None);
+            // An update does not check again that it is there, so it must not seem to be gone.
+            let failure = self.folder.files().failure().map(damaged);
+            return failure.map_or(Ok(None), |failure| Err(failure.into()));
         };
-        let beginning = |most: usize| {
-            { self.folder.beginning(&file, most) }.map_err(|error| GitError::Damaged {
-                reason: format!("{path}: {error:?}"),
-            })
-        };
+        let beginning =
+            |most: usize| { self.folder.beginning(&file, most) }.map_err(|error| damaged(&error));
         let is_picture = Sort::of(path.as_str()) == Sort::Picture;
         let mut facts = LocalFacts {
             path: path.clone(),
@@ -97,6 +100,8 @@ fn shown(size: PictureSize, head: &[u8]) -> PictureSize {
 pub(super) struct Referenced<'f, 'a, F, P> {
     files: &'f mut Files<'a, F, P>,
     facts: BTreeMap<RepositoryPath, LocalFacts>,
+    /// Every file in `media/` that its front matter names.
+    named: BTreeSet<RepositoryPath>,
     /// Why a file could not be read, if one could not.
     failed: Option<RebuildError>,
 }
@@ -111,6 +116,7 @@ impl<'f, 'a, F: ContentFiles, P: PictureReader> Referenced<'f, 'a, F, P> {
         let mut referenced = Self {
             files,
             facts: BTreeMap::new(),
+            named: BTreeSet::new(),
             failed: None,
         };
         let details = item.details();
@@ -121,6 +127,7 @@ impl<'f, 'a, F: ContentFiles, P: PictureReader> Referenced<'f, 'a, F, P> {
             .chain(fields.as_deref().into_iter().flat_map(in_fields));
         for path in media.filter_map(|medium| medium.reference().file()) {
             referenced.facts(&path);
+            referenced.named.insert(path);
         }
         referenced
     }
@@ -133,6 +140,11 @@ impl<'f, 'a, F: ContentFiles, P: PictureReader> Referenced<'f, 'a, F, P> {
         })?;
         self.facts.insert(path.clone(), facts.clone());
         Some(facts)
+    }
+
+    /// Those that the front matter names.
+    pub(super) const fn named(&self) -> &BTreeSet<RepositoryPath> {
+        &self.named
     }
 
     /// What is known of all of them, by their paths.

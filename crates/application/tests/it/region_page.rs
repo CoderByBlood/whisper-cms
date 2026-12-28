@@ -20,6 +20,7 @@ use crate::history::published;
 use crate::menu_prepare::BOATS;
 use crate::nth::Nth;
 use crate::region_prepare::{placing, sidebar, text, widgets_of, with_sidebar};
+use crate::served::themes;
 use crate::served::{Served, ask};
 use crate::themed::{PLAIN, activated, called, now, post, rendered, says, site, theme_module};
 
@@ -40,9 +41,9 @@ pub fn through(mut served: Served, more: &str, answers: &[Invocation]) -> Served
         .with("templates/news.xml", b"rss")
         .stating(more);
     let base = served.site.base_address();
-    served.themes.active = Some(activated(package, &served.themes.engine, base));
+    themes(&mut served).active = Some(activated(package, &served.themes.engine, base));
     let answers = answers.iter().cloned();
-    served.themes.sandbox = FakeSandbox::default().running(&theme_module(), answers);
+    themes(&mut served).sandbox = FakeSandbox::default().running(&theme_module(), answers);
     served
 }
 

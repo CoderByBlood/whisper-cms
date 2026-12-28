@@ -247,6 +247,18 @@ pub struct FailingStore<'a> {
 impl IndexStore for FailingStore<'_> {
     type Index = Nth<FakeIndex>;
     type Rebuild = <FakeIndexStore as IndexStore>::Rebuild;
+    type Update = <FakeIndexStore as IndexStore>::Update;
+
+    fn update(
+        &self,
+        types: &domain::content::ContentTypes,
+    ) -> Result<Self::Update, application::index::IndexError> {
+        self.store.update(types)
+    }
+
+    fn tidy(&self) -> Result<(), application::index::IndexError> {
+        self.store.tidy()
+    }
 
     fn open(&self) -> Result<Self::Index, IndexError> {
         self.store.open().map(|index| Nth {

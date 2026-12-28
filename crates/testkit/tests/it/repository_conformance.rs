@@ -287,7 +287,14 @@ fn remotes_check_reachability_and_tokens() {
     assert_eq!(wrong.asked(), 1);
     let failing = FakeCredentials::failing(GitError::NoSource);
     assert_eq!(clone(&failing, "/c"), Err(GitError::NoSource));
-    assert_eq!(clone(&FakeCredentials::with_token("right"), "/d"), Ok(()));
+    let right = FakeCredentials::with_token("right");
+    assert_eq!(clone(&right, "/d"), Ok(()));
+    let clone_there = fake.repositories.open(Path::new("/d")).unwrap().unwrap();
+    let fetch = || clone_there.fetch(&address, std::slice::from_ref(&main), &right);
+    remote.set_slow(true);
+    assert!(matches!(fetch(), Err(GitError::TooSlow { .. })));
+    remote.set_slow(false);
+    assert_eq!(fetch(), Ok(vec![(main.clone(), Some(commit.clone()))]));
     remote.set_unreachable(true);
     assert!(matches!(
         clone(&FakeCredentials::with_token("right"), "/e"),

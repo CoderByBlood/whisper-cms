@@ -164,7 +164,7 @@ fn a_server_tells_each_only_what_it_may_hear() {
 
     // Without the right to emit, nothing is sent, and the emitter goes on.
     grant(&["observe-requests"]);
-    let server = Serving::start(&site, &[]);
+    let server = Serving::pulled(&site, &[]);
     assert_eq!(server.get("/about/").status, 200);
     assert_eq!(by_whom(&server.log()), []);
 }

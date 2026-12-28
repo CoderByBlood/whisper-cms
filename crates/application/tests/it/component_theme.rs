@@ -26,6 +26,7 @@ use testkit::telemetry::capture;
 
 use crate::feed_theme::rss;
 use crate::history::{History, SITE, settings};
+use crate::served::themes;
 use crate::served::{Served, ask, serve};
 use crate::support::packages::{Shop, extension, granting, signed};
 use crate::themed::{PLAIN, activated, now, post, says, theme_module};
@@ -87,10 +88,10 @@ fn served(bodies: &[&str], engine: FakeTemplates, forms: &[(&str, &str)]) -> Ser
         package.with(&format!("templates/{name}.html"), text.as_bytes())
     });
     let engine = engine.rendering(&name("feed.xml"), &rss(&[]));
-    served.themes.active = Some(activated(package, &engine, served.site.base_address()));
-    served.themes.engine = engine;
+    themes(&mut served).active = Some(activated(package, &engine, served.site.base_address()));
+    themes(&mut served).engine = engine;
     let page = r#"{"template":"post","context":{"found":{"$value":"found"}}}"#;
-    served.themes.sandbox = FakeSandbox::default().running(&theme_module(), [says(page)]);
+    themes(&mut served).sandbox = FakeSandbox::default().running(&theme_module(), [says(page)]);
     served
 }
 
@@ -235,7 +236,7 @@ fn listings_have_the_forms_and_excerpts_and_feeds_the_plain_words() {
     let listed = |forms: &[(&str, &str)]| {
         let mut served = served(&bodies, FakeTemplates::default(), forms);
         let page = r#"{"template":"post","context":{"all":{"$value":"lookup.1"}}}"#;
-        served.themes.sandbox = FakeSandbox::default()
+        themes(&mut served).sandbox = FakeSandbox::default()
             .asking(&theme_module(), &[r#"{"items":"post","bodies":true}"#])
             .running(&theme_module(), [says(page)]);
         let (_, context) = page_of(&served, "/");
@@ -254,7 +255,7 @@ fn listings_have_the_forms_and_excerpts_and_feeds_the_plain_words() {
 
     let mut served = served(&bodies, FakeTemplates::default(), &[(FACTS, "F")]);
     let feed = r#"{"template":"feed.xml","context":{"found":{"$value":"found"}}}"#;
-    served.themes.sandbox = FakeSandbox::default().running(&theme_module(), [says(feed)]);
+    themes(&mut served).sandbox = FakeSandbox::default().running(&theme_module(), [says(feed)]);
     ask(&served, "/feed/", now()).unwrap();
     let rendered = served.themes.engine.rendered();
     let (template, context) = rendered.first().unwrap();
@@ -267,7 +268,7 @@ fn listings_have_the_forms_and_excerpts_and_feeds_the_plain_words() {
 #[test]
 fn a_built_in_page_has_the_plain_forms() {
     let mut served = served(&[BODY], FakeTemplates::default(), &[(FACTS, "F")]);
-    served.themes.sandbox = FakeSandbox::default().running(&theme_module(), [says("{}")]);
+    themes(&mut served).sandbox = FakeSandbox::default().running(&theme_module(), [says("{}")]);
     ask(&served, "/2026/01/01/p1/", now()).unwrap();
     let rendered = served.themes.engine.rendered();
     let [(template, context)] = rendered.as_slice() else {

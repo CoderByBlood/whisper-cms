@@ -40,6 +40,7 @@ fn written(served: &Served, store: &FakeIndexStore, at: Timestamp) {
         store,
         sitemap_key(),
         at,
+        &crate::support::wanted(u32::MAX),
     )
     .unwrap();
 }
@@ -107,6 +108,7 @@ fn a_sitemap_of_another_site_or_of_later_is_not_given() {
         &store,
         other,
         now(),
+        &crate::support::wanted(u32::MAX),
     )
     .unwrap();
     assert_eq!(at(&served, "/sitemap.xml"), "in 10 s");

@@ -306,6 +306,7 @@ fn nothing_else_answers_at_the_address_of_an_endpoint() {
     let toml = crate::themes::configuration(Some(crate::themes::THEME));
     let toml = toml.replace("\"/old/\"", &format!("\"{SHOP}events.ics\""));
     site.commit("main", &[("site.toml", toml.as_bytes())]);
+    crate::site_repository::assert_status(&site.pull(&[]), 0);
     let output = whisper(&site, &["serve", "--listen", "127.0.0.1:0"], &[])
         .output()
         .unwrap();

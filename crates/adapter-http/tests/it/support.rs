@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use adapter_http::{
-    IngressRules, Limits, Listening, Server, ServingCertificates, Stopped, Stopper,
+    IngressRules, Limits, Listening, Notices, Server, ServingCertificates, Stopped, Stopper,
 };
 use application::certificates::CertificateUse;
 use domain::configuration::BaseAddress;
@@ -78,6 +78,32 @@ impl Encrypted {
         Self::phased(certificates, authority, rules, limits, answers, phases)
     }
 
+    /// One that takes `notices`.
+    pub fn taking(notices: Notices) -> Self {
+        let authority = TestAuthority::new().unwrap();
+        let certificates = ServingCertificates::default();
+        let pair = authority.valid(&[HOST, OTHER_HOST]).unwrap();
+        certificates.put_in_use(&pair).unwrap();
+        let listening = Self::listening(&rules(), &certificates);
+        let server = Server::bind(listening).unwrap().taking(notices);
+        Self {
+            plain: server.plain_address().unwrap(),
+            site: Running::of(server, limits(), FakeAnswers::default()),
+            certificates,
+            authority,
+        }
+    }
+
+    fn listening(rules: &IngressRules, certificates: &ServingCertificates) -> Listening {
+        let additional = vec![HostName::parse(OTHER_HOST).unwrap()];
+        Listening::Encrypted {
+            listen: ANY.parse().unwrap(),
+            http: Some(ANY.parse().unwrap()),
+            hosts: SiteHosts::new(&rules.base_address, additional),
+            certificates: certificates.clone(),
+        }
+    }
+
     fn phased(
         certificates: ServingCertificates,
         authority: TestAuthority,
@@ -86,14 +112,7 @@ impl Encrypted {
         answers: FakeAnswers,
         phases: FakeRequestPhases,
     ) -> Self {
-        let additional = vec![HostName::parse(OTHER_HOST).unwrap()];
-        let server = Server::bind(Listening::Encrypted {
-            listen: ANY.parse().unwrap(),
-            http: Some(ANY.parse().unwrap()),
-            hosts: SiteHosts::new(&rules.base_address, additional),
-            certificates: certificates.clone(),
-        })
-        .unwrap();
+        let server = Server::bind(Self::listening(&rules, &certificates)).unwrap();
         let plain = server.plain_address().unwrap();
         Self {
             site: Running::phased(server, limits, rules, answers, phases),

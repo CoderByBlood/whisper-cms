@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 
 use adapter_wasm::WasmModules;
 use application::extensions::ModuleReader;
-use domain::content::ContentKind;
+use domain::address::Address;
+use domain::content::{ContentChange, ContentKind};
 use domain::extension::trial::Inputs;
 use domain::extension::{Capability, EventName, HostFunction, HostInterface};
 use domain::feed::FeedFormat;
@@ -76,7 +77,16 @@ fn sent(data: &str) -> BTreeMap<String, String> {
                 }
             }
             Value::Array(names) => {
-                let names: Vec<String> = names.iter().map(shown).collect();
+                // Only what `content.changed` tells has objects.
+                let change = |told: &Value| {
+                    let of = ["change", "kind", "address", "former"].map(|name| shown(&told[name]));
+                    if told.is_object() {
+                        of.join(" ")
+                    } else {
+                        shown(told)
+                    }
+                };
+                let names: Vec<String> = names.iter().map(change).collect();
                 values.insert(key, names.join(","));
             }
             other => {
@@ -84,7 +94,9 @@ fn sent(data: &str) -> BTreeMap<String, String> {
             }
         }
     }
-    values.entry("cut".to_owned()).or_default();
+    if !values.contains_key("changes") {
+        values.entry("cut".to_owned()).or_default();
+    }
     values
 }
 
@@ -196,6 +208,21 @@ fn step(inputs: &Inputs) -> String {
         Inputs::Started { commit } | Inputs::Stopping { commit } => {
             format!("commit = {}", quoted(commit.as_str()))
         }
+        Inputs::Changed { changes } => {
+            let change = |change: &ContentChange| {
+                let former = { change.former() }
+                    .map(|former| format!(", former = {}", quoted(&former.to_string())));
+                format!(
+                    "{{ change = {}, kind = {}, address = {}{} }}",
+                    quoted(change.as_str()),
+                    quoted(change.kind().name()),
+                    quoted(&change.address().to_string()),
+                    former.unwrap_or_default()
+                )
+            };
+            let changes: Vec<String> = changes.iter().map(change).collect();
+            format!("changes = [{}]", changes.join(", "))
+        }
     };
     format!(
         "\n[[test.step]]\nsend = \"{}\"\n{body}\n",
@@ -227,6 +254,7 @@ fn every_value_of_every_event_reaches_the_plugin_as_the_host_sent_it() {
     let shop = Shop::new();
     let commit = CommitId::parse(COMMIT).unwrap();
     let long = "é".repeat(3000);
+    let at = |segments: &[&str]| Address::new(segments).unwrap();
     // The examples of docs/guide/extensions.md, and values that the host cuts or changes.
     let inputs = [
         Inputs::Request {
@@ -263,6 +291,14 @@ fn every_value_of_every_event_reaches_the_plugin_as_the_host_sent_it() {
             commit: commit.clone(),
         },
         Inputs::Stopping { commit },
+        Inputs::Changed {
+            changes: vec![
+                ContentChange::published(ContentKind::Post, at(&["blog", "crème \"brûlée\""])),
+                ContentChange::changed(ContentKind::Page, at(&["about"]), at(&["about-us"])),
+                ContentChange::changed(ContentKind::Page, at(&[]), at(&[])),
+                ContentChange::removed(ContentKind::Post, at(&["blog", "old"])),
+            ],
+        },
     ];
     for language in LANGUAGES {
         let (package, _) = parity(&shop, language);

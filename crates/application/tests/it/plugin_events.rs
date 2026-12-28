@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use application::extensions::{
-    Call, Invocation, InvokePorts, Invoked, Occurrence, RequestPhases, Sandbox, SandboxError,
-    Spent, Surroundings, invoke, subscriptions,
+    Call, Invocation, InvokePorts, Invoked, NoReading, Occurrence, RequestPhases, Sandbox,
+    SandboxError, Spent, Surroundings, invoke, subscriptions,
 };
 use application::proposals::{Mode, Proposing};
 use domain::extension::{
@@ -20,6 +20,7 @@ use crate::support::telling::{
     ALL, Bus, Plugin, bus, counted, counter, emitting, judging_bus, load, ran, request, shop,
     viewed,
 };
+use testkit::fakes::served_commit;
 
 const RESOLVED: &[&str] = &["content.resolved"];
 const EVERY: &[&str] = &[
@@ -188,9 +189,9 @@ fn events_are_sent_after_all_handlers_of_the_event_and_before_the_next() {
     let plugins = [counter("acme/a"), shop("acme/shop", EVERY), last];
     let run = || {
         let bus = bus(&plugins, emitting(&[("acme/shop", &[&viewed(1)])]));
-        bus.started();
+        bus.started(&served_commit(), &NoReading);
         request(&bus);
-        bus.closing();
+        bus.closing(&served_commit(), &NoReading);
         (ran(bus.sandbox(), &plugins), told(&bus))
     };
     let order = [

@@ -6,7 +6,7 @@
 use std::net::Ipv6Addr;
 
 use domain::address::{HEALTH_ADDRESS, ServersOwn, servers_own};
-use domain::endpoint::{EndpointTable, Found, Lookup};
+use domain::endpoint::{EndpointTable, Lookup};
 use domain::serving_way::HostRole;
 use hyper::body::Body;
 use hyper::header::{
@@ -15,7 +15,8 @@ use hyper::header::{
 use hyper::http::uri::Authority;
 use hyper::{Method, Request, Version};
 
-use super::{Refusal, Way};
+use super::{Goal, Refusal, Way};
+use crate::notice::Receiving;
 use crate::server::Port;
 
 /// The headers that decide an answer and that a request may have once.
@@ -34,15 +35,17 @@ pub(super) struct Against<'a, 'e> {
     pub(super) port: &'a Port,
     /// The endpoints that there are.
     pub(super) endpoints: &'e EndpointTable,
+    /// What takes notices, if any are taken.
+    pub(super) receiving: Option<&'e Receiving>,
 }
 
 /// The first fault of `request`, which asks in this `way`, when it is held `against` the limits. Gives
-/// what the host is to the site, where that matters, and the endpoint that it is for, if it is.
+/// what the host is to the site, where that matters, and who answers.
 pub(super) fn check<'e, B: Body>(
     request: &Request<B>,
     way: Way,
     against: &Against<'_, 'e>,
-) -> Result<(HostRole, Option<Found<'e>>), Refusal> {
+) -> Result<(HostRole, Goal<'e>), Refusal> {
     let headers = request.headers();
     let http2 = request.version() == Version::HTTP_2;
     if http2 && headers.len() > HEADERS {
@@ -57,37 +60,42 @@ pub(super) fn check<'e, B: Body>(
         host.map_or(HostRole::Unknown, |host| hosts.role(host.host()))
     });
     let serves = !matches!(against.port, Port::Redirect { .. });
+    let path = request.uri().path();
+    let own = servers_own(path).filter(|own| serves && *own != ServersOwn::Health);
+    // A notice has a limit of its own.
+    let notice = against
+        .receiving
+        .filter(|_| own == Some(ServersOwn::Notice));
     if ONCE
         .iter()
         .any(|name| headers.get_all(name).iter().nth(1).is_some())
     {
         Err(Refusal::RepeatedHeader)
-    } else if role == HostRole::Unknown && request.uri().path() != HEALTH_ADDRESS {
+    } else if role == HostRole::Unknown && path != HEALTH_ADDRESS {
         Err(Refusal::Misdirected)
     } else if address_length(request) > against.address_bytes {
         Err(Refusal::AddressTooLong)
-    } else if request.body().size_hint().lower() > against.body_bytes {
+    } else if notice.is_none() && request.body().size_hint().lower() > against.body_bytes {
         Err(Refusal::BodyTooLarge)
     } else if serves && asks_in_advance(request) {
         Err(Refusal::Preflight)
-    } else if serves && is_servers_own(request.uri().path()) {
-        let path = request.uri().path();
+    } else if let Some(receiving) = notice {
+        if request.method() == Method::POST {
+            Ok((role, Goal::Notice(receiving)))
+        } else {
+            Err(Refusal::OtherMethod("POST".to_owned()))
+        }
+    } else if own.is_some() {
         match against.endpoints.find(path, request.method().as_str()) {
-            Lookup::Found(found) => Ok((role, Some(found))),
+            Lookup::Found(found) => Ok((role, Goal::Endpoint(found))),
             Lookup::OtherMethods(methods) => Err(Refusal::OtherMethod(methods.join(", "))),
             Lookup::Nothing => Err(Refusal::Nothing),
         }
     } else if way == Way::Other {
         Err(Refusal::BadMethod)
     } else {
-        Ok((role, None))
+        Ok((role, Goal::Site))
     }
-}
-
-/// Whether `path` is an address of the server where nothing of the site can be. That of its health is
-/// answered as ever.
-fn is_servers_own(path: &str) -> bool {
-    servers_own(path).is_some_and(|own| own != ServersOwn::Health)
 }
 
 /// The one host that `request` names, in a valid form, in its `Host` header, in its address, or in

@@ -27,7 +27,7 @@ PASS  tests             40.1s
 FAIL  dependency-graph  0.4s
       dependency-graph: disallowed edge application -> testkit (normal dependency)
         Cargo.toml dependencies of application may include only: domain
-N/A   miri              0.0s  no [[unsafe]] entries in allowlist.toml
+N/A   miri              0.0s  no [[unsafe]] entries that Miri can check in allowlist.toml
 ...
 11 passed, 1 failed, 1 not applicable
 ```

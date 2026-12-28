@@ -8,15 +8,20 @@
 mod former;
 mod past;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use domain::address::{Address, Segment};
+use domain::address::{Address, Segment, Target};
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfiguration};
+use domain::content::{ContentId, ContentItem};
 use domain::redirect::Holder;
 use domain::repository::{BlobId, CommitId, FileChange, RepositoryPath};
 
 use former::Former;
 use past::Past;
+
+use super::ports::FormerAddress;
+use super::rebuild::number;
 
 use crate::configuration::{ConfigurationFiles, Value, validate_site};
 use crate::content::{CONTENT_DIRECTORY, FrontMatter, split};
@@ -33,14 +38,14 @@ pub struct FormerAddresses {
     /// The page bases of earlier commits other than the present one, the last one first.
     pub page_bases: Vec<Segment>,
     /// The number of commits of the line.
-    pub commits: usize,
+    pub commits: u64,
 }
 
 /// Reads files of earlier commits.
 pub(super) struct Reader<'a, R, F, M> {
-    repository: &'a R,
-    files: &'a F,
-    front_matter: &'a M,
+    pub(super) repository: &'a R,
+    pub(super) files: &'a F,
+    pub(super) front_matter: &'a M,
 }
 
 impl<R: SiteRepository, F: ConfigurationFiles, M: FrontMatter> Reader<'_, R, F, M> {
@@ -129,27 +134,87 @@ pub fn former_addresses(
         files,
         front_matter,
     };
-    let line = repository.line(tip).map_err(line_error)?;
+    walk(&reader, tip, None).map(Walked::found)
+}
+
+/// What an index knows of the line of its commit.
+pub(super) struct Before<'a> {
+    pub(super) commit: &'a CommitId,
+    /// The length of the line up to it.
+    pub(super) line: u64,
+    pub(super) former: BTreeMap<Target, Vec<FormerAddress>>,
+    pub(super) page_bases: &'a [Segment],
+    /// Some of its items, whose files need not be read again.
+    pub(super) items: &'a BTreeMap<ContentId, ContentItem>,
+}
+
+/// A line that was gone through.
+pub(super) struct Walked {
+    former: Former,
+    settings: Option<SiteConfiguration>,
+    /// Its length.
+    pub(super) commits: u64,
+}
+
+impl Walked {
+    /// The former addresses, as an index stores them.
+    pub(super) fn records(&self) -> BTreeMap<Target, Vec<FormerAddress>> {
+        self.former.records()
+    }
+
+    /// The former addresses below the present base address.
+    pub(super) fn found(self) -> FormerAddresses {
+        self.former.below(self.settings.as_ref(), self.commits)
+    }
+}
+
+/// Goes through the line of `tip`, as [`former_addresses`] says; if the commit of `before` is on it, only what
+/// comes after that.
+pub(super) fn walk<R: SiteRepository, F: ConfigurationFiles, M: FrontMatter>(
+    reader: &Reader<'_, R, F, M>,
+    tip: &CommitId,
+    before: Option<Before<'_>>,
+) -> Result<Walked, GitError> {
+    let repository = reader.repository;
+    let known = before.as_ref().map(|before| before.commit);
+    let line = repository.line(tip, known).map_err(line_error)?;
     let under: Vec<RepositoryPath> = [CONTENT_DIRECTORY, SITE_CONFIGURATION_FILE]
         .into_iter()
         .filter_map(|path| RepositoryPath::new(path).ok())
         .collect();
-    let mut past = Past::default();
-    let mut former = Former::default();
+    let begins_with =
+        |before: &Before<'_>| line.first().is_some_and(|one| one.id == *before.commit);
+    let (mut past, mut former, first) = match before.filter(begins_with) {
+        Some(before) => {
+            let files = repository.changed_files(before.commit, None, &under)?;
+            let settings = reader.settings(&files)?;
+            (
+                Past::of(&files, settings, before.items),
+                Former::stored(before.former, before.page_bases),
+                before.line,
+            )
+        }
+        None => (Past::default(), Former::default(), 0),
+    };
+    let commits = first + number(line.len()) - u64::from(first > 0);
     // A line of one commit has no earlier one.
-    let commits = line.get(..).filter(|line| line.len() > 1).unwrap_or(&[]);
-    let mut before = None;
-    for (place, next) in commits.iter().enumerate() {
-        let changes = repository.changed_files(&next.id, before, &under)?;
+    let mut earlier = { line.first() }.filter(|_| first > 0).map(|one| &one.id);
+    let next = line.iter().skip(usize::from(first > 0));
+    for (place, next) in (first..).zip(next).filter(|_| commits > 1) {
+        let changes = repository.changed_files(&next.id, earlier, &under)?;
         let settings = reader.settings(&changes)?;
         former.pages(place, past.settings());
-        for (target, address) in past.leaving(&reader, &changes, settings.as_ref(), next.time)? {
-            former.left(target, address, place);
+        for (target, address) in past.leaving(reader, &changes, settings.as_ref(), next.time)? {
+            former.left(target, address, (place, &next.id));
         }
-        for (from, to) in past.advance(&reader, &changes, settings)? {
+        for (from, to) in past.advance(reader, &changes, settings)? {
             former.renamed(&from, to);
         }
-        before = Some(&next.id);
+        earlier = Some(&next.id);
     }
-    Ok(former.below(past.settings(), &line))
+    Ok(Walked {
+        former,
+        settings: past.into_settings(),
+        commits,
+    })
 }

@@ -197,12 +197,20 @@ fn the_section_has_what_the_manifest_says_of_endpoints() {
     assert_eq!((OrderPaid::NAME, OrderPaid), ("order-paid", OrderPaid));
     let forms = [
         Signature::Github("a"),
+        Signature::Forgejo("a"),
         Signature::Stripe("a"),
         Signature::Shopify("a"),
         Signature::Slack("a"),
         Signature::StandardWebhooks("a"),
     ];
-    let names = ["github", "stripe", "shopify", "slack", "standard-webhooks"];
+    let names = [
+        "github",
+        "forgejo",
+        "stripe",
+        "shopify",
+        "slack",
+        "standard-webhooks",
+    ];
     assert_eq!(forms.map(|form| form.parts().0), names);
 }
 

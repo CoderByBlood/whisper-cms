@@ -16,7 +16,9 @@
 //! and what is known of the files in `media/` that it references (specs/037-media-references).
 //! A list is its length as four little-endian bytes, then its elements.
 
-use domain::address::{Address, FrontPage, PerPage, Permalinks, Segment, Structure, Target};
+use domain::address::{
+    Address, AddressKey, FrontPage, PerPage, Permalinks, Segment, Structure, Target,
+};
 use domain::configuration::{Fingerprint, TimeZoneName};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,9 +26,9 @@ use domain::component::ComponentTag;
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
     ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FieldDeclaration, FieldName,
-    FieldOptions, FieldRules, FieldType, FieldValue, Fields, Page, Post, Slug, Taxonomies,
-    Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath, TypeSlug,
-    VisibleFrom,
+    FieldOptions, FieldRules, FieldType, FieldValue, Fields, Page, PatternName, Post, Slug,
+    Taxonomies, Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath,
+    TypeSlug, VisibleFrom,
 };
 use domain::html::{Anchor, KeptUse, OutlineEntry, RenderedContent};
 use domain::media::{
@@ -40,9 +42,10 @@ use domain::template::{Decimal, TemplateName, Value as Shown};
 use jiff::Timestamp;
 
 use super::ports::{
-    INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm, StoredContent,
-    UsesNotShown,
+    FormerAddress, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm,
+    StoredContent, UsesNotShown,
 };
+use super::states::{ItemState, RecordName, RecordState, Used};
 use crate::configuration::{Key, Node, Position, Value};
 use crate::content::fields::{field_value, written};
 use crate::discovery::{Made, StoredFile};
@@ -67,6 +70,11 @@ const ITEM: u8 = 0;
 const TERM: u8 = 1;
 const LISTING: u8 = 2;
 const SHAPED: u8 = 3;
+// The tags of other names of records.
+const FORMER: u8 = 4;
+const PATTERN: u8 = 5;
+const ADDRESS: u8 = 6;
+const REDIRECT: u8 = 7;
 // The tags of a declared redirect's destination.
 const SITE: u8 = 0;
 const ELSEWHERE: u8 = 1;
@@ -332,6 +340,7 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 ///     from_library: std::collections::BTreeMap::new(),
 ///     not_shown: application::index::UsesNotShown::default(),
 ///     former_page_bases: Vec::new(),
+///     line: 1,
 ///     digest: domain::configuration::Fingerprint::of(b"items"),
 /// };
 /// assert_eq!(decode_build(&encode_build(&build)), Ok(build));
@@ -416,6 +425,7 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     for base in &build.former_page_bases {
         record.text(base.as_str());
     }
+    record.0.extend_from_slice(&build.line.to_le_bytes());
     record.0.extend_from_slice(build.digest.as_bytes());
     record.0
 }
@@ -496,6 +506,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     let from_library = reader.libraries()?;
     let not_shown = reader.uses_not_shown()?;
     let former_page_bases = reader.former_page_bases(&permalinks.page_base)?;
+    let line = u64::from_le_bytes(reader.array()?);
     let digest = Fingerprint::from_bytes(reader.array()?);
     reader.end()?;
     Ok(IndexBuild {
@@ -516,6 +527,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
         from_library,
         not_shown,
         former_page_bases,
+        line,
         digest,
     })
 }
@@ -632,6 +644,129 @@ pub fn decode_target(bytes: &[u8], types: &ContentTypes) -> Result<Target, Index
     }
     let target = reader.target(types)?;
     reader.end().map(|()| target)
+}
+
+/// The addresses that `target` had before, as one record: the version byte, the target, then each address with its
+/// place in the line and its commit (specs/039-live-content-updates research R4).
+///
+/// ```
+/// # use application::index::{FormerAddress, decode_former, encode_former};
+/// # use domain::address::{Address, Target};
+/// # use domain::content::{ContentKind, ContentTypes};
+/// # use domain::repository::CommitId;
+/// let target = Target::Listing(ContentKind::Post);
+/// let left = FormerAddress {
+///     address: Address::new(["news"])?,
+///     place: 3,
+///     since: CommitId::from_bytes([1; 20]),
+/// };
+/// let record = encode_former(&target, std::slice::from_ref(&left));
+/// assert_eq!(decode_former(&record, &ContentTypes::default()), Ok((target, vec![left])));
+/// # Ok::<(), domain::configuration::InvalidValue>(())
+/// ```
+#[must_use]
+pub fn encode_former(target: &Target, former: &[FormerAddress]) -> Vec<u8> {
+    let mut record = Record(vec![RECORD_VERSION]);
+    record.target(target);
+    record.length(former.len());
+    for left in former {
+        record.address(Some(&left.address));
+        record.0.extend_from_slice(&left.place.to_le_bytes());
+        record.text(left.since.as_str());
+    }
+    record.0
+}
+
+/// The target and the addresses that [`encode_former`] wrote, of a kind of `types`.
+///
+/// # Errors
+///
+/// [`IndexError::Damaged`] for bytes it did not write, and a kind that `types` does not have.
+pub fn decode_former(
+    bytes: &[u8],
+    types: &ContentTypes,
+) -> Result<(Target, Vec<FormerAddress>), IndexError> {
+    let mut reader = Reader(bytes);
+    reader.version()?;
+    let target = reader.target(types)?;
+    let former = (0..reader.length()?)
+        .map(|_| {
+            let address = reader.given_address()?;
+            let place = reader.array().map(u64::from_le_bytes)?;
+            CommitId::parse(reader.text()?)
+                .map(|since| FormerAddress {
+                    address,
+                    place,
+                    since,
+                })
+                .map_err(invalid)
+        })
+        .collect::<Result<_, _>>()?;
+    reader.end().map(|()| (target, former))
+}
+
+/// The `state` of the record `name`, as one record: the version byte, the name, a tag byte and what names it, the
+/// digest of what is stored, and for an item what it was made from, as a presence byte, two digests, and the
+/// number of mistakes (specs/039-live-content-updates research R3).
+///
+/// ```
+/// # use application::index::{RecordName, RecordState, decode_state, encode_state};
+/// # use domain::address::Target;
+/// # use domain::configuration::Fingerprint;
+/// # use domain::content::{ContentKind, ContentTypes};
+/// let name = RecordName::Former(Target::Listing(ContentKind::Post));
+/// let state = RecordState { stored: Fingerprint::of(b"a record"), item: None };
+/// let read = decode_state(&encode_state(&name, &state), &ContentTypes::default());
+/// assert_eq!(read, Ok((name, state)));
+/// ```
+#[must_use]
+pub fn encode_state(name: &RecordName, state: &RecordState) -> Vec<u8> {
+    let mut record = Record(vec![RECORD_VERSION]);
+    record.name(name);
+    record.0.extend_from_slice(state.stored.as_bytes());
+    record.byte(u8::from(state.item.is_some()));
+    if let Some(item) = &state.item {
+        record.0.extend_from_slice(item.facts.as_bytes());
+        record.0.extend_from_slice(item.shown.as_bytes());
+        record.0.extend_from_slice(&item.mistakes.to_le_bytes());
+        record.0.extend_from_slice(&item.used.missing.to_le_bytes());
+        record.length(item.used.sources.len());
+        for source in &item.used.sources {
+            record.text(source.as_str());
+        }
+    }
+    record.0
+}
+
+/// The name and the state that [`encode_state`] wrote, of kinds of `types`.
+///
+/// # Errors
+///
+/// [`IndexError::Damaged`] for bytes it did not write, and a kind that `types` does not have.
+pub fn decode_state(
+    bytes: &[u8],
+    types: &ContentTypes,
+) -> Result<(RecordName, RecordState), IndexError> {
+    let mut reader = Reader(bytes);
+    reader.version()?;
+    let name = reader.name(types)?;
+    let stored = reader.array().map(Fingerprint::from_bytes)?;
+    let item = if reader.flag()? {
+        Some(ItemState {
+            facts: reader.array().map(Fingerprint::from_bytes)?,
+            shown: reader.array().map(Fingerprint::from_bytes)?,
+            mistakes: reader.array().map(u64::from_le_bytes)?,
+            used: Used {
+                missing: reader.array().map(u64::from_le_bytes)?,
+                sources: (0..reader.length()?)
+                    .map(|_| LibraryName::new(reader.text()?).map_err(invalid))
+                    .collect::<Result<_, _>>()?,
+            },
+        })
+    } else {
+        None
+    };
+    reader.end().map(|()| (name, RecordState { stored, item }))
 }
 
 /// `redirect` as one record: the version byte, its address, then the declared redirect from it,
@@ -1001,13 +1136,49 @@ impl Record {
         }
     }
 
+    /// `name`: its tag, then what names the record.
+    fn name(&mut self, name: &RecordName) {
+        match name {
+            RecordName::Item(id) => {
+                self.byte(ITEM);
+                self.id(id);
+            }
+            RecordName::Term(id) => {
+                self.byte(TERM);
+                self.text(id.taxonomy().as_str());
+                self.text(id.path().as_str());
+            }
+            RecordName::Former(target) => {
+                self.byte(FORMER);
+                self.target(target);
+            }
+            RecordName::Pattern(name) => {
+                self.byte(PATTERN);
+                self.text(name.as_str());
+            }
+            RecordName::Address(key) => {
+                self.byte(ADDRESS);
+                self.text(key.as_str());
+            }
+            RecordName::Redirect(key) => {
+                self.byte(REDIRECT);
+                self.text(key.as_str());
+            }
+        }
+    }
+
+    /// `id`: the folder of its kind, then its path.
+    fn id(&mut self, id: &ContentId) {
+        self.text(id.kind().folder());
+        self.text(id.path().as_str());
+    }
+
     /// `target`: its tag, then what names it.
     fn target(&mut self, target: &Target) {
         match target {
             Target::Item(id) => {
                 self.byte(ITEM);
-                self.text(id.kind().folder());
-                self.text(id.path().as_str());
+                self.id(id);
             }
             Target::Term(id) => {
                 self.byte(TERM);
@@ -1449,24 +1620,53 @@ impl<'a> Reader<'a> {
     /// An address that must be there.
     fn given_address(&mut self) -> Result<Address, IndexError> {
         self.address()
-            .and_then(|address| address.ok_or_else(|| damaged("a redirect without an address")))
+            .and_then(|address| address.ok_or_else(|| damaged("an address is missing")))
+    }
+
+    /// What [`Record::id`] wrote, of a kind of `types`.
+    fn id(&mut self, types: &ContentTypes) -> Result<ContentId, IndexError> {
+        let of = self.kind(types)?;
+        ContentPath::new(self.text()?)
+            .map(|path| ContentId::new(of, path))
+            .map_err(invalid)
+    }
+
+    /// The taxonomy and the path of a term.
+    fn term_id(&mut self) -> Result<TermId, IndexError> {
+        let taxonomy = TaxonomySlug::new(self.text()?).map_err(invalid)?;
+        TermPath::new(self.text()?)
+            .map(|path| TermId::new(taxonomy, path))
+            .map_err(invalid)
+    }
+
+    /// The name of a pattern.
+    fn pattern(&mut self) -> Result<PatternName, IndexError> {
+        self.text()
+            .and_then(|name| PatternName::new(name).map_err(invalid))
+    }
+
+    /// What [`Record::name`] wrote.
+    fn name(&mut self, types: &ContentTypes) -> Result<RecordName, IndexError> {
+        match self.byte()? {
+            ITEM => self.id(types).map(RecordName::Item),
+            TERM => self.term_id().map(RecordName::Term),
+            FORMER => self.target(types).map(RecordName::Former),
+            PATTERN => self.pattern().map(RecordName::Pattern),
+            ADDRESS => self
+                .text()
+                .map(|key| RecordName::Address(AddressKey::stored(key))),
+            REDIRECT => self
+                .text()
+                .map(|key| RecordName::Redirect(AddressKey::stored(key))),
+            _ => Err(damaged("the state of an unknown record")),
+        }
     }
 
     /// A target [`Record::target`] wrote, of a kind of `types`.
     fn target(&mut self, types: &ContentTypes) -> Result<Target, IndexError> {
         match self.byte()? {
-            ITEM => {
-                let of = self.kind(types)?;
-                ContentPath::new(self.text()?)
-                    .map(|path| Target::Item(ContentId::new(of, path)))
-                    .map_err(invalid)
-            }
-            TERM => {
-                let taxonomy = TaxonomySlug::new(self.text()?).map_err(invalid)?;
-                TermPath::new(self.text()?)
-                    .map(|path| Target::Term(TermId::new(taxonomy, path)))
-                    .map_err(invalid)
-            }
+            ITEM => self.id(types).map(Target::Item),
+            TERM => self.term_id().map(Target::Term),
             LISTING => self.kind(types).map(Target::Listing),
             _ => Err(damaged("an address of something never stored")),
         }

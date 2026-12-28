@@ -54,7 +54,7 @@ fn site(files: &[(&str, &str)]) -> Site {
 /// The report of a server for `environment`, and its log once it has `wanted`.
 fn served(site: &Site, environment: &str, wanted: &str) -> (Value, String) {
     site.server_settings(&format!("environment = \"{environment}\"\n"));
-    let server = Serving::start(site, &[]);
+    let server = Serving::pulled(site, &[]);
     follows_the_schema(&server.report);
     let log = server.log_with(&[wanted]);
     (server.report.clone(), log)

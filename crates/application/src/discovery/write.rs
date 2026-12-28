@@ -31,8 +31,8 @@ pub struct Written {
 /// make of that, and says that it was made for `key`. It is made for the last moment at which something became visible, so that it is
 /// the same whenever it is written.
 ///
-/// The extensions decide before anything is written, as that can take a while, in which the index can be
-/// rebuilt. One that fails has no part in it.
+/// The extensions decide before anything is written, as that can take a while. One that fails has no part in it. If
+/// what is written is not `wanted` any more by then, as the site changed, nothing is, and there is `None`.
 ///
 /// # Errors
 ///
@@ -44,11 +44,14 @@ pub fn write<I: ContentIndex, F: SitemapFilters, S: SitemapStore>(
     store: &S,
     key: Fingerprint,
     now: Timestamp,
-) -> Result<Written, IndexError> {
+    wanted: &impl Fn() -> bool,
+) -> Result<Option<Written>, IndexError> {
     let until = index.next_change(now)?;
     let last = Visitors::new(index, now).last_change()?;
     let at = last.unwrap_or_else(|| Timestamp::UNIX_EPOCH.min(now));
-    let decisions = decide((index, site), filters, at)?;
+    let Some(decisions) = decide((index, site), filters, at, wanted)? else {
+        return Ok(None);
+    };
     let mut left_out = decisions.left.of_each();
     let mut files = Files::new(store.write()?, site.base_address());
     let mut pass = Pass::new(Visitors::new(index, at), site);
@@ -69,10 +72,12 @@ pub fn write<I: ContentIndex, F: SitemapFilters, S: SitemapStore>(
         without: decisions.without,
     };
     let too_long = pass.too_long;
-    files.finish(&made).map(|files| Written {
-        made,
-        files,
-        too_long,
-        decided: decisions.by,
+    files.finish(&made).map(|files| {
+        Some(Written {
+            made,
+            files,
+            too_long,
+            decided: decisions.by,
+        })
     })
 }

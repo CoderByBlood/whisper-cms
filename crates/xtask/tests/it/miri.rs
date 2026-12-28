@@ -210,3 +210,57 @@ fn an_unreadable_manifest_is_a_failure() -> Result<(), String> {
     assert!(text.contains("miri: settings|Cargo.toml|"), "{text}");
     Ok(())
 }
+
+/// contracts/allowlist-format.md, `no_miri`: only a crate of which each entry has a reason is left out, and what
+/// is left out is said.
+#[test]
+fn a_crate_that_miri_cannot_check_is_left_out_and_named() -> Result<(), String> {
+    let entry = |name: &str, module: &str, rest: &str| {
+        format!(
+            "[[unsafe]]\ncrate = \"{name}\"\nmodule = \"{module}\"\nreason = \"FFI\"\nplan = \"plan.md\"\n{rest}"
+        )
+    };
+    let run = |name: &str, entries: &[String]| {
+        let allowlist = entries.concat();
+        let files: [(&str, &[u8]); 3] = [
+            ("allowlist.toml", allowlist.as_bytes()),
+            ("plan.md", b"# plan\n"),
+            ("Cargo.toml", MANIFEST),
+        ];
+        temp_workspace(name, &files).map(|root| {
+            let runner = Recorder::new(true, &["adapter-c"]);
+            let report = check(&root, &[GuardrailName::Miri], &runner);
+            let calls = locked(&runner.calls).clone();
+            (miri(&report).cloned(), calls)
+        })
+    };
+    let why = "no_miri = \"it calls C\"\n";
+    let (sys, ffi) = (
+        entry("adapter-a", "sys", why),
+        entry("adapter-b", "ffi", ""),
+    );
+
+    let (outcome, calls) = run("miri-left-out", &[sys.clone(), ffi.clone()])?;
+    let said = "not checked: `sys` of `adapter-a`: it calls C".to_owned();
+    assert_eq!(outcome, Some(Outcome::PassedWith(vec![said.clone()])));
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[1].ends_with("-p adapter-b"), "{calls:?}");
+
+    // Another module of the crate can be checked, so the crate is.
+    let (outcome, calls) = run("miri-half", &[sys.clone(), entry("adapter-a", "io", "")])?;
+    assert_eq!(outcome, Some(Outcome::Passed));
+    assert!(calls[1].ends_with("-p adapter-a"), "{calls:?}");
+
+    // What fails is not hidden by it.
+    let (outcome, _) = run(
+        "miri-and-fails",
+        &[sys.clone(), entry("adapter-c", "io", "")],
+    )?;
+    assert!(failure_text(outcome.as_ref()).contains("adapter-c"));
+
+    let (outcome, calls) = run("miri-none", &[sys])?;
+    let none = format!("no [[unsafe]] entries that Miri can check in allowlist.toml; {said}");
+    assert_eq!(outcome, Some(Outcome::NotApplicable(none)));
+    assert!(calls.is_empty(), "{calls:?}");
+    Ok(())
+}

@@ -17,15 +17,16 @@ use std::fmt;
 use application::components::PROBLEMS;
 use application::configuration::{Key, Node, Position, ProblemCode, Value};
 use application::extensions::trial_settings;
+use domain::address::{Address, RequestPath};
 use domain::configuration::BaseAddress;
-use domain::content::{ContentDate, ContentKind, TypeSlug};
+use domain::content::{ContentChange, ContentDate, ContentKind, TypeSlug};
 use domain::discovery::NotAdded;
 use domain::extension::trial::{
     ComponentUse, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, ExpectedSitemap, Get,
     GivenSettings, Inputs, Level, Line, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile,
     Trial,
 };
-use domain::extension::{Capability, EventName, ExtensionKind, HostCall, Manifest};
+use domain::extension::{Capability, Event, EventName, ExtensionKind, HostCall, Manifest};
 use domain::feed::FeedFormat;
 use domain::media::{Library, LibraryName, LibrarySource, SourceValue};
 use domain::plugin_event::{
@@ -208,6 +209,7 @@ const fn inputs_of(event: EventName) -> &'static [&'static str] {
         | EventName::SystemStopping
         | EventName::SitemapEntries
         | EventName::SitemapAdditions => &["commit"],
+        EventName::ContentChanged => &["changes"],
     }
 }
 
@@ -1279,11 +1281,78 @@ where
                         *commit = found;
                     }
                 }
+                (Inputs::Changed { changes }, "changes") => *changes = self.changes(node),
                 // `send` and `expect`, and the keys that were refused.
                 _ => {}
             }
         }
         inputs
+    }
+
+    /// The changes in the list `node`, of which there are as many as one event tells.
+    fn changes(&mut self, node: &Node) -> Vec<ContentChange> {
+        let items = self.array(node, "`changes`");
+        let number = 1..=Event::CHANGES;
+        if matches!(&node.value, Value::Array(all) if !number.contains(&all.len())) {
+            let message = format!("`changes` must have 1 to {} changes", Event::CHANGES);
+            self.problem(node.position, message);
+        }
+        { items.iter() }
+            .filter_map(|item| self.change(item))
+            .collect()
+    }
+
+    /// The change `node`; `None` once its problems are told.
+    fn change(&mut self, node: &Node) -> Option<ContentChange> {
+        let entries = self.table(node, "a change");
+        self.keys(
+            entries,
+            &["change", "kind", "address", "former"],
+            "a change",
+        );
+        for name in ["change", "kind", "address"] {
+            if get(entries, name).is_none() {
+                self.problem(node.position, format!("a change must have `{name}`"));
+            }
+        }
+        let how = get(entries, "change").and_then(|how| Some((how, self.string(how, "`change`")?)));
+        let kind = get(entries, "kind").and_then(|kind| self.kind(kind));
+        let address = get(entries, "address").and_then(|node| self.address(node, "`address`"));
+        let former = get(entries, "former");
+        let was = former.and_then(|node| self.address(node, "`former`"));
+        let (how, text) = how?;
+        if let Some(former) = former.filter(|_| text != "changed") {
+            let message = "only a change that is `changed` has a `former` address".to_owned();
+            self.problem(former.position, message);
+        }
+        let (kind, address) = kind.zip(address)?;
+        let change = match text.as_str() {
+            "published" => Some(ContentChange::published(kind, address)),
+            "changed" => {
+                let former = was.unwrap_or_else(|| address.clone());
+                Some(ContentChange::changed(kind, address, former))
+            }
+            "removed" => Some(ContentChange::removed(kind, address)),
+            _ => None,
+        };
+        if change.is_none() {
+            let message =
+                format!("`change` must be `published`, `changed`, or `removed`, not `{text}`");
+            self.problem(how.position, message);
+        }
+        change
+    }
+
+    /// The address below the site's own that `node` has, as a browser asks for it.
+    fn address(&mut self, node: &Node, what: &str) -> Option<Address> {
+        let text = self.string(node, what)?;
+        let base = BaseAddress::parse("https://example.com/").ok();
+        let path = base.and_then(|base| RequestPath::parse(&text, &base).ok());
+        if path.is_none() {
+            let message = format!("{what} must be a path that begins with `/`, not `{text}`");
+            self.problem(node.position, message);
+        }
+        path.map(|path| path.address())
     }
 
     fn headers(&mut self, node: &Node) -> BTreeMap<String, String> {

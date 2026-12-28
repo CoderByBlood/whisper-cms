@@ -5,7 +5,6 @@ use domain::media::PictureSize;
 mod list;
 mod site;
 
-pub(crate) use list::files_by_source;
 pub use list::{ListedSource, UnusableSource, list, review_library, unusable};
 pub use site::site_library;
 

@@ -16,7 +16,6 @@ use application::proposals::Made;
 use domain::extension::{Capability, HostCall, Need, PluginOrder};
 use domain::policy::Grants;
 use domain::proposal::AcceptanceRules;
-use domain::repository::CommitId;
 use testkit::fakes::{
     FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox, proposing, site_page,
 };
@@ -84,7 +83,6 @@ fn captured_of(
         FakeExtensionStates::default(),
         FakeMetrics::default(),
         loaded,
-        CommitId::parse(&"ab".repeat(20)).unwrap(),
         proposing("https://example.com/", Some(AcceptanceRules::default())).unwrap(),
     );
     let facts = || {

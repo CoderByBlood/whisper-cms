@@ -93,7 +93,8 @@ when a change could affect speed on a platform that CI does not time.
   runs on Linux with Valgrind 3.22 or later (`sudo apt-get install valgrind`) and is not applicable on
   macOS and Windows, where a Linux container or CI answers it.
 - `miri` runs the tests of each crate with an `[[unsafe]]` allowlist entry under Miri on the
-  pinned nightly; it is not applicable while there are none.
+  pinned nightly; it is not applicable while there are none. An entry whose module Miri cannot check, as it
+  calls a C library, says why in `no_miri`. A crate of which each entry does is left out, and the report names it.
 - `source-rules` also requires every `uses:` in `.github/workflows/*.yml` and
   `.github/actions/**/action.yml` to name a full 40-character commit (`pinned-action`).
 - `source-rules` also enforces the conventions of [observability.md](observability.md) in library
@@ -145,7 +146,7 @@ stay out of extensions' reach (feature 06, FR-016).
   on each platform. On Linux, those of `complexity_timing`, which compare bodies of several sizes, keep
   the memory that they free (`.config/nextest.toml`), so that they measure the work and not how fast
   the machine hands out memory.
-- **Benchmarks** (AD-063) guard the hot paths: building the index, finding what an address names,
+- **Benchmarks** (AD-063) guard the hot paths: building the index, bringing it to a new commit (`ingestion/update`), finding what an address names,
   rendering, policy decisions, and checking an extension's package. They are the test target `benchmarks` of `whisper`
   (`crates/whisper/tests/benchmarks/`), so the `tests` guardrail runs each once, in a debug build, and
   a broken one fails there. The `benchmarks` guardrail builds them in release at the working tree and at
@@ -179,7 +180,7 @@ stay out of extensions' reach (feature 06, FR-016).
 - `cargo nextest` runs each test in a process of its own, so tests share nothing in memory; a test
   that uses something outside the process, such as a key store entry, must use a name of its own.
 - Build settings for speed: the `dev` profile, which tests use, keeps only line tables for debug
-  information (file and line in panics, no full debug info to link), and Windows links with
+  information (file and line in panics, no full debug info to link) and none for libraries (AD-165), and Windows links with
   `rust-lld` (`.cargo/config.toml`). A Dev Drive for the Windows CI job was tried and made every
   step slower: a disk image on the runner is slower than the runner's own disk.
 
@@ -188,7 +189,7 @@ stay out of extensions' reach (feature 06, FR-016).
 The workspace manifest declares the lint table, and every crate inherits it with
 `[lints] workspace = true`, except a crate with an `[[unsafe]]` allowlist entry: an inherited
 `forbid` cannot be lowered, so such a crate copies the table into its own `[lints]` with
-`unsafe_code = "deny"` and every other lint unchanged (today only `crates/sdk`).
+`unsafe_code = "deny"` and every other lint unchanged (today `crates/sdk` and `crates/whisper`).
 
 | Lint | Level | Rule |
 | ---- | ----- | ---- |
@@ -333,7 +334,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 - **Content index:** only `adapter-index` uses its engine (`tantivy`, a pure-Rust search
   library, with only the features `mmap` and `lz4-compression`; AD-118), so the engine stays
   replaceable behind the `IndexStore` port; it is on the `storage-engine` list of
-  `banned-core-crates.toml`. The index is derived: a rebuild replaces it in one commit. Its version
+  `banned-core-crates.toml`. The index is derived: a rebuild replaces it in one commit, and an update, which must give the same
+  records, changes it in one (AD-160). `random_updates` compares the two after each of many random commits. Its version
   comes with the format of its files, so raise `INDEX_SCHEMA_VERSION` when an update changes that.
 - **Words of a search:** only the module `search::rules` of `domain` uses `frostem`, the published Snowball rules for the
   forms of words (AD-120). It is pinned to one exact version (`=`), because an index and a search must have the same stems: when
@@ -374,8 +376,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   (`~3.1`): an update must pass the conformance suite of `TemplateEngine` and render the examples of
   [templates.md](../guide/templates.md) to their checked-in bytes, since its output is what sites publish. Its single principal
   maintainer is an approved exception to the maintenance rule (TD-50).
-- **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
-  date; reviewers reject an entry without one.
+- **Advisory ignores:** each `ignore` entry in `deny.toml` and in `.cargo/audit.toml` gives a reason that ends
+  with its expiry date; reviewers reject an entry without one.
 
 ## Tests and coverage
 

@@ -9,7 +9,7 @@ use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use application::extensions::RequestPhases;
-use application::serving::Answers;
+use application::serving::Current;
 use application::telemetry::Metrics;
 use hyper::Request;
 use hyper::body::{Body as _, Incoming};
@@ -46,7 +46,7 @@ pub(crate) async fn serve<A, P, C, M>(
     limits: Limits,
     asked: Asked,
 ) where
-    A: Answers,
+    A: Current,
     P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
@@ -89,7 +89,7 @@ async fn http1<S, A, P, C, M>(
     mut asked: Asked,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send,
-    A: Answers,
+    A: Current,
     P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
@@ -156,7 +156,7 @@ async fn http2<S, A, P, C, M>(
     budget: Arc<Budget>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-    A: Answers,
+    A: Current,
     P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,

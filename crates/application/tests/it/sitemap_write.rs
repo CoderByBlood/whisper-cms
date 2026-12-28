@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use application::discovery::{Written, write};
+use application::discovery::{SitemapStore, Written, write};
 use application::index::{IndexError, IndexStore as _};
 use domain::configuration::{Fingerprint, SiteConfiguration};
 use jiff::{SignedDuration, Timestamp};
@@ -62,7 +62,9 @@ impl Site {
             &self.store,
             key,
             now(),
+            &crate::support::wanted(u32::MAX),
         )
+        .map(Option::unwrap)
     }
 
     pub fn write(&self, now: Timestamp) -> Written {
@@ -74,7 +76,9 @@ impl Site {
             &self.store,
             key,
             now,
+            &crate::support::wanted(u32::MAX),
         )
+        .unwrap()
         .unwrap()
     }
 
@@ -433,7 +437,14 @@ fn unwritable(site: &Site, steps: usize) {
     let index = whole(&site.store);
     let key = Fingerprint::of(b"another site");
     let of = (&index, &site.settings);
-    let failed = write(of, &site.filters, &store, key, now());
+    let failed = write(
+        of,
+        &site.filters,
+        &store,
+        key,
+        now(),
+        &crate::support::wanted(u32::MAX),
+    );
     assert!(
         matches!(failed, Err(IndexError::Unwritable { .. })),
         "{steps} {failed:?}"
@@ -489,6 +500,7 @@ fn a_failure_leaves_the_former_sitemap() {
             &site.store,
             key,
             now(),
+            &crate::support::wanted(u32::MAX),
         ) {
             Ok(_) => break,
             Err(error) => {
@@ -509,18 +521,21 @@ fn a_failure_leaves_the_former_sitemap() {
             &many.store,
             key,
             now(),
+            &crate::support::wanted(u32::MAX),
         );
         assert!(matches!(failed, Err(IndexError::Damaged { .. })), "{nth}");
     }
-    let rebuilt = site.store.clone().being_rebuilt();
+    let other = SitemapStore::write(&site.store).unwrap();
     let failed = write(
-        (&whole(&rebuilt), &site.settings),
+        (&whole(&site.store), &site.settings),
         &site.filters,
-        &rebuilt,
+        &site.store,
         key,
         now(),
+        &crate::support::wanted(u32::MAX),
     );
     assert_eq!(failed, Err(IndexError::InUse));
+    drop(other);
 
     let mut words = String::new();
     // With the front page and the archive of the author, 1,999 posts are one entry more than a file has.
@@ -543,6 +558,7 @@ fn a_failure_leaves_the_former_sitemap() {
                 &failing,
                 key,
                 now(),
+                &crate::support::wanted(u32::MAX),
             ) {
                 Ok(_) => break,
                 Err(error) => {
@@ -555,4 +571,24 @@ fn a_failure_leaves_the_former_sitemap() {
     }
     // The files and the commit.
     assert_eq!(words, "few: 2 full: 2 one more: 5 many: 6 ");
+}
+
+/// Whoever does not want it any more gets nothing, and what is stored stays, whenever that is.
+#[test]
+fn a_sitemap_that_nobody_wants_any_more_is_not_written() {
+    let site = Site::new("", &posts(3));
+    let before = site.files(now());
+    let write_for = |times| {
+        write(
+            (&whole(&site.store), &site.settings),
+            &site.filters,
+            &site.store,
+            Fingerprint::of(b"another site"),
+            now(),
+            &crate::support::wanted(times),
+        )
+    };
+    let given_up = (0..).take_while(|times| write_for(*times) == Ok(None));
+    let given_up = given_up.inspect(|_| assert_eq!(site.store.sitemap_files(), before));
+    assert!(given_up.count() > 0);
 }

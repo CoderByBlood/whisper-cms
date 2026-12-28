@@ -92,7 +92,7 @@ fn what_another_program_signed_is_right_and_right_only_as_it_is() {
     let signed: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/proofs/signed.json")).unwrap();
     let signed = signed.as_array().unwrap();
-    assert_eq!(signed.len(), 20);
+    assert_eq!(signed.len(), 24);
     for one in signed {
         let form = Form::named(one["form"].as_str().unwrap()).unwrap();
         let secret: Vec<String> = serde_json::from_value(one["secret"].clone()).unwrap();
@@ -128,7 +128,7 @@ fn a_time_may_be_five_minutes_off_in_either_direction() {
             );
         }
     }
-    for form in [Form::Github, Form::Shopify] {
+    for form in [Form::Github, Form::Forgejo, Form::Shopify] {
         let key = key(&ProofKind::Signature(form), SECRET).unwrap();
         let headers = key.sign(b"message", "m_1", at(NOW));
         assert_eq!(check(&key, &headers, 0, b"message"), Ok(()), "{form}");
@@ -202,6 +202,14 @@ fn malformed() -> Vec<(Form, Vec<(&'static str, String)>)> {
         (
             Form::Github,
             vec![("x-hub-signature-256", format!("sha256=+{}", &hex[1..]))],
+        ),
+        (
+            Form::Forgejo,
+            vec![("x-forgejo-signature", format!("sha256={hex}"))],
+        ),
+        (
+            Form::Forgejo,
+            vec![("x-forgejo-signature", hex[1..].to_owned())],
         ),
         (Form::Shopify, vec![("shopify-hmac-sha256", hex.clone())]),
         (Form::Shopify, vec![("shopify-hmac-sha256", short)]),

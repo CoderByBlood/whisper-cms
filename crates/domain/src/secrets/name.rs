@@ -77,6 +77,13 @@ impl SecretName {
         Self("tls.automatic".to_owned())
     }
 
+    /// `repository.notice`: the secret that the site shares with the host of its repository, which proves its
+    /// notices with it (specs/039-live-content-updates research R12).
+    #[must_use]
+    pub fn notice() -> Self {
+        Self("repository.notice".to_owned())
+    }
+
     /// The name of the secret that the plugin `id` calls `label`: `plugin.`, the publisher, the name,
     /// and the label, with a `.` between them. In publisher and name, `.` is written `_.` and `_` is
     /// written `__`, so no two plugins share a secret (specs/027-plugin-endpoints research R10).

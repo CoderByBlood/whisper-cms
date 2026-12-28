@@ -39,7 +39,7 @@ pub const fn git_status(error: &GitError) -> ExitStatus {
         | GitError::UnsupportedRemote { .. }
         | GitError::InvalidCertificate { .. } => ExitStatus::InvalidConfiguration,
         GitError::DestinationNotEmpty { .. } => ExitStatus::CannotCreate,
-        GitError::Unreachable { .. } => ExitStatus::Unavailable,
+        GitError::Unreachable { .. } | GitError::TooSlow { .. } => ExitStatus::Unavailable,
         GitError::CredentialsRefused { .. } => ExitStatus::NoPermission,
         GitError::Credentials(error) => secrets_status(error),
         GitError::EnvironmentRequired { .. }

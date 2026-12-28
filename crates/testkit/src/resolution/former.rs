@@ -91,6 +91,7 @@ impl PastSite {
             not_shown: application::index::UsesNotShown::default(),
             language: None,
             former_page_bases: Vec::new(),
+            line: 1,
             digest: domain::configuration::Fingerprint::of(b"index"),
         }
     }

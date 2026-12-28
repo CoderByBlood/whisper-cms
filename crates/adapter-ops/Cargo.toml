@@ -1,0 +1,24 @@
+[package]
+name = "adapter-ops"
+description = "WhisperCMS operational store adapter: what a server has to remember that is not in Git"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+application = { path = "../application" }
+domain = { path = "../domain" }
+jiff.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+domain = { path = "../domain" }
+tempfile.workspace = true
+testkit = { path = "../testkit" }
+
+[lints]
+workspace = true

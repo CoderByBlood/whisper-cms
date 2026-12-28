@@ -1,6 +1,6 @@
 //! The fake of the `RenderedItems` port.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use application::serving::{Kept, KeptPrepared, Prepared, RenderedItems, Validity};
@@ -85,5 +85,16 @@ impl RenderedItems for FakeRenderedItems {
             return Ok(Arc::clone(&found.prepared));
         }
         make().map(|fresh| Arc::clone(&kept.insert(fresh).prepared))
+    }
+
+    fn without(&self, changed: &BTreeSet<ContentId>) -> Self {
+        let mut stays = { self.kept.lock() }
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        stays.retain(|id, _| !changed.contains(id));
+        Self {
+            kept: Mutex::new(stays),
+            ..Self::new(self.limit)
+        }
     }
 }

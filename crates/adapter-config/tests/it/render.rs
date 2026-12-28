@@ -691,6 +691,7 @@ fn the_settings_file_validates_back_to_the_same_values() {
                 key: std::env::temp_dir().join("key.pem"),
             }),
             behind_proxy: true,
+            notices: Some(domain::notice::NoticeSender::Gitlab),
         },
         ServerSettings {
             trusted_proxies: TrustedProxies::new(Vec::new()).unwrap(),

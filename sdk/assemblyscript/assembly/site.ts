@@ -179,7 +179,7 @@ function lookUp(lookup: string): Json | null {
   else if (length == -3) site.lastError = "the handler looked up as much as it may";
   else if (length == -4) site.lastError = "the site has no search";
   else if (length == -5) site.lastError = "too many searches run at the same time";
-  else if (length < 0) site.lastError = "content can be looked up only while a request is handled";
+  else if (length < 0) site.lastError = "content cannot be looked up in this handler";
   if (length < 0) return null;
   const data = bytes(length, (address, capacity) => contentRead(address, capacity));
   const value = data != null ? parse(data, MAX_GIVEN) : null;

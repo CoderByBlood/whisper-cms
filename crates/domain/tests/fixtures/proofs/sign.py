@@ -29,6 +29,8 @@ def signed(form: str, secret: str, message: bytes):
     time = str(TIME)
     if form == "github":
         return [["X-Hub-Signature-256", "sha256=" + mac(key, message).hex()]]
+    if form == "forgejo":
+        return [["X-Forgejo-Signature", mac(key, message).hex()]]
     if form == "stripe":
         signature = mac(key, time.encode() + b"." + message).hex()
         return [["Stripe-Signature", f"t={time},v1={signature},v0={'0' * 64}"]]
@@ -47,6 +49,7 @@ def signed(form: str, secret: str, message: bytes):
 
 SECRETS = {
     "github": "a secret of GitHub",
+    "forgejo": "a secret of Forgejo",
     "stripe": "whsec_made_up_for_stripe",
     "shopify": "shpss_made_up",
     "slack": "8f742231b10e8888abcd99yyyzzz85a5",

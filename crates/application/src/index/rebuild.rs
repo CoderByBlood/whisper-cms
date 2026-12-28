@@ -1,42 +1,35 @@
 //! Rebuilding the index from the checked-out commit (specs/010-content-index research R4, R6,
 //! R12).
 
-use crate::content::{item_context, pages_of};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use domain::address::{Address, Addresses, FrontPage, Target};
+use domain::address::{Address, Target};
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE};
 use domain::content::PatternName;
 use domain::content::{
-    ContentId, ContentItem, ContentKind, ContentPath, ContentSet, ContentTypes, MAX_PAGE_LEVELS,
-    Page, Taxonomies, TermSet, VisibleFrom,
+    ContentId, ContentItem, ContentKind, ContentPath, ContentSet, MAX_PAGE_LEVELS, Page,
+    VisibleFrom,
 };
 use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::policy::PolicySet;
 use domain::repository::{CommitId, RepositoryPath, UncommittedChange};
-use domain::search::Vocabulary;
 use tracing::Span;
 
 use super::commit_content::CommitContent;
 use super::digest::Digested;
-use super::media::{Files, Referenced};
 use super::ports::{
-    INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
-    IndexedTerm, UsesNotShown,
+    INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, UsesNotShown,
 };
+use super::prepared::{Making, Prepared, Sum};
 use super::redirects::{Kept, Present, declared_redirects, kept_redirects};
-use super::rendered::{Linked, final_content};
-use super::words::Texts;
-use crate::components::wrong_in_patterns;
 use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::content::{
-    CONTENT_DIRECTORY, CheckedContent, ContentFiles, Formats, FrontMatter, SiteRules,
-    check_content, split,
+    CONTENT_DIRECTORY, ContentFiles, Formats, FrontMatter, SiteRules, check_content, split,
 };
 use crate::markup::ContentMarkup;
-use crate::media::{PictureReader, files_by_source};
+use crate::media::PictureReader;
 use crate::policy::POLICY_DIRECTORY;
 use crate::repository::{GitError, READ_LIMIT, SiteRepository};
 use crate::telemetry::catalogue::{INDEX_ITEMS, INDEX_REBUILD_DURATION};
@@ -67,34 +60,6 @@ pub(crate) fn visible_from(
         ContentItem::Post(post) => VisibleFrom::of(post.details()),
         ContentItem::Page(page) => page_visibility(pages, page),
     }
-}
-
-/// The items' addresses, in item order.
-type ItemAddresses = Vec<(ContentId, Option<Address>)>;
-
-/// What has an address that the index stores: each listing of `types` that has one, then `items`
-/// and `terms`, each with its address.
-fn with_addresses(
-    addresses: Addresses<'_>,
-    items: ItemAddresses,
-    terms: &[IndexedTerm],
-    types: &ContentTypes,
-) -> Vec<(Target, Option<Address>)> {
-    let listings = types.kinds().filter_map(|kind| {
-        addresses
-            .listing(kind)
-            .map(|address| (Target::Listing(kind), Some(address)))
-    });
-    let items = items
-        .into_iter()
-        .map(|(id, address)| (Target::Item(id), address));
-    let terms = terms.iter().map(|term| {
-        (
-            Target::Term(term.term.id().clone()),
-            Some(term.address.clone()),
-        )
-    });
-    listings.chain(items).chain(terms).collect()
 }
 
 /// Stores each address of `targets`, and gives how many there are.
@@ -322,6 +287,7 @@ fn kept_of<R: SiteRepository>(
             commit,
             rules,
             present,
+            None,
         )
     }
 }
@@ -341,113 +307,28 @@ fn build(
     if let Some(invalid) = checked.invalid {
         return Err(RebuildError::Invalid(invalid));
     }
-    let pages = pages_of(&checked.set);
-    let addresses = Addresses::new(rules.permalinks, rules.types, rules.taxonomies, rules.zone);
-    let items: ItemAddresses = checked
-        .set
-        .items()
-        .map(|item| {
-            let context = item_context(&pages, &checked.terms, item);
-            (item.id(), addresses.item(item, &context))
-        })
-        .collect();
-    let terms = indexed_terms(addresses, rules.taxonomies, &checked.terms);
-    let targets = with_addresses(addresses, items, &terms, rules.types);
-    let from = |id: &ContentId| {
-        let item = checked.set.get(id);
-        item.map_or(VisibleFrom::Never, |item| visible_from(&pages, item))
-    };
-    let front = rules.permalinks.front.as_ref();
-    let front = front.filter(|front| from(&front.page()) != VisibleFrom::Never);
-    let mut present: Present = targets
-        .iter()
-        .map(|(target, address)| (target.clone(), address.as_ref().map(Address::key)))
-        .collect();
-    // The listing of the posts is where the posts page is, and does not redirect from there. If either page
-    // has a date, it does until then: the index does not know the moment.
-    let always = |id: &ContentId| from(id) == VisibleFrom::Always;
-    let posts = front
-        .filter(|front| always(&front.page()))
-        .and_then(FrontPage::posts)
-        .filter(always);
-    if let Some(at) = posts.and_then(|id| present.get(&Target::Item(id)).cloned()) {
-        present.insert(Target::Listing(ContentKind::Post), at);
+    let site = Prepared::new(rules, &checked);
+    let kept = kept(&site.present)?;
+    let mut rebuild = Digested::new(store.rebuild(rules.types)?, BTreeMap::new());
+    let mut sum = Sum::default();
+    let mut making = Making::new(&site, (files, top), formats.markup);
+    for placed in site.items() {
+        let body = body(files, &checked.files, placed.0)?;
+        let (item, made) = making.made(placed, body, None)?;
+        sum.item(&made.state);
+        rebuild.put_item(&item, made)?;
     }
-    let kept = kept(&present)?;
-    let mut rebuild = Digested::new(store.rebuild(rules.types)?);
-    let addresses = targets
-        .iter()
-        .filter(|(target, _)| matches!(target, Target::Item(_)))
-        .map(|(_, address)| address.as_ref());
-    let listed: Vec<_> = checked
-        .set
-        .items()
-        .zip(addresses)
-        .map(|(item, address)| (item.id(), (visible_from(&pages, item), address)))
-        .collect();
-    let home = Address::home();
-    let linked = with_front(listed.iter().cloned().collect(), front, &home);
-    // Without a search page, no words are read.
-    let texts = Texts {
-        types: rules.types,
-        terms: &checked.terms,
-    };
-    let searched = rules.permalinks.search.as_ref();
-    let mut vocabulary = searched.map(|_| Vocabulary::new(rules.language));
-    let mut mistakes = wrong_in_patterns(formats.markup, rules.markup(), &checked.patterns);
-    let mut media = Files::new(files, top, checked.media.clone(), formats.markup);
-    for (item, (id, (visible_from, address))) in checked.set.items().zip(&listed) {
-        let mut media = Referenced::of(&mut media, item, rules.types.get(item.kind()));
-        let body = body(files, &checked.files, item)?;
-        let site = (&linked, &checked.patterns);
-        let content = final_content(formats.markup, rules, site, &mut media, id, &body);
-        let content = content.map(|(content, wrong)| {
-            mistakes += wrong;
-            content
-        });
-        let words = vocabulary.as_mut().map(|vocabulary| {
-            let text = content.as_ref().map(|content| content.content.text());
-            texts.words(vocabulary, item, &text.unwrap_or_default())
-        });
-        let stored = content.map_or(Ok(()), |content| rebuild.put_content(id, &content));
-        let item = IndexedItem {
-            item: item.clone(),
-            body,
-            visible_from: *visible_from,
-            terms: checked.terms.item_terms(id).to_vec(),
-            address: address.cloned(),
-            media: media.all()?,
-        };
-        stored.and_then(|()| rebuild.put(&item, words.as_ref()))?;
-    }
-    put_patterns_and_terms(&mut rebuild, &checked.patterns, &terms)?;
-    let stored = put_addresses(&mut rebuild, &targets)?;
-    for redirect in &kept.redirects {
-        rebuild.put_redirect(redirect)?;
-    }
+    let stored = put_beside_items(&mut rebuild, &site, &checked.patterns, &kept)?;
     let build = build_record(commit.clone(), rules, &checked.set, &kept);
-    let build = with_uses(build, &checked, mistakes, rules);
+    let (build, _) = rebuild.commit(sum.of_site(&site, formats.markup, build))?;
     Ok(Rebuilt {
-        build: rebuild.commit(build)?,
-        terms: number(terms.len()),
+        build,
+        terms: number(site.terms.len()),
         addresses: stored,
         declared: number(rules.redirects.declared().len()),
         automatic: number(kept.automatic()),
         elapsed: Duration::ZERO,
     })
-}
-
-/// `linked`, with the page of `front` at `home`: whoever sees the front page sees it at the home address, and so does a
-/// link to it.
-fn with_front<'a>(
-    mut linked: Linked<'a>,
-    front: Option<&FrontPage>,
-    home: &'a Address,
-) -> Linked<'a> {
-    if let Some((_, at)) = front.and_then(|front| linked.get_mut(&front.page())) {
-        *at = Some(home);
-    }
-    linked
 }
 
 /// Runs `rebuild` in a span of its own with its outcome, and adds how long it took and, when it built
@@ -476,32 +357,12 @@ const fn kept_count(rebuilt: &Rebuilt) -> u64 {
 }
 
 /// `count`, as reports give it.
-fn number(count: usize) -> u64 {
+pub(super) fn number(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
 }
 
-/// `build` with what `checked` uses and visitors get less of: components, of which `mistakes` are wrong, and
-/// media of libraries.
-fn with_uses(
-    build: IndexBuild,
-    checked: &CheckedContent,
-    mistakes: usize,
-    rules: SiteRules<'_>,
-) -> IndexBuild {
-    IndexBuild {
-        not_shown: UsesNotShown {
-            mistakes: number(mistakes),
-            missing: number(checked.missing(rules.components)),
-        },
-        from_library: { files_by_source(&checked.from_library).into_iter() }
-            .map(|(source, files)| (source.clone(), number(files.len())))
-            .collect(),
-        ..build
-    }
-}
-
 /// The record of an index of `set` and `kept`, at `commit` with `rules`.
-fn build_record(
+pub(super) fn build_record(
     commit: CommitId,
     rules: SiteRules<'_>,
     set: &ContentSet,
@@ -536,33 +397,10 @@ fn build_record(
         from_library: BTreeMap::new(),
         not_shown: UsesNotShown::default(),
         former_page_bases: kept.page_bases.clone(),
+        line: kept.line,
         // The digest of nothing: the commit replaces it by that of what was put.
         digest: Fingerprint::of(b""),
     }
-}
-
-/// Every term of `terms`, taxonomy by taxonomy, with the numbers of items of each kind holding it
-/// or a term below it, of any status.
-fn indexed_terms(
-    addresses: Addresses<'_>,
-    taxonomies: &Taxonomies,
-    terms: &TermSet,
-) -> Vec<IndexedTerm> {
-    let counts = terms.counts();
-    taxonomies
-        .iter()
-        .flat_map(|taxonomy| terms.terms(taxonomy.slug()))
-        .map(|term| {
-            let count = counts.get(term.id()).cloned().unwrap_or_default();
-            IndexedTerm {
-                posts: count.posts,
-                pages: count.pages,
-                custom: count.custom,
-                address: addresses.term(term.id()),
-                term: term.clone(),
-            }
-        })
-        .collect()
 }
 
 /// The checked-out commit, once every precondition holds (research R4).
@@ -603,7 +441,7 @@ fn ready(repository: &impl SiteRepository) -> Result<CommitId, RebuildError> {
 }
 
 /// The body of `item`, read again from the commit (research R6).
-fn body(
+pub(super) fn body(
     files: &impl ContentFiles,
     places: &BTreeMap<ContentId, PathBuf>,
     item: &ContentItem,
@@ -618,14 +456,22 @@ fn body(
     Ok(split(&bytes).map_or_default(|parts| parts.body.to_owned()))
 }
 
-/// Puts all `patterns` and `terms` into `rebuild`.
-fn put_patterns_and_terms<R: IndexRebuild>(
+/// Puts every record of `site` that is not of an item into `rebuild`, with its `patterns` and what is `kept` of
+/// its history, and gives how many addresses there are.
+pub(super) fn put_beside_items<R: IndexRebuild>(
     rebuild: &mut Digested<R>,
+    site: &Prepared<'_>,
     patterns: &BTreeMap<PatternName, String>,
-    terms: &[IndexedTerm],
-) -> Result<(), IndexError> {
-    let put = { patterns.iter() }.try_for_each(|(name, body)| rebuild.put_pattern(name, body));
-    put.and_then(|()| terms.iter().try_for_each(|term| rebuild.put_term(term)))
+    kept: &Kept,
+) -> Result<u64, IndexError> {
+    { patterns.iter() }
+        .try_for_each(|(name, body)| rebuild.put_pattern(name, body))
+        .and_then(|()| { site.terms.iter() }.try_for_each(|term| rebuild.put_term(term)))
+        .and_then(|()| { kept.redirects.iter() }.try_for_each(|one| rebuild.put_redirect(one)))
+        .and_then(|()| {
+            { kept.former.iter() }.try_for_each(|(target, left)| rebuild.put_former(target, left))
+        })
+        .and_then(|()| put_addresses(rebuild, &site.targets))
 }
 
 /// Records the items written and the time taken.

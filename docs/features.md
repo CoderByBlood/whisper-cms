@@ -463,11 +463,12 @@ propose changes to, at their endpoints, and to filter the sitemap by code.
 
 ### 39. Live content updates
 
-**Status:** Planned
+**Status:** Implemented — specs/039-live-content-updates/
 
-Keep a running server's content in step with its repository. The server pulls on a schedule or
-when notified, verifies each new commit's signers (08), and re-ingests a commit that changes only
-content into the running index incrementally, without a restart. *(X, XI)*
+Keep a running server's content in step with its repository. The server looks at its
+own copy of the repository once a minute, and pulls when the Git host notifies it, if that is set
+up; it never polls the remote. It verifies each new commit's signers (08), and re-ingests commits
+that change only content into the running index incrementally, without a restart. *(X, XI)*
 
 ### 40. Blue-green configuration swaps
 

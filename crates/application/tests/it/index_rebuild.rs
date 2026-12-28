@@ -160,6 +160,7 @@ fn earlier() -> (FakeIndexStore, Vec<IndexedItem>) {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
     (FakeIndexStore::default().with_index(build, &items), items)
@@ -201,6 +202,7 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
             not_shown: application::index::UsesNotShown::default(),
             language: None,
             former_page_bases: Vec::new(),
+            line: 1,
             digest: rebuilt.build.digest,
         }
     );
@@ -357,6 +359,30 @@ struct RecordingRebuild {
 }
 
 impl IndexRebuild for RecordingRebuild {
+    fn put_state(
+        &mut self,
+        name: &application::index::RecordName,
+        state: &application::index::RecordState,
+    ) -> Result<(), application::index::IndexError> {
+        self.inner.put_state(name, state)
+    }
+
+    fn put_asked(
+        &mut self,
+        id: &ContentId,
+        asked: &std::collections::BTreeSet<application::index::Asked>,
+    ) -> Result<(), application::index::IndexError> {
+        self.inner.put_asked(id, asked)
+    }
+
+    fn put_former(
+        &mut self,
+        target: &domain::address::Target,
+        former: &[application::index::FormerAddress],
+    ) -> Result<(), application::index::IndexError> {
+        self.inner.put_former(target, former)
+    }
+
     fn put_pattern(
         &mut self,
         name: &domain::content::PatternName,
@@ -409,6 +435,18 @@ impl IndexRebuild for RecordingRebuild {
 impl IndexStore for Recording {
     type Index = <FakeIndexStore as IndexStore>::Index;
     type Rebuild = RecordingRebuild;
+    type Update = <FakeIndexStore as IndexStore>::Update;
+
+    fn update(
+        &self,
+        types: &domain::content::ContentTypes,
+    ) -> Result<Self::Update, application::index::IndexError> {
+        self.inner.update(types)
+    }
+
+    fn tidy(&self) -> Result<(), application::index::IndexError> {
+        self.inner.tidy()
+    }
 
     fn open(&self) -> Result<Self::Index, IndexError> {
         self.inner.open()

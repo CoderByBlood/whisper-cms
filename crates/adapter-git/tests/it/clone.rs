@@ -306,3 +306,28 @@ fn a_remote_without_the_trusted_commit_on_its_default_branch_leaves_nothing() {
         assert!(!path.exists());
     }
 }
+
+/// A start that was ended in between is gone on with, which needs that the file can be removed.
+#[test]
+fn a_clone_that_cannot_be_finished_says_so() {
+    let fixture = GitFixture::default();
+    let start = fixture
+        .commit(&branch("main"), &[("a.md", b"a\n")])
+        .unwrap();
+    let path = fixture.destination("clone");
+    let clone = fixture
+        .repositories
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &start,
+            &FakeCredentials::default(),
+        )
+        .unwrap();
+    let file = path.join(".git/whisper/new");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert!(matches!(clone.finish(), Err(GitError::Io { .. })));
+    fs::remove_dir(&file).unwrap();
+    assert_eq!(clone.finish(), Ok(()));
+}

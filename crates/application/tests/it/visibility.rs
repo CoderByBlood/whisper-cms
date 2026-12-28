@@ -43,6 +43,7 @@ fn index_of(items: &[IndexedItem]) -> FakeIndex {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
     FakeIndexStore::default()
@@ -528,6 +529,7 @@ fn terms_index(terms: &[IndexedTerm]) -> FakeIndex {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
     FakeIndexStore::default()
@@ -958,6 +960,7 @@ fn typed_index() -> FakeIndex {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
     let items: Vec<IndexedItem> = sample_indexed_items()

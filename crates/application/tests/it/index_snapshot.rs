@@ -41,6 +41,7 @@ fn build() -> IndexBuild {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     }
 }
@@ -645,6 +646,34 @@ pub(crate) fn failure() -> application::index::IndexError {
 }
 
 impl ContentIndex for Failing {
+    fn states(
+        &self,
+    ) -> Result<
+        std::collections::BTreeMap<application::index::RecordName, application::index::RecordState>,
+        application::index::IndexError,
+    > {
+        self.index.states()
+    }
+
+    fn asked_for(
+        &self,
+        asked: &application::index::Asked,
+    ) -> Result<
+        std::collections::BTreeSet<domain::content::ContentId>,
+        application::index::IndexError,
+    > {
+        self.index.asked_for(asked)
+    }
+
+    fn former(
+        &self,
+    ) -> Result<
+        std::collections::BTreeMap<domain::address::Target, Vec<application::index::FormerAddress>>,
+        application::index::IndexError,
+    > {
+        self.index.former()
+    }
+
     fn search(
         &self,
         moment: jiff::Timestamp,

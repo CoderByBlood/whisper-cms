@@ -23,8 +23,10 @@ use testkit::fakes::FakeTemplates;
 
 use crate::history::SITE;
 use crate::nth::Nth;
+use crate::served::themes;
 use crate::served::{Served, ask};
 use crate::themed::{now, post, site, site_at, site_with};
+use std::sync::Arc;
 
 /// The answer to a request for `path`, which is a built-in feed.
 fn feed(served: &Served, path: &str) -> SitePage {
@@ -366,7 +368,7 @@ fn a_feed_waits_for_one_of_the_places_of_searches() {
     let files = [("content/posts/a.md", post("A", 2, "", "x\n"))];
     let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
     let mut served = site(&files);
-    served.places = FakePlaces::one();
+    served.places = Arc::new(FakePlaces::one());
     let held = served.places.take(Duration::ZERO).unwrap();
     let retry = Duration::from_secs(1);
     for path in ["/feed/", "/feed/atom/"] {
@@ -410,8 +412,8 @@ fn a_feed_that_cannot_be_made_is_not_sent() {
     let name = TemplateName::new("feed.rss.xml").unwrap();
     let engine = FakeTemplates::default().failing(&name, RenderReason::TooMuchWork);
     let sources = crate::served::SOURCES;
-    served.themes.built_in = BuiltInPages::compile(&engine, &sources);
-    served.themes.engine = engine;
+    themes(&mut served).built_in = BuiltInPages::compile(&engine, &sources);
+    themes(&mut served).engine = engine;
     let failed = ask(&served, "/feed/", now());
     assert!(
         matches!(failed, Ok(Answer::ThemeFailed { .. })),

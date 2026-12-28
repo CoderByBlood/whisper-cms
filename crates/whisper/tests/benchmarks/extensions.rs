@@ -31,7 +31,6 @@ use domain::extension::{
     Access, Capability, Ending, EntryPoint, Event, EventName, InvocationLimits, Manifest, Need,
 };
 use domain::proof::Proven;
-use domain::repository::CommitId;
 use domain::service::{ServiceCall, ServiceGrant, ServiceGrants};
 use domain::setting::{FileValues, Settings};
 use jiff::Timestamp;
@@ -308,7 +307,6 @@ fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(Bus, Completed), String> 
         loaded: loaded.collect::<Result<_, String>>()?,
         ..LoadedExtensions::default()
     };
-    let commit = CommitId::parse(&"a".repeat(40)).map_err(text)?;
     let completed = Completed::default();
     let table = endpoint_table(&extensions);
     let bus = EventBus::new(
@@ -316,7 +314,6 @@ fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(Bus, Completed), String> 
         MemoryStates::default(),
         completed.clone(),
         extensions,
-        commit,
         proposing("https://example.com/", None).map_err(text)?,
     );
     let registered = Registered::new(table, Keys::default());

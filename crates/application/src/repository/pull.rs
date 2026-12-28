@@ -36,20 +36,38 @@ enum Course {
     Follow(CommitId),
 }
 
-/// Pulls every environment branch of `environments` from `source`: fetches them, verifies their
-/// new commits with `verification`, and moves each branch, in one transaction, to the last commit
-/// before the first refused one (FR-004 to FR-007 of feature 07; FR-009 to FR-014 of feature 08).
-/// A branch whose remote history was rewritten, or joins it only as another parent of a merge,
-/// does not move. The verified commits are recorded before any branch moves. Then the working copy
-/// is updated, unless its branch is at a commit that is not verified; an interrupted update is
-/// finished. Records operation `pull`, and `signers` for the verification, and their durations.
+/// The remote's commits of the environments' branches, which the repository has now too. No branch has moved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fetched(Vec<(BranchName, Option<CommitId>)>);
+
+/// What became of the branches, and of the working copy after them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Adopted {
+    /// Each environment's branch, in environment-name order.
+    pub updates: Vec<BranchUpdate>,
+    /// What happened to the working copy. The branches are where the updates say also when it is an error, as for
+    /// files that somebody changed.
+    pub working_copy: Result<WorkingCopyUpdate, GitError>,
+}
+
+impl Adopted {
+    fn outcome(self) -> Result<PullOutcome, GitError> {
+        let updates = self.updates;
+        self.working_copy.map(|working_copy| PullOutcome {
+            updates,
+            working_copy,
+        })
+    }
+}
+
+/// Pulls every environment branch of `environments` from `source`: [fetches](fetch) them, and
+/// [adopts](adopt) what came. A clone is then [finished](SiteRepository::finish). Records operation `pull`, and `signers` for the verification, and their
+/// durations.
 ///
 /// # Errors
 ///
-/// [`GitError::NoSource`] when `source` is `None`, [`GitError::UnsupportedRemote`] for an SSH
-/// address, [`GitError::TrustedCommitMissing`] when the repository does not have the trusted
-/// commit, and the errors of the [`SiteRepository`] operations it uses. Refused branches and
-/// commits are not errors: they are in the outcome.
+/// Those of both, and of the working copy. Refused branches and commits are not errors: they are in the
+/// outcome.
 pub fn pull<S, F, E, M>(
     repository: &impl SiteRepository,
     source: Option<&RepositorySource>,
@@ -69,45 +87,135 @@ where
         None,
         Some(Instant::now()),
         || {
-            let source = source.ok_or(GitError::NoSource).and_then(supported)?;
-            let branches: Vec<BranchName> = environments
-                .iter()
-                .map(|(_, branch)| branch.clone())
-                .collect();
-            let fetched = repository.fetch(source, &branches, credentials)?;
-            let record = recorded(repository, verification.trusted)?;
-            let mut planned = Vec::new();
-            for (environment, branch) in environments.iter() {
-                let remote = remote_commit(&fetched, branch);
-                let local = repository.head(branch)?;
-                let base = record.get(branch).or(local.as_ref()).cloned();
-                planned.push(Planned {
-                    course: pull_course(repository, local.clone(), remote.clone(), base.as_ref())?,
-                    environment: environment.clone(),
-                    branch: branch.clone(),
-                    local,
-                    remote,
-                });
-            }
-            advance(repository, verification, &record, planned, None)
+            fetch(repository, source, environments, credentials)
+                .and_then(|fetched| adopt(repository, &fetched, environments, verification))
+                .and_then(Adopted::outcome)
+                .and_then(|outcome| repository.finish().map(|()| outcome))
         },
     )
 }
 
-/// Verifies every environment branch of `environments` as it is, without contacting a remote, and
-/// moves a branch at a commit that is refused back to its last verified commit (FR-020). The
-/// report is as a pull's, with no remote commits. A server calls this before serving. Records
-/// operation `signers` and its duration.
+/// Gets the branches of `environments` from `source`, and moves none of the repository's own.
 ///
 /// # Errors
 ///
-/// [`GitError::TrustedCommitMissing`] when the repository does not have the trusted commit, and
-/// the errors of the [`SiteRepository`] operations it uses.
+/// [`GitError::NoSource`] when `source` is `None`, [`GitError::UnsupportedRemote`] for an SSH
+/// address, and those of [`SiteRepository::fetch`].
+pub fn fetch(
+    repository: &impl SiteRepository,
+    source: Option<&RepositorySource>,
+    environments: &Environments,
+    credentials: &impl RemoteCredentials,
+) -> Result<Fetched, GitError> {
+    { source.ok_or(GitError::NoSource).and_then(supported) }
+        .and_then(|source| repository.fetch(source, &branches(environments), credentials))
+        .map(Fetched)
+}
+
+fn branches(environments: &Environments) -> Vec<BranchName> {
+    let branches = environments.iter().map(|(_, branch)| branch.clone());
+    branches.collect()
+}
+
+/// Asks `source` for the commits of the branches of `environments`, and gives those that `repository` does not have,
+/// each with its environment. Gets none of them.
+///
+/// # Errors
+///
+/// [`GitError::NoSource`] without a source, [`GitError::UnsupportedRemote`] for an SSH address, and those of
+/// [`SiteRepository::remote_heads`] and [`SiteRepository::holds`].
+pub fn ahead(
+    repository: &impl SiteRepository,
+    source: Option<&RepositorySource>,
+    environments: &Environments,
+    credentials: &impl RemoteCredentials,
+) -> Result<Vec<(EnvironmentName, CommitId)>, GitError> {
+    let heads = { source.ok_or(GitError::NoSource).and_then(supported) }
+        .and_then(|source| repository.remote_heads(source, &branches(environments), credentials))?;
+    let mut ahead = Vec::new();
+    for (environment, branch) in environments.iter() {
+        if let Some(commit) = remote_commit(&heads, branch)
+            && !repository.holds(&commit)?
+        {
+            ahead.push((environment.clone(), commit));
+        }
+    }
+    Ok(ahead)
+}
+
+/// Verifies the new commits of what was `fetched` with `verification`, and moves each branch, in one
+/// transaction, to the last commit before the first refused one (FR-004 to FR-007 of feature 07;
+/// FR-009 to FR-014 of feature 08). A branch whose remote history was rewritten, or joins it only as
+/// another parent of a merge, does not move. The verified commits are recorded before any branch
+/// moves. Then the working copy is updated, unless its branch is at a commit that is not verified; an
+/// interrupted update is finished. Contacts nobody.
+///
+/// # Errors
+///
+/// [`GitError::TrustedCommitMissing`] when the repository does not have the trusted commit, and the
+/// errors of the [`SiteRepository`] operations it uses.
+pub fn adopt<S, F, E, M>(
+    repository: &impl SiteRepository,
+    fetched: &Fetched,
+    environments: &Environments,
+    verification: &Verification<'_, S, F, E, M>,
+) -> Result<Adopted, GitError>
+where
+    S: SignatureVerifier,
+    F: ConfigurationFiles,
+    E: PolicyEngine,
+    M: Metrics,
+{
+    let record = recorded(repository, verification.trusted)?;
+    let mut planned = Vec::new();
+    for (environment, branch) in environments.iter() {
+        let remote = remote_commit(&fetched.0, branch);
+        let local = repository.head(branch)?;
+        let base = record.get(branch).or(local.as_ref()).cloned();
+        planned.push(Planned {
+            course: pull_course(repository, local.clone(), remote.clone(), base.as_ref())?,
+            environment: environment.clone(),
+            branch: branch.clone(),
+            local,
+            remote,
+        });
+    }
+    advance(repository, verification, &record, planned, None)
+}
+
+/// Verifies every environment branch of `environments` as [`verify_branches`] does. A server calls this
+/// before serving.
+///
+/// # Errors
+///
+/// Those of [`verify_branches`], and of the working copy.
 pub fn verify_environments<S, F, E, M>(
     repository: &impl SiteRepository,
     environments: &Environments,
     verification: &Verification<'_, S, F, E, M>,
 ) -> Result<PullOutcome, GitError>
+where
+    S: SignatureVerifier,
+    F: ConfigurationFiles,
+    E: PolicyEngine,
+    M: Metrics,
+{
+    verify_branches(repository, environments, verification).and_then(Adopted::outcome)
+}
+
+/// Verifies every environment branch of `environments` as it is, without contacting a remote, and
+/// moves a branch at a commit that is refused back to its last verified commit (FR-020 of feature 08).
+/// The report is as a pull's, with no remote commits. Records operation `signers` and its duration.
+///
+/// # Errors
+///
+/// [`GitError::TrustedCommitMissing`] when the repository does not have the trusted commit, and
+/// the errors of the [`SiteRepository`] operations it uses.
+pub fn verify_branches<S, F, E, M>(
+    repository: &impl SiteRepository,
+    environments: &Environments,
+    verification: &Verification<'_, S, F, E, M>,
+) -> Result<Adopted, GitError>
 where
     S: SignatureVerifier,
     F: ConfigurationFiles,
@@ -305,7 +413,7 @@ fn advance<S, F, E, M>(
     record: &VerifiedRecord,
     planned: Vec<Planned>,
     fallback: Option<&CommitId>,
-) -> Result<PullOutcome, GitError>
+) -> Result<Adopted, GitError>
 where
     S: SignatureVerifier,
     F: ConfigurationFiles,
@@ -347,11 +455,11 @@ where
             .map(|unverified| unverified.is_empty())
     })?;
     let working_copy = if held {
-        repository.update_working_copy()?
+        repository.update_working_copy()
     } else {
-        WorkingCopyUpdate::Unchanged
+        Ok(WorkingCopyUpdate::Unchanged)
     };
-    Ok(PullOutcome {
+    Ok(Adopted {
         updates,
         working_copy,
     })

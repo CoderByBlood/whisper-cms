@@ -16,11 +16,12 @@ use testkit::git::HttpsServer;
 
 const TOKEN: &str = "ghp-hunter2-secret-token";
 
+/// The branch of the fixture's source.
 #[expect(
     clippy::unwrap_used,
     reason = "a test helper: a failure fails the test"
 )]
-fn main() -> BranchName {
+pub fn main() -> BranchName {
     BranchName::new("main").unwrap()
 }
 
@@ -29,7 +30,7 @@ fn main() -> BranchName {
     clippy::unwrap_used,
     reason = "a test helper: a failure fails the test"
 )]
-fn served(token: Option<&str>) -> (GitFixture, HttpsServer, RepositorySource) {
+pub fn served(token: Option<&str>) -> (GitFixture, HttpsServer, RepositorySource) {
     let fixture = GitFixture::default();
     let _ = fixture
         .commit(&main(), &[("site.toml", b"title = 1\n")])
@@ -39,11 +40,12 @@ fn served(token: Option<&str>) -> (GitFixture, HttpsServer, RepositorySource) {
     (fixture, server, RepositorySource::Remote(address))
 }
 
+/// Repositories that trust the certificate of `server`.
 #[expect(
     clippy::unwrap_used,
     reason = "a test helper: a failure fails the test"
 )]
-fn trusting(server: &HttpsServer) -> GixRepositories {
+pub fn trusting(server: &HttpsServer) -> GixRepositories {
     GixRepositories::default()
         .with_trusted_certificate(server.authority())
         .unwrap()

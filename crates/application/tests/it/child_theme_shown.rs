@@ -14,6 +14,7 @@ use testkit::fakes::{FakeCompiled, FakeSandbox, FakeTemplates};
 use testkit::packages::Package;
 
 use crate::child_theme::{CHILD, PLAIN, child, parent};
+use crate::served::themes;
 use crate::served::{Served, ask};
 use crate::support::packages::extension;
 use crate::themed::{now, post, rendered, says, shown, site, theme_module};
@@ -44,12 +45,12 @@ fn site_by(
     results: &[Invocation],
 ) -> Served {
     let mut served = site(&[("content/posts/a.md", &post("A", 2, "", "Hi\n"))]);
-    served.themes.engine = engine;
+    themes(&mut served).engine = engine;
     let base = served.site.base_address();
     let packages = [(CHILD, child), (PLAIN, parent)];
-    served.themes.active = Some(shown(packages, &served.themes.engine, base));
+    themes(&mut served).active = Some(shown(packages, &served.themes.engine, base));
     let results = results.iter().cloned();
-    served.themes.sandbox = FakeSandbox::default().running(&theme_module(), results);
+    themes(&mut served).sandbox = FakeSandbox::default().running(&theme_module(), results);
     served
 }
 

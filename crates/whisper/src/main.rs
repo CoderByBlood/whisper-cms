@@ -12,9 +12,12 @@ mod content_list;
 mod content_render;
 mod crawlers;
 mod extension;
+mod fetch;
+mod follow;
 mod init;
 mod instance;
 mod library;
+mod memory;
 mod menu_show;
 mod outbound;
 mod parent;
@@ -30,6 +33,7 @@ mod self_test;
 mod serve;
 mod sitemap;
 mod taxonomy_list;
+mod tell;
 mod theme_add;
 mod theme_names;
 mod theme_parts;
@@ -60,6 +64,7 @@ use crate::report::ExitStatus;
 const FLUSH_DEADLINE: Duration = Duration::from_millis(1500);
 
 fn main() -> ExitCode {
+    memory::begin();
     // The status is returned rather than passed to `process::exit`, so the process ends normally
     // on every platform (coverage data is written at a normal exit).
     match Cli::try_parse() {

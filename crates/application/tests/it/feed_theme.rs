@@ -25,8 +25,10 @@ use testkit::fakes::FakePlaces;
 use testkit::fakes::{FakeSandbox, FakeTemplates};
 use testkit::packages::Package;
 
+use crate::served::themes;
 use crate::served::{Served, ask, id};
 use crate::themed::{PLAIN, activated, called, now, post, says, site, theme_module};
+use std::sync::Arc;
 
 pub const FEED: &str = r#"{"template":"feed.xml"}"#;
 
@@ -73,7 +75,7 @@ pub fn feeding(routes: &[&str], xml: &str, lookups: &[&str], results: Vec<Invoca
         ("media/2026/cat.png", "picture"),
     ]);
     let name = TemplateName::new("feed.xml").unwrap();
-    served.themes.engine = FakeTemplates::default().rendering(&name, xml);
+    themes(&mut served).engine = FakeTemplates::default().rendering(&name, xml);
     let package = Package::theme(PLAIN, "1.0.0")
         .routing(routes, &theme_module())
         .manifest_with("\"^0.3\"", "\"^0.3.8\"")
@@ -85,8 +87,8 @@ pub fn feeding(routes: &[&str], xml: &str, lookups: &[&str], results: Vec<Invoca
         package
     };
     let theme = activated(package, &served.themes.engine, served.site.base_address());
-    served.themes.active = Some(theme);
-    served.themes.sandbox = FakeSandbox::default()
+    themes(&mut served).active = Some(theme);
+    themes(&mut served).sandbox = FakeSandbox::default()
         .asking(&theme_module(), lookups)
         .running(&theme_module(), results);
     served
@@ -317,7 +319,7 @@ fn a_theme_has_feeds_at_addresses_of_its_own() {
 #[test]
 fn feeds_of_the_theme_share_the_places_of_all_feeds() {
     let mut served = answering(&rss(&[]), FEED);
-    served.places = FakePlaces::one();
+    served.places = Arc::new(FakePlaces::one());
     let held = served.places.turn().take(Duration::ZERO).unwrap();
     for path in ["/feed/", "/podcast/"] {
         let answer = ask(&served, path, now()).unwrap();

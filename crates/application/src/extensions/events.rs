@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use domain::content::ContentChange;
 use domain::extension::{
     Capability, Ending, Event, EventName, HostCall, InvocationLimits, RequestBudget, Subscriptions,
     Voice, Warning,
@@ -384,9 +385,9 @@ pub trait RequestPhases: Send + Sync + 'static {
     /// where it is, without a thread that may block.
     fn finalizes(&self) -> bool;
 
-    /// The server takes no more requests and finishes those in progress. It is told once, on a
-    /// thread of its own that may block, and waits for this as for the requests.
-    fn closing(&self) {}
+    /// The server takes no more requests and finishes those in progress, of the commit whose published content is in
+    /// the `Reading`. It is told once, on a thread of its own that may block, and waits for this as for the requests.
+    fn closing(&self, _: &CommitId, _: &impl Reading) {}
 
     /// The phase `observe`.
     fn observe(
@@ -587,8 +588,6 @@ pub struct EventBus<S: Sandbox, T: ExtensionStates, M, X, K, C = (), V = NoServi
     began: Instant,
     /// What the log said about all of them together.
     voice: T::Shared<Voice>,
-    /// The served commit, which the system events carry.
-    commit: CommitId,
     proposing: Proposing<X, K>,
     /// Whether a handler of a request may propose anything.
     proposes: bool,
@@ -603,15 +602,13 @@ where
     X: InsertionMarkup,
     K: KeptSnippets,
 {
-    /// A bus for `extensions` of the served `commit`, which runs them in `sandbox`, remembers how
-    /// they do in `states`, and counts in `metrics`. What they propose is checked and judged as
+    /// A bus for `extensions`, which runs them in `sandbox`, remembers how they do in `states`, and counts in `metrics`. What they propose is checked and judged as
     /// `proposing` says.
     pub fn new(
         sandbox: S,
         states: T,
         metrics: M,
         extensions: LoadedExtensions<S::Module, C>,
-        commit: CommitId,
         proposing: Proposing<X, K>,
     ) -> Self {
         let subscriptions = subscriptions(&extensions);
@@ -633,7 +630,6 @@ where
             subscriptions,
             began: Instant::now(),
             voice: Voice::default().into(),
-            commit,
             proposing,
             services: None,
         }
@@ -658,7 +654,6 @@ where
             shares: self.shares,
             began: self.began,
             voice: self.voice,
-            commit: self.commit,
             proposing: self.proposing,
             proposes: self.proposes,
             services: services.map(|(sandbox, caller, outbound)| Services {
@@ -728,27 +723,46 @@ where
         &self.subscriptions
     }
 
-    /// Dispatches `system.started`.
-    pub fn started(&self) {
-        self.system(&Event::started(&self.commit));
+    /// Dispatches `system.started`, as `commit` is served, whose published content plugins find in `reading`.
+    pub fn started(&self, commit: &CommitId, reading: &impl Reading) {
+        self.system(&Event::started(commit), reading);
     }
 
-    /// Dispatches `system.stopping`.
-    pub fn stopping(&self) {
-        self.system(&Event::stopping(&self.commit));
+    /// Dispatches `system.stopping`, as `commit` is served, whose published content plugins find in `reading`.
+    pub fn stopping(&self, commit: &CommitId, reading: &impl Reading) {
+        self.system(&Event::stopping(commit), reading);
+    }
+
+    /// Whether a plugin hears of changed content.
+    #[must_use]
+    pub fn follows_content(&self) -> bool {
+        self.heard(EventName::ContentChanged)
+    }
+
+    /// Dispatches `content.changed`, once for each part that `changes` need, to plugins that find in `reading` what is
+    /// published now. How many events were dispatched: none for no changes, or if no plugin hears of them.
+    pub fn changed(&self, changes: &[ContentChange], reading: &impl Reading) -> usize {
+        if !self.follows_content() {
+            return 0;
+        }
+        let events = Event::changed(changes);
+        for event in &events {
+            self.system(event, reading);
+        }
+        events.len()
     }
 
     /// Dispatches `event` of the system, each handler with the limits of an invocation.
-    fn system(&self, event: &Event) {
+    fn system(&self, event: &Event, reading: &impl Reading) {
         let limits = InvocationLimits::STANDARD;
-        self.tell(event, (limits.work, limits.time));
+        self.tell(event, (limits.work, limits.time), reading);
     }
 
-    /// Runs the handlers of `event`, which can propose nothing, each with `share`.
-    fn tell(&self, event: &Event, share: (u64, Duration)) {
+    /// Runs the handlers of `event`, which can propose nothing, each with `share` and with `reading`.
+    fn tell(&self, event: &Event, share: (u64, Duration), reading: &impl Reading) {
         let mut hearing = Hearing {
             sandbox: &self.sandbox,
-            reading: (&NoReading, false),
+            reading: (reading, false),
             origin: Origin::first(event.name().of_a_request()),
             path: "",
             made: true,
@@ -1374,8 +1388,8 @@ where
         shown(&made, collected)
     }
 
-    fn closing(&self) {
-        self.stopping();
+    fn closing(&self, commit: &CommitId, reading: &impl Reading) {
+        self.stopping(commit, reading);
     }
 
     fn finalizes(&self) -> bool {
@@ -1395,6 +1409,6 @@ where
         } = sent;
         let event = Event::sent(status, state.feed, bytes, complete, milliseconds);
         let [_, share] = self.shares;
-        self.tell(&event, share);
+        self.tell(&event, share, &NoReading);
     }
 }

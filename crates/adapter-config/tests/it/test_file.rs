@@ -14,8 +14,9 @@ use std::path::Path;
 use adapter_config::{TestFileProblem, TomlFiles, WrittenProposal, test_file};
 use application::configuration::Position;
 use application::extensions::parse_manifest;
+use domain::address::Address;
 use domain::configuration::BaseAddress;
-use domain::content::{ContentKind, TypeSlug};
+use domain::content::{ContentChange, ContentKind, TypeSlug};
 use domain::discovery::NotAdded;
 use domain::extension::trial::{
     ComponentUse, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, ExpectedSitemap, Get,
@@ -146,7 +147,27 @@ commit = "0123456789abcdef0123456789abcdef01234567"
 send = "system.stopping"
 commit = "0123456789abcdef0123456789abcdef01234567"
 expect.outcome = "not-subscribed"
+
+[[test.step]]
+send = "content.changed"
+changes = [
+  { change = "published", kind = "post", address = "/2026/caf%C3%A9/" },
+  { change = "changed", kind = "page", address = "/about", former = "/about-us/" },
+  { change = "changed", kind = "page", address = "/" },
+  { change = "removed", kind = "recipes", address = "/recipes/a/" },
+]
 "#;
+    let at = |path: &str| {
+        let segments = path.split('/').filter(|segment| !segment.is_empty());
+        Address::new(segments).unwrap()
+    };
+    let recipes = ContentKind::Custom(TypeSlug::new("recipes").unwrap());
+    let changes = vec![
+        ContentChange::published(ContentKind::Post, at("2026/café")),
+        ContentChange::changed(ContentKind::Page, at("about"), at("about-us")),
+        ContentChange::changed(ContentKind::Page, at(""), at("")),
+        ContentChange::removed(recipes, at("recipes/a")),
+    ];
     let commit = CommitId::parse("0123456789abcdef0123456789abcdef01234567").unwrap();
     let headers = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
         pairs
@@ -245,6 +266,12 @@ expect.outcome = "not-subscribed"
                         ..Expectation::default()
                     },
                 },
+                Step {
+                    shows: None,
+                    services: Vec::new(),
+                    sent: Sent::Event(Inputs::Changed { changes }),
+                    expect: Expectation::default(),
+                },
             ],
         }],
     };
@@ -309,6 +336,58 @@ fn what_is_not_given_is_its_default() {
     );
 }
 
+/// specs/039-live-content-updates contracts/sdk.md.
+#[test]
+fn each_change_that_is_not_one_has_its_line_and_column() {
+    let changes = |changes: &str| {
+        let step = "[[test.step]]\nsend = \"content.changed\"\n";
+        let text = format!("format = 1\n[[test]]\nname = \"t\"\n{step}changes = {changes}\n");
+        refused(&text, &hello())
+    };
+    let good = "{ change = \"removed\", kind = \"post\", address = \"/a/\" }";
+    let many = format!("[{}]", vec![good; 51].join(","));
+    let cases: &[(&str, &[&str])] = &[
+        ("1", &["6:11: `changes` must be an array, not an integer"]),
+        ("[]", &["6:11: `changes` must have 1 to 50 changes"]),
+        (&many, &["6:11: `changes` must have 1 to 50 changes"]),
+        (
+            "[1]",
+            &[
+                "6:12: a change must be a table, not an integer",
+                "6:12: a change must have `change`",
+                "6:12: a change must have `kind`",
+                "6:12: a change must have `address`",
+            ],
+        ),
+        (
+            "[{ change = 1, kind = \"post\", address = \"/\" }]",
+            &["6:23: `change` must be a string, not an integer"],
+        ),
+        (
+            "[{ change = \"moved\", kind = \"post\", address = \"/\", color = 1 }]",
+            &[
+                "6:23: `change` must be `published`, `changed`, or `removed`, not `moved`",
+                "6:62: `color` is not a key of a change; its keys are `change`, `kind`, `address`, and `former`",
+            ],
+        ),
+        (
+            "[{ change = \"removed\", kind = \"post\", address = \"/\", former = \"/a/\" }]",
+            &["6:73: only a change that is `changed` has a `former` address"],
+        ),
+        (
+            "[{ change = \"changed\", kind = \"A b\", address = \"a\", former = 1 }]",
+            &[
+                "6:41: `kind` must be `post`, `page`, or a content type's slug, not `A b`",
+                "6:58: `address` must be a path that begins with `/`, not `a`",
+                "6:72: `former` must be a string, not an integer",
+            ],
+        ),
+    ];
+    for (given, expected) in cases {
+        assert_eq!(changes(given), *expected, "{given}");
+    }
+}
+
 #[test]
 fn each_refusal_has_its_line_and_column() {
     let file = |test: &str| format!("format = 1\n[[test]]\nname = \"t\"\n{test}");
@@ -328,11 +407,11 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "[[test.step]]\nsend = \"request.sent\"\n",
-            "5:8: `send` cannot be `request.sent`; it is one of `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, and `system.stopping`",
+            "5:8: `send` cannot be `request.sent`; it is one of `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, `system.stopping`, and `content.changed`",
         ),
         (
             "grants = [\"network\"]\n",
-            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `call-services`, `emit-events`, `guide-crawlers`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
+            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `call-services`, `emit-events`, `follow-content`, `guide-crawlers`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
         ),
         (
             "[[test.step]]\nsend = \"response.sent\"\nbytes = -1\ncomplete = \"yes\"\n",
@@ -486,7 +565,7 @@ step = 2
 "#;
     let problems = refused(text, &hello());
     let expected = [
-        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `call-services`, `emit-events`, `guide-crawlers`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
+        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `call-services`, `emit-events`, `follow-content`, `guide-crawlers`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
         "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `overdue`, `over-budget`, `bad-answer`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, `not-called`, `no-secret`, `too-large`, and `unproven`",
         "5:37: `fault` must be a string, not an integer",
         "5:49: a line must have a `text`",
@@ -498,7 +577,7 @@ step = 2
         "9:1: `path` is not a key of a `system.started` step; its keys are `send`, `services`, `expect`, and `commit`",
         "11:16: `fault` is only for `outcome = \"fault\"` and `outcome = \"bad-answer\"`",
         "12:25: `lines-left-out` must be an integer, not a string",
-        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `call-services`, `emit-events`, `guide-crawlers`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
+        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `call-services`, `emit-events`, `follow-content`, `guide-crawlers`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, `serve-media`, and `wait-for-services`",
         "14:39: `log.write` must be at least 0, not -1",
         "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `settings.read`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, `services-wait.wait`, and `sitemap.answer`",
         "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, `not_emitted`, and `refused_calls`",
@@ -1161,7 +1240,7 @@ fn an_event_of_plugins_that_does_not_fit_is_refused_at_its_place() {
         ),
         (
             viewed("values = { product = \"A\" }\nduring = \"later\""),
-            "8:10: `during` cannot be `later`; it is one of `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, and `system.stopping`",
+            "8:10: `during` cannot be `later`; it is one of `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, `system.stopping`, and `content.changed`",
         ),
         (
             viewed("values = { product = \"A\" }\npath = \"/\""),

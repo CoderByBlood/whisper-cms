@@ -9,6 +9,7 @@ use application::configuration::{
     Invalid, Key, Node, Overrides, Position, ProblemCode, Value, validate_settings,
 };
 use domain::configuration::{InstanceSettings, ServerSettings};
+use domain::notice::NoticeSender;
 use domain::serving_way::{CertificateSource, HostName, HttpListen};
 use support::{abs, entry, file, settings, table, text};
 
@@ -379,4 +380,59 @@ fn every_mistake_in_the_hosts_and_the_plain_port_is_reported_at_its_place() {
             ("server.behind_proxy".to_owned(), ProblemCode::WrongType, 7),
         ]
     );
+}
+
+/// The setting, code, line, and help of a problem.
+type Found = (String, ProblemCode, u32, String);
+
+/// What `[server.notices]` with these entries is, with a `repository` or without.
+fn notices(
+    entries: Vec<(Key, Node)>,
+    repository: bool,
+) -> Result<Option<NoticeSender>, Vec<Found>> {
+    let mut all = vec![
+        entry(1, "schema", Value::Integer(1)),
+        entry(2, "site_directory", text(abs("/site"))),
+        entry(5, "server", table(vec![inner("notices", entries)])),
+    ];
+    if repository {
+        all.push(entry(3, "repository", text("https://git.test/site.git")));
+    }
+    let loaded = validate_settings(Some(&file(settings(), all)), &Overrides::default());
+    let place = |invalid: Invalid| {
+        let all = invalid.files.iter().flat_map(|(_, found)| found.iter());
+        all.map(|p| {
+            let line = p.position.map_or(0, |position| position.line);
+            let help = p.help.clone().unwrap_or_default();
+            (p.setting.clone().unwrap_or_default(), p.code, line, help)
+        })
+        .collect()
+    };
+    loaded.map(|loaded| loaded.server().notices).map_err(place)
+}
+
+#[test]
+fn the_host_that_sends_notices_is_named_and_needs_a_repository() {
+    for sender in NoticeSender::ALL {
+        let from = || vec![entry(7, "from", text(sender.as_str()))];
+        assert_eq!(notices(from(), true), Ok(Some(sender)));
+        let found = notices(from(), false).unwrap_err();
+        let [(setting, code, _, help)] = found.as_slice() else {
+            return assert_eq!(found, []);
+        };
+        assert_eq!(setting, "server.notices");
+        assert_eq!(*code, ProblemCode::InvalidValue);
+        assert!(help.contains("`repository`"), "{help}");
+    }
+    let from = |value: Value| notices(vec![entry(7, "from", value)], true).unwrap_err();
+    let name = || "server.notices.from".to_owned();
+    let invalid = ProblemCode::InvalidValue;
+    let near = "did you mean `github`?".to_owned();
+    assert_eq!(from(text("GitHub")), [(name(), invalid, 7, near.clone())]);
+    assert_eq!(from(text("githib")), [(name(), invalid, 7, near)]);
+    let help = "name the host of the repository; others sign as `github` does".to_owned();
+    assert_eq!(from(text("svn")), [(name(), invalid, 7, help)]);
+    let wrong = from(Value::Integer(1));
+    assert_eq!((wrong.len(), wrong[0].1), (1, ProblemCode::WrongType));
+    assert_eq!(ServerSettings::default().notices, None);
 }

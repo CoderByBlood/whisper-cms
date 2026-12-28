@@ -9,8 +9,8 @@
 /// Registers the plugin's handlers: `start`, and one handler for each event that it handles.
 ///
 /// Every entry is optional, and each is given at most once. The events are `request_received`,
-/// `content_resolved`, `response_answering`, `response_sent`, `system_started`, and
-/// `system_stopping`. A handler takes its event's data and the host: `fn(&RequestReceived, &impl
+/// `content_resolved`, `response_answering`, `response_sent`, `system_started`,
+/// `system_stopping`, and `content_changed`. A handler takes its event's data and the host: `fn(&RequestReceived, &impl
 /// Host)`; `start` takes only the host.
 ///
 /// Two more entries are about [events of plugins](crate::event): `emits: [ProductViewed]` lists the types

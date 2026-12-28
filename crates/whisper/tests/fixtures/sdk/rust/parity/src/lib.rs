@@ -7,7 +7,7 @@
 
 use whispercms::feed::Format;
 use whispercms::{
-    ContentResolved, HOST_INTERFACE, Host, RequestHeaders, RequestReceived, ResponseAnswering,
+    ContentChanged, ContentResolved, HOST_INTERFACE, Host, RequestHeaders, RequestReceived, ResponseAnswering,
     ResponseHeaders, ResponseSent, SystemStarted, SystemStopping,
 };
 
@@ -149,6 +149,20 @@ fn on_stopping(event: &SystemStopping, host: &impl Host) {
     values.write(host);
 }
 
+fn on_changed(event: &ContentChanged, host: &impl Host) {
+    let mut values = Values::default();
+    let changes = event.changes.iter().map(|one| {
+        let former = one.former.as_deref().unwrap_or("null");
+        let change = format!("{:?}", one.change).to_lowercase();
+        format!("{change} {} {} {former}", one.kind, one.address)
+    });
+    let changes: Vec<String> = changes.collect();
+    values.say("changes", &changes.join(","));
+    values.say("part", &event.part.to_string());
+    values.say("parts", &event.parts.to_string());
+    values.write(host);
+}
+
 whispercms::setting! {
     /// A word.
     pub Word = "word": text { default: "hello" }
@@ -163,4 +177,5 @@ whispercms::plugin! {
     response_sent: on_sent,
     system_started: on_started,
     system_stopping: on_stopping,
+    content_changed: on_changed,
 }

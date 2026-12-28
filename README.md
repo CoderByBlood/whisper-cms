@@ -49,6 +49,7 @@ a specification, becomes a plan, then tasks, then code.
 | `docs/guide/configuration.md` | The site configuration and local instance settings: schemas, custom taxonomies, content types, and fields, permalinks, locations, and problem codes. |
 | `docs/guide/content.md` | Posts, pages, and custom content types: folders, both front matter formats, fields and custom fields, dates, the page hierarchy, taxonomies and their terms, limits, and problem codes. |
 | `docs/guide/components.md` | Components and patterns in the text of posts: using them, offering them in a plugin, and showing them in a theme. |
+| `docs/guide/live-content.md` | What a running server serves without a restart, and how the host of your repository tells it of new commits. |
 | `docs/guide/https.md` | Certificates that the server obtains, those of your own, and servers behind a proxy. |
 | `docs/guide/secrets.md` | The secrets store, where its protection key comes from, the `whisper secret` commands, backup, and exit statuses. |
 | `docs/guide/policy.md` | Identities, roles, the action catalogue, Cedar policies, grants of extensions, and the policy files' problem codes. |

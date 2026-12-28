@@ -1,11 +1,12 @@
 //! The in-memory fake of the `IndexStore` port.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use application::index::{
-    Around, ContentIndex, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild,
-    IndexStore, IndexedItem, IndexedTerm, Matches, Search, StoredContent,
+    Around, Asked, ContentIndex, FieldQuery, FormerAddress, INDEX_SCHEMA_VERSION, IndexBuild,
+    IndexError, IndexRebuild, IndexStore, IndexUpdate, IndexedItem, IndexedTerm, Matches,
+    RecordName, RecordState, Search, StoredContent,
 };
 use domain::address::{Address, AddressKey, Target};
 use domain::content::{
@@ -17,13 +18,13 @@ use domain::redirect::StoredRedirect;
 use domain::search::ItemWords;
 use jiff::Timestamp;
 
-use super::sitemap_store::StoredSitemap;
+use super::sitemap_store::SitemapState;
 use crate::plain_search::plain_search;
 
 /// A committed index: its build record, its items, and its terms, by identity, and what each
 /// stored address names, by key.
 #[derive(Clone, Debug)]
-pub(super) struct Committed {
+struct Committed {
     build: IndexBuild,
     items: BTreeMap<ContentId, IndexedItem>,
     terms: BTreeMap<TermId, IndexedTerm>,
@@ -32,33 +33,25 @@ pub(super) struct Committed {
     contents: BTreeMap<ContentId, StoredContent>,
     words: BTreeMap<ContentId, ItemWords>,
     patterns: BTreeMap<PatternName, String>,
+    states: BTreeMap<RecordName, RecordState>,
+    asked: BTreeMap<ContentId, BTreeSet<Asked>>,
+    former: BTreeMap<Target, Vec<FormerAddress>>,
     /// The item that cannot be read, if any.
     unreadable: Option<ContentId>,
     /// The item whose stored content cannot be read, if any.
     unreadable_content: Option<ContentId>,
-    /// The sitemap, which a rebuild leaves away.
-    pub(super) sitemap: Option<StoredSitemap>,
-}
-
-impl Committed {
-    /// The same with `sitemap`.
-    pub(super) fn with_sitemap(self, sitemap: Option<StoredSitemap>) -> Self {
-        Self { sitemap, ..self }
-    }
 }
 
 /// The state every handle on one fake store shares.
 #[derive(Debug, Default)]
 pub(super) struct Shared {
-    pub(super) committed: Option<Committed>,
+    committed: Option<Committed>,
     damaged: bool,
-    pub(super) rebuilding: bool,
+    rebuilding: bool,
     failure: Option<Failure>,
     commits: usize,
-    /// How many further steps of writing a sitemap succeed, if they are to fail at all.
-    pub(super) sitemap_steps: Option<usize>,
-    /// Whether the sitemap cannot be read.
-    pub(super) sitemap_damaged: bool,
+    /// The sitemap, which no rebuild changes.
+    pub(super) sitemap: SitemapState,
 }
 
 /// A failure the fake was told to give.
@@ -128,9 +121,11 @@ impl FakeIndexStore {
             contents: BTreeMap::new(),
             words: BTreeMap::new(),
             patterns: BTreeMap::new(),
+            states: BTreeMap::new(),
+            asked: BTreeMap::new(),
+            former: BTreeMap::new(),
             unreadable: None,
             unreadable_content: None,
-            sitemap: None,
         });
         self
     }
@@ -249,6 +244,7 @@ impl FakeIndexStore {
 impl IndexStore for FakeIndexStore {
     type Index = FakeIndex;
     type Rebuild = FakeRebuild;
+    type Update = FakeRebuild;
 
     fn open(&self) -> Result<FakeIndex, IndexError> {
         let shared = self.lock();
@@ -282,12 +278,40 @@ impl IndexStore for FakeIndexStore {
             contents: BTreeMap::new(),
             words: BTreeMap::new(),
             patterns: BTreeMap::new(),
+            states: BTreeMap::new(),
+            asked: BTreeMap::new(),
+            former: BTreeMap::new(),
             failure: shared.failure,
         })
     }
+
+    fn update(&self, types: &ContentTypes) -> Result<FakeRebuild, IndexError> {
+        let FakeIndex(committed) = self.open()?;
+        self.rebuild(types).map(|mut update| {
+            update.items = committed.items;
+            update.terms = committed.terms;
+            update.addresses = committed.addresses;
+            update.redirects = committed.redirects;
+            update.contents = committed.contents;
+            update.words = committed.words;
+            update.patterns = committed.patterns;
+            update.states = committed.states;
+            update.asked = committed.asked;
+            update.former = committed.former;
+            update
+        })
+    }
+
+    fn tidy(&self) -> Result<(), IndexError> {
+        if self.lock().rebuilding {
+            Err(IndexError::InUse)
+        } else {
+            Ok(())
+        }
+    }
 }
 
-/// A rebuild of a [`FakeIndexStore`].
+/// A rebuild of a [`FakeIndexStore`], or an update, which begins with what is committed.
 #[derive(Debug)]
 pub struct FakeRebuild {
     store: FakeIndexStore,
@@ -298,6 +322,9 @@ pub struct FakeRebuild {
     contents: BTreeMap<ContentId, StoredContent>,
     words: BTreeMap<ContentId, ItemWords>,
     patterns: BTreeMap<PatternName, String>,
+    states: BTreeMap<RecordName, RecordState>,
+    asked: BTreeMap<ContentId, BTreeSet<Asked>>,
+    former: BTreeMap<Target, Vec<FormerAddress>>,
     /// What was to fail when the rebuild began.
     failure: Option<Failure>,
 }
@@ -374,6 +401,21 @@ impl IndexRebuild for FakeRebuild {
         Ok(())
     }
 
+    fn put_state(&mut self, name: &RecordName, state: &RecordState) -> Result<(), IndexError> {
+        self.states.insert(name.clone(), state.clone());
+        Ok(())
+    }
+
+    fn put_asked(&mut self, id: &ContentId, asked: &BTreeSet<Asked>) -> Result<(), IndexError> {
+        self.asked.insert(id.clone(), asked.clone());
+        Ok(())
+    }
+
+    fn put_former(&mut self, target: &Target, former: &[FormerAddress]) -> Result<(), IndexError> {
+        self.former.insert(target.clone(), former.to_vec());
+        Ok(())
+    }
+
     fn commit(mut self, build: &IndexBuild) -> Result<(), IndexError> {
         let items = std::mem::take(&mut self.items);
         let terms = std::mem::take(&mut self.terms);
@@ -382,6 +424,9 @@ impl IndexRebuild for FakeRebuild {
         let contents = std::mem::take(&mut self.contents);
         let words = std::mem::take(&mut self.words);
         let patterns = std::mem::take(&mut self.patterns);
+        let states = std::mem::take(&mut self.states);
+        let asked = std::mem::take(&mut self.asked);
+        let former = std::mem::take(&mut self.former);
         let mut shared = self.store.lock();
         if matches!(shared.failure, Some(Failure::Commit)) {
             return Err(IndexError::Damaged {
@@ -397,12 +442,34 @@ impl IndexRebuild for FakeRebuild {
             contents,
             words,
             patterns,
+            states,
+            asked,
+            former,
             unreadable: None,
             unreadable_content: None,
-            sitemap: None,
         });
         shared.damaged = false;
         shared.commits += 1;
+        Ok(())
+    }
+}
+
+impl IndexUpdate for FakeRebuild {
+    fn remove(&mut self, name: &RecordName) -> Result<(), IndexError> {
+        self.states.remove(name);
+        match name {
+            RecordName::Item(id) => {
+                self.items.remove(id);
+                self.contents.remove(id);
+                self.asked.remove(id);
+                self.words.remove(id);
+            }
+            RecordName::Pattern(name) => drop(self.patterns.remove(name)),
+            RecordName::Term(id) => drop(self.terms.remove(id)),
+            RecordName::Address(key) => drop(self.addresses.remove(key)),
+            RecordName::Redirect(key) => drop(self.redirects.remove(key)),
+            RecordName::Former(target) => drop(self.former.remove(target)),
+        }
         Ok(())
     }
 }
@@ -506,6 +573,22 @@ fn window(ids: Vec<ContentId>, offset: u64, limit: u64) -> Vec<ContentId> {
 }
 
 impl ContentIndex for FakeIndex {
+    fn states(&self) -> Result<BTreeMap<RecordName, RecordState>, IndexError> {
+        Ok(self.0.states.clone())
+    }
+
+    fn asked_for(&self, asked: &Asked) -> Result<BTreeSet<ContentId>, IndexError> {
+        let all = self.0.asked.iter();
+        let asking = all
+            .filter(|(_, all)| all.contains(asked))
+            .map(|(id, _)| id.clone());
+        Ok(asking.collect())
+    }
+
+    fn former(&self) -> Result<BTreeMap<Target, Vec<FormerAddress>>, IndexError> {
+        Ok(self.0.former.clone())
+    }
+
     fn build(&self) -> &IndexBuild {
         &self.0.build
     }

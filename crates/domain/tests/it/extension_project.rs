@@ -263,7 +263,7 @@ fn every_invalid_setting_is_reported_together() {
         unknown.as_deref(),
         Some(
             "`package.metadata.whispercms.optional` names `logs`, which is not a capability of \
-             this version of WhisperCMS; it has `add-scripts`, `call-services`, `emit-events`, `guide-crawlers`, `log`, \
+             this version of WhisperCMS; it has `add-scripts`, `call-services`, `emit-events`, `follow-content`, `guide-crawlers`, `log`, \
              `observe-requests`, `propose-responses`, `read-content`, `read-settings`, \
              `serve-endpoints`, `serve-media`, `wait-for-services`"
         )
@@ -1297,6 +1297,19 @@ fn a_plugin_that_reads_content_needs_the_host_interface_that_lets_it() -> TestRe
     let theme = theme.map_err(|problems| format!("{problems:?}"))?;
     assert!(theme.capabilities.contains_key(&Capability::ReadContent));
     assert_ne!(theme.host.to_string(), "^0.3.15");
+    Ok(())
+}
+
+/// specs/039-live-content-updates contracts/host-interface.md: a plugin that hears of changed content needs the host
+/// interface that tells it, and requests what an owner has to grant.
+#[test]
+fn a_plugin_that_follows_content_needs_the_host_interface_that_tells_it() -> TestResult {
+    let built = built(&[EventName::ContentChanged])?;
+    let manifest = compose(&settings(&raw())?, &built, &shape(Vec::new()));
+    let manifest = manifest.map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(manifest.host.to_string(), "^0.3.16");
+    let asked: Vec<_> = manifest.capabilities.iter().collect();
+    assert_eq!(asked, [(&Capability::FollowContent, &Need::Required)]);
     Ok(())
 }
 

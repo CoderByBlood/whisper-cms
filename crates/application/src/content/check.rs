@@ -110,21 +110,23 @@ pub struct Document {
     pub uses: Vec<FoundUse>,
 }
 
-impl CheckedContent {
-    /// Everything that is used, with the body that uses it.
-    pub fn used(&self) -> impl Iterator<Item = (&Document, &FoundUse)> {
-        { self.uses.iter() }
-            .flat_map(|document| document.uses.iter().map(move |one| (document, one)))
-    }
-
-    /// How many uses there are of components that are missing where a site has `components`.
+impl Document {
+    /// How many uses it has of components that are missing where a site has `components`.
     #[must_use]
     pub fn missing(&self, components: &Components) -> usize {
         let is_missing = |used: &Used| match used {
             Used::Component(tag) => components.find(tag) == Found::Missing,
             Used::Pattern(_) => false,
         };
-        self.used().filter(|(_, one)| is_missing(&one.used)).count()
+        self.uses.iter().filter(|one| is_missing(&one.used)).count()
+    }
+}
+
+impl CheckedContent {
+    /// Everything that is used, with the body that uses it.
+    pub fn used(&self) -> impl Iterator<Item = (&Document, &FoundUse)> {
+        { self.uses.iter() }
+            .flat_map(|document| document.uses.iter().map(move |one| (document, one)))
     }
 }
 
@@ -135,6 +137,8 @@ struct Read {
     file: PathBuf,
     places: Places,
     links: FileLinks,
+    /// Whether its file was not read, so that its places and links are missing.
+    is_known: bool,
 }
 
 /// The path of every page of `items` and `others`.
@@ -191,11 +195,79 @@ pub fn check_content(
     rules: SiteRules<'_>,
     policy: Option<&PolicySet>,
 ) -> CheckedContent {
+    let known = BTreeMap::new();
+    check_changed(files, formats, metrics, repository, rules, policy, &known)
+}
+
+/// Checks the content as [`check_content`] does, and finds the same problems, but does not read the files of the
+/// `known` items (specs/039-live-content-updates research R1). Those are as the check found them in a site that was
+/// valid with the same `rules` and `policy`: their files did not change, and everything that they link to or show
+/// is still there. A known item without a file is passed over. The file of one that a problem is about is read
+/// after all, so that the problem has its place.
+///
+/// The `uses`, the `notices`, and `from_library` of the outcome are those of the files that were read.
+///
+/// Opens span `whisper.content.check` and adds to `whisper.content.items` for each kind and
+/// outcome.
+#[must_use]
+pub fn check_changed(
+    files: &impl ContentFiles,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup + PictureReader>,
+    metrics: &impl Metrics,
+    repository: &Path,
+    rules: SiteRules<'_>,
+    policy: Option<&PolicySet>,
+    known: &BTreeMap<ContentId, ContentItem>,
+) -> CheckedContent {
     let root = repository.join(CONTENT_DIRECTORY);
     let span = check_span(&root);
     let _entered = span.enter();
-    // Each problem with the place of its entry, so that sorting keeps them in path order.
-    let (entries, unreadable) = entries_of(files, &root);
+    let mut doubted = BTreeSet::new();
+    let fitted = loop {
+        let gathered = gather(files, formats, &root, rules, (known, &doubted));
+        let fitted = fit((files, formats.markup), repository, rules, policy, gathered);
+        let before = doubted.len();
+        doubted.extend(fitted.doubted.iter().cloned());
+        if doubted.len() == before {
+            break fitted;
+        }
+    };
+    let Fitted {
+        content,
+        others,
+        conflicts,
+        ..
+    } = fitted;
+    record(metrics, &content.set, &others, &conflicts);
+    let valid = content.invalid.is_none();
+    span.record("outcome", if valid { "valid" } else { "invalid" });
+    content
+}
+
+/// What the files of a site hold, each by itself.
+struct Gathered {
+    /// How many entries the content folder has.
+    entries: usize,
+    /// Each problem with the place of its entry, so that sorting keeps them in path order.
+    problems: Vec<(usize, Problem)>,
+    items: Vec<ContentItem>,
+    /// Where each of `items` is.
+    read: Vec<Read>,
+    /// The items whose files hold none.
+    others: Vec<ContentId>,
+    defined: TermFiles,
+    patterns: Patterns,
+}
+
+/// Reads the files of the content folder `root`, but for those of the `known` items that are not `doubted`.
+fn gather(
+    files: &impl ContentFiles,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
+    root: &Path,
+    rules: SiteRules<'_>,
+    (known, doubted): (&BTreeMap<ContentId, ContentItem>, &BTreeSet<ContentId>),
+) -> Gathered {
+    let (entries, unreadable) = entries_of(files, root);
     let mut problems: Vec<(usize, Problem)> = unreadable.into_iter().collect();
     let mut items = Vec::new();
     let mut read = Vec::new();
@@ -218,30 +290,86 @@ pub fn check_content(
                 let found = patterns.read((files, formats.markup), index, (name, file), rules);
                 problems.extend(found.into_iter().map(|problem| (index, problem)));
             }
-            Identified::Item(id) => match read_item(files, formats, &id, &file, rules) {
-                Ok((item, places, found)) => {
-                    let (links, found) = patterns.take(found);
-                    problems.extend(found.into_iter().map(|problem| (index, problem)));
-                    read.push(Read {
-                        entry: index,
-                        id: item.id(),
-                        file,
-                        places,
-                        links,
-                    });
-                    items.push(item);
-                }
-                Err(found) => {
-                    others.push(id);
-                    problems.extend(found.into_iter().map(|problem| (index, problem)));
-                }
-            },
+            Identified::Item(id) => {
+                let as_known = known.get(&id).filter(|_| !doubted.contains(&id));
+                let is_known = as_known.is_some();
+                let found = as_known.map_or_else(
+                    || {
+                        let item = read_item(files, formats, &id, &file, rules);
+                        item.map(|(item, places, found)| (item, places, patterns.take(found)))
+                    },
+                    |item| Ok((item.clone(), Places::default(), Default::default())),
+                );
+                let found = match found {
+                    Ok((item, places, (links, found))) => {
+                        read.push(Read {
+                            entry: index,
+                            id,
+                            file,
+                            places,
+                            links,
+                            is_known,
+                        });
+                        items.push(item);
+                        found
+                    }
+                    Err(found) => {
+                        others.push(id);
+                        found
+                    }
+                };
+                problems.extend(found.into_iter().map(|problem| (index, problem)));
+            }
         }
     }
+    Gathered {
+        entries: entries.len(),
+        problems,
+        items,
+        read,
+        others,
+        defined,
+        patterns,
+    }
+}
+
+/// What the files of a site hold together.
+struct Fitted {
+    content: CheckedContent,
+    /// The items whose files hold none.
+    others: Vec<ContentId>,
+    conflicts: Vec<ContentConflict>,
+    /// The items that a problem is about, and whose files were not read.
+    doubted: Vec<ContentId>,
+}
+
+/// Applies every rule between the files of `repository` to what was `gathered` of them.
+fn fit(
+    (files, pictures): (&impl ContentFiles, &impl PictureReader),
+    repository: &Path,
+    rules: SiteRules<'_>,
+    policy: Option<&PolicySet>,
+    gathered: Gathered,
+) -> Fitted {
+    let Gathered {
+        entries: last,
+        mut problems,
+        items,
+        read,
+        others,
+        defined,
+        patterns,
+    } = gathered;
+    let site = repository.join(SITE_FILE);
     let folder = MediaFolder::new(files, repository, None);
-    let there = (&folder, formats.markup, rules);
-    let site = (entries.len(), &*repository.join(SITE_FILE));
-    problems.extend(lead_nowhere(there, &read, &others, &patterns, site));
+    let there = (&folder, pictures, rules);
+    problems.extend(lead_nowhere(
+        there,
+        &read,
+        &others,
+        &patterns,
+        (last, &site),
+    ));
     let from_library = from_library(&read, &patterns, rules.icon);
     let authors: Option<BTreeSet<IdentityName>> =
         policy.map(|set| set.admins().map(|admin| admin.name().clone()).collect());
@@ -253,13 +381,12 @@ pub fn check_content(
         authors.as_ref(),
         &pages,
     ));
-    record(metrics, &set, &others, &conflicts);
     let (terms, term_conflicts) = TermSet::check(rules.taxonomies, defined.definitions, &set);
     let places = TermPlaces {
         items: read.iter().map(|read| (read.id.clone(), read)).collect(),
         files: &defined.files,
-        site: repository.join(SITE_FILE),
-        last: entries.len(),
+        site,
+        last,
     };
     problems.extend(term_problems(
         &term_conflicts,
@@ -278,10 +405,11 @@ pub fn check_content(
     let unknown = unknown_pages(rules.permalinks, &pages, &places.site);
     problems.extend(unknown.into_iter().map(|problem| (places.last, problem)));
     problems.sort_by_key(|(entry, _)| *entry);
+    let about: BTreeSet<usize> = problems.iter().map(|(entry, _)| *entry).collect();
+    let doubted = { read.iter() }.filter(|read| read.is_known && about.contains(&read.entry));
+    let doubted = doubted.map(|read| read.id.clone()).collect();
     let problems: Vec<Problem> = problems.into_iter().map(|(_, problem)| problem).collect();
-    let valid = problems.is_empty();
-    span.record("outcome", if valid { "valid" } else { "invalid" });
-    CheckedContent {
+    let content = CheckedContent {
         set,
         terms,
         files: read.into_iter().map(|read| (read.id, read.file)).collect(),
@@ -290,7 +418,13 @@ pub fn check_content(
         notices: patterns.notices,
         media: folder.known(),
         from_library,
-        invalid: (!valid).then(|| Invalid::new(problems)),
+        invalid: (!problems.is_empty()).then(|| Invalid::new(problems)),
+    };
+    Fitted {
+        content,
+        others,
+        conflicts,
+        doubted,
     }
 }
 

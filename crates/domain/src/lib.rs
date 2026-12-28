@@ -18,6 +18,7 @@ pub mod html;
 pub mod ingress;
 pub mod media;
 pub mod menu;
+pub mod notice;
 pub mod plugin_event;
 pub mod policy;
 pub mod proof;

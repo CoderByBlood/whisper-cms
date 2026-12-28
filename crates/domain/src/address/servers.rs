@@ -1,7 +1,7 @@
 //! The addresses that are the server's own, from the top of its host whatever the base address is
 //! (specs/027-plugin-endpoints research R3).
 
-use super::path::{HEALTH_ADDRESS, SERVER, fold};
+use super::path::{HEALTH_ADDRESS, NOTICE_ADDRESS, SERVER, fold};
 use super::request::{decode, split};
 use crate::policy::ExtensionId;
 
@@ -13,6 +13,8 @@ const PLUGINS: &str = "plugins";
 pub enum ServersOwn {
     /// [`HEALTH_ADDRESS`].
     Health,
+    /// [`NOTICE_ADDRESS`].
+    Notice,
     /// Below the address of a plugin, installed or not.
     Plugin(OfPlugin),
     /// Anything else, at which there is nothing.
@@ -49,10 +51,11 @@ pub fn servers_own(path: &str) -> Option<ServersOwn> {
     if first.is_none_or(|first| fold(&first) != SERVER) {
         return None;
     }
-    if path == HEALTH_ADDRESS {
-        return Some(ServersOwn::Health);
-    }
-    Some(of_plugin(path).map_or(ServersOwn::Nothing, ServersOwn::Plugin))
+    Some(match path {
+        HEALTH_ADDRESS => ServersOwn::Health,
+        NOTICE_ADDRESS => ServersOwn::Notice,
+        _ => of_plugin(path).map_or(ServersOwn::Nothing, ServersOwn::Plugin),
+    })
 }
 
 /// The plugin that `path` is below, which begins with the first segment of the server's own.

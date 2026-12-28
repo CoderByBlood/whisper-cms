@@ -272,6 +272,7 @@ fn build() -> IndexBuild {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     }
 }
@@ -891,7 +892,7 @@ fn permalinks_length(permalinks: &domain::address::Permalinks) -> usize {
         .flatten()
         .map(|page| 4 + page.path().as_str().len());
     let front = 2 + pages.sum::<usize>();
-    texts + 1 + date + 1 + 1 + search + 1 + feeds + front + 1 + 32 + 4 + 48 + 36
+    texts + 1 + date + 1 + 1 + search + 1 + feeds + front + 1 + 32 + 4 + 8 + 48 + 36
 }
 
 #[test]
@@ -1543,9 +1544,9 @@ fn a_build_record_keeps_its_permalinks_and_bases() {
         assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
     }
     // The number of items a page lists, before the digests of redirects, HTML, components, and sources of media, which are used nowhere, what is not shown, the empty list of
-    // former page bases and the digest, out of range.
+    // former page bases, the length of the line, and the digest, out of range.
     let mut none = record.clone();
-    let at = none.len() - 32 - 4 - 48 - 36 - 32 - 32 - 1;
+    let at = none.len() - 32 - 8 - 4 - 48 - 36 - 32 - 32 - 1;
     *none.get_mut(at).unwrap() = 0;
     assert!(damaged(&none));
 }
@@ -1634,6 +1635,7 @@ fn a_build_record_keeps_its_redirects_and_former_page_bases() {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: vec![segment("seite"), segment("blatt")],
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"another"),
         ..addressed_build()
     };
@@ -1918,4 +1920,89 @@ fn the_records_of_a_sitemap_are_damaged_unless_they_are_whole() {
         decode_made(&other),
         Err(IndexError::Damaged { .. })
     ));
+}
+
+#[test]
+fn the_state_of_each_record_round_trips_and_is_damaged_unless_it_is_whole() {
+    use application::index::{
+        ItemState, RecordName, RecordState, Used, decode_state, encode_state,
+    };
+    use domain::address::Target;
+    use domain::content::PatternName;
+
+    let id = sample_custom_items().first().unwrap().item.id();
+    let pattern = PatternName::new("note").unwrap();
+    let key = address(&["Docs", "größe"]).key();
+    let item = ItemState {
+        facts: Fingerprint::of(b"facts"),
+        shown: Fingerprint::of(b"shown"),
+        mistakes: 2,
+        used: Used {
+            missing: 3,
+            sources: ["photos", "videos"]
+                .map(|name| LibraryName::new(name).unwrap())
+                .into(),
+        },
+    };
+    let read = |record: &[u8]| decode_state(record, &types());
+    let damaged = |record: &[u8]| matches!(read(record), Err(IndexError::Damaged { .. }));
+    for name in [
+        RecordName::Item(id.clone()),
+        RecordName::Pattern(pattern),
+        RecordName::Term(term_id("category", "tea/green")),
+        RecordName::Address(key.clone()),
+        RecordName::Redirect(key),
+        RecordName::Former(Target::Item(id)),
+        RecordName::Former(Target::Listing(ContentKind::Post)),
+    ] {
+        for item in [None, Some(item.clone())] {
+            let stored = Fingerprint::of(b"stored");
+            let state = RecordState { stored, item };
+            let record = encode_state(&name, &state);
+            assert_eq!(read(&record), Ok((name.clone(), state)));
+            assert!(is_read_only_whole(&record, read), "{name:?}");
+            // Another sort of record.
+            let mut other = record.clone();
+            *other.get_mut(1).unwrap() = 99;
+            assert!(damaged(&other), "{name:?}");
+        }
+    }
+    // A name that no pattern has.
+    let name = RecordName::Pattern(PatternName::new("note").unwrap());
+    let stored = Fingerprint::of(b"stored");
+    let record = encode_state(
+        &name,
+        &RecordState {
+            stored,
+            item: Some(item),
+        },
+    );
+    assert!(damaged(&with_text(&record, "note", "NO/E")));
+}
+
+#[test]
+fn former_addresses_round_trip_and_are_damaged_unless_they_are_whole() {
+    use application::index::{FormerAddress, decode_former, encode_former};
+    use domain::address::Target;
+
+    let left = |name: &str, place| FormerAddress {
+        address: address(&["Größe", name]),
+        place,
+        since: CommitId::from_bytes([7; 20]),
+    };
+    let target = Target::Item(sample_custom_items().first().unwrap().item.id());
+    for former in [
+        vec![],
+        vec![left("one", 0)],
+        vec![left("b", u64::MAX), left("a", 2)],
+    ] {
+        let record = encode_former(&target, &former);
+        let read = |record: &[u8]| decode_former(record, &types());
+        assert_eq!(read(&record), Ok((target.clone(), former)));
+        assert!(is_read_only_whole(&record, read));
+    }
+    let record = encode_former(&target, &[left("one", 0)]);
+    let other = with_text(&record, &"07".repeat(20), &"0-".repeat(20));
+    let read = decode_former(&other, &types());
+    assert!(matches!(read, Err(IndexError::Damaged { .. })), "{read:?}");
 }

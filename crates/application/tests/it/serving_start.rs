@@ -8,17 +8,18 @@ use std::path::PathBuf;
 use application::configuration::{Node, Position, ProblemCode, SourceFile, Value};
 use application::content::Formats;
 use application::extensions::{Invocation, LoadedExtensions};
-use application::index::{ContentIndex, IndexError, RebuildError};
+use application::index::{ContentIndex, IndexError, IndexStore as _, RebuildError};
 use application::repository::GitError;
 use application::serving::{
-    IndexUse, StartError, StartPorts, StartStep, StartWarning, Started, start,
+    FormerSite, IndexUse, StartError, StartPorts, StartStep, StartWarning, Started, former_site,
+    start,
 };
 use application::templates::TemplateEngine;
 use domain::configuration::{
     EnvironmentName, InstanceSettings, RepositorySource, ServerSettings, SiteDirectory,
 };
 use domain::extension::{Capability, Ending, Need};
-use domain::repository::{EntryKind, RefusalReason};
+use domain::repository::{CommitId, EntryKind, RefusalReason};
 use domain::template::TemplateName;
 use testkit::fakes::{
     FakeCommit, FakeCompiled, FakeCredentials, FakeFrontMatter, FakeIndex, FakeIndexStore,
@@ -26,6 +27,8 @@ use testkit::fakes::{
 };
 use testkit::packages::{Package, document, modules};
 
+use crate::history::post;
+use crate::live_look::written;
 use crate::signed::{Site, by, clone_path, key as signer, source};
 use crate::support::packages;
 use crate::support::{abs, entry, replace, site_entries, site_table, table, text};
@@ -67,6 +70,29 @@ fn installed(id: &str, package: &Package) -> FakeCommit {
             commit.entry(&path, EntryKind::File, bytes)
         })
         .signed_by(&signer("ana"))
+}
+
+/// The ports of the instance `$instance`, with the store `$store`.
+macro_rules! ports {
+    ($instance:expr, $store:expr) => {
+        StartPorts {
+            repositories: &$instance.site.fakes,
+            verifier: &FakeSignatures,
+            files: &$instance.site.files,
+            engine: &FakePolicyEngine::default(),
+            formats: Formats {
+                front_matter: &$instance.front_matter,
+                markup: &FakeMarkup,
+            },
+            // A module that handles events, which packages that subscribe to events have.
+            modules: &FakeModuleReader::default()
+                .shaping(&modules::echoing(1), modules::echoing_shape()),
+            sandbox: &$instance.sandbox,
+            store: $store,
+            metrics: &$instance.site.metrics,
+            templates: &$instance.templates,
+        }
+    };
 }
 
 type Ready = Started<FakeIndex, Vec<String>, Vec<u8>, FakeCompiled>;
@@ -160,28 +186,34 @@ impl Instance {
     fn start_with(&self, settings: &InstanceSettings) -> (Outcome, Vec<String>) {
         let mut told = Vec::new();
         let started = start(
-            &StartPorts {
-                repositories: &self.site.fakes,
-                verifier: &FakeSignatures,
-                files: &self.site.files,
-                engine: &FakePolicyEngine::default(),
-                formats: Formats {
-                    front_matter: &self.front_matter,
-                    markup: &FakeMarkup,
-                },
-                // A module that handles events, which packages that subscribe to events have.
-                modules: &FakeModuleReader::default()
-                    .shaping(&modules::echoing(1), modules::echoing_shape()),
-                sandbox: &self.sandbox,
-                store: &self.store,
-                metrics: &self.site.metrics,
-                templates: &self.templates,
-            },
+            &ports!(self, &self.store),
             settings,
             |_| FakeCredentials::default(),
             |step| told.push(shown(&step)),
         );
         (started, told)
+    }
+
+    /// The content of `commit`, built into `store`.
+    fn former(
+        &self,
+        commit: &CommitId,
+        store: &FakeIndexStore,
+    ) -> Result<FormerSite<FakeIndex>, Box<StartError>> {
+        let clone = self.site.fakes.repository(&clone_path());
+        former_site(&ports!(self, store), &clone, commit).map_err(Box::new)
+    }
+
+    /// Brings what the remote has, as somebody does with `whisper pull`: a start does not.
+    fn pull(&self) {
+        let clone = self.site.fakes.repository(&clone_path());
+        let _ = self.site.pull(&clone).unwrap();
+    }
+
+    /// The same, and then a start.
+    fn pulled(&self) -> Ready {
+        self.pull();
+        self.started()
     }
 
     /// Starts with the instance's settings.
@@ -215,9 +247,6 @@ fn shown(step: &StartStep<'_, Vec<u8>, FakeCompiled>) -> String {
             format!("theme {named} of {}", extensions.loaded.len())
         }
         StartStep::Content { build, index } => format!("content {} {index:?}", build.commit),
-        StartStep::Warning(StartWarning::RemoteUnavailable(error)) => {
-            format!("remote {}", error.kind())
-        }
         StartStep::Warning(StartWarning::Refused(update)) => {
             let reason = update.refusal.as_ref().map(|refusal| refusal.reason.kind());
             format!("refused {} {reason:?}", update.environment)
@@ -291,33 +320,112 @@ fn a_first_start_clones_and_indexes_and_a_second_reuses_both() {
 }
 
 #[test]
-fn a_start_brings_the_site_up_to_date_and_the_fingerprint_says_so() {
+fn another_commit_is_served_once_it_was_pulled_and_the_fingerprint_says_so() {
     let instance = Instance::new();
     let first = instance.started().state;
     assert_eq!(first.commit, instance.site.trusted);
     let commit = instance.site.main(by("ana", "media/a.txt", "a"));
-    let second = instance.started().state;
+    let second = instance.pulled().state;
     assert_eq!(second.commit, commit);
     assert_ne!(second.fingerprint, first.fingerprint);
     // An index of another commit is replaced.
     assert_eq!(instance.store.commits(), 2);
 }
 
+/// Changes the posts `names` of the site of `instance` to `text`.
+fn posts(instance: &Instance, names: &[&str], text: &str) -> CommitId {
+    let first = by("ana", "README.md", text);
+    instance.site.main(names.iter().fold(first, |commit, name| {
+        written(&instance.front_matter, commit, name, &post(name, text))
+    }))
+}
+
+/// Starts `instance`, and gives the commit that is served and what became of the index. It is as if it was built from
+/// the beginning.
+fn used(instance: &mut Instance) -> (CommitId, String) {
+    let calls = instance.site.fakes.calls();
+    if calls.contains(&"clone") {
+        instance.pull();
+    }
+    let (started, told) = instance.start();
+    let started = started.unwrap();
+    let store = std::mem::take(&mut instance.store);
+    let whole = instance.started();
+    instance.store = store;
+    assert_eq!(started.index.build().digest, whole.index.build().digest);
+    assert_eq!(started.state, whole.state);
+    let word = told.last().unwrap().rsplit(' ').next().unwrap().to_owned();
+    (started.state.commit, word)
+}
+
+/// The index of an earlier commit is only brought to the present one if nothing but content differs
+/// (specs/039-live-content-updates FR-016).
 #[test]
-fn without_a_configured_remote_nothing_is_contacted() {
+fn an_index_with_the_same_configuration_is_updated_and_any_other_built_anew() {
+    let mut instance = Instance::new();
+    let word = |word: &str| word.to_owned();
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let first = posts(&instance, &names, "1\n");
+    assert_eq!(used(&mut instance), (first, word("Built")));
+    let second = posts(&instance, &["c"], "2\n");
+    assert_eq!(used(&mut instance), (second, word("Updated")));
+    let nothing = instance.site.main(by("ana", "README.md", "another"));
+    assert_eq!(used(&mut instance), (nothing, word("Updated")));
+    // Content and configuration in one commit.
+    let commit = by("ana", "site.toml", "second");
+    let commit = written(&instance.front_matter, commit, "d", &post("d", "2\n"));
+    let configured = instance.site.main(commit);
+    assert_eq!(used(&mut instance), (configured, word("Built")));
+    // So much that an update would not be faster.
+    let many = posts(&instance, &names, "3\n");
+    assert_eq!(used(&mut instance), (many, word("Built")));
+    // The commit of the index is gone.
+    let mut other = Instance::new();
+    other.store = instance.store.clone();
+    let (started, told) = other.start();
+    assert!(started.is_ok() && told[5].ends_with("Built"), "{told:?}");
+}
+
+#[test]
+fn only_a_first_start_contacts_the_remote() {
     let mut instance = Instance::new();
     let before = instance.started().state;
-    instance.source = None;
+    assert!(instance.site.fakes.calls().contains(&"fetch"));
     let _ = instance.site.main(by("ana", "media/a.txt", "a"));
-    let called = instance.site.fakes.calls().len();
-    let (started, told) = instance.start();
-    assert_eq!(started.unwrap().state, before);
-    assert_eq!(told.len(), 6);
-    let calls = instance.site.fakes.calls().split_off(called);
-    assert!(
-        !calls.contains(&"fetch") && !calls.contains(&"clone"),
-        "{calls:?}"
-    );
+    for _ in 0..2 {
+        let called = instance.site.fakes.calls().len();
+        let (started, told) = instance.start();
+        assert_eq!(started.unwrap().state, before);
+        assert_eq!(told.len(), 6);
+        let calls = instance.site.fakes.calls().split_off(called);
+        for call in ["fetch", "clone", "remote_heads"] {
+            assert!(!calls.contains(&call), "{calls:?}");
+        }
+        // Without a remote it is the same.
+        instance.source = None;
+    }
+}
+
+/// An error that ends a start wherever it happens.
+fn unfit() -> GitError {
+    GitError::Io {
+        path: clone_path(),
+        reason: "the machine was switched off".to_owned(),
+    }
+}
+
+/// A first start that ends after it cloned is gone on with, however often, so that not the trusted commit is served.
+#[test]
+fn a_first_start_that_was_ended_is_gone_on_with() {
+    let instance = Instance::new();
+    let commit = instance.site.main(by("ana", "media/a.txt", "a"));
+    for operation in ["fetch", "move_branches", "finish"] {
+        instance.site.fakes.fail(operation, unfit());
+        assert_eq!(instance.error().kind(), "io", "{operation}");
+    }
+    assert_eq!(instance.started().state.commit, commit);
+    let clones = instance.site.fakes.calls().into_iter();
+    assert_eq!(clones.filter(|call| *call == "clone").count(), 1);
 }
 
 #[test]
@@ -341,8 +449,7 @@ fn a_remote_that_cannot_be_used_stops_only_a_first_start() {
         broken(&instance.site);
         let (started, told) = instance.start();
         assert_eq!(started.unwrap().state, before);
-        assert_eq!(told.first(), Some(&format!("remote {kind}")));
-        assert_eq!(told.len(), 7);
+        assert_eq!(told.len(), 6);
     }
 }
 
@@ -356,10 +463,11 @@ fn a_refused_commit_is_told_and_the_last_verified_one_served() {
     let reason = RefusalReason::UnknownSigner.kind();
     assert_eq!(told[0], format!("refused production Some({reason:?})"));
 
-    // A branch whose history was rewritten stays too.
+    // A branch whose history was rewritten before a first start was finished stays too.
     let instance = Instance::new();
     let verified = instance.site.main(by("ana", "media/a.txt", "a"));
-    assert_eq!(instance.started().state.commit, verified);
+    instance.site.fakes.fail("finish", unfit());
+    assert_eq!(instance.error().kind(), "io");
     let _ = instance.site.remote().rewrite(&instance.site.names.main);
     let (started, told) = instance.start();
     assert_eq!(started.unwrap().state.commit, verified);
@@ -462,6 +570,7 @@ fn invalid_content_is_not_served_and_the_index_stays() {
     let _ = instance
         .site
         .main(by("ana", "content/posts/a.md", "---\nx\n---\n"));
+    instance.pull();
     let error = instance.error();
     assert!(
         matches!(error, StartError::Index(RebuildError::Invalid(_))),
@@ -563,6 +672,65 @@ fn every_failure_of_the_repository_ends_the_start() {
     }
 }
 
+/// What a server served before is there again, with the configuration that it had, and what is served is left alone
+/// (specs/039-live-content-updates FR-028).
+#[test]
+fn the_content_of_a_former_commit_is_that_of_a_start_then() {
+    let instance = Instance::with_publisher();
+    let _ = instance.site.main(gallery("1.0.0", "acme"));
+    let first = posts(&instance, &["a", "b"], "1\n");
+    let then = instance.started();
+    let commit = by("ana", "site.toml", "second");
+    let commit = written(&instance.front_matter, commit, "a", &post("a", "2\n"));
+    let _ = instance.site.main(commit);
+    let now = instance.pulled();
+    let runs = instance.sandbox.prepared().len();
+
+    let store = FakeIndexStore::default();
+    let former = instance.former(&first, &store).unwrap();
+    assert_eq!(former.index.build(), then.index.build());
+    assert_ne!(former.index.build().digest, now.index.build().digest);
+    let moment = jiff::Timestamp::from_second(crate::history::START).unwrap();
+    let published = former.published(&FakeMarkup, moment);
+    assert_eq!(published.visitors.posts(0, 9).unwrap().len(), 2);
+    let served = instance.store.open().unwrap();
+    assert_eq!(served.build(), now.index.build());
+    // No code of an extension ran for it.
+    assert_eq!(instance.sandbox.prepared().len(), runs);
+
+    // It can be gone, or be of no use.
+    let gone = CommitId::from_bytes([9; 20]);
+    assert!(instance.former(&gone, &store).is_err());
+    let busy = FakeIndexStore::default().being_rebuilt();
+    assert_eq!(
+        instance.former(&first, &busy).err(),
+        Some(Box::new(StartError::Index(RebuildError::Index(
+            IndexError::InUse
+        ))))
+    );
+}
+
+/// Every call that this makes of the repository may fail too.
+#[test]
+fn every_failure_of_the_repository_ends_reading_a_former_commit() {
+    let instance = Instance::with_publisher();
+    let commit = instance.site.main(gallery("1.0.0", "acme"));
+    let _ = instance.started();
+    let former = || instance.former(&commit, &FakeIndexStore::default());
+    let called = instance.site.fakes.calls().len();
+    assert!(former().is_ok());
+    let calls = instance.site.fakes.calls().split_off(called);
+    assert_ne!(calls, [] as [&str; 0]);
+    for (index, operation) in calls.iter().enumerate() {
+        let broken = GitError::Io {
+            path: PathBuf::from("broken"),
+            reason: "broken".to_owned(),
+        };
+        instance.site.fakes.fail_after(index, broken);
+        assert!(former().is_err(), "{index} {operation}");
+    }
+}
+
 /// specs/020-extension-packages US2: the commit's packages, by the commit's policy.
 #[test]
 fn installed_extensions_are_checked_and_one_that_is_refused_is_told() {
@@ -573,6 +741,7 @@ fn installed_extensions_are_checked_and_one_that_is_refused_is_told() {
     assert_eq!(instance.sandbox.runs(), []);
 
     let _ = instance.site.main(gallery("1.0.0", "acme"));
+    instance.pull();
     let (first, told) = instance.start();
     let first = first.unwrap();
     assert_eq!(told[3], "extensions 1 0");
@@ -591,6 +760,7 @@ fn installed_extensions_are_checked_and_one_that_is_refused_is_told() {
         (gallery("2.0.0", "ana"), "untrusted-key"),
     ] {
         let _ = instance.site.main(commit);
+        instance.pull();
         let (started, told) = instance.start();
         let extensions = started.unwrap().extensions;
         assert_eq!(told[3..5], ["extensions 0 1", &format!("{path} {reason}")]);
@@ -601,7 +771,7 @@ fn installed_extensions_are_checked_and_one_that_is_refused_is_told() {
     // Others are not affected, and what is checked out plays no part.
     let other = Package::plugin("acme/other", "1.0.0").signed_for_fakes(&signer("acme"));
     let _ = instance.site.main(installed("acme/other", &other));
-    let started = instance.started();
+    let started = instance.pulled();
     assert_eq!(started.extensions.loaded.len(), 1);
     assert_eq!(started.extensions.refused.len(), 1);
 }

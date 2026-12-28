@@ -13,10 +13,11 @@ use application::extensions::{
 };
 use application::proposals::{Made, Mode};
 use application::serving::{AnswerError, Answers as _};
-use domain::content::{ContentId, ContentKind};
+use domain::address::Address;
+use domain::content::{ContentChange, ContentId, ContentKind};
 use domain::extension::{Capability, HostCall, InvocationLimits, Need};
 use domain::proposal::AcceptanceRules;
-use testkit::fakes::{FakeRenderedItems, FakeSandbox, site_page};
+use testkit::fakes::{FakeRenderedItems, FakeSandbox, served_commit, site_page};
 use testkit::packages::Package;
 
 use crate::history::published;
@@ -193,6 +194,12 @@ fn a_plugin_that_reads_needs_a_host_that_lets_it() {
         assert!(old[0].1.contains(&why), "{old:?}");
         assert_eq!(told(package, "\"^0.3.15\""), []);
     }
+    // Whoever hears of changes, whatever else it does.
+    let follows = plugin().requesting(Capability::FollowContent, Need::Optional);
+    let old = told(follows.clone(), "\"^0.3.15\"");
+    let why = "the plugin follows changes of content, which came with host interface 0.3.16";
+    assert!(old[0].1.contains(why), "{old:?}");
+    assert_eq!(told(follows, "\"^0.3.16\""), []);
     // Themes could do so before.
     assert_eq!(
         told(Package::theme("acme/plain", "1.0.0"), "\"^0.3.14\""),
@@ -305,6 +312,24 @@ fn every_handler_of_a_request_reads_and_counts_for_itself() {
     });
     assert_eq!(asked, expected.concat());
     assert_eq!(bus.sandbox().replies(), vec![Ok("7".to_owned()); 6]);
+}
+
+/// specs/039-live-content-updates FR-027: what happens outside a request is told to plugins that can read what is
+/// published. No page shows anything then.
+#[test]
+fn the_handlers_of_the_system_read_too() {
+    let lookup = r#"{"item":"/a/"}"#;
+    let sandbox = FakeSandbox::default().asking(&module("acme/a"), &[lookup]);
+    let events = ["system.started", "system.stopping", "content.changed"];
+    let rules = Some(AcceptanceRules::default());
+    let bus = bus_with(&[("acme/a", &events)], sandbox, rules, Mode::Serving);
+    let noted = Noted::default();
+    bus.started(&served_commit(), &noted);
+    let published = ContentChange::published(ContentKind::Page, Address::home());
+    assert_eq!(bus.changed(&[published], &noted), 1);
+    bus.closing(&served_commit(), &noted);
+    let asked = noted.asked.into_inner();
+    assert_eq!(asked, vec![(lookup.to_owned(), false, 0); 3]);
 }
 
 #[test]

@@ -329,6 +329,7 @@ fn written((site, store): &(SiteConfiguration, FakeIndexStore), day: usize) -> S
         store,
         key,
         moment(day),
+        &crate::support::wanted(u32::MAX),
     )
     .unwrap();
     let mut files = store.sitemap_files();
@@ -483,7 +484,15 @@ fn filtered(
     let filters = FakeFilters::default().with("acme/all", FakeFilter::default().leaving_out(&[]));
     let key = Fingerprint::of(b"a site");
     let site = (&index, &settings);
-    write(site, &filters, &store, key, moment(day)).unwrap();
+    write(
+        site,
+        &filters,
+        &store,
+        key,
+        moment(day),
+        &crate::support::wanted(u32::MAX),
+    )
+    .unwrap();
     let served = serve(&store, settings);
     let mut all = Vec::new();
     for (_, event, items) in filters.questions() {

@@ -48,6 +48,10 @@ pub const REPOSITORY_DIRECTORY: &str = "repository";
 /// (specs/010-content-index FR-004).
 pub const INDEX_DIRECTORY: &str = "index";
 
+/// The folder of what a server has to remember that is not in Git, in the site directory
+/// (specs/039-live-content-updates research R14).
+pub const OPERATIONS_DIRECTORY: &str = "ops";
+
 /// The folder of copies that are made again when they are gone, in the site directory
 /// (specs/018-server-runtime data-model.md).
 pub const CACHE_DIRECTORY: &str = "cache";

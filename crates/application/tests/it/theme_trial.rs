@@ -33,6 +33,7 @@ use testkit::packages::{Package, modules};
 use crate::child_theme::CHILD;
 use crate::history::published;
 use crate::nth::Nth;
+use crate::served::themes;
 use crate::served::{BLOG, SOURCES, Served, ask, id};
 use crate::support::packages::module;
 use crate::themed::{PLAIN, now, post, says, site, site_at, theme_module, themed};
@@ -400,7 +401,7 @@ fn a_feed_is_made_as_for_a_reader() {
     let made = |identity: &str, address: &str| {
         let mut served = example();
         let name = TemplateName::new("feed.xml").unwrap();
-        served.themes.engine = FakeTemplates::default().rendering(&name, &feed(identity));
+        themes(&mut served).engine = FakeTemplates::default().rendering(&name, &feed(identity));
         let answer = says(r#"{"template":"feed.xml"}"#);
         let sandbox = FakeSandbox::default().running(&theme_module(), started([answer]));
         let package = package(&["GET feed:rss", "GET fallback"])

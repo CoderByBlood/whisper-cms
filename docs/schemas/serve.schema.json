@@ -176,7 +176,7 @@
     },
     "serving": {
       "type": "object",
-      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "mode", "theme", "proxy", "extensions", "kept_out"],
+      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "mode", "theme", "proxy", "extensions", "notices", "kept_out"],
       "additionalProperties": false,
       "properties": {
         "outcome": { "const": "serving" },
@@ -224,8 +224,8 @@
           }
         },
         "index": {
-          "description": "Whether the content index was already that of the commit, or had to be built.",
-          "enum": ["reused", "built"]
+          "description": "Whether the content index was already that of the commit, was brought to it from another one with the same configuration (specs/039-live-content-updates), or had to be built.",
+          "enum": ["reused", "updated", "built"]
         },
         "mode": {
           "description": "Whether answers show in headers what plugins do, as `--development` asks, and whether their proposals are then only told and not applied, as `--dry-run` asks.",
@@ -264,6 +264,16 @@
             "host": { "description": "Its host and port, or `null` when the value of the variable cannot be read.", "type": ["string", "null"] },
             "from": { "description": "The setting or the variable that names it.", "enum": ["outbound.proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] },
             "usable": { "description": "Whether it can be asked. If not, nothing goes around it, and what would go through it fails.", "type": "boolean" }
+          }
+        },
+        "notices": {
+          "description": "Whose notices of new commits the server takes, or `null` when it takes none (specs/039-live-content-updates contracts/http.md).",
+          "type": ["object", "null"],
+          "required": ["from", "address"],
+          "additionalProperties": false,
+          "properties": {
+            "from": { "description": "The host of the repository, which says how a notice is proved.", "enum": ["github", "gitlab", "forgejo"] },
+            "address": { "description": "Where it has to send them.", "type": "string" }
           }
         },
         "extensions": {

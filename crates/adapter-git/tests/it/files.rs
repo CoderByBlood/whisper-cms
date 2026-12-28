@@ -125,6 +125,90 @@ fn what_an_earlier_server_left_is_removed_and_what_is_damaged_made_again() {
     assert_eq!(read(&files, &file), ENTRIES[0].2);
 }
 
+/// Commits `bytes` as `media/a.jpg`, and gives the commit.
+fn change(media: &Media, bytes: &str) -> CommitId {
+    let source = media.fixture.source_path();
+    let git = |arguments: &[&str]| media.fixture.git.run(&source, arguments).unwrap();
+    let file = media.fixture.scratch.path().join("changed");
+    fs::write(&file, bytes).unwrap();
+    let object = git(&["hash-object", "-w", "--no-filters", file.to_str().unwrap()]);
+    let entry = format!("100644,{},media/a.jpg", object.trim());
+    let _ = git(&["update-index", "--add", "--cacheinfo", &entry]);
+    let _ = git(&["commit", "--quiet", "--message", bytes]);
+    media.fixture.git.head(&source, "main").unwrap()
+}
+
+#[test]
+fn the_files_of_two_commits_are_side_by_side_and_what_is_written_stays_in_use() {
+    let media = Media::new();
+    // What the fixture has in it is in two files.
+    let former = { media.open().unwrap() }.at(&change(&media, "former"));
+    let former = former.unwrap();
+    let (first, other) = (
+        found(&former, "media/a.jpg"),
+        found(&former, "media/run.sh"),
+    );
+    let _ = (read(&former, &first), read(&former, &other));
+    let written = fs::metadata(media.cache.join(other.blob.to_string())).unwrap();
+
+    let later = former.at(&change(&media, "changed")).unwrap();
+    let second = found(&later, "media/a.jpg");
+    assert_eq!(read(&later, &second), b"changed");
+    // Who still answers from the former commit has its files.
+    assert_eq!(found(&former, "media/a.jpg"), first);
+    assert_eq!(read(&former, &first), b"former");
+    // What is in both was not written again.
+    assert_eq!(found(&later, "media/run.sh"), other);
+    let again = fs::metadata(media.cache.join(other.blob.to_string())).unwrap();
+    assert_eq!(again.modified().unwrap(), written.modified().unwrap());
+    assert_eq!(media.cached().len(), 3);
+
+    // Only what the later one has stays, and the former one has its own written again.
+    later.tidy().unwrap();
+    let mut cached = media.cached();
+    cached.sort();
+    let mut kept = [second.blob.to_string(), other.blob.to_string()];
+    kept.sort();
+    assert_eq!(cached, kept);
+    assert_eq!(read(&former, &first), b"former");
+}
+
+#[test]
+fn the_folder_does_not_grow_with_the_commits() {
+    let media = Media::new();
+    let mut files = media.open().unwrap();
+    for number in 0..100 {
+        let bytes = number.to_string();
+        files = files.at(&change(&media, &bytes)).unwrap();
+        let file = found(&files, "media/a.jpg");
+        assert_eq!(read(&files, &file), bytes.as_bytes());
+        if number % 20 == 0 {
+            files.tidy().unwrap();
+        }
+        assert!(media.cached().len() <= 20, "{number}");
+    }
+    files.tidy().unwrap();
+    assert_eq!(media.cached().len(), 1);
+}
+
+#[test]
+fn what_cannot_be_tidied_is_an_error() {
+    let media = Media::new();
+    let files = media.open().unwrap();
+    let absent = CommitId::from_bytes([9; 20]);
+    let error = files.at(&absent).unwrap().tidy().unwrap_err();
+    assert!(matches!(error, MediaError::Damaged { .. }), "{error:?}");
+    fs::remove_dir_all(&media.cache).unwrap();
+    let error = files.tidy().unwrap_err();
+    assert!(
+        matches!(&error, MediaError::Unwritable { path, .. } if *path == media.cache),
+        "{error:?}"
+    );
+    fs::remove_dir_all(media.fixture.source_path().join(".git")).unwrap();
+    let error = files.at(&media.commit).unwrap_err();
+    assert!(matches!(error, MediaError::Damaged { .. }), "{error:?}");
+}
+
 #[test]
 fn a_folder_that_cannot_be_written_is_named() {
     let media = Media::new();

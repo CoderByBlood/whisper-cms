@@ -438,6 +438,18 @@
   once a minute; the new counter `whisper.extension.delays` counts such requests. All plugins that a request calls have 1 second
   by the clock together. What is not done then ends with the new outcome `overdue`, which is no failure.
 - The host interface is 0.3.15. Extensions made before run unchanged; built themes that use `discovery` need it. The index has schema version 16: run `whisper rebuild-index`, or start the server.
+- **A running server shows new content without a restart.** It looks at its own copy of the repository once a minute, checks what is new there as `whisper pull` does, and serves it. A commit that changes `site.toml`, the policy, an
+  extension, or its settings waits, with everything after it, and the log says that a restart is needed. See `docs/guide/live-content.md`.
+- **GitHub, GitLab, and Forgejo can tell the server of a push**, so that a change is there within seconds: `from` in `[server.notices]` of the settings of the machine, and the secret `repository.notice`. Without that the server takes no notices.
+- **`whisper serve` does not pull any more.** It clones the repository at its first start, and otherwise serves what is there. Run `whisper pull` before a restart if you want what is new at the remote. The log says after each start whether there is something.
+- **What you push is public at once.** Keep what is not finished a `draft`, or on another branch.
+- Plugins can be told what visitors find published, changed, or taken away, with the event `content.changed` and the new capability `follow-content`. In the events of a server's start and stop they can now read published content. Test files can
+  send the event.
+- The folder `ops/` in the site directory has up to where plugins were told. It is not in Git: copy it with your backup.
+- A start after a commit that changed only content brings the index to it, and does not build it from the beginning.
+- A fetch from an `https://` remote is given up after 10 minutes, or 30 seconds in which nothing comes.
+- New metrics and spans say what a server took up, what waits, since when, and why: `docs/contributing/observability.md`.
+- The host interface is 0.3.16. Extensions made before run unchanged. The index has schema version 17: run `whisper rebuild-index`, or start the server.
 
 ## v0.0.1
 

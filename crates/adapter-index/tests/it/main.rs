@@ -13,3 +13,4 @@ mod resolve;
 mod same_everywhere;
 mod segments;
 mod sitemap;
+mod update;

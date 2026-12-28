@@ -3,8 +3,8 @@
 
 use whispercms::__private::{section, section_len};
 use whispercms::{
-    ContentResolved, Event, Host, Level, Recorder, RequestReceived, ResponseAnswering,
-    ResponseSent, SystemStarted, SystemStopping,
+    ContentChanged, ContentResolved, Event, Host, Level, Recorder, RequestReceived,
+    ResponseAnswering, ResponseSent, SystemStarted, SystemStopping,
 };
 
 fn on_start(host: &impl Host) {
@@ -35,6 +35,10 @@ fn on_stopping(stopping: &SystemStopping, host: &impl Host) {
     let _ = host.info(&stopping.commit);
 }
 
+fn on_changed(changed: &ContentChanged, host: &impl Host) {
+    let _ = host.info(&changed.parts.to_string());
+}
+
 whispercms::plugin! {
     start: on_start,
     request_received: on_request,
@@ -43,6 +47,7 @@ whispercms::plugin! {
     response_sent: on_sent,
     system_started: on_started,
     system_stopping: on_stopping,
+    content_changed: on_changed,
 }
 
 #[test]
@@ -86,8 +91,9 @@ fn every_handler_of_the_table_runs_with_a_recorder() {
         handlers.response_answering.is_some(),
         handlers.response_sent.is_some(),
         handlers.system_stopping.is_some(),
+        handlers.content_changed.is_some(),
     ];
-    assert_eq!(all, [true; 4]);
+    assert_eq!(all, [true; 5]);
 }
 
 mod only_start {
@@ -133,6 +139,7 @@ fn the_section_names_the_host_interface_and_the_handled_events_in_order() {
         "response_sent",
         "system_started",
         "system_stopping",
+        "content_changed",
     ];
     let written = section::<LENGTH>(HANDLED, &[], &[], &[], &[]);
     assert_eq!(
@@ -165,7 +172,7 @@ fn the_section_names_the_host_interface_and_the_handled_events_in_order() {
             &[]
         )),
         "host-interface=^0.3\nrequest.received\ncontent.resolved\nresponse.answering\n\
-         response.sent\nsystem.started\nsystem.stopping\n"
+         response.sent\nsystem.started\nsystem.stopping\ncontent.changed\n"
     );
     let unknown = ["request_receive", "request_receivedx"];
     assert_eq!(

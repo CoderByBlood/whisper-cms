@@ -27,7 +27,7 @@ fn site() -> Site {
 /// Checks each post of `site`: it has every word of the insides, and what is `there` of components, but nothing
 /// that is `gone`.
 fn check(site: &Site, there: &[&str], gone: &[&str]) {
-    let server = Serving::start(site, &[]);
+    let server = Serving::pulled(site, &[]);
     for n in 300..500 {
         let page = server.get(&format!("/2025/12/01/p{n}/"));
         assert_eq!(page.status, 200, "{n}");

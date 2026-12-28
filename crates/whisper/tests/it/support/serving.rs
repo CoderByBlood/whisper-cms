@@ -13,7 +13,7 @@ use domain::extension::Ending;
 use testkit::http::{Reply, get};
 
 use crate::process::command;
-use crate::site_repository::{KEY, Site};
+use crate::site_repository::{KEY, Site, assert_status};
 
 /// The command `whisper args`, as [`Site::whisper`] runs it, its output to be read.
 pub fn whisper(site: &Site, args: &[&str], env: &[(&str, &str)]) -> Command {
@@ -47,6 +47,48 @@ pub fn late(log: &str) -> usize {
 /// How the log says that a handler used up its part of what another plugin left, of time or of work.
 pub const USED_UP: &str = "used up";
 
+/// Lets `command` be asked to stop without any other program.
+#[cfg(not(windows))]
+const fn alone(_: &mut Command) {}
+
+/// Lets `command` be asked to stop without any other program: it gets a console of its own, without a window
+/// (`CREATE_NO_WINDOW`).
+#[cfg(windows)]
+fn alone(command: &mut Command) {
+    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
+}
+
+/// Asks the program `id` to stop, as a machine does that shuts down.
+#[cfg(not(windows))]
+fn ask_to_stop(id: u32) -> Command {
+    let mut kill = Command::new("kill");
+    kill.args(["-TERM", &id.to_string()]);
+    kill
+}
+
+/// Asks the program `id` to stop, as Ctrl+Break does in its console, which is [`alone`] its own. What asks can be ended
+/// by it too, so its status says nothing.
+#[cfg(windows)]
+fn ask_to_stop(id: u32) -> Command {
+    // Double quotes would not all arrive, so `~` stands for them.
+    let calls = [
+        "FreeConsole()",
+        "AttachConsole(uint id)",
+        "GenerateConsoleCtrlEvent(uint key, uint to)",
+    ]
+    .map(|call| format!("[DllImport(~kernel32.dll~)] public static extern bool {call};"))
+    .concat();
+    let script = format!(
+        "$calls = '{calls}'.Replace('~', [string][char]34); \
+         $console = Add-Type -PassThru -Name Console -Namespace Tests -MemberDefinition $calls; \
+         [void]$console::FreeConsole(); [void]$console::AttachConsole({id}); \
+         [void]$console::GenerateConsoleCtrlEvent(1, 0)"
+    );
+    let mut shell = Command::new("powershell");
+    shell.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    shell
+}
+
 /// A running server, ended when it is dropped.
 pub struct Serving {
     pub child: Child,
@@ -65,6 +107,12 @@ impl Serving {
         Self::at(site, "127.0.0.1:0", args)
     }
 
+    /// The same after `whisper pull`, as a start gets nothing from the remote once there is a repository.
+    pub fn pulled(site: &Site, args: &[&str]) -> Self {
+        assert_status(&site.pull(&[]), 0);
+        Self::start(site, args)
+    }
+
     /// Starts `whisper serve` at `listen`, and waits until it serves.
     pub fn at(site: &Site, listen: &str, args: &[&str]) -> Self {
         let mut all = vec!["serve", "--listen", listen, "--format", "json"];
@@ -72,16 +120,20 @@ impl Serving {
         Self::running(whisper(site, &all, &[]))
     }
 
-    /// The same, exporting spans to `endpoint` soon after they end. Usually they wait five seconds for others.
-    pub fn exporting(site: &Site, endpoint: &str) -> Self {
-        let to = ["--otlp-endpoint", endpoint, "--otlp-spans"];
+    /// The same, with `args`, exporting metrics and spans to `endpoint` soon. Usually they wait for others.
+    pub fn exporting(site: &Site, endpoint: &str, args: &[&str]) -> Self {
+        let to = [&["--otlp-endpoint", endpoint, "--otlp-spans"], args].concat();
         let all = ["serve", "--listen", "127.0.0.1:0", "--format", "json"];
-        let soon = [("OTEL_BSP_SCHEDULE_DELAY", "100")];
-        Self::running(whisper(site, &[&all[..], &to].concat(), &soon))
+        let soon = [
+            ("OTEL_BSP_SCHEDULE_DELAY", "100"),
+            ("OTEL_METRIC_EXPORT_INTERVAL", "100"),
+        ];
+        Self::running(whisper(site, &[&all[..], &to[..]].concat(), &soon))
     }
 
     /// Starts `command`, which is `whisper serve --format json`, and waits until it serves.
     pub fn running(mut command: Command) -> Self {
+        alone(&mut command);
         let mut child = command.spawn().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
@@ -184,6 +236,19 @@ impl Serving {
     pub fn get_by_theme(&self, target: &str) -> Reply {
         // The theme's button for dark pages, which no built-in page has.
         self.get_in_time(target, |reply| reply.text().contains("id=\"mode\""))
+    }
+
+    /// Asks it to stop, as whoever runs it does, and waits until it has. Only then what it covered is counted.
+    pub fn stop(mut self) {
+        let asked = ask_to_stop(self.child.id()).output().unwrap();
+        let began = Instant::now();
+        let mut ended = self.child.try_wait().unwrap();
+        while ended.is_none() && began.elapsed() < Duration::from_secs(60) {
+            thread::sleep(Duration::from_millis(10));
+            ended = self.child.try_wait().unwrap();
+        }
+        let code = ended.map(|status| status.code());
+        assert_eq!(code, Some(Some(0)), "{asked:?}, {}", self.log());
     }
 
     /// Ends it at once, as a power failure would.

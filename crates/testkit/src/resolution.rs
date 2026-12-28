@@ -682,6 +682,7 @@ pub fn generated_site(
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Segment::new("seite").into_iter().collect(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
     // The generated items include the sample items.

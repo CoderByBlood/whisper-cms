@@ -50,7 +50,7 @@ pub fn unusable(library: &Library, used: &BTreeMap<LibraryName, u64>) -> Vec<Unu
 }
 
 /// The files that use each source, by the `uses` of a site's content.
-pub(crate) fn files_by_source(uses: &[FromLibrary]) -> BTreeMap<&LibraryName, BTreeSet<&str>> {
+fn files_by_source(uses: &[FromLibrary]) -> BTreeMap<&LibraryName, BTreeSet<&str>> {
     let mut files: BTreeMap<&LibraryName, BTreeSet<&str>> = BTreeMap::new();
     for one in uses {
         files.entry(&one.source).or_default().insert(&one.path);

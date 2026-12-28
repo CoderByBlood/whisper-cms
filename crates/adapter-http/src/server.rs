@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use application::extensions::RequestPhases;
-use application::serving::Answers;
+use application::serving::{Answers as _, Current};
 use application::telemetry::Metrics;
 use domain::serving_way::{LoopbackAddress, SiteHosts};
 use jiff::Timestamp;
@@ -20,6 +20,7 @@ use tokio::time::sleep;
 use crate::connection;
 use crate::endpoint::{self, Endpoints};
 use crate::ingress::{Ingress, IngressRules};
+use crate::notice::{Notices, Receiving};
 use crate::page::Room;
 use crate::respond::{self, Site, Visit, connection_refused};
 use crate::signals::{Signals, stop_at};
@@ -74,14 +75,18 @@ pub struct Limits {
     /// The pages and files that are made ready at the same moment, for all visitors together; more wait, the
     /// first to come first. Searches and feeds do not count, as they have places of their own.
     pub pages: u16,
-    /// The time that a message to an endpoint has to arrive.
+    /// The time that a message to an endpoint, or a notice, has to arrive.
     pub message_time: Duration,
     /// The bytes of messages to endpoints that are there, of all callers together; more are refused.
     pub messages: usize,
     /// The bytes of messages to endpoints that are there, of one caller; more are refused.
     pub visitor_messages: usize,
+    /// The size of a notice of new commits, in bytes: what the hosts of repositories send at most.
+    pub notice_bytes: u32,
+    /// The notices that are read at the same moment; more are refused.
+    pub notices: u16,
     /// The handlers of endpoints that run at the same moment; more wait.
-    pub endpoint_places: usize,
+    pub endpoint_places: u16,
     /// How long a request to an endpoint waits for its handler to have a place.
     pub endpoint_wait: Duration,
     /// The time that requests in progress have to finish when the server stops.
@@ -117,6 +122,8 @@ impl Default for Limits {
             message_time: Duration::from_secs(30),
             messages: 64 * 1024 * 1024,
             visitor_messages: 4 * 1024 * 1024,
+            notice_bytes: 25 * 1024 * 1024,
+            notices: 4,
             endpoint_places: endpoint::places(),
             endpoint_wait: Duration::from_secs(1),
             finishing: Duration::from_secs(30),
@@ -212,6 +219,7 @@ pub struct Server {
     plain_address: Option<SocketAddr>,
     signals: Signals,
     stopper: Stopper,
+    notices: Option<Notices>,
 }
 
 /// What listening on `address` gave.
@@ -310,6 +318,7 @@ impl Server {
                     plain_address,
                     signals,
                     stopper: Stopper(watch::Sender::new(0)),
+                    notices: None,
                 })
             })
     }
@@ -326,27 +335,36 @@ impl Server {
         self.plain_address
     }
 
+    /// Takes `notices` too. Without them, nothing is at their address.
+    #[must_use]
+    pub fn taking(self, notices: Notices) -> Self {
+        Self {
+            notices: Some(notices),
+            ..self
+        }
+    }
+
     /// Stops the server while it runs.
     #[must_use]
     pub fn stopper(&self) -> Stopper {
         self.stopper.clone()
     }
 
-    /// Answers requests with `answers` until the server is asked to stop and has finished those in
-    /// progress, within `limits`. `answers` is asked only for requests that pass the checks of
+    /// Answers requests from the site that `answers` has when each comes, until the server is asked to stop and has
+    /// finished those in progress, within `limits`. It is asked only for requests that pass the checks of
     /// the ingress controller, which goes by `rules`, and not for the server's health; `clock` is
     /// read once for each of those.
     pub fn run<A, P, C, M>(
         self,
         limits: Limits,
         rules: IngressRules,
-        answers: Arc<A>,
+        answers: A,
         phases: Arc<P>,
         clock: C,
         metrics: M,
     ) -> Stopped
     where
-        A: Answers,
+        A: Current,
         P: RequestPhases,
         C: Fn() -> Timestamp + Send + Sync + 'static,
         M: Metrics + Send + Sync + 'static,
@@ -366,6 +384,7 @@ impl Server {
             ingress,
             room,
             Endpoints::new(&limits),
+            { self.notices }.map(|notices| Receiving::new(notices, &limits)),
             limits.pages,
         );
         self.runtime.spawn(stop_at(self.signals, self.stopper));
@@ -406,7 +425,7 @@ async fn accept<A, P, C, M>(
     mut asked: Asked,
 ) -> usize
 where
-    A: Answers,
+    A: Current,
     P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
@@ -432,8 +451,9 @@ where
         // From then on the system refuses new connections.
         let _ = port.await;
     }
-    let phases = Arc::clone(&site.phases);
-    let closing = spawn_blocking(move || phases.closing());
+    let (phases, now) = (Arc::clone(&site.phases), site.answers.now());
+    let moment = (site.clock)();
+    let closing = spawn_blocking(move || phases.closing(now.commit(), &now.reading(None, moment)));
     let finished = async {
         let _ = open.acquire_many(u32::from(limits.connections)).await;
         // No connection is left that could bring another request.
@@ -458,7 +478,7 @@ async fn accept_on<A, P, C, M>(
     open: Arc<Semaphore>,
     mut asked: Asked,
 ) where
-    A: Answers,
+    A: Current,
     P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,

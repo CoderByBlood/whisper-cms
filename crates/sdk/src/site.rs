@@ -23,7 +23,7 @@ pub use crate::theme::{
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LookupError {
-    /// Content can be looked up only while a request is handled, before the answer is sent.
+    /// Content cannot be looked up in this handler, such as after an answer was sent.
     NotHere,
     /// The site does not grant the capability `read-content`.
     Denied,
@@ -38,7 +38,7 @@ pub enum LookupError {
 impl fmt::Display for LookupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NotHere => "content can be looked up only while a request is handled",
+            Self::NotHere => "content cannot be looked up in this handler",
             Self::Denied => "the site does not grant `read-content`",
             Self::TooMany => "the handler looked up as much as it may",
             Self::NoSearch => "the site has no search",

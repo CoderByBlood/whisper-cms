@@ -7,6 +7,7 @@ use domain::template::Value;
 use testkit::fakes::{FakeSandbox, site_page};
 
 use crate::history::{SITE, published};
+use crate::served::themes;
 use crate::served::{BLOG, Served, ask};
 use crate::themed::{
     called, choosing, now, post, rendered, says, site, site_at, site_with, theme_module, themed,
@@ -386,7 +387,7 @@ fn a_theme_leaves_the_choice_only_where_there_is_one() {
 fn a_page_that_no_template_fits_is_shown_as_the_built_in_one() {
     let mut served = hierarchy(&["index"]);
     let index = TemplateName::new("index").unwrap();
-    served.themes.engine = served.themes.engine.forgetting(&index);
+    themes(&mut served).engine = served.themes.engine.clone().forgetting(&index);
     for _ in 0..5 {
         assert!(matches!(ask(&served, "/", now()), Ok(Answer::BuiltIn(_))));
     }

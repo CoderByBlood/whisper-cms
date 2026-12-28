@@ -18,18 +18,15 @@ mod history;
 use history::{History, SITE, published, settings};
 
 /// What is recorded when the sitemap of `store` is kept twice, two days apart.
-fn recorded(store: &FakeIndexStore, filters: FakeFilters, now: jiff::Timestamp) -> Captured {
+fn recorded(store: &FakeIndexStore, filters: &FakeFilters, now: jiff::Timestamp) -> Captured {
     let index = store.open().unwrap();
     let site = settings(SITE);
     let ((), captured) = capture(|metrics| {
-        let mut kept = KeptSitemap::new(
-            (&index, &site),
-            filters,
-            (store.clone(), Fingerprint::of(b"a site")),
-            metrics,
-        );
-        kept.keep(now);
-        kept.keep(now + SignedDuration::from_hours(48));
+        let mut kept = KeptSitemap::new(store.clone(), metrics);
+        let key = Fingerprint::of(b"a site");
+        let mut keep = |now| kept.keep((&index, &site), filters, key, now, &|| true);
+        keep(now);
+        keep(now + SignedDuration::from_hours(48));
     });
     captured
 }
@@ -71,7 +68,7 @@ fn a_writing_says_why_and_how_much_and_never_an_address() {
         .collect();
     let store = || History::of(&[&files]).index(SITE).0;
 
-    let captured = recorded(&store(), FakeFilters::default(), now);
+    let captured = recorded(&store(), &FakeFilters::default(), now);
     assert_eq!(reasons(&captured), ["none", "moment"]);
     for span in captured
         .spans
@@ -89,7 +86,7 @@ fn a_writing_says_why_and_how_much_and_never_an_address() {
     assert_eq!(said(&captured, "longer than one may have"), 2);
     assert!(!format!("{captured:?}").contains("secret"));
 
-    let captured = recorded(&store().failing_sitemap(), FakeFilters::default(), now);
+    let captured = recorded(&store().failing_sitemap(), &FakeFilters::default(), now);
     assert_eq!(reasons(&captured), ["none", "retry"]);
     // It is said once.
     assert_eq!(said(&captured, "tried again"), 1);
@@ -118,7 +115,7 @@ fn what_extensions_decided_is_told_without_an_address() {
         )
         .refusing("/secret-a/", NotAdded::Nothing)
         .refusing("/secret-b/", NotAdded::Nothing);
-    let captured = recorded(&store, filters, now);
+    let captured = recorded(&store, &filters, now);
     assert_eq!(reasons(&captured), ["none"]);
     let of = |text: &str| {
         let mut events = captured.events.iter();
@@ -133,7 +130,7 @@ fn what_extensions_decided_is_told_without_an_address() {
     assert!(!format!("{captured:?}").contains("secret"));
 
     // The next server says that again, once, and writes nothing.
-    let again = recorded(&store, FakeFilters::default(), now);
+    let again = recorded(&store, &FakeFilters::default(), now);
     assert_eq!(reasons(&again), [""; 0]);
     assert_eq!(said(&again, WITHOUT), 1);
 }

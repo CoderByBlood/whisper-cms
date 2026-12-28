@@ -5,8 +5,8 @@ use std::path::Path;
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::policy::SigningKey;
 use domain::repository::{
-    BlobId, CheckedOut, CommitId, FileChange, IntegrityReport, LineCommit, RepositoryPath,
-    TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
+    BlobId, CheckedOut, CommitId, FileChange, IntegrityReport, LineCommit, ObjectId,
+    RepositoryPath, TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 use domain::secrets::SecretValue;
 
@@ -124,13 +124,27 @@ pub trait SiteRepository {
 
     /// Fetches `branches` from `source` into remote-tracking references only, and returns the
     /// remote's commit for each, or `None` when the remote has no such branch. Asks
-    /// `credentials` for a token only if the remote requires one.
+    /// `credentials` for a token only if the remote requires one. This ends within about ten minutes whatever
+    /// the remote sends, and sooner when it falls silent.
     ///
     /// # Errors
     ///
-    /// [`GitError::Unreachable`], [`GitError::CredentialsRefused`], [`GitError::Credentials`],
-    /// and [`GitError::Io`].
+    /// [`GitError::Unreachable`], [`GitError::TooSlow`], [`GitError::CredentialsRefused`],
+    /// [`GitError::Credentials`], and [`GitError::Io`].
     fn fetch(
+        &self,
+        source: &RepositorySource,
+        branches: &[BranchName],
+        credentials: &impl RemoteCredentials,
+    ) -> Result<Vec<(BranchName, Option<CommitId>)>, GitError>;
+
+    /// The remote's commit for each of `branches` at `source`, or `None` when the remote has no such branch, as
+    /// [`SiteRepository::fetch`] returns them. Gets none of them, and changes nothing here.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Unreachable`], [`GitError::CredentialsRefused`], and [`GitError::Credentials`].
+    fn remote_heads(
         &self,
         source: &RepositorySource,
         branches: &[BranchName],
@@ -190,6 +204,17 @@ pub trait SiteRepository {
     ///
     /// [`GitError::Io`].
     fn record_verified(&self, record: &VerifiedRecord) -> Result<(), GitError>;
+
+    /// Whether [`SiteRepositories::clone_from`] made this repository and [`Self::finish`] was not called since. Its
+    /// branches are not where the remote's are then, however often the program was ended meanwhile.
+    fn unfinished(&self) -> bool;
+
+    /// Notes that the branches of the remote were brought here.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Io`].
+    fn finish(&self) -> Result<(), GitError>;
 
     /// Moves every branch in `moves` in one transaction: all of them or none (FR-007). A branch
     /// that is no longer at its `from` commit fails the whole transaction.
@@ -283,12 +308,14 @@ pub trait SiteRepository {
 
     /// The commits of `tip`'s own line, oldest first: the commit its first parents lead back to,
     /// and so on to `tip`. A merged branch is not part of it (specs/015-redirects research R3).
+    /// If `known` is one of them, only it and those after it, and no earlier commit is read
+    /// (specs/039-live-content-updates research R4).
     ///
     /// # Errors
     ///
     /// [`GitError::Damaged`] when a commit of it is missing, as in a shallow clone, or cannot be
     /// read.
-    fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError>;
+    fn line(&self, tip: &CommitId, known: Option<&CommitId>) -> Result<Vec<LineCommit>, GitError>;
 
     /// The files under `under`, which names files or folders, whose bytes differ between `before`
     /// and `commit`, sorted by path; every file under `under` when `before` is `None`. Links and
@@ -304,6 +331,18 @@ pub trait SiteRepository {
         before: Option<&CommitId>,
         under: &[RepositoryPath],
     ) -> Result<Vec<FileChange>, GitError>;
+
+    /// What identifies the file or folder at each of `paths` in `commit`, with everything in it; `None` for one that
+    /// is not there. Two that are equal have the same id, in whichever commit.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Damaged`] when the commit or a tree cannot be read.
+    fn objects(
+        &self,
+        commit: &CommitId,
+        paths: &[RepositoryPath],
+    ) -> Result<Vec<Option<ObjectId>>, GitError>;
 
     /// The bytes of a file that [`SiteRepository::changed_files`] named. One larger than `limit`
     /// is refused before it is read.

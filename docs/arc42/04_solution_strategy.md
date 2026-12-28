@@ -6,7 +6,7 @@ WhisperCMS is architected as a **content engine**, not a framework.
 Its workspace is layered as concentric circles, each a crate or group of crates, with source-code dependencies pointing inward only:
 - **`domain`** — entities, value objects, and domain rules; pure, with no I/O, async runtime, framework, or storage-engine crates.
 - **`application`** — use cases, plus the ports (traits) they need from the outside world, such as `SiteRepository`, `IndexStore`, `Sandbox`, and `Metrics`.
-- **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-http`, and later `adapter-ops` and `adapter-models`, features 57 and 68), each implementing ports from `application`. Adapters never depend on each other. Stateful runtime services — the extension host, the template engine, and the agent runtime — are **runtime adapters** implementing application ports; the model gateway (`adapter-models`) and the policy engine are outbound adapters. The event bus stays in the core: typed events, request phases, and dispatch order are pure rules in `domain`, and `EventBus` in `application` runs the handlers through the `Sandbox` port (AD-081).
+- **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-http`, `adapter-ops`, and later `adapter-models`, feature 68), each implementing ports from `application`. Adapters never depend on each other. Stateful runtime services — the extension host, the template engine, and the agent runtime — are **runtime adapters** implementing application ports; the model gateway (`adapter-models`) and the policy engine are outbound adapters. The event bus stays in the core: typed events, request phases, and dispatch order are pure rules in `domain`, and `EventBus` in `application` runs the handlers through the `Sandbox` port (AD-081).
 - **Binaries** — composition roots, the only place where concrete adapters are chosen and wired together (server, admin clients, CLI).
 - **`testkit`** — in-memory fakes of the ports and their conformance suites, used by other crates only as a dev-dependency (AD-035).
 
@@ -92,7 +92,7 @@ Each store is owned by one adapter crate and reached only through ports, so the 
 
 **Key property:** Plugins and themes interact only via the event bus — no direct access to core or filesystem.
 
-**Updates:** a pulled commit that changes only content is re-ingested by the running instance; a commit that changes configuration, extensions, or policies is applied by starting a new instance on that commit and switching traffic once it is ready (blue-green).
+**Updates:** a verified commit that changes only content is taken up by the running instance, as a whole and between two requests (AD-160, AD-161). One that changes configuration, extensions, or policies waits for a restart; with feature 40 it is applied by starting a new instance on that commit and switching traffic once it is ready (blue-green).
 
 ### **Admin Client Runtime**
 1. Initialize or connect to a local Git repo.

@@ -14,6 +14,7 @@ use application::serving::FoundItem;
 use domain::feed::FeedFormat;
 use domain::policy::ExtensionId;
 use domain::proposal::{AddedHeader, Detour, MenuProposal, WidgetProposal};
+use domain::repository::CommitId;
 
 use super::Gate;
 
@@ -271,7 +272,7 @@ impl RequestPhases for FakeRequestPhases {
         self.finalized.notify_all();
     }
 
-    fn closing(&self) {
+    fn closing(&self, _: &CommitId, _: &impl Reading) {
         self.lock().push(Driven::Closing);
     }
 }

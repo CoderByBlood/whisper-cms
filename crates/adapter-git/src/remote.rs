@@ -5,8 +5,11 @@
 //! written into a URL, the repository's configuration, or a credential helper.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use application::repository::{GitError, RemoteCredentials};
 use domain::configuration::{BranchName, RepositorySource};
@@ -59,28 +62,38 @@ fn url(source: &RepositorySource) -> Result<gix::Url, String> {
     .map_err(text)
 }
 
-/// Fetches `refspecs` from `source` into `clone` and returns the remote's references and how
-/// they matched.
-fn fetch_refspecs(
+/// What is asked of a remote.
+#[derive(Clone, Copy)]
+enum Ask {
+    /// Which commits its branches have.
+    Heads,
+    /// The same, and all objects of these commits, in this time.
+    Objects(Duration),
+}
+
+/// Asks `source` for the references that match `refspecs`, and returns the remote's and how they matched. With
+/// [`Ask::Objects`], it fetches them into `clone`.
+fn ask(
     clone: &GixRepository,
     source: &RepositorySource,
-    refspecs: &[String],
+    (refspecs, ask): (&[String], Ask),
     credentials: &impl RemoteCredentials,
 ) -> Result<gix::remote::fetch::RefMap, GitError> {
     let asked = Asked::default();
+    let late = Arc::new(AtomicBool::new(false));
     let repository = &clone.repository;
     let fetched = url(source).and_then(|url| {
-        let transport = clone.options.trusted.clone().and_then(|pem| {
-            repository
-                .transport_options(url.to_bstring().as_bstr(), None)
-                .ok()
-                .flatten()
-                .and_then(|options| options.downcast::<http::Options>().ok())
-                .map(|mut options| {
-                    options.backend = Some(Arc::new(Mutex::new(trusting(pem))));
-                    options
-                })
-        });
+        // A local path has none.
+        let transport = repository
+            .transport_options(url.to_bstring().as_bstr(), None)
+            .ok()
+            .flatten()
+            .and_then(|options| options.downcast::<http::Options>().ok())
+            .map(|mut options| {
+                let (pem, silent) = (clone.options.trusted.clone(), clone.options.patience.silent);
+                options.backend = Some(Arc::new(Mutex::new(client(pem, silent))));
+                options
+            });
         repository
             .remote_at(url)
             .map_err(text)
@@ -100,46 +113,67 @@ fn fetch_refspecs(
                             Some(options) => connection.with_transport_options(options),
                             None => connection,
                         };
-                        connection
-                            .prepare_fetch(
-                                gix::progress::Discard,
-                                gix::remote::ref_map::Options::default(),
-                            )
-                            .and_then(|prepared| {
-                                prepared.receive(gix::progress::Discard, &AtomicBool::new(false))
-                            })
-                            .map(|outcome| outcome.ref_map)
-                            .map_err(text)
+                        let options = gix::remote::ref_map::Options::default();
+                        match ask {
+                            Ask::Heads => { connection.ref_map(gix::progress::Discard, options) }
+                                .map(|(ref_map, _)| ref_map)
+                                .map_err(text),
+                            Ask::Objects(limit) => within(limit, &late, |late| {
+                                { connection.prepare_fetch(gix::progress::Discard, options) }
+                                    .and_then(|prepared| {
+                                        prepared.receive(gix::progress::Discard, late)
+                                    })
+                                    .map(|outcome| outcome.ref_map)
+                                    .map_err(text)
+                            }),
+                        }
                     })
             })
     });
     fetched.map_err(|reason| {
-        asked.failure.take().unwrap_or_else(|| {
-            if asked.erased.get() || (asked.requested.get() && !asked.given.get()) {
+        let address = address(source);
+        asked.failure.take().unwrap_or_else(|| match ask {
+            _ if asked.erased.get() || (asked.requested.get() && !asked.given.get()) => {
                 GitError::CredentialsRefused {
-                    address: address(source),
+                    address,
                     token_stored: asked.given.get(),
                 }
-            } else {
-                GitError::Unreachable {
-                    address: address(source),
-                    reason,
-                }
             }
+            Ask::Objects(limit) if late.load(Ordering::Relaxed) => {
+                GitError::TooSlow { address, limit }
+            }
+            _ => GitError::Unreachable { address, reason },
         })
     })
 }
 
-/// The `reqwest` options that trust the PEM root certificate `pem` as well as the platform's.
-fn trusting(pem: Arc<[u8]>) -> http::reqwest::Options {
+/// Does `work`, which ends early once the flag it gets is set. That is `late`, and is set after `limit`.
+fn within<T>(limit: Duration, late: &Arc<AtomicBool>, work: impl FnOnce(&AtomicBool) -> T) -> T {
+    let (working, done) = channel::<()>();
+    let flag = Arc::clone(late);
+    thread::spawn(move || {
+        // It hears nothing until the other end is gone, as the work is done.
+        if done.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+            flag.store(true, Ordering::Relaxed);
+        }
+    });
+    let result = work(late);
+    drop(working);
+    result
+}
+
+/// The `reqwest` options that give up a server that sends nothing for as long as `silent`, and that trust the PEM root
+/// certificate `pem`, if there is one, as well as the platform's.
+fn client(pem: Option<Arc<[u8]>>, silent: Duration) -> http::reqwest::Options {
     http::reqwest::Options {
         configure_client: Some(Box::new(
             move |builder: reqwest::blocking::ClientBuilder| -> gix::Result<_> {
-                Ok(builder.tls_certs_merge(
-                    reqwest::Certificate::from_pem_bundle(&pem).unwrap_or_default(),
-                ))
+                let certificates =
+                    { pem.iter() }.flat_map(|pem| reqwest::Certificate::from_pem_bundle(pem));
+                Ok({ builder.timeout(silent) }.tls_certs_merge(certificates.flatten()))
             },
         )),
+        // With one, no redirect would be followed.
         configure_request: None,
     }
 }
@@ -180,6 +214,29 @@ fn tracking(branch: &str) -> String {
     format!("refs/remotes/origin/{branch}")
 }
 
+/// What gets `branches` into their remote-tracking references.
+fn refspecs(branches: &[BranchName]) -> Vec<String> {
+    let names = branches.iter().map(BranchName::as_str);
+    names
+        .map(|name| format!("+refs/heads/{name}:{}", tracking(name)))
+        .collect()
+}
+
+/// The commit of each of `branches` in `ref_map`, `None` when the remote lacks it.
+fn commits(
+    branches: &[BranchName],
+    ref_map: &gix::remote::fetch::RefMap,
+) -> Vec<(BranchName, Option<CommitId>)> {
+    let commit = |branch: &BranchName| {
+        let name = format!("refs/heads/{}", branch.as_str());
+        let mut references = ref_map.remote_refs.iter().map(Ref::unpack);
+        let found = references.find(|(found, _, _)| *found == name.as_bytes());
+        let commit = found.and_then(|(_, target, peeled)| peeled.or(target));
+        (branch.clone(), commit.map(commit_id))
+    };
+    branches.iter().map(commit).collect()
+}
+
 /// Fetches `branches` from `source` into their remote-tracking references, and returns each
 /// branch's remote commit, `None` when the remote lacks it. Local branches are not moved.
 pub fn fetch(
@@ -188,36 +245,24 @@ pub fn fetch(
     branches: &[BranchName],
     credentials: &impl RemoteCredentials,
 ) -> Result<Vec<(BranchName, Option<CommitId>)>, GitError> {
-    let refspecs: Vec<String> = branches
-        .iter()
-        .map(|branch| {
-            format!(
-                "+refs/heads/{0}:{1}",
-                branch.as_str(),
-                tracking(branch.as_str())
-            )
-        })
-        .collect();
     let names = branches.iter().map(|branch| tracking(branch.as_str()));
+    let objects = Ask::Objects(clone.options.patience.whole);
     references::changing(clone, names, || {
-        fetch_refspecs(clone, source, &refspecs, credentials)
+        ask(clone, source, (&refspecs(branches), objects), credentials)
     })
-    .map(|ref_map| {
-        branches
-            .iter()
-            .map(|branch| {
-                let name = format!("refs/heads/{}", branch.as_str());
-                let commit = ref_map
-                    .remote_refs
-                    .iter()
-                    .map(Ref::unpack)
-                    .find(|(found, _, _)| *found == name.as_bytes())
-                    .and_then(|(_, target, peeled)| peeled.or(target))
-                    .map(commit_id);
-                (branch.clone(), commit)
-            })
-            .collect()
-    })
+    .map(|ref_map| commits(branches, &ref_map))
+}
+
+/// Each of `branches` with its commit at `source`, as [`fetch`] returns them. Gets none of them.
+pub fn heads(
+    clone: &GixRepository,
+    source: &RepositorySource,
+    branches: &[BranchName],
+    credentials: &impl RemoteCredentials,
+) -> Result<Vec<(BranchName, Option<CommitId>)>, GitError> {
+    let refspecs = refspecs(branches);
+    { ask(clone, source, (&refspecs, Ask::Heads), credentials) }
+        .map(|ref_map| commits(branches, &ref_map))
 }
 
 /// Fetches the remote's default branch into the new, empty `clone`, creates the local branch at
@@ -232,7 +277,9 @@ pub fn clone_into(
     let missing = || GitError::TrustedCommitMissing {
         commit: trusted.clone(),
     };
-    fetch_refspecs(clone, source, &["HEAD".to_owned()], credentials).and_then(|ref_map| {
+    // The first one can be large, and somebody waits for it.
+    let head = (&["HEAD".to_owned()][..], Ask::Objects(Duration::MAX));
+    ask(clone, source, head, credentials).and_then(|ref_map| {
         let head = ref_map
             .remote_refs
             .iter()

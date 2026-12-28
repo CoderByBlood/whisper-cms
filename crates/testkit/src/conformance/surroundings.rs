@@ -4,11 +4,14 @@
 use std::collections::BTreeMap;
 
 use application::extensions::{Call, Invocation, LookupRefusal, RouteCall, Surroundings};
+use domain::address::Address;
+use domain::content::{ContentChange, ContentKind};
 use domain::extension::{
     Access, Capability, Ending, EntryPoint, Event, HostCall, InvocationLimits, Need,
 };
 use domain::plugin_event::EmitRefusal;
 use domain::proposal::ProposalRefusal;
+use domain::repository::CommitId;
 use domain::service::CallRefusal;
 use domain::theme::{AnswerLimits, LookupLimits};
 
@@ -121,6 +124,8 @@ pub struct RouteSample {
     pub module: Vec<u8>,
     /// Where the host calls it.
     pub entry: EntryPoint,
+    /// The event that it handles, if that is not one of a request.
+    pub event: Option<Event>,
     /// Whether it may read content.
     pub granted: bool,
     /// What it must give. The work is the least that it must do; the reason of a fault is a part
@@ -137,7 +142,8 @@ impl RouteSample {
             EntryPoint::Route => Call::route(route(), &limits),
             EntryPoint::Endpoint => super::answering::asked(),
             EntryPoint::Event => {
-                let event = Event::request("GET", "/a/", None, None, &[]);
+                let request = || Event::request("GET", "/a/", None, None, &[]);
+                let event = self.event.clone().unwrap_or_else(request);
                 Call::event(event, limits.work, limits.time)
             }
             _ => Call::start(&limits),
@@ -249,7 +255,17 @@ pub fn route_samples() -> Vec<RouteSample> {
     .concat()
 }
 
-/// Handlers of plugins that look for content: when an event of a request is handled, and at an endpoint.
+/// Events of the server, whose handlers may look for content as those of a request may.
+fn system_events() -> impl Iterator<Item = Event> {
+    let commit = CommitId::parse(&"a".repeat(40)).ok();
+    let address = Address::home();
+    let changed = Event::changed(&[ContentChange::published(ContentKind::Page, address)]);
+    let system = commit.map(|commit| [Event::started(&commit), Event::stopping(&commit)]);
+    system.into_iter().flatten().chain(changed)
+}
+
+/// Handlers of plugins that look for content: when an event of a request or of the server is handled, and at an
+/// endpoint.
 fn plugins() -> Vec<RouteSample> {
     let end = Invocation::ended(Ending::Completed);
     let size = |text: &str| i32::try_from(text.len()).unwrap_or_default();
@@ -271,11 +287,12 @@ fn plugins() -> Vec<RouteSample> {
     );
     let denied = gives("find", &[0, 0], -2) + &gives("read", &[0, 0], -2);
     let wrong = gives("find", &[100, 8], 0);
-    let samples = |entry: EntryPoint| {
+    let samples = |(entry, event): (EntryPoint, Option<Event>)| {
         let sample = |name: &'static str, body: &str, expected: Invocation| RouteSample {
             name,
             module: module(entry, 1, body),
             entry,
+            event: event.clone(),
             granted: true,
             expected,
         };
@@ -307,9 +324,11 @@ fn plugins() -> Vec<RouteSample> {
             sample("asks what is no lookup for a plugin", &wrong, fault),
         ]
     };
-    [EntryPoint::Event, EntryPoint::Endpoint]
-        .map(samples)
-        .concat()
+    let of_requests = [EntryPoint::Event, EntryPoint::Endpoint].map(|entry| (entry, None));
+    let of_server = system_events().map(|event| (EntryPoint::Event, Some(event)));
+    { of_requests.into_iter().chain(of_server) }
+        .flat_map(samples)
+        .collect()
 }
 
 /// A sample in a route, with a memory of one page.
@@ -318,6 +337,7 @@ fn sample(name: &'static str, body: &str, expected: Invocation) -> RouteSample {
         name,
         module: module(EntryPoint::Route, 1, body),
         entry: EntryPoint::Route,
+        event: None,
         granted: true,
         expected,
     }

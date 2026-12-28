@@ -13,10 +13,10 @@ use application::extensions::{
 };
 use application::proposals::Made;
 use application::serving::FoundItem;
-use domain::content::ContentKind;
+use domain::address::Address;
+use domain::content::{ContentChange, ContentKind};
 use domain::extension::{Capability, Ending, EventName, Need, PluginOrder};
 use domain::policy::{Grants, PolicySet};
-use domain::repository::CommitId;
 use testkit::fakes::{
     FakeExtensionStates, FakeInsertionMarkup, FakeKeptSnippets, FakeMetrics, FakePackageFiles,
     FakeSandbox, proposing,
@@ -24,6 +24,7 @@ use testkit::fakes::{
 use testkit::packages::{Package, modules};
 
 use crate::support::packages::{Shop, extension, module, policy, signed};
+use testkit::fakes::served_commit;
 
 /// A plugin `id` that subscribes to `events`, and requests `observe-requests` as `need` says.
 fn plugin(id: &str, events: &[&str], need: Need) -> Package {
@@ -36,10 +37,15 @@ fn plugin(id: &str, events: &[&str], need: Need) -> Package {
 
 /// A policy that grants `log` to every extension, and `observe-requests` to those of `observing`.
 fn grants(all: &[&str], observing: &[&str]) -> PolicySet {
+    granting(all, observing, Capability::ObserveRequests)
+}
+
+/// The same, with `capability` granted to those of `some`.
+fn granting(all: &[&str], some: &[&str], capability: Capability) -> PolicySet {
     let grants = all.iter().map(|id| {
         let mut capabilities = vec![Capability::Log];
-        if observing.contains(id) {
-            capabilities.push(Capability::ObserveRequests);
+        if some.contains(id) {
+            capabilities.push(capability);
         }
         Grants::new(extension(id), capabilities).unwrap()
     });
@@ -145,7 +151,6 @@ fn bus(found: LoadedExtensions<Vec<u8>>) -> Bus {
         FakeExtensionStates::default(),
         FakeMetrics::default(),
         found,
-        CommitId::parse(&"ab".repeat(20)).unwrap(),
         proposing("https://example.com/", None).unwrap(),
     )
 }
@@ -287,9 +292,9 @@ fn content_is_resolved_only_for_a_found_item() {
 #[test]
 fn the_system_events_carry_the_commit_with_the_limits_of_an_invocation() {
     let bus = bus(site());
-    bus.started();
+    bus.started(&served_commit(), &NoReading);
     // Told that the server closes, it stops.
-    bus.closing();
+    bus.closing(&served_commit(), &NoReading);
     let limits = (20_000_000, Duration::from_millis(100));
     let ran: Vec<_> = ran(&bus)
         .into_iter()
@@ -334,8 +339,8 @@ fn without_subscriptions_nothing_is_gathered_or_run() {
         &NoReading,
     );
     bus.finalize(bus.apply(answered, Made::Other).0, SENT);
-    bus.started();
-    bus.closing();
+    bus.started(&served_commit(), &NoReading);
+    bus.closing(&served_commit(), &NoReading);
     assert!(!asked.get());
     assert_eq!(bus.sandbox().runs().len(), 0);
     assert_eq!(bus.metrics().recorded().len(), 0);
@@ -432,7 +437,6 @@ fn ending_bus(found: LoadedExtensions<Vec<u8>>, ending: &[(&str, Ending)]) -> Bu
         FakeExtensionStates::default(),
         FakeMetrics::default(),
         found,
-        CommitId::parse(&"ab".repeat(20)).unwrap(),
         proposing("https://example.com/", None).unwrap(),
     )
 }
@@ -526,11 +530,52 @@ fn an_extension_in_quarantine_is_not_told_that_the_server_stops() {
     };
     let bus = ending_bus(found, &[("acme/x", fault)]);
     for _ in 0..5 {
-        bus.started();
+        bus.started(&served_commit(), &NoReading);
     }
-    bus.closing();
+    bus.closing(&served_commit(), &NoReading);
     assert_eq!(bus.sandbox().runs().len(), 5);
     assert_eq!(counted(&bus, "quarantined"), 1.0);
+}
+
+/// specs/039-live-content-updates contracts/host-interface.md: all parts go to a plugin one after the other, outside a
+/// request, and only to one that may follow content.
+#[test]
+fn changed_content_is_told_in_parts_to_whom_it_is_granted() {
+    let ids = ["acme/a", "acme/b", "acme/c"];
+    let follower = |id| {
+        plugin(id, &["content.changed"], Need::Optional)
+            .manifest_with("\"^0.3\"", "\"^0.3.16\"")
+            .requesting(Capability::FollowContent, Need::Optional)
+    };
+    let packages = ids.map(|id| (id, follower(id)));
+    let changes: Vec<_> = (0..60)
+        .map(|number| Address::new([format!("p{number}")]).unwrap())
+        .map(|address| ContentChange::published(ContentKind::Page, address))
+        .collect();
+    let told = |granted: &[&str]| {
+        let bus = bus(load(
+            &packages,
+            &granting(&ids, granted, Capability::FollowContent),
+        ));
+        let parts = [
+            bus.changed(&changes, &NoReading),
+            bus.changed(&[], &NoReading),
+        ];
+        (parts, ran(&bus))
+    };
+    let limits = (20_000_000, Duration::from_millis(100));
+    let (parts, runs) = told(&["acme/a", "acme/c"]);
+    assert_eq!(parts, [2, 0]);
+    let runs: Vec<_> = { runs.iter() }
+        .map(|(id, event, work, time)| (id.as_str(), event.as_str(), (*work, *time)))
+        .collect();
+    let one = |id| (id, "content.changed", limits);
+    assert_eq!(
+        runs,
+        [one("acme/a"), one("acme/c"), one("acme/a"), one("acme/c")]
+    );
+    // Nobody hears of them.
+    assert_eq!(told(&[]), ([0, 0], vec![]));
 }
 
 #[test]
@@ -566,7 +611,6 @@ fn the_handlers_of_a_request_have_a_second_by_the_clock_together() {
         FakeExtensionStates::default(),
         FakeMetrics::default(),
         site(),
-        CommitId::parse(&"ab".repeat(20)).unwrap(),
         proposing("https://example.com/", None).unwrap(),
     );
     for _ in 0..2 {

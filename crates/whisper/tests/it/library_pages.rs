@@ -126,7 +126,7 @@ fn a_medium_of_a_service_is_shown_wherever_a_local_one_could_be() {
     has(&text(&rendered.stdout), &body());
 
     theme(&site, CLOUD);
-    let page = Serving::start(&site, &[]).get("/2025/12/02/race/").text();
+    let page = Serving::pulled(&site, &[]).get("/2025/12/02/race/").text();
     has(&page, &body());
     has(&page, &[featured]);
     let gallery = format!(
@@ -152,7 +152,7 @@ fn without_a_usable_provider_there_are_only_the_words() {
     name(&site, &[("photos", CLOUD, "regatta")], PLAYS);
     theme(&site, CLOUD);
     let check = |why: &str| {
-        let server = Serving::start(&site, &[]);
+        let server = Serving::pulled(&site, &[]);
         let page = server.get("/2025/12/02/race/");
         assert_eq!(page.status, 200);
         let page = page.text();
@@ -203,7 +203,7 @@ fn two_hundred_items_outlive_their_provider() {
     commit_texts(&site, &posts.collect::<Vec<_>>());
     name(&site, &[("photos", CLOUD, "regatta")], "");
     let check = |shown: bool| {
-        let server = Serving::start(&site, &[]);
+        let server = Serving::pulled(&site, &[]);
         for n in 300..500 {
             let page = server.get(&format!("/2025/12/01/p{n}/"));
             assert_eq!(page.status, 200, "{n}");
@@ -254,7 +254,7 @@ fn a_source_moves_to_another_service_without_a_change_of_content() {
     );
     let page = |sources: &[(&str, &str, &str)]| {
         name(&site, sources, "");
-        Serving::start(&site, &[]).get("/2025/12/01/all/").text()
+        Serving::pulled(&site, &[]).get("/2025/12/01/all/").text()
     };
     let old = ("old-photos", CLOUD, "archive");
     let sounds = ("sounds", "acme/sound", "regatta");

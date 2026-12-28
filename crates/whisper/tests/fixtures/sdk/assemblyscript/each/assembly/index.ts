@@ -1,4 +1,4 @@
-// Logs one value of each event, and what the host cut of it.
+// Logs one value of each event of a request and of the system, and what the host cut of it.
 
 import {
   ContentResolved,

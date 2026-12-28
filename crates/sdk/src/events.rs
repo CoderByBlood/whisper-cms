@@ -240,6 +240,66 @@ pub struct SystemStopping {
     pub cut: Vec<String>,
 }
 
+/// `content.changed`: visitors find published content different from before. It names nothing that they cannot see.
+///
+/// ```
+/// use whispercms::{Change, ContentChanged, Event};
+///
+/// let data = br#"{"changes":[{"change":"changed","kind":"page","address":"/about/","former":"/us/"}],"part":1,"parts":1}"#;
+/// let changed = ContentChanged::from_json(data)?;
+/// let [about] = &changed.changes[..] else { panic!("one") };
+/// assert_eq!((about.change, about.address.as_str()), (Change::Changed, "/about/"));
+/// assert_eq!(about.former.as_deref(), Some("/us/"));
+/// # Ok::<(), whispercms::ReadError>(())
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ContentChanged {
+    /// The items that are different, by kind and then by address: at most 50, as there are more parts for more.
+    pub changes: Vec<ContentChange>,
+    /// Which part of what was found different at once this is, from 1. A handler gets them one after the other.
+    pub part: u64,
+    /// How many parts there are.
+    pub parts: u64,
+}
+
+/// An item of [`ContentChanged`].
+///
+/// ```
+/// use whispercms::{Change, ContentChange};
+///
+/// let new = ContentChange { kind: "post".to_owned(), address: "/new/".to_owned(), ..ContentChange::default() };
+/// assert_eq!((new.change, new.former), (Change::Published, None));
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ContentChange {
+    /// What became of it.
+    pub change: Change,
+    /// `post`, `page`, or the name of a declared type.
+    pub kind: String,
+    /// Where it is, or was if it was removed.
+    pub address: String,
+    /// Where it was before, if a changed item is at another address now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub former: Option<String>,
+}
+
+/// What became of an item of published content.
+///
+/// ```
+/// assert_ne!(whispercms::Change::Published, whispercms::Change::Removed);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Change {
+    /// Visitors find it, and did not before.
+    #[default]
+    Published,
+    /// Something of it is different, or where it is.
+    Changed,
+    /// Visitors do not find it any more.
+    Removed,
+}
+
 impl RequestReceived {
     /// A request as the host would send it for `GET path`, without a query or headers, for tests.
     ///
@@ -324,6 +384,13 @@ impl Object {
         }
     }
 
+    /// The changes, each an object.
+    fn changes(&self) -> Result<Vec<ContentChange>, ReadError> {
+        let changes = self.value("changes")?.as_array();
+        let changes = changes.ok_or_else(|| malformed("changes", "is not a list"))?;
+        changes.iter().map(change).collect()
+    }
+
     /// What was cut, which system events do not have.
     fn cut(&self) -> Result<Vec<String>, ReadError> {
         let Some(value) = self.0.get("cut") else {
@@ -360,6 +427,27 @@ fn text(name: &str, value: &Value) -> Result<String, ReadError> {
         .ok_or_else(|| malformed(name, "is not text"))
 }
 
+/// The change that `value` tells.
+fn change(value: &Value) -> Result<ContentChange, ReadError> {
+    let Value::Object(told) = value else {
+        return Err(malformed("changes", "has what is not an object"));
+    };
+    let told = Object(told.clone());
+    let change = told.value("change")?;
+    let change = Change::deserialize(change);
+    Ok(ContentChange {
+        change: change.or(Err(malformed(
+            "change",
+            "is not what can become of an item",
+        )))?,
+        kind: told.text("kind")?,
+        address: told.text("address")?,
+        former: { told.0.get("former") }
+            .map(|former| text("former", former))
+            .transpose()?,
+    })
+}
+
 fn malformed(name: &str, what: &str) -> ReadError {
     ReadError::Malformed {
         reason: format!("{name} {what}"),
@@ -379,6 +467,7 @@ impl sealed::Sealed for ResponseAnswering {}
 impl sealed::Sealed for ResponseSent {}
 impl sealed::Sealed for SystemStarted {}
 impl sealed::Sealed for SystemStopping {}
+impl sealed::Sealed for ContentChanged {}
 
 impl Event for RequestReceived {
     const NAME: &'static str = "request.received";
@@ -507,6 +596,24 @@ impl Event for SystemStopping {
         Ok(Self {
             commit: object.text("commit")?,
             cut: object.cut()?,
+        })
+    }
+
+    fn to_json(&self) -> Vec<u8> {
+        json(self)
+    }
+}
+
+impl Event for ContentChanged {
+    const NAME: &'static str = "content.changed";
+    const NUMBER: i32 = 10;
+
+    fn from_json(data: &[u8]) -> Result<Self, ReadError> {
+        let object = Object::parse(data)?;
+        Ok(Self {
+            changes: object.changes()?,
+            part: object.number("part")?,
+            parts: object.number("parts")?,
         })
     }
 

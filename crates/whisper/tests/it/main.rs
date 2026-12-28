@@ -85,6 +85,10 @@ mod components;
 mod components_docs;
 mod components_timing;
 #[cfg(debug_assertions)]
+mod content_changed;
+#[cfg(debug_assertions)]
+mod content_changed_sdk;
+#[cfg(debug_assertions)]
 mod content_list;
 #[cfg(debug_assertions)]
 mod content_render;
@@ -151,6 +155,8 @@ mod feeds_settings;
 mod feeds_theme;
 mod feeds_timing;
 #[cfg(debug_assertions)]
+mod follows_docs;
+#[cfg(debug_assertions)]
 mod front_page;
 #[cfg(debug_assertions)]
 mod gallery_pages;
@@ -176,6 +182,25 @@ mod library;
 mod library_command;
 #[cfg(debug_assertions)]
 mod library_pages;
+#[cfg(debug_assertions)]
+mod live;
+#[cfg(debug_assertions)]
+mod live_configuration;
+#[cfg(debug_assertions)]
+mod live_docs;
+mod live_interrupt;
+#[cfg(debug_assertions)]
+mod live_invalid;
+mod live_notice;
+#[cfg(debug_assertions)]
+mod live_refused;
+#[cfg(debug_assertions)]
+mod live_remote;
+#[cfg(debug_assertions)]
+mod live_reports;
+mod live_timing;
+#[path = "support/living.rs"]
+mod living;
 #[cfg(debug_assertions)]
 mod media_docs;
 #[cfg(debug_assertions)]
@@ -260,6 +285,7 @@ mod pull;
 mod pull_signers;
 #[cfg(debug_assertions)]
 mod random_feeds;
+mod random_notices_timing;
 #[cfg(debug_assertions)]
 mod rebuild_index;
 #[cfg(debug_assertions)]

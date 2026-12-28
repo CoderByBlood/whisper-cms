@@ -9,13 +9,21 @@ use crate::site_repository;
 use std::fs;
 use std::path::PathBuf;
 
+use adapter_config::{DocumentFrontMatter, TomlFiles};
+use adapter_git::GixRepositories;
 use adapter_index::SiteIndex;
+use adapter_markup::Markdown;
+use application::configuration::load_site;
+use application::content::{Formats, SiteRules};
 use application::index::{
-    ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexSnapshot, IndexStore, IndexedItem,
-    IndexedTerm, StoredContent, snapshot,
+    CommitContent, ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexSnapshot, IndexStore,
+    IndexedItem, IndexedTerm, StoredContent, index_commit, snapshot, update,
 };
+use application::repository::{SiteRepositories, SiteRepository};
+use domain::configuration::BranchName;
 use domain::redirect::StoredRedirect;
 use site_repository::{ONE, Site, assert_status, site_toml};
+use testkit::fakes::FakeMetrics;
 
 /// The status lines of the dated item `index`, every status in turn: a draft without a date,
 /// published, published and sticky, scheduled, private, and scheduled and sticky, each dated but
@@ -375,4 +383,78 @@ fn every_starting_state_rebuilds_to_the_same_index() {
         ),
         expected
     );
+}
+
+/// Updates the index of `site` to its last commit, and checks that it is what a rebuild of that commit gives, in a new
+/// folder called `name`: every answer to every query, the state of each record, and the former addresses. Gives how
+/// many records were written, and whether all was built again.
+fn updated(site: &Site, name: &str) -> (u64, bool) {
+    let top = site.work.join("site").join("repository");
+    let metrics = FakeMetrics::default();
+    let (configuration, _) = load_site(&TomlFiles, &metrics, &top).unwrap();
+    let repository = GixRepositories::default().open(&top).unwrap().unwrap();
+    let main = BranchName::new("main").unwrap();
+    let commit = repository.head(&main).unwrap().unwrap();
+    let content = CommitContent::new(&repository, commit);
+    let formats = Formats {
+        front_matter: &DocumentFrontMatter,
+        markup: &Markdown,
+    };
+    let rules = SiteRules::of(&configuration);
+    let index = SiteIndex::new(folder(site));
+    let served = index.open().unwrap();
+    let stores = (&index, &served);
+    let updated = update(&content, &TomlFiles, formats, stores, &metrics, rules, None).unwrap();
+    index.tidy().unwrap();
+    let whole = SiteIndex::new(site.work.join(name));
+    index_commit(&content, &TomlFiles, formats, &whole, &metrics, rules, None).unwrap();
+    let (there, whole) = (index.open().unwrap(), whole.open().unwrap());
+    assert_eq!(snapshot(&there).unwrap(), snapshot(&whole).unwrap());
+    assert_eq!(there.states().unwrap(), whole.states().unwrap());
+    assert_eq!(there.former().unwrap(), whole.former().unwrap());
+    (updated.written, updated.rebuilt)
+}
+
+#[test]
+fn an_updated_index_is_that_of_a_rebuild() {
+    let site = Site::new(ONE);
+    let mut files = content(40, MOVED);
+    commit(&site, &files);
+    rebuild(&site);
+    // Nothing differs.
+    commit(&site, &files);
+    assert_eq!(updated(&site, "same"), (0, false));
+    let text = |files: &mut Vec<(String, Vec<u8>)>, path: &str, text: Vec<u8>| {
+        files.retain(|(each, _)| each != path);
+        if !text.is_empty() {
+            files.push((path.to_owned(), text));
+        }
+    };
+    // A post that is another, one that is gone, a new one, a recipe with other fields, and a page above others.
+    text(&mut files, "content/posts/1/p1.md", post(2));
+    text(&mut files, "content/posts/0/p2.md", Vec::new());
+    text(&mut files, "content/posts/0/new.md", post(8));
+    text(&mut files, "content/recipes/r1.md", recipe(4));
+    let private = "status: private\ndate: 2026-02-01T00:00:00Z";
+    text(
+        &mut files,
+        "content/pages/docs.md",
+        page("Hidden", None, private),
+    );
+    commit(&site, &files);
+    let (written, rebuilt) = updated(&site, "content");
+    assert!(written > 5 && !rebuilt, "{written}, {rebuilt}");
+    // A term with one below it.
+    let renamed = CATEGORIES.replace("name = \"Guides\"", "name = \"Manuals\"");
+    text(
+        &mut files,
+        "content/taxonomies/categories.toml",
+        renamed.into_bytes(),
+    );
+    commit(&site, &files);
+    let (written, _) = updated(&site, "terms");
+    assert!(written > 0);
+    // Other settings build all of it again.
+    commit(&site, &content(20, ""));
+    assert!(updated(&site, "settings").1);
 }

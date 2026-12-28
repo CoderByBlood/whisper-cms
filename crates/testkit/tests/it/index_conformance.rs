@@ -242,6 +242,34 @@ impl BrokenIndex<'_> {
 }
 
 impl ContentIndex for BrokenIndex<'_> {
+    fn states(
+        &self,
+    ) -> Result<
+        std::collections::BTreeMap<application::index::RecordName, application::index::RecordState>,
+        application::index::IndexError,
+    > {
+        self.current().states()
+    }
+
+    fn asked_for(
+        &self,
+        asked: &application::index::Asked,
+    ) -> Result<
+        std::collections::BTreeSet<domain::content::ContentId>,
+        application::index::IndexError,
+    > {
+        self.current().asked_for(asked)
+    }
+
+    fn former(
+        &self,
+    ) -> Result<
+        std::collections::BTreeMap<domain::address::Target, Vec<application::index::FormerAddress>>,
+        application::index::IndexError,
+    > {
+        self.current().former()
+    }
+
     fn build(&self) -> &IndexBuild {
         self.index.build()
     }
@@ -623,6 +651,33 @@ struct BrokenRebuild<'a> {
 }
 
 impl IndexRebuild for BrokenRebuild<'_> {
+    fn put_state(
+        &mut self,
+        name: &application::index::RecordName,
+        state: &application::index::RecordState,
+    ) -> Result<(), application::index::IndexError> {
+        let inner = self.inner.as_mut();
+        inner.map_or(Ok(()), |inner| inner.put_state(name, state))
+    }
+
+    fn put_asked(
+        &mut self,
+        id: &ContentId,
+        asked: &std::collections::BTreeSet<application::index::Asked>,
+    ) -> Result<(), application::index::IndexError> {
+        let inner = self.inner.as_mut();
+        inner.map_or(Ok(()), |inner| inner.put_asked(id, asked))
+    }
+
+    fn put_former(
+        &mut self,
+        target: &domain::address::Target,
+        former: &[application::index::FormerAddress],
+    ) -> Result<(), application::index::IndexError> {
+        let inner = self.inner.as_mut();
+        inner.map_or(Ok(()), |inner| inner.put_former(target, former))
+    }
+
     fn put_pattern(
         &mut self,
         name: &domain::content::PatternName,
@@ -718,6 +773,18 @@ impl Drop for BrokenRebuild<'_> {
 impl<'a> IndexStore for &'a Broken {
     type Index = BrokenIndex<'a>;
     type Rebuild = BrokenRebuild<'a>;
+    type Update = <FakeIndexStore as IndexStore>::Update;
+
+    fn update(
+        &self,
+        types: &domain::content::ContentTypes,
+    ) -> Result<Self::Update, application::index::IndexError> {
+        self.inner.update(types)
+    }
+
+    fn tidy(&self) -> Result<(), application::index::IndexError> {
+        self.inner.tidy()
+    }
 
     fn open(&self) -> Result<BrokenIndex<'a>, IndexError> {
         if self.fault == Fault::ReadersWait && self.rebuilding.get() {
@@ -782,6 +849,7 @@ fn sample_build() -> IndexBuild {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     }
 }
@@ -1024,4 +1092,12 @@ fn random_sites_catch_a_search_that_tells_of_hidden_items() {
         index_search::check_hidden(FakeIndexStore::default, &all_samples(), &zone(), (seed, 5))
     };
     assert!((0..20).map(|seed| sound(seed).unwrap()).sum::<usize>() > 10);
+}
+
+#[test]
+fn a_reader_that_follows_updates_is_found() {
+    let broken = Broken::new(Fault::ReadersFollow);
+    let items = testkit::content::sample_indexed_items();
+    let said = testkit::conformance::index_update::check(|| &broken, &items, &zone()).unwrap_err();
+    assert!(said.contains("a reader keeps the state"), "{said}");
 }

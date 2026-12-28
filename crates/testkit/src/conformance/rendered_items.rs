@@ -198,6 +198,33 @@ pub fn check(items: &impl RenderedItems) -> Result<(), String> {
         .and_then(|few| check_items(items, &few, &ids("many", 34)))
 }
 
+/// Whether a store without `one` starts with the content of `other` and nothing else that `items` keeps, and whether
+/// neither gets what is put into the other afterwards.
+fn starts_again<K: RenderedItems>(items: &K, one: &ContentId, other: &ContentId) -> (bool, bool) {
+    let html = |items: &K, id: &ContentId| {
+        let given = items.get_or_make(id, at(15), || Err(()));
+        given.map_or_default(|(content, _)| content.html.clone())
+    };
+    let post = ContentKind::Post;
+    // At a moment for which nothing is valid, so that all of it is made again.
+    ask(items, one, 9, "one");
+    ask(items, other, 9, "other");
+    let counted = counts(items, post, 9, 1) == Some(1);
+    let prepared = has_menus(items, 9, "former", "former");
+    let next = items.without(&[one.clone()].into());
+    let right = (html(&next, one), html(&next, other)) == (String::new(), "other".to_owned())
+        && counts(&next, post, 15, 2) == Some(2)
+        && has_menus(&next, 15, "new", "new");
+    let kept = (html(items, one), html(items, other)) == ("one".to_owned(), "other".to_owned())
+        && counts(items, post, 15, 2) == Some(1)
+        && has_menus(items, 15, "new", "former");
+    // As a request does that still answers from the former site, and one after it.
+    ask(items, one, 9, "former");
+    ask(&next, other, 9, "new");
+    let apart = (html(&next, one), html(items, other)) == (String::new(), "other".to_owned());
+    (counted && prepared && right, kept && apart)
+}
+
 /// The identities of `count` items.
 fn ids(name: &str, count: usize) -> Vec<ContentId> {
     (0..count)
@@ -242,6 +269,7 @@ fn check_items(
     }
     let counted = keeps_counts(items);
     let (clean, menus, prepared) = keeps_menus(items);
+    let (starts, separate) = starts_again(items, one, other);
     let held = many.iter().filter(|id| keeps(items, id)).count();
     verdict(
         "RenderedItems",
@@ -282,6 +310,14 @@ fn check_items(
             (
                 prepared == 1,
                 "calls at the same time must make the menus once",
+            ),
+            (
+                starts,
+                "a store without some items must start with the content of the others, and nothing else",
+            ),
+            (
+                separate,
+                "neither store may get what is put into the other afterwards",
             ),
         ],
     )

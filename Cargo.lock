@@ -111,6 +111,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "adapter-ops"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "domain",
+ "jiff 1.1.1",
+ "serde",
+ "tempfile",
+ "testkit",
+ "toml",
+]
+
+[[package]]
 name = "adapter-outbound"
 version = "0.1.0"
 dependencies = [
@@ -6337,6 +6350,7 @@ dependencies = [
  "adapter-http",
  "adapter-index",
  "adapter-markup",
+ "adapter-ops",
  "adapter-outbound",
  "adapter-policy",
  "adapter-sandbox",
