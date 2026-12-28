@@ -247,6 +247,8 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
         (&configuration, &[]),
         &environment,
     );
+    // Several of these programs run at the same time on one folder, and each empties this one when it begins.
+    let media = folder.join(format!("media-{}", std::process::id()));
     Ok(ServedSite {
         discovery,
         index,
@@ -254,7 +256,7 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
         components: domain::component::Components::default(),
         library: domain::media::Library::default(),
         about: AboutSite::default(),
-        files: CommitFiles::open(&path, &commit, &folder.join("media")).map_err(text)?,
+        files: CommitFiles::open(&path, &commit, &media).map_err(text)?,
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: &Discarded,
