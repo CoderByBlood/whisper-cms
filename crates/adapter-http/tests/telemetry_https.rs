@@ -8,11 +8,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates};
+use adapter_http::{IngressRules, Instance, Limits, Listening, Server, ServingCertificates};
 use application::certificates::{CertificateUse, Proof};
 use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRules, TrustedProxies};
-use domain::serving_way::{HostName, SiteHosts};
+use domain::serving_way::HostName;
 use jiff::Timestamp;
 use testkit::certificates::TestAuthority;
 use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases};
@@ -36,22 +36,26 @@ fn served(
         ..Limits::default()
     };
     let rules = IngressRules {
-        trusted_proxies: TrustedProxies::new(Vec::new()).unwrap(),
         rate_limit: None,
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("https://secret.example/").unwrap(),
+        additional_hosts: vec![HostName::parse("www.secret.example").unwrap()],
         kept_out: false,
     };
     let answers = Arc::new(FakeAnswers::default());
     let running = std::thread::spawn(move || {
-        server.run(
-            limits,
-            rules,
-            answers,
-            Arc::new(FakeRequestPhases::default()),
-            Timestamp::now,
-            metrics,
-        )
+        server
+            .trusting(TrustedProxies::new(Vec::new()).unwrap())
+            .run(
+                limits,
+                Arc::new(Instance::new(
+                    answers,
+                    Arc::new(FakeRequestPhases::default()),
+                    rules,
+                )),
+                Timestamp::now,
+                metrics,
+            )
     });
     visits(address, plain);
     stopper.stop();
@@ -173,10 +177,6 @@ fn handshakes_protocols_and_closed_connections_are_recorded_and_name_nobody() {
     let listening = Listening::Encrypted {
         listen: "127.0.0.1:0".parse().unwrap(),
         http: Some("127.0.0.1:0".parse().unwrap()),
-        hosts: SiteHosts::new(
-            &BaseAddress::parse("https://secret.example/").unwrap(),
-            vec![HostName::parse("www.secret.example").unwrap()],
-        ),
         certificates: certificates.clone(),
     };
     served(listening, metrics, |address, plain| {

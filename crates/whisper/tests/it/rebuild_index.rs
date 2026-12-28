@@ -3,6 +3,7 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use crate::indexed::{indexes, present, present_folder};
 use crate::process;
 
 use crate::site_repository;
@@ -10,7 +11,6 @@ use crate::site_repository;
 use std::fs;
 use std::process::Output;
 
-use adapter_index::SiteIndex;
 use application::index::{ContentIndex, IndexStore, ancestors};
 use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, TermId, TermPath};
 use process::{command, text};
@@ -64,7 +64,7 @@ fn a_verified_site_is_indexed_and_reported() {
     );
     assert!(report.starts_with(&expected), "{report}");
     assert!(report.ends_with(" s\n"), "{report}");
-    assert!(site.work.join("site/index/meta.json").is_file());
+    assert!(present_folder(&site).join("meta.json").is_file());
     let output = rebuild(&site, &["--format", "json"]);
     assert_status(&output, 0);
     let report = json(&output);
@@ -190,14 +190,14 @@ fn custom_items_are_indexed_counted_and_reported_by_kind() {
         ),
         "{report}"
     );
-    assert!(report.contains("(schema 17)"), "{report}");
+    assert!(report.contains("(schema 18)"), "{report}");
     let report = json(&rebuild(&site, &["--format", "json"]));
-    assert_eq!(report["schema_version"], 17);
+    assert_eq!(report["schema_version"], 18);
     assert_eq!(
         report["custom"],
         serde_json::json!({ "docs": 2, "recipes": 2 })
     );
-    let index = SiteIndex::new(site.work.join("site/index")).open().unwrap();
+    let index = present(&site).open().unwrap();
     let recipes = index.build().types.kind_of("recipes").unwrap();
     let docs = index.build().types.kind_of("docs").unwrap();
     let soup = index
@@ -272,7 +272,11 @@ fn uncommitted_changes_are_listed_and_refused_with_65() {
     assert_eq!(report["reason"], "uncommitted");
     assert_eq!(report["changes"][0]["kind"], "added");
     assert_eq!(report["changes"][1]["path"], "content/posts/second.md");
-    assert!(!site.work.join("site/index/meta.json").exists());
+    assert!(indexes(&site).present().unwrap().is_none());
+    // What it began is gone.
+    let left = fs::read_dir(site.work.join("site/index")).unwrap();
+    let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["folders.lock"]);
 }
 
 #[test]
@@ -369,21 +373,23 @@ fn a_damaged_repository_is_refused_with_65() {
     assert!(text(&output.stderr).starts_with("error: "));
 }
 
+/// It touches nothing that somebody else uses (specs/040-blue-green-swaps research R3).
 #[test]
-fn a_second_rebuild_is_refused_with_75() {
+fn a_rebuild_goes_on_while_another_process_writes_the_present_index() {
     let site = pulled();
-    let held = SiteIndex::new(site.work.join("site/index"));
-    let _rebuild = held
+    assert_status(&rebuild(&site, &[]), 0);
+    let (held, folder) = (present(&site), present_folder(&site));
+    let before = held.open().unwrap();
+    let writing = held
         .rebuild(&domain::content::ContentTypes::default())
         .unwrap();
-    let output = rebuild(&site, &[]);
-    assert_status(&output, 75);
-    assert!(text(&output.stderr).contains("wait for it to finish"));
-    let output = rebuild(&site, &["--format", "json"]);
-    assert_status(&output, 75);
-    let report = json(&output);
-    assert_eq!(report["outcome"], "failed");
-    assert_eq!(report["reason"], "in_use");
+    assert_status(&rebuild(&site, &[]), 0);
+    assert_ne!(present_folder(&site), folder);
+    assert!(folder.exists());
+    assert_eq!(present(&site).open().unwrap().build(), before.build());
+    drop((writing, before, held));
+    assert_status(&rebuild(&site, &[]), 0);
+    assert!(!folder.exists());
 }
 
 #[test]
@@ -399,7 +405,7 @@ fn an_index_folder_that_cannot_be_made_is_refused_with_73() {
 fn the_built_index_answers_queries() {
     let site = pulled();
     assert_status(&rebuild(&site, &[]), 0);
-    let index = SiteIndex::new(site.work.join("site/index")).open().unwrap();
+    let index = present(&site).open().unwrap();
     let id = |kind, text: &str| ContentId::new(kind, ContentPath::new(text).unwrap());
     let hello = index
         .by_slug(ContentKind::Post, None, &Slug::new("hello").unwrap())

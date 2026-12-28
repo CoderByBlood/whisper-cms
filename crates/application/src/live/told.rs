@@ -4,6 +4,8 @@ use domain::configuration::EnvironmentName;
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
+use crate::note::NoteError;
+
 /// The state that plugins were told of last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Told {
@@ -42,47 +44,20 @@ impl Before {
     }
 }
 
-/// Why a [`ToldStore`] could not be used.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum ToldError {
-    /// It cannot be read or written.
-    #[error("the note of what plugins were told cannot be used: {reason}")]
-    Unusable {
-        /// Why.
-        reason: String,
-    },
-    /// It is not what was written.
-    #[error("the note of what plugins were told is damaged: {reason}")]
-    Damaged {
-        /// What is wrong.
-        reason: String,
-    },
-    /// A newer version of WhisperCMS wrote it.
-    #[error(
-        "the note of what plugins were told has the schema {found}, and this version of WhisperCMS knows {known}"
-    )]
-    Newer {
-        /// The schema that it has.
-        found: u32,
-        /// The newest that is known.
-        known: u32,
-    },
-}
-
 /// Port: remembers what plugins were told last, for one server, which is the only one that writes it.
 pub trait ToldStore {
     /// What was written last; `None` if nothing was.
     ///
     /// # Errors
     ///
-    /// [`ToldError`].
-    fn read(&self) -> Result<Option<Told>, ToldError>;
+    /// [`NoteError`].
+    fn read(&self) -> Result<Option<Told>, NoteError>;
 
     /// Writes `told` instead of what there is, also if that could not be read. However this ends, also with the
     /// computer, the one before or `told` is there, whole; if it gives `Ok`, it is `told`.
     ///
     /// # Errors
     ///
-    /// [`ToldError::Unusable`]; the one before is there then.
-    fn write(&self, told: &Told) -> Result<(), ToldError>;
+    /// [`NoteError::Unusable`]; the one before is there then.
+    fn write(&self, told: &Told) -> Result<(), NoteError>;
 }

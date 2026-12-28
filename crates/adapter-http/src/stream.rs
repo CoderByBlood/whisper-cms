@@ -3,11 +3,11 @@
 
 use std::io::{self, Read};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, ready};
 use std::time::Instant;
 
-use application::extensions::{Applied, RequestPhases, SentFacts};
+use application::extensions::{Applied, RequestPhases as _, SentFacts};
 use hyper::body::{Body, Bytes, Frame, SizeHint};
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -15,6 +15,8 @@ use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::budget::Asking;
 use crate::ingress::Share;
+use crate::instance::{Instances, Left};
+use crate::respond::{FileOf, StateOf};
 
 /// How many bytes of a file are read at a time: each piece is twice as large as the one before, up to
 /// the most.
@@ -142,14 +144,14 @@ impl<F> Content<F> {
 }
 
 /// The body of an answer, and what its visitor holds until it is sent.
-pub(crate) struct AnswerBody<F, P: RequestPhases> {
-    content: Content<F>,
+pub(crate) struct AnswerBody<I: Instances> {
+    content: Content<FileOf<I>>,
     /// Given back when the answer is sent, or given up.
     _share: Option<Share>,
     /// The request, of a connection that counts them.
     asking: Option<Asking>,
     /// What runs when the body is sent or given up.
-    finish: Option<Finish<P>>,
+    finish: Option<Finish<I>>,
     /// The bytes given to the connection.
     written: u64,
     /// Whether a file could not be read to its end.
@@ -157,11 +159,13 @@ pub(crate) struct AnswerBody<F, P: RequestPhases> {
 }
 
 /// The phase of a request after its answer was sent, and what it needs.
-pub(crate) struct Finish<P: RequestPhases> {
-    /// The phases.
-    pub(crate) phases: Arc<P>,
+pub(crate) struct Finish<I: Instances> {
+    /// The phases of the instance that it was answered from. Whoever sends an answer slowly does not keep them.
+    pub(crate) phases: Weak<I::Phases>,
+    /// Says that the instance has a request that is not finalized.
+    pub(crate) left: Arc<Left>,
     /// The request, after `apply`.
-    pub(crate) applied: Applied<P::State>,
+    pub(crate) applied: Applied<StateOf<I>>,
     /// The status of the answer.
     pub(crate) status: u16,
     /// When the request was admitted.
@@ -174,14 +178,14 @@ pub(crate) struct Finish<P: RequestPhases> {
     pub(crate) places: Arc<Semaphore>,
 }
 
-impl<F, P: RequestPhases> AnswerBody<F, P> {
+impl<I: Instances> AnswerBody<I> {
     /// The body with `content`, which holds `share` until it is sent, in answer to `asking`, and
     /// runs `finish` when it is sent or given up.
     pub(crate) fn new(
-        content: Content<F>,
+        content: Content<FileOf<I>>,
         share: Option<Share>,
         mut asking: Option<Asking>,
-        finish: Option<Finish<P>>,
+        finish: Option<Finish<I>>,
     ) -> Self {
         if let Some(asking) = &mut asking {
             asking.sending();
@@ -202,7 +206,7 @@ impl<F, P: RequestPhases> AnswerBody<F, P> {
 /// When the connection is done with the body, whether it was sent to its end or not, the request is
 /// finalized on a blocking thread, so that nobody waits for it but a server that stops; or at once,
 /// if that takes no time. It waits for its place without a thread, as visitors need those.
-impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
+impl<I: Instances> Drop for AnswerBody<I> {
     fn drop(&mut self) {
         if let Some(finish) = self.finish.take() {
             let sent = SentFacts {
@@ -213,12 +217,16 @@ impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
             };
             let Finish {
                 phases,
+                left,
                 applied,
                 runtime,
                 unfinished,
                 places,
                 ..
             } = finish;
+            let Some(phases) = phases.upgrade() else {
+                return;
+            };
             if !phases.finalizes() {
                 phases.finalize(applied, sent);
                 return;
@@ -228,6 +236,9 @@ impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
                 drop(spawn_blocking(move || {
                     let _held = (place, unfinished);
                     phases.finalize(applied, sent);
+                    // Whoever waits for this finds nobody who has them.
+                    drop(phases);
+                    drop(left);
                 }));
             }));
         }
@@ -235,7 +246,7 @@ impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
 }
 
 /// Nothing in it is ever pinned: a file is moved to the thread that reads it.
-impl<F, P: RequestPhases> Unpin for AnswerBody<F, P> {}
+impl<I: Instances> Unpin for AnswerBody<I> {}
 
 /// Reports a file that could not be read to its end because of `error`.
 fn file_cut_short(error: &io::Error) {
@@ -243,7 +254,7 @@ fn file_cut_short(error: &io::Error) {
     tracing::error!(error, "a file could not be read to its end");
 }
 
-impl<F: Read + Send + 'static, P: RequestPhases> Body for AnswerBody<F, P> {
+impl<I: Instances> Body for AnswerBody<I> {
     type Data = Bytes;
     type Error = io::Error;
 

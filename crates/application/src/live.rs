@@ -4,6 +4,7 @@ mod changes;
 mod follow;
 mod look;
 mod report;
+mod swaps;
 mod told;
 mod turns;
 
@@ -14,17 +15,27 @@ use std::time::Instant;
 
 pub use changes::{Published, changes};
 pub use follow::{Event, Following};
-pub(crate) use look::changed_configuration;
-pub use look::{Looks, Waiting, Watched, Why};
+pub use look::{Looks, News, Waiting, Watched, Why};
 pub use report::{Report, Reports};
-pub use told::{Before, Told, ToldError, ToldStore};
+pub use swaps::{Failure, Step, Swaps};
+pub use told::{Before, Told, ToldStore};
 pub use turns::{Turn, Turns};
 
 use crate::serving::{Answers, Current};
 use crate::shared::Shared;
 
 /// The site that is present, for a port that asks for something that can be printed: the site itself would say too much.
-pub struct Present<S>(Arc<S>);
+pub struct Present<S> {
+    site: Arc<S>,
+    ended: bool,
+}
+
+impl<S> Present<S> {
+    /// Whether it is `site`, for as long as nothing ended.
+    fn is(&self, site: &Arc<S>) -> bool {
+        !self.ended && Arc::ptr_eq(&self.site, site)
+    }
+}
 
 impl<S> fmt::Debug for Present<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -44,7 +55,7 @@ impl<S, L: Shared<Present<S>>> Live<S, L> {
     /// Answers from `site` at first.
     pub fn new(site: Arc<S>) -> Self {
         Self {
-            present: Arc::new(L::from(Present(site))),
+            present: Arc::new(L::from(Present { site, ended: false })),
             site: PhantomData,
         }
     }
@@ -52,25 +63,37 @@ impl<S, L: Shared<Present<S>>> Live<S, L> {
     /// The present site.
     #[must_use]
     pub fn present(&self) -> Arc<S> {
-        self.present.change(|present| Arc::clone(&present.0))
+        self.present.change(|present| Arc::clone(&present.site))
     }
 
-    /// Answers from `site` from now on, and gives the one before.
-    pub fn exchange(&self, site: Arc<S>) -> Arc<S> {
+    /// Answers from `site` from now on, and gives the one before. If it [ended](Self::end), it stays as it is, and there
+    /// is none before.
+    pub fn exchange(&self, site: Arc<S>) -> Option<Arc<S>> {
         self.present
-            .tell(|present| std::mem::replace(&mut present.0, site))
+            .tell(|present| (!present.ended).then(|| std::mem::replace(&mut present.site, site)))
     }
 
-    /// Whether `site` is the present one.
+    /// Whether `site` is the present one, and nothing [ended](Self::end).
     pub fn is_present(&self, site: &Arc<S>) -> bool {
-        self.present.change(|present| Arc::ptr_eq(&present.0, site))
+        self.present.change(|present| present.is(site))
     }
 
     /// Waits until `site` is not the present one any more, but not longer than until `until`. Blocks.
     pub fn wait(&self, site: &Arc<S>, until: Instant) {
-        self.present.wait(Some(until), |present| {
-            (!Arc::ptr_eq(&present.0, site)).then_some(())
-        });
+        self.present
+            .wait(Some(until), |present| (!present.is(site)).then_some(()));
+    }
+
+    /// No other site follows the present one here, and it is given to no new visitor. Whoever waits is woken. Requests
+    /// that have it still get their answers (specs/040-blue-green-swaps research R7).
+    pub fn end(&self) {
+        self.present.tell(|present| present.ended = true);
+    }
+
+    /// Whether it ended.
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        self.present.change(|present| present.ended)
     }
 }
 

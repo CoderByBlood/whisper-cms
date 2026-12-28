@@ -11,20 +11,42 @@ It never asks the remote by itself, but for once after its start, to say in the 
 
 **What you push is public within seconds**, or within a minute, once it is pulled. Keep what is not finished a `draft`, or on a branch that is not that of an environment.
 
-## What needs a restart
+## What comes into force by itself
 
 | A commit that changes | What happens |
 | --------------------- | ------------ |
-| `content/`, `media/`, or anything else that is not named below | It is served without a restart. |
-| `site.toml`, `policy/`, `extensions/`, or `settings/` | It waits, and everything after it too, until you restart the server. |
+| `content/`, `media/`, or anything else that is not named below | The content that changed is served. |
+| `site.toml`, `policy/`, `extensions/`, or `settings/` | The server makes a second instance of the whole site beside the present one. Visitors get it once it is ready. |
 
-- The names and other data of authors are in `policy/identities.toml`, so a change of an author waits for a restart as well.
-- A commit that changes both waits as a whole, and so does content that is pushed later. Nothing is ever served in part.
-- If a later commit takes the change of the configuration back, the server goes on by itself.
-- The [settings of the machine](configuration.md#local-instance-settings) and [secrets](secrets.md) are read at the start. Only the token of the Git remote is read each time the remote asks for it.
+- Such a change comes into force as a whole, with all that is new in the repository by then. Nothing is ever served in part.
+- No request is refused or cut for it. Whoever is served by the former instance still gets their answer from it, and it ends when the last one has, or after 10 minutes.
+- **If the second instance cannot be made, the site stays as it is**, and the log says [why](#why-is-my-post-not-there). The commit waits then, and everything after it too. Push a commit that corrects the change, or one that takes it back (`git revert`).
+- The names and other data of authors are in `policy/identities.toml`, so a change of an author makes a new instance as well.
+- **Taking away a right in `policy/`, or the trust in a publisher, always takes effect**, even if an extension cannot work without it. The site then goes on without that extension, and the log has a warning. If it is the theme, visitors get the built-in pages. Anything else that keeps an extension from being loaded, such as a damaged file, stops the change.
+- For the time of the change the server needs memory for two instances, and disk space for two indexes. With 100,000 items it takes from ten seconds to some minutes, in which visitors get the site as it was, and the server may need 1 GB of memory.
+
+What is not in the repository still needs a restart:
+
+- the [settings of the machine](configuration.md#local-instance-settings), and a new version of WhisperCMS;
+- a changed [secret](secrets.md), unless a change of the configuration makes a new instance anyway. Only the token of the Git remote is read each time the remote asks for it.
+
+## When the server starts again
 
 A restart serves the newest verified commit that the machine has. It does not pull: only the very first start gets the repository from the remote. To
 go to the newest state of the remote, run `whisper pull` and then restart.
+
+If that commit has a mistake that a running server would not have taken up either, the start serves the commit that was served last. It warns:
+
+```text
+warning: the newest commit … is not served: …
+  = help: … is served, as before; correct the newest in another commit, and check that with `whisper validate`
+```
+
+- With `--format json`, `held_back` has that commit, the `step` that failed, and the `reason`. It is `null` if the newest is served.
+- **A server that starts is no proof that the newest commit works.** A script that publishes a change runs `whisper validate` before the push, and afterwards looks at `held_back`, the log, or the metric `whisper.live.waiting`.
+- A commit that takes away an extension or its rights, and has a mistake elsewhere, takes nothing away. The extension stays in force, also after a restart, until a commit without a mistake comes. The log says so each day.
+- What passes by itself, such as a full disk, ends the start with an error instead: start it again.
+- A first start, or one for another environment, has nothing to come back to, and ends with the error.
 
 ## Tell the server of new commits
 
@@ -85,8 +107,15 @@ Look for the newest of these lines in the log of the server. Each comes once, an
 | The log says | What to do |
 | ------------ | ---------- |
 | `a commit was taken up` | Nothing: it is served. If a post is not there, it is a draft, or its date has not come. `whisper content list` says which. |
-| `a commit changes the configuration, and waits for a restart, with all that is new` | Restart the server. `changed` says what is different. |
-| `the content of a commit is invalid, and is not served` | The lines `a problem of the content` after it say where, and what is wrong. Correct that in a new commit. `whisper validate` shows the same before you push. |
+| `a commit changes the configuration; a new instance is made for it` | Wait for one of the next two lines. `changed` says what is different. |
+| `the new instance serves the site` | Nothing: the change is in force, with all content that came before it. |
+| `a change of the configuration is not in force, and the site is served as before` | `reason` says why, and `step` how far it came. Lines `a problem of a file` say where. Correct it in a new commit. If there is `next`, something may pass by itself, such as a full disk, and it is tried again then: six times at most, after 1, 2, 4, 8, 16, and 32 minutes. |
+| `the newest commit is not served, and the site is that of an earlier one, also after a start` | The server was started while the newest commit had a mistake, and serves the one before. `reason` and `step` say what to correct in a new commit, as above. |
+| `… is no longer in force, as the policy of the site does not allow it any more` | A commit took away a right that the extension needs, or the trust in its publisher. If that was not meant, grant it again in a new commit. |
+| `a start cannot come back to what is served now` | The folder `ops/` cannot be written; `reason` says why. The site is served, but the next start will not know this commit. |
+| `the former instance has ended` | Nothing. `unfinished=true` says that somebody still loaded something after 10 minutes; a download goes on all the same. |
+| `the server stops, so its new instance serves nobody` | Nothing. A commit came while the server was stopping. The next start serves it. |
+| `the content of a commit is invalid, and is not served` | The lines `a problem of a file` after it say where, and what is wrong. Correct that in a new commit. `whisper validate` shows the same before you push. |
 | ``there are more problems; `whisper validate` shows them`` | The log has the first 20. Run `whisper validate` for all. |
 | `a commit was refused` | `reason` says why: most often it is not signed, or its signer may not change what it changes ([Policy](policy.md#signers-file)). Take it out of the branch, and push the work again, signed by somebody who may. |
 | `the branch is behind what is served, which stays as it is` | Somebody moved the branch back. To take content back, push a commit that undoes the change (`git revert`). |
@@ -103,10 +132,11 @@ Look for the newest of these lines in the log of the server. Each comes once, an
 | `the remote was fetched after a notice` | If nothing follows, the push was to a branch of no environment. |
 | `a fetch failed, and is tried again` | `reason` says why, and `next` in how many seconds. To hurry, run `whisper pull`. |
 | `fetching is given up until the next notice` | Seven fetches failed. Correct what `reason` says, and run `whisper pull` or push again. |
+| `warning: …` with a `commit` | What a start would say on the terminal, about the instance that is made. The site is served all the same. |
 | none of these | Nothing new came to the machine. Run `whisper pull`, and see whether the host of the repository says that its notices arrive. |
 
 The [metrics](../contributing/observability.md) say the same: `whisper.live.waiting` is 1 for the reason why something waits, `whisper.live.waiting.since` says since when, and `whisper.git.remote.ahead` whether the remote had
-more when the server started. The reasons are `configuration`, `invalid`, `refused`, `behind`, `rewritten`, and `missing`. `whisper.git.fetches` and `whisper.live.updates` count what happened, by `outcome`.
+more when the server started. The reasons are `swap` for a change of the configuration, `invalid`, `refused`, `behind`, `rewritten`, and `missing`. `whisper.git.fetches`, `whisper.live.updates`, and `whisper.instance.swaps` count what happened, by `outcome`.
 
 The health address answers `200` whatever waits: the site is served.
 
@@ -114,8 +144,8 @@ The health address answers `200` whatever waits: the site is served.
 
 A plugin can be told what visitors find new, changed, or taken away, for example to report it to a search engine: [Hear what changed](extensions.md#hear-what-changed).
 
-The server remembers up to where it told its plugins, in `<site directory>/ops/told.toml`. This file is not in Git, and nothing can make it again:
+The server remembers up to where it told its plugins, in `<site directory>/ops/told.toml`, and which commit it served last, in `ops/served.toml`. These files are not in Git, and nothing can make them again:
 
 - Copy the folder `ops/` when you make a backup of the site directory, and put it back while no server runs.
-- Without it nothing breaks. Plugins are then not told what changed before the next start.
+- Without them nothing breaks. Plugins are then not told what changed before the next start, and a start cannot come back to the commit that was served last.
 - Each server of a site has its own, and tells its plugins for itself. With three servers a service hears everything three times, unless the plugin is granted what it needs on one of them only.

@@ -7,6 +7,7 @@
     reason = "test helpers: a failure fails the test"
 )]
 
+use crate::indexed::{present, present_folder};
 use crate::process;
 use crate::site_repository;
 use crate::type_list::conforms;
@@ -14,7 +15,6 @@ use crate::type_list::conforms;
 use std::fs;
 use std::process::Output;
 
-use adapter_index::SiteIndex;
 use application::index::IndexStore;
 use process::text;
 use serde_json::Value;
@@ -148,9 +148,9 @@ fn every_refusal_has_its_status() {
     assert_status(&site.pull(&[]), 0);
     refused(&json("pages/about"), 65, "other_commit");
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
-    let file = site.work.join("site/index/meta.json");
+    let file = present_folder(&site).join("meta.json");
     {
-        let held = SiteIndex::new(site.work.join("site/index"));
+        let held = present(&site);
         let _rebuild = held
             .rebuild(&domain::content::ContentTypes::default())
             .unwrap();

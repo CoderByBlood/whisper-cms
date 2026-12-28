@@ -11,16 +11,17 @@ use domain::configuration::{EnvironmentName, InstanceSettings};
 use domain::serving_way::CertificateSource;
 use serde_json::{Value, json};
 
-use crate::serve::warn;
+use crate::announce::Voice;
 
-/// The proxy that `settings` or the usual variables name, with the password of the environment. Warns when it
-/// cannot be used: what would go through it fails then. `None` also when the server neither `calls` services
-/// nor obtains certificates, as nothing else goes through it.
+/// The proxy that `settings` or the usual variables name, with the password of the environment. Warns with
+/// `voice` when it cannot be used: what would go through it fails then. `None` also when the server neither `calls`
+/// services nor obtains certificates, as nothing else goes through it.
 pub fn proxy(
     settings: &InstanceSettings,
     calls: bool,
     (environment, store, keys): (&EnvironmentName, &FileSecretsStore, &AnyKeySource),
     metrics: &OtelMetrics,
+    voice: &Voice,
 ) -> Option<OutboundProxy> {
     let certificate = settings.server().certificate.as_ref();
     let obtains = matches!(certificate, Some(CertificateSource::Automatic(_)));
@@ -34,7 +35,7 @@ pub fn proxy(
         |name| read_secret(store, keys, metrics, reader, environment, name),
     );
     if let Some(warning) = warning {
-        warn(&warning_text(&warning, environment));
+        voice.warn(&warning_text(&warning, environment));
     }
     proxy
 }

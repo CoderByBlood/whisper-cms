@@ -125,7 +125,9 @@ fn what_cannot_be_written_is_tried_again_after_longer_and_longer() {
     assert_eq!(waited, [10, 20, 40, 80, 160, 320, 600, 600, 600]);
     assert_eq!(entries(&store), None);
     let _ = store.clone().failing_sitemap_after(100);
+    assert!(kept.sitemap.has_failed());
     assert_eq!(kept.keep(now()), Duration::ZERO);
+    assert!(!kept.sitemap.has_failed());
     assert!(entries(&store).is_some());
     assert_eq!(
         counted(&metrics)

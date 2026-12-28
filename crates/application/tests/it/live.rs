@@ -22,7 +22,8 @@ fn all_that_have_it_see_the_exchange_and_the_former_one_goes_with_its_last_user(
     let other = site.clone();
     let request = other.now();
     assert!(Arc::ptr_eq(&request, &first) && site.is_present(&first));
-    assert!(Arc::ptr_eq(&site.exchange(Arc::clone(&second)), &first));
+    let former = site.exchange(Arc::clone(&second));
+    assert!(former.is_some_and(|former| Arc::ptr_eq(&former, &first)));
     assert!(Arc::ptr_eq(&other.now(), &second) && !other.is_present(&first));
     // The one of the test, and the one of the request that is not over.
     assert_eq!(Arc::strong_count(&first), 2);
@@ -43,6 +44,24 @@ fn whoever_waits_is_woken_by_the_exchange_or_when_the_time_is_over() {
         assert!(waiting.join().is_ok());
     });
     assert!(began.elapsed() < Duration::from_secs(30));
+}
+
+/// An instance ended: whoever waits for the next site is woken, and requests that come late still have the last one.
+#[test]
+fn whoever_waits_is_woken_by_the_end() {
+    let last = Arc::new(FakeAnswers::default());
+    let site = Site::new(Arc::clone(&last));
+    let began = Instant::now();
+    assert!(!site.has_ended());
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| site.wait(&last, began + Duration::from_mins(1)));
+        site.clone().end();
+        assert!(waiting.join().is_ok());
+    });
+    assert!(began.elapsed() < Duration::from_secs(30));
+    assert!(site.has_ended() && !site.is_present(&last));
+    assert!(site.exchange(Arc::new(FakeAnswers::default())).is_none());
+    assert!(Arc::ptr_eq(&site.now(), &last));
 }
 
 /// What is served is nothing for a log.

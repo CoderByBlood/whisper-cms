@@ -6,6 +6,7 @@ mod around;
 mod conformance;
 mod files;
 mod folder;
+mod folders;
 mod processes;
 mod random_searches;
 mod random_searches_timing;

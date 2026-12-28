@@ -108,7 +108,7 @@ fn tell(args: &ThemeNamesArgs, metrics: &impl Metrics) -> Result<Done, Refusal> 
         library: &offered.library,
         rendered: &MemoryItems::new(RENDERED_BYTES),
         markup: &Markdown,
-        built_in: &crate::serve::PAGES,
+        built_in: &crate::make::PAGES,
         media: &media(&place),
         icon: None,
         kept_out: false,

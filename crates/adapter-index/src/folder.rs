@@ -161,7 +161,7 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// What `attempt` gives, tried again while it is denied.
-fn patiently<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub fn patiently<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let first = Err(io::ErrorKind::PermissionDenied.into());
     let tried = (0..TRIES).try_fold(first, |_, tries| {
         sleep(PAUSE * tries.min(1));

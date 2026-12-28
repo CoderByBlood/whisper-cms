@@ -54,11 +54,11 @@ pub(crate) struct Secured<S> {
     pub(crate) http2: bool,
 }
 
-/// Encrypts `stream` for a visitor who greets one of `hosts`, or none, with the certificate in use; or
+/// Encrypts `stream` for a visitor who greets one of the `hosts` at that moment, or none, with the certificate in use; or
 /// shows an authority its proof, if it waits for one. Everyone else is refused.
 pub(crate) async fn shake<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
-    hosts: &SiteHosts,
+    hosts: impl Fn() -> SiteHosts,
     certificates: &ServingCertificates,
 ) -> Result<Secured<S>, Handshake> {
     let greeted = LazyConfigAcceptor::new(Acceptor::default(), stream)
@@ -78,7 +78,7 @@ pub(crate) async fn shake<S: AsyncRead + AsyncWrite + Unpin>(
         let _ = stream.shutdown().await;
         return Err(Handshake::Proof);
     }
-    if name.is_some_and(|name| hosts.role(&name) == HostRole::Unknown) {
+    if name.is_some_and(|name| hosts().role(&name) == HostRole::Unknown) {
         return Err(refuse(greeted.io, UNRECOGNIZED_NAME, Handshake::UnknownName).await);
     }
     let Some(config) = certificates.in_use() else {

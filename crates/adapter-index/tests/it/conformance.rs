@@ -3,14 +3,21 @@
 use std::cell::Cell;
 use std::num::NonZeroUsize;
 
-use adapter_index::SiteIndex;
+use adapter_index::{SiteIndex, SiteIndexes, SiteSitemap};
+use application::index::{
+    ContentIndex as _, INDEX_SCHEMA_VERSION, IndexBuild, IndexRebuild as _, IndexStore as _,
+    IndexUpdate as _, RecordName, snapshot,
+};
 use domain::configuration::TimeZoneName;
+use domain::repository::CommitId;
 use proptest::prelude::{ProptestConfig, Strategy};
 use proptest::test_runner::TestCaseError;
-use testkit::conformance::{index_search, index_store, index_update};
+use testkit::conformance::{index_search, index_store, index_update, sitemap_store};
 use testkit::content::{
     SAMPLE_ZONE, generated_indexed_items, indexed_terms, sample_custom_items, sample_indexed_items,
 };
+
+use crate::files::{build, built};
 
 #[test]
 fn the_index_conforms() {
@@ -43,6 +50,56 @@ fn updates_conform() {
         let checked = index_update::check(|| store, &items, &zone);
         assert_eq!(checked, Ok(()), "{said}");
     }
+}
+
+/// Each index of several is like any other, with what is beside it (specs/040-blue-green-swaps research R3).
+#[test]
+fn indexes_beside_each_other_conform() {
+    let scratch = tempfile::tempdir().unwrap();
+    let indexes = SiteIndexes::new(scratch.path().join("index"));
+    let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
+    let items = [sample_indexed_items(), sample_custom_items()].concat();
+    let terms = indexed_terms(&items);
+    let fresh = || indexes.beside(None).unwrap();
+    assert_eq!(index_store::check(fresh, &items, &terms, &zone), Ok(()));
+    assert_eq!(index_update::check(fresh, &items, &zone), Ok(()));
+    let with_sitemap = || {
+        let index = fresh();
+        let sitemap = SiteSitemap::new(&index);
+        (index, sitemap)
+    };
+    assert_eq!(sitemap_store::check(with_sitemap, &items, &zone), Ok(()));
+}
+
+/// The same update gives a copy and what it was copied from the same content.
+#[test]
+fn a_copy_is_updated_like_the_original() {
+    let scratch = tempfile::tempdir().unwrap();
+    let indexes = SiteIndexes::new(scratch.path().join("index"));
+    let first = indexes.beside(None).unwrap();
+    built(&first, &build(INDEX_SCHEMA_VERSION)).unwrap();
+    let copy = indexes.beside(Some(&first)).unwrap();
+    let taken = |index: &SiteIndex| {
+        let index = index.open().unwrap();
+        (snapshot(&index).unwrap(), index.states().unwrap())
+    };
+    let before = taken(&first);
+    let gone = sample_indexed_items().remove(0).item.id();
+    let next = IndexBuild {
+        commit: CommitId::from_bytes([7; 20]),
+        ..build(INDEX_SCHEMA_VERSION)
+    };
+    let changed = |index: &SiteIndex| {
+        let mut update = index.update(&next.types).unwrap();
+        update.remove(&RecordName::Item(gone.clone())).unwrap();
+        update.commit(&next).unwrap();
+        index.tidy().unwrap();
+        taken(index)
+    };
+    let after = changed(&copy);
+    assert_ne!(after, before);
+    assert_eq!(taken(&first), before);
+    assert_eq!(changed(&first), after);
 }
 
 /// What a rebuild leaves that is stopped between its commit and its merge.

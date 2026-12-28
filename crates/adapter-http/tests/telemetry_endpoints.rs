@@ -12,11 +12,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use adapter_http::{IngressRules, Limits, Listening, Server};
+use adapter_http::{IngressRules, Instance, Limits, Listening, Server};
 use application::extensions::EndpointOutcome;
 use domain::configuration::BaseAddress;
 use domain::endpoint::{EndpointAnswer, WrittenEndpoint, WrittenProof};
-use domain::ingress::{CorsRules, TrustedProxies};
+use domain::ingress::CorsRules;
 use domain::serving_way::LoopbackAddress;
 use jiff::Timestamp;
 use testkit::endpoints::registered;
@@ -220,15 +220,20 @@ fn each_request_to_an_endpoint_is_recorded_without_anything_that_was_sent() {
         ..Limits::default()
     };
     let rules = IngressRules {
-        trusted_proxies: TrustedProxies::default(),
         rate_limit: None,
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("https://example.com/").unwrap(),
+        additional_hosts: Vec::new(),
         kept_out: false,
     };
     let running = std::thread::spawn(move || {
         let answers = Arc::new(FakeAnswers::default());
-        server.run(limits, rules, answers, driven, Timestamp::now, metrics)
+        server.run(
+            limits,
+            Arc::new(Instance::new(answers, driven, rules)),
+            Timestamp::now,
+            metrics,
+        )
     });
     ask_all(address, &phases, metrics);
     // A caller who leaves while the handler runs: it ends, and what it took is free again.

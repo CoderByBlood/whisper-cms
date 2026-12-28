@@ -5,30 +5,30 @@
 
 use std::time::{Duration, Instant};
 
-use adapter_http::{IngressRules, Limits};
+use adapter_http::Limits;
 use domain::ingress::{RateLimit, TrustedProxies};
 use domain::media::MediaType;
 use testkit::fakes::{FakeAnswers, Gate, page};
 use testkit::http::{Connection, Reply};
 
-use crate::support::{Running, limits, rules};
+use crate::support::{Rules, Running, limits, rules};
 
-fn limited(requests_per_minute: i64, burst: i64) -> IngressRules {
-    IngressRules {
+fn limited(requests_per_minute: i64, burst: i64) -> Rules {
+    Rules {
         rate_limit: Some(RateLimit::new(requests_per_minute, Some(burst)).unwrap()),
         ..rules()
     }
 }
 
 /// `rules`, with every machine speaking for itself.
-pub fn direct(rules: IngressRules) -> IngressRules {
-    IngressRules {
+pub fn direct(rules: Rules) -> Rules {
+    Rules {
         trusted_proxies: TrustedProxies::new(Vec::new()).unwrap(),
         ..rules
     }
 }
 
-fn site(rules: IngressRules, limits: Limits) -> Running {
+fn site(rules: Rules, limits: Limits) -> Running {
     Running::by(
         rules,
         limits,
@@ -103,7 +103,7 @@ fn the_wait_told_is_in_whole_seconds_rounded_up() {
 
 #[test]
 fn a_site_may_have_no_limit() {
-    let none = IngressRules {
+    let none = Rules {
         rate_limit: None,
         ..rules()
     };

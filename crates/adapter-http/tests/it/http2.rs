@@ -1,6 +1,5 @@
 //! Contract tests of HTTP/2 (specs/019-ingress-controller contracts/http.md, HTTP/2; FR-039, FR-040).
 
-use adapter_http::IngressRules;
 use application::serving::Answer;
 use domain::address::HEALTH_ADDRESS;
 use domain::ingress::{RateLimit, TrustedProxies};
@@ -10,7 +9,7 @@ use testkit::http::{Connection, Reply};
 use testkit::http2::{Frames, head, kind, status};
 
 use crate::ingress::{address, request};
-use crate::support::{Encrypted, HOST, Running, limits, rules};
+use crate::support::{Encrypted, HOST, Rules, Running, limits, rules};
 
 fn answers() -> FakeAnswers {
     let redirect = Answer::Redirect {
@@ -262,7 +261,7 @@ fn a_body_ends_its_request_and_not_the_connection() {
 
 #[test]
 fn requests_over_one_connection_use_the_allowance_of_their_visitor() {
-    let few = IngressRules {
+    let few = Rules {
         trusted_proxies: TrustedProxies::new(Vec::new()).unwrap(),
         rate_limit: RateLimit::new(1, Some(3)).ok(),
         ..rules()

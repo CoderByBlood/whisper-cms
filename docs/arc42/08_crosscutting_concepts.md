@@ -98,7 +98,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Fingerprint:** a SHA-256 hash of a canonical encoding of the site configuration's values. Formatting, comments, key order, and equivalent spellings never change it, and it is the same on every platform.
 - **File safety:** files over 1 MiB (`site.toml`: over 4 MiB), files that are not UTF-8, files with a byte-order mark, and links in the site repository are refused. New files are written so they never replace an existing one, and `whisper init` removes what it created if a later step fails.
 - The complete reference is [docs/guide/configuration.md](../guide/configuration.md), which a test keeps in step with the schema.
-- **Immutable Startup:** A server loads configuration once, at startup; a running instance never changes it. A commit that changes configuration, extensions, or policies is applied by starting a new instance on that commit and switching traffic to it once it is ready (blue-green). Content-only commits are re-ingested by the running instance.
+- **Immutable Startup:** A server loads configuration once, at startup; a running instance never changes it. A commit that changes configuration, extensions, or policies is applied by making a second instance of it in the same process and exchanging it for the present one once it is ready (blue-green; AD-167). Content-only commits are re-ingested by the running instance.
 - **Cross-Environment Consistency:** Git branches separate staging, preview, and production states.
 
 ## 8.5 Persistence and Data Integrity
@@ -307,7 +307,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   3. Executed through event subscriptions, routes, and, for agents, agent tasks.
   4. Disabled or removed via Git commit.
 
-- **No Live Mutation:** A running server never changes its loaded extensions; a new or changed extension is activated by starting a new instance and switching traffic to it (blue-green). Admin clients may reload their local preview sandbox when the administrator changes extensions or configuration.
+- **No Live Mutation:** A running server never changes its loaded extensions; a new or changed extension is activated by a second instance that takes the place of the present one (blue-green). Admin clients may reload their local preview sandbox when the administrator changes extensions or configuration.
 
 - **Extension Development (AD-087 to AD-090):** Authors write plugins with the extension SDK, in Rust (`whispercms`) or AssemblyScript (`@whispercms/sdk`), and `whisper` starts, builds, and tests them for both ([docs/guide/extensions.md](../guide/extensions.md)).
   - **Handlers:** a handler is an ordinary function that takes its event's data as a typed value; Rust also gives it a `Host` for the commands. Rust registers handlers with `plugin!`, by event name; AssemblyScript exports them from the entry file, named after their events. An event that does not exist, a second handler of one event, or the data of another event is a compile error. The SDK writes the entry points and decodes the data; a failure to read it is written to the log, and ends only that invocation, as any fault does.

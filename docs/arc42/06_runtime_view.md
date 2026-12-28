@@ -112,7 +112,19 @@ A server follows its own repository, and visitors notice only the new content. H
 
 **A notice.** If the server is set up for it, the host of the repository sends a message after a push to `/_whisper/repository/notice`. The server checks its proof while it reads it, keeps nothing of it, answers, and wakes the fetcher. A fetch only gets commits; the follower does the rest. After a failure the fetcher tries again after 1, 2, 4, 8, 16, and 32 minutes, and then waits for the next notice. Without a notice it contacts the remote only once, after the start, to say in the log whether there is something new (AD-162).
 
-**A commit that changes configuration, extensions, or policies** waits for a restart. With feature 40, a new instance starts on that commit and runs this startup flow; traffic switches to it only once it is ready, and the old instance then stops (blue-green). A running instance never changes its configuration.
+**A commit that changes configuration, extensions, or policies** is served by a second instance in the same process (blue-green). A running instance never changes its configuration. The thread that looks makes one swap at a time (AD-167):
+
+1. A new index folder is taken. It begins as a copy of the present one if the settings that shape the index are the same (AD-168, AD-169).
+2. The steps of the startup flow run on the verified commit, on a thread of their own, for at most 30 minutes.
+3. The swap goes on only if no extension is refused that was not refused before, unless the commit withdraws it: then it goes on without that one, with a warning (AD-173). It also goes on only if the certificate in use is for the host of the new site (AD-171).
+4. The new plugins get `system.started`, and the sitemap is written.
+5. One page of each kind is made. One that the present instance shows and the new one does not ends the swap (AD-170).
+6. The folder is noted as the present one, and the instance is exchanged. Each request takes its instance once, at its beginning, so none sees two.
+7. The former instance answers the requests that it has. After the last, after 10 minutes, or when it would be the third to wait, its plugins get `system.stopping`, and its memory and its folder are given back. A download goes on, as it holds only its file.
+
+If a step before the exchange fails, the new instance and its folder are dropped, and nothing changes for visitors. The commit waits, and all after it. A failure that can pass is tried again after 1, 2, 4, 8, 16, and 32 minutes, any other with the next commit.
+
+**A start whose newest commit cannot be served**, for a reason in that commit, serves the one that `ops/served.toml` names, if it is of the same environment and lies between the trusted commit and the head of the branch. It says so, and the commit counts as a failed swap (AD-172).
 
 ### **Keeping a Certificate**
 Which of the four ways a site is served follows from the settings, and a way that would serve other machines in plain text does not exist (AD-070). For the two with a certificate, a thread of its own takes one step at least every 30 seconds.
@@ -517,7 +529,7 @@ The `whisper secret` commands find the instance and load its configuration as `w
 ## 6.13 Summary
 **Summary:** WhisperCMS runtime flows are deterministic, observable, and safe.
 
-- **Startup Flow:** Deterministic initialization, signer and signature verification, and safe registration; content updates re-ingested, configuration updates applied by blue-green swap.
+- **Startup Flow:** Deterministic initialization, signer and signature verification, and safe registration; content updates re-ingested, configuration updates applied by a blue-green swap within the process.
 - **Delivery Flow:** Event-driven request handling and templated response generation, with no model interaction.
 - **Admin Client Flow:** Local-first authoring, configuration, extension management, and change-proposal review through the review branch on desktop and mobile.
 - **Extension Flow:** Typed, sandboxed event execution with bounded cost.

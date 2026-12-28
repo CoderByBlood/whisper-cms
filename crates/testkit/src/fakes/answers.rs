@@ -335,6 +335,15 @@ impl Answers for FakeAnswers {
         }
     }
 
+    fn sample(
+        &self,
+        finding: Finding,
+        asked: impl FnOnce() -> RequestFacts,
+        moment: Timestamp,
+    ) -> Result<Answer, AnswerError> {
+        self.answer(finding, &BeforePage::default(), asked, moment)
+    }
+
     fn answer(
         &self,
         _: Finding,

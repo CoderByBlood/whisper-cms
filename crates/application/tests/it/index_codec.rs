@@ -267,7 +267,8 @@ fn build() -> IndexBuild {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
-        library: domain::media::Library::NONE.digest(),
+        library: domain::media::Library::NONE.digest(testkit::content::sample_base()),
+        authors: domain::configuration::Fingerprint::of(b"ana"),
         from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
@@ -892,7 +893,7 @@ fn permalinks_length(permalinks: &domain::address::Permalinks) -> usize {
         .flatten()
         .map(|page| 4 + page.path().as_str().len());
     let front = 2 + pages.sum::<usize>();
-    texts + 1 + date + 1 + 1 + search + 1 + feeds + front + 1 + 32 + 4 + 8 + 48 + 36
+    texts + 1 + date + 1 + 1 + search + 1 + feeds + front + 1 + 32 + 4 + 8 + 48 + 36 + 32
 }
 
 #[test]
@@ -1543,10 +1544,10 @@ fn a_build_record_keeps_its_permalinks_and_bases() {
     ] {
         assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
     }
-    // The number of items a page lists, before the digests of redirects, HTML, components, and sources of media, which are used nowhere, what is not shown, the empty list of
+    // The number of items a page lists, before the digests of redirects, HTML, components, sources of media, and authors, which are used nowhere, what is not shown, the empty list of
     // former page bases, the length of the line, and the digest, out of range.
     let mut none = record.clone();
-    let at = none.len() - 32 - 8 - 4 - 48 - 36 - 32 - 32 - 1;
+    let at = none.len() - 32 - 8 - 4 - 48 - 36 - 32 - 32 - 32 - 1;
     *none.get_mut(at).unwrap() = 0;
     assert!(damaged(&none));
 }
@@ -1630,7 +1631,8 @@ fn a_build_record_keeps_its_redirects_and_former_page_bases() {
         redirects: declared.digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
-        library: domain::media::Library::NONE.digest(),
+        library: domain::media::Library::NONE.digest(testkit::content::sample_base()),
+        authors: domain::configuration::Fingerprint::of(b"ana"),
         from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,

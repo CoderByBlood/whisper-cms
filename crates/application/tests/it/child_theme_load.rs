@@ -9,6 +9,7 @@ use application::extensions::{
     Invocation, LoadPorts, LoadedChild, LoadedExtension, LoadedExtensions, check_installed,
     load_installed,
 };
+use application::serving::dropped;
 use application::themes::{ActiveTheme, NotShown, check_site};
 use domain::configuration::BaseAddress;
 use domain::extension::{Capability, Ending, ModuleShape, PluginOrder};
@@ -467,4 +468,43 @@ fn a_parent_of_a_publisher_that_the_site_does_not_trust_is_not_used() {
         ]
     );
     assert_eq!(names(&found), [Vec::<String>::new(), vec![]]);
+}
+
+/// A child goes with a parent that a commit withdraws, and so does one that loses its own right. A parent with a fault
+/// takes nothing away (specs/040-blue-green-swaps FR-028).
+#[test]
+fn a_child_goes_with_a_parent_that_is_withdrawn() {
+    let needing = "[capabilities.read-settings]\nneed = \"required\"\n[settings.accent]\ntype = \"text\"\ndefault = \"blue\"\n";
+    let rights = |ids: &[&str]| {
+        let grants = ids.iter().map(|id| {
+            let read = vec![Capability::ReadSettings];
+            Grants::new(extension(id), read).unwrap()
+        });
+        let policy = policy(&[("acme", &[1])]).with_grants(grants.collect());
+        policy.unwrap()
+    };
+    let with = |policy: PolicySet, ending: Option<Ending>| {
+        let packages = [
+            (CHILD, child(needing)),
+            (PLAIN, parent(&needing.replace("accent", "width"))),
+        ];
+        let mut server = server(&packages, &[]);
+        server.policy = policy;
+        if let Some(ending) = ending {
+            let answers = [Invocation::ended(ending)];
+            server.sandbox = FakeSandbox::default().running(&module(PLAIN), answers);
+        }
+        (server.load(), server.policy)
+    };
+    let (old, _) = with(rights(&[CHILD, PLAIN]), None);
+    assert!(old.child.is_some() && old.refused.is_empty(), "{old:?}");
+    let count = |(new, policy): (LoadedExtensions<Vec<u8>>, PolicySet)| {
+        let found = dropped(&old, (&new, &policy));
+        let gone = found.withdraws(&extension(CHILD));
+        (found.withdrawn.len(), found.failed.len(), gone)
+    };
+    assert_eq!(count(with(rights(&[CHILD]), None)), (2, 0, true));
+    assert_eq!(count(with(rights(&[PLAIN]), None)), (1, 0, true));
+    let broken = Some(Ending::OutOfWork);
+    assert_eq!(count(with(rights(&[CHILD, PLAIN]), broken)), (0, 2, false));
 }

@@ -166,6 +166,8 @@ fn the_default_theme_shows_a_site_whose_theme_has_wrong_settings() {
         } else {
             server.log_with(&[warning]);
         }
+        drop(server);
+        site.forget_served();
     }
 }
 

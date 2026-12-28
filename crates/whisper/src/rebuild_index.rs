@@ -6,12 +6,12 @@ use std::io::{self, Write};
 
 use adapter_config::{DocumentFrontMatter, TomlFiles};
 use adapter_git::GixRepositories;
-use adapter_index::SiteIndex;
+use adapter_index::{SiteIndex, SiteIndexes};
 use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
 use application::configuration::{Invalid, load};
 use application::content::Formats;
-use application::index::{IndexBuild, RebuildError, Rebuilt, rebuild_index};
+use application::index::{IndexBuild, IndexError, RebuildError, Rebuilt, rebuild_index};
 use application::media::{UnusableSource, unusable};
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
@@ -52,7 +52,11 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
         Ok(policy) => policy,
         Err(invalid) => return refuse_invalid(args.format, &invalid, "policy"),
     };
-    let store = SiteIndex::new(directory.index());
+    let indexes = SiteIndexes::new(directory.index());
+    let store = match beside(&indexes) {
+        Ok(store) => store,
+        Err(error) => return refuse(args.format, &RebuildError::from(error)),
+    };
     let offered = component::of_site((&path, &loaded.site), Some(&policy.set), metrics);
     let rebuilt = rebuild_index(
         &repository,
@@ -66,6 +70,13 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
         offered.rules(&loaded.site),
         Some(&policy.set),
     );
+    let rebuilt = rebuilt.and_then(|rebuilt| {
+        let taken = indexes.take(&store).map(|()| rebuilt);
+        taken.map_err(RebuildError::from)
+    });
+    // The former one, or the new one if there was an error. What stays is removed the next time.
+    drop(store);
+    drop(indexes.tidy());
     match rebuilt {
         Ok(rebuilt) => {
             let unusable = unusable(&offered.library, &rebuilt.build.from_library);
@@ -78,6 +89,14 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
         Err(RebuildError::Invalid(invalid)) => refuse_invalid(args.format, &invalid, "content"),
         Err(error) => refuse(args.format, &error),
     }
+}
+
+/// A new index among `indexes`, which has the sitemap of the present one: that is good for as long as the content is the
+/// same.
+fn beside(indexes: &SiteIndexes) -> Result<SiteIndex, IndexError> {
+    let present = indexes.present().ok().flatten();
+    let copied = present.and_then(|present| indexes.beside(Some(&present)).ok());
+    copied.map_or_else(|| indexes.beside(None), Ok)
 }
 
 /// The exit status of each kind of refusal (contracts/whisper-cli.md); any other is 1.

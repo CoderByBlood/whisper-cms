@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use adapter_http::{IngressRules, Limits};
+use adapter_http::Limits;
 use application::serving::Answer;
 use application::themes::SitePage;
 use domain::feed::FeedFormat;
@@ -16,7 +16,7 @@ use domain::theme::{PageHeader, PageKind};
 use testkit::fakes::{FakeAnswers, page, site_page};
 use testkit::http::Reply;
 
-use crate::support::{Encrypted, HOST, Running, limits, rules};
+use crate::support::{Encrypted, HOST, Rules, Running, limits, rules};
 
 const POLICY: &str = "base-uri 'none'; object-src 'none'; frame-ancestors 'self'";
 /// The SHA-256 of `hello`.
@@ -117,7 +117,7 @@ fn a_page_that_varies_does_so_for_other_websites_too() {
     let base = rules().base_address;
     let path = CorsRule::parse_path("/full/", &base).unwrap();
     let app = Origin::parse("https://app.example.com").unwrap();
-    let rules = IngressRules {
+    let rules = Rules {
         cors: CorsRules::new(vec![CorsRule::named(path, vec![app]).unwrap()]).unwrap(),
         ..rules()
     };

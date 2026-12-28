@@ -13,6 +13,7 @@ use testkit::packages::{Package, modules};
 
 use crate::events::by_whom;
 use crate::extensions::acme;
+use crate::indexed::present_folder;
 use crate::living::{Way, bring, living, taken_up};
 use crate::sdk_serve::site_with;
 use crate::serving::Serving;
@@ -270,8 +271,11 @@ fn a_restart_tells_what_changed_since_the_plugins_were_told() {
         [change("published", "post", "/2026/01/02/three/")]
     );
     let was = noted(&site, commit);
-    let folder = site.repository().parent().unwrap().join("index/told");
-    assert!(!folder.exists());
+    // The former content is gone, and only what is served is there.
+    let there = fs::read_dir(site.work.join("site").join("index")).unwrap();
+    let there = there.map(|entry| entry.unwrap().path());
+    let folders: Vec<_> = there.filter(|path| path.is_dir()).collect();
+    assert_eq!(folders, [present_folder(&site)]);
     content.stop();
 
     // Another structure of addresses.
@@ -290,6 +294,7 @@ fn a_restart_tells_what_changed_since_the_plugins_were_told() {
     // The server ended after it told and before it noted that: it tells it again. What an end in the middle of
     // comparing leaves is no obstacle.
     fs::write(note(&site), was).unwrap();
+    let folder = site.work.join("site").join("index").join("99");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("meta.json"), "half").unwrap();
     let again = Serving::pulled(&site, &["--log", "info"]);

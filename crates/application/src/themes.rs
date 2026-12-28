@@ -10,6 +10,7 @@ mod author;
 mod built_in;
 mod check;
 mod compose;
+mod counted;
 pub(crate) mod facts;
 mod inherit;
 mod lookup;

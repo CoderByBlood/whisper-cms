@@ -29,11 +29,14 @@ use tracing::Instrument;
 
 use crate::budget::Asking;
 use crate::ingress::{Admitted, Preparing, Share};
+use crate::instance::{InstanceOf, Instances};
 use crate::message::{Messages, NotTaken};
 use crate::pages::{self, Page};
 use crate::places::{HandlerPlaces, TakenPlace};
 use crate::range::names;
-use crate::respond::{Answered, Asks, FileOf, Outcome, PANICKED, Site, asked, facts, named, show};
+use crate::respond::{
+    Answered, Asks, FileOf, Outcome, PANICKED, Site, StateOf, Visiting, asked, facts, named, show,
+};
 use crate::said::Said;
 use crate::server::Limits;
 use crate::stream::Content;
@@ -200,17 +203,17 @@ impl<S> Served<S> {
 }
 
 /// Answers `call`, which `asks` at an endpoint.
-pub(crate) async fn answer<A, P, C, M>(
-    site: &Arc<Site<A, P, C, M>>,
+pub(crate) async fn answer<I, C, M>(
+    visiting: Visiting<'_, I, C, M>,
     asks: Asks,
     call: Call<'_>,
-) -> Answered<FileOf<A>, P::State>
+) -> Answered<FileOf<I>, StateOf<I>>
 where
-    A: Current,
-    P: RequestPhases,
+    I: Instances,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
+    let (site, _) = visiting;
     let span = span_of(&asks.span, &call.found);
     let mut recording = Recording {
         metrics: &site.metrics,
@@ -224,7 +227,7 @@ where
         Some(visitor) => Some(site.ingress.share(visitor).await),
         None => None,
     };
-    let served = serve(site, asks, call, share.as_ref())
+    let served = serve(visiting, asks, call, share.as_ref())
         .instrument(span)
         .await;
     recording.ended = served.ended;
@@ -250,21 +253,20 @@ fn span_of(parent: &tracing::Span, found: &Found<'_>) -> tracing::Span {
 }
 
 /// Checks and reads what `call` sent, and asks its handler.
-async fn serve<A, P, C, M>(
-    site: &Arc<Site<A, P, C, M>>,
+async fn serve<I, C, M>(
+    (site, instance): Visiting<'_, I, C, M>,
     asks: Asks,
     call: Call<'_>,
     share: Option<&Share>,
-) -> Served<P::State>
+) -> Served<StateOf<I>>
 where
-    A: Current,
-    P: RequestPhases,
+    I: Instances,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
     let (found, unread) = (call.found, !call.body.is_end_stream());
     let moment = (site.clock)();
-    let key = match site.phases.endpoints().need(&found) {
+    let key = match instance.phases.endpoints().need(&found) {
         Need::Nothing => None,
         Need::Proof(key) => Some(key),
         Need::Secret => {
@@ -322,12 +324,14 @@ where
     let Ok((preparing, mut place)) = timeout(endpoints.wait, waiting).await else {
         return Served::refused((Ended::Busy, pages::not_now(Some(SOON))), false);
     };
-    let (inside, visiting) = (tracing::Span::current(), Arc::clone(site));
+    let inside = tracing::Span::current();
+    let (visiting, instance) = (Arc::clone(site), Arc::clone(instance));
     // It ends, and keeps its place and its message until then, also when the caller leaves.
     let ran = spawn_blocking(move || {
         let ran = inside.in_scope(|| {
             let asked = (asked, &mut place);
-            run(&visiting, &asks.wanted, (request, moment), asked, kind)
+            let visiting = (&*visiting, &*instance);
+            run(visiting, &asks.wanted, (request, moment), asked, kind)
         });
         drop((place, taken));
         tell_held(&visiting.metrics, &visiting.endpoints.messages);
@@ -347,8 +351,8 @@ where
 
 /// The answer to a request to what was `found` that has no right proof, for this `reason`. Its
 /// connection is always closed, so that all are the same.
-fn unproven<A, P, C, M: Metrics, S>(
-    site: &Site<A, P, C, M>,
+fn unproven<I, C, M: Metrics, S>(
+    site: &Site<I, C, M>,
     found: &Found<'_>,
     reason: Unproven,
 ) -> Served<S> {
@@ -377,14 +381,14 @@ struct Kind {
 }
 
 /// Runs the phases of `request`, which came at `moment`, in which the handler is `asked`. Blocks.
-fn run<A: Current, P: RequestPhases, C, M>(
-    site: &Site<A, P, C, M>,
+fn run<I: Instances, C, M>(
+    (site, instance): (&Site<I, C, M>, &InstanceOf<I>),
     wanted: &Admitted,
     (request, moment): (RequestFacts, Timestamp),
     (asked, place): (EndpointAsked, &mut TakenPlace),
     kind: Kind,
-) -> ((Ended, Page), Option<Applied<P::State>>) {
-    let phases = &site.phases;
+) -> ((Ended, Page), Option<Applied<StateOf<I>>>) {
+    let phases = &instance.phases;
     // What a caller sends in the query may be for the plugin alone.
     let told = RequestFacts {
         query: None,
@@ -392,7 +396,7 @@ fn run<A: Current, P: RequestPhases, C, M>(
     };
     let observed = phases.observe(None, || (told, None));
     // Only pages can be elsewhere.
-    let now = site.answers.now();
+    let now = instance.answers.now();
     let reading = now.reading(None, moment);
     let (proposed, _) = phases.propose(observed, &reading);
     let make = |outcome| match outcome {

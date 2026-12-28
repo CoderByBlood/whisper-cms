@@ -192,6 +192,8 @@ struct World {
     failures: BTreeMap<&'static str, GitError>,
     /// How many more calls succeed before one fails, and its error.
     scheduled: Option<(usize, GitError)>,
+    /// The operation before which somebody else moves a branch of a clone to a commit.
+    meddling: Option<(&'static str, PathBuf, BranchName, CommitId)>,
     calls: Vec<&'static str>,
 }
 
@@ -316,6 +318,11 @@ impl Shared {
     fn enter(&self, operation: &'static str) -> Result<MutexGuard<'_, World>, GitError> {
         let mut world = self.lock();
         world.calls.push(operation);
+        if let Some((_, path, branch, commit)) = world.meddling.take_if(|(at, ..)| *at == operation)
+            && let Some(local) = world.locals.get_mut(&path)
+        {
+            local.branches.insert(branch, commit);
+        }
         match world.scheduled.take() {
             Some((0, error)) => return Err(error),
             later => world.scheduled = later.map(|(calls, error)| (calls - 1, error)),
@@ -615,6 +622,12 @@ impl FakeRepository {
         world
             .local(&self.path)
             .map_or_default(|local| local.working.clone())
+    }
+
+    /// Has somebody else move `branch` of this clone to `commit`, just before the next call of `operation`.
+    pub fn move_before(&self, operation: &'static str, branch: &BranchName, commit: &CommitId) {
+        let meddling = (operation, self.path.clone(), branch.clone(), commit.clone());
+        self.shared.lock().meddling = Some(meddling);
     }
 
     /// Marks `commit` as missing from this clone's objects.

@@ -30,6 +30,7 @@ use tokio::task::spawn_blocking;
 use crate::budget::Asking;
 use crate::endpoint::{self, Call, Endpoints};
 use crate::ingress::{Admitted, Decided, Goal, Ingress, Preparing, Share, Way, X_ROBOTS_TAG};
+use crate::instance::{InstanceOf, Instances};
 use crate::media::deliver;
 use crate::notice::{self, Receiving};
 use crate::page::{self, Pending, Room};
@@ -39,15 +40,22 @@ use crate::stream::{AnswerBody, Content, Finish, Pieces, Sizes};
 use crate::text;
 use crate::tls::Handshake;
 
-/// An open file of the site that `A` gives.
-pub(crate) type FileOf<A> = <<A as Current>::Answers as Answers>::File;
+/// The site that one of `I` answers from.
+type AnswersOf<I> = <<I as Instances>::Answers as Current>::Answers;
+
+/// An open file of the site that one of `I` answers from.
+pub(crate) type FileOf<I> = <AnswersOf<I> as Answers>::File;
+
+/// A request in the phases of one of `I`.
+pub(crate) type StateOf<I> = <<I as Instances>::Phases as RequestPhases>::State;
+
+/// What answers one request: the server, and the instance that the request took.
+pub(crate) type Visiting<'a, I, C, M> = (&'a Arc<Site<I, C, M>>, &'a Arc<InstanceOf<I>>);
 
 /// What every request is answered from.
-pub(crate) struct Site<A, P, C, M> {
-    /// The site as it is now; each request takes it once.
-    pub(crate) answers: A,
-    /// Runs the phases of each request that is answered from the site.
-    pub(crate) phases: Arc<P>,
+pub(crate) struct Site<I, C, M> {
+    /// Gives what each request is answered from, which it takes once.
+    pub(crate) instances: I,
     pub(crate) clock: C,
     pub(crate) metrics: M,
     asked: Asked,
@@ -89,14 +97,13 @@ fn finalizing() -> usize {
     half.clamp(1, ANSWERING_THREADS / 4)
 }
 
-impl<A, P, C, M> Site<A, P, C, M> {
+impl<I, C, M> Site<I, C, M> {
     #[expect(
         clippy::too_many_arguments,
         reason = "each is one part of the server, made in one place"
     )]
     pub(crate) fn new(
-        answers: A,
-        phases: Arc<P>,
+        instances: I,
         clock: C,
         metrics: M,
         asked: Asked,
@@ -107,8 +114,7 @@ impl<A, P, C, M> Site<A, P, C, M> {
         pages: u16,
     ) -> Self {
         Self {
-            answers,
-            phases,
+            instances,
             clock,
             metrics,
             asked,
@@ -287,15 +293,15 @@ impl<F, S> Answered<F, S> {
 }
 
 /// Whose requests are answered, and how they reached the server.
-pub(crate) struct Visit<A, P, C, M> {
-    pub(crate) site: Arc<Site<A, P, C, M>>,
+pub(crate) struct Visit<I, C, M> {
+    pub(crate) site: Arc<Site<I, C, M>>,
     pub(crate) port: Arc<Port>,
     /// The machine that they came from.
     pub(crate) peer: IpAddr,
 }
 
 // Derived, it would ask that the answers and the metrics can be cloned too.
-impl<A, P, C, M> Clone for Visit<A, P, C, M> {
+impl<I, C, M> Clone for Visit<I, C, M> {
     fn clone(&self) -> Self {
         Self {
             site: Arc::clone(&self.site),
@@ -307,19 +313,19 @@ impl<A, P, C, M> Clone for Visit<A, P, C, M> {
 
 /// Answers `request` of `visit`, which is counted as `asking` over HTTP/2. An error or a panic ends
 /// this request only.
-pub(crate) async fn handle<A, P, C, M>(
-    visit: Visit<A, P, C, M>,
+pub(crate) async fn handle<I, C, M>(
+    visit: Visit<I, C, M>,
     asking: Option<Asking>,
     mut request: Request<Incoming>,
-) -> Result<Response<AnswerBody<FileOf<A>, P>>, Infallible>
+) -> Result<Response<AnswerBody<I>>, Infallible>
 where
-    A: Current,
-    P: RequestPhases,
+    I: Instances,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
     let started = Instant::now();
     let Visit { site, port, peer } = visit;
+    let instance = site.instances.present();
     let unfinished = Arc::clone(&site.unfinished).try_acquire_owned().ok();
     let Decided {
         way,
@@ -329,9 +335,10 @@ where
         admitted,
         goal,
     } = {
-        let endpoints = site.phases.endpoints().table();
+        let endpoints = instance.phases.endpoints().table();
         let own = (endpoints, site.receiving.as_ref());
-        site.ingress.decide(peer, &port, own, &request)
+        let rules = (&instance.rules, &instance.hosts);
+        site.ingress.decide(rules, (peer, &port), own, &request)
     };
     let http2 = request.version() == Version::HTTP_2;
     let protocol = protocol(request.version());
@@ -362,7 +369,7 @@ where
                 body: request.into_body(),
                 asking: asking.as_ref(),
             };
-            endpoint::answer(&site, asks, call).await
+            endpoint::answer((&site, &instance), asks, call).await
         }
         (Ok(asks), Goal::Notice(receiving)) => {
             let asked = (asks, request.into_body());
@@ -370,7 +377,7 @@ where
         }
         (Ok(asks), Goal::Site) => {
             let sizes = if http2 { Sizes::HTTP_2 } else { Sizes::HTTP_1 };
-            let answered = from_site(&site, asks, sizes).await;
+            let answered = from_site((&site, &instance), asks, sizes).await;
             Answered {
                 unread: has_body,
                 ..answered
@@ -407,7 +414,8 @@ where
         &[Label::new("outcome", outcome.name())],
     );
     let finish = applied.map(|applied| Finish {
-        phases: Arc::clone(&site.phases),
+        phases: Arc::downgrade(&instance.phases),
+        left: Arc::clone(&instance.left),
         applied,
         status: answer.status().as_u16(),
         started,
@@ -428,15 +436,14 @@ fn unless_health(wanted: Admitted, finishing: bool) -> Result<Admitted, (Outcome
     }
 }
 
-/// The answer of `site` to `asks`, whose files are sent in pieces of these `sizes`.
-async fn from_site<A, P, C, M>(
-    site: &Arc<Site<A, P, C, M>>,
+/// The answer to `asks`, whose files are sent in pieces of these `sizes`.
+async fn from_site<I, C, M>(
+    (site, instance): Visiting<'_, I, C, M>,
     asks: Asks,
     sizes: Sizes,
-) -> Answered<FileOf<A>, P::State>
+) -> Answered<FileOf<I>, StateOf<I>>
 where
-    A: Current,
-    P: RequestPhases,
+    I: Instances,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
@@ -456,10 +463,11 @@ where
         None => None,
     };
     let place = Arc::clone(&site.making).acquire_owned().await.ok();
-    let (visiting, inside) = (Arc::clone(site), span.clone());
+    let (visiting, inside) = ((Arc::clone(site), Arc::clone(instance)), span.clone());
     let moment = (site.clock)();
     let answered = spawn_blocking(move || {
-        inside.in_scope(|| answer_and_observe(&visiting, &wanted, &headers, moment, sizes, place))
+        let visiting = (&*visiting.0, &*visiting.1);
+        inside.in_scope(|| answer_and_observe(visiting, &wanted, &headers, moment, sizes, place))
     });
     let (reply, applied) = answered.await.unwrap_or_else(|_| {
         let page = span.in_scope(|| site.failed(PANICKED));
@@ -477,23 +485,22 @@ where
 /// Why a request failed whose answering ended in a panic.
 pub(crate) const PANICKED: &str = "answering it panicked";
 
-/// The answer of `site` to `wanted` with `headers`, or the page of its failure, made in the phases
+/// The answer to `wanted` with `headers`, or the page of its failure, made in the phases
 /// before it is sent. It has a `place` until then; a search or a feed gives it back as soon as it is known to be
 /// one, as it waits for a place of its own and pages must not wait with it. Blocks.
-fn answer_and_observe<A, P, C, M>(
-    site: &Site<A, P, C, M>,
+fn answer_and_observe<I, C, M>(
+    (site, instance): (&Site<I, C, M>, &InstanceOf<I>),
     wanted: &Admitted,
     headers: &HeaderMap,
     moment: Timestamp,
     sizes: Sizes,
     place: Option<OwnedSemaphorePermit>,
-) -> (Reply<FileOf<A>>, Option<Applied<P::State>>)
+) -> (Reply<FileOf<I>>, Option<Applied<StateOf<I>>>)
 where
-    A: Current,
-    P: RequestPhases,
+    I: Instances,
     C: Fn() -> Timestamp,
 {
-    let (now, phases) = (site.answers.now(), &site.phases);
+    let (now, phases) = (instance.answers.now(), &instance.phases);
     let answers = &*now;
     let asked = || asked(wanted, headers);
     let finding = answers.find(wanted.path(), wanted.query(), moment);
@@ -508,7 +515,7 @@ where
     let reading = answers.reading(shown, moment);
     let (proposed, before) = phases.propose(observed, &reading);
     let make = || {
-        let prepared = |answers: &A::Answers, finding: Result<Finding, _>, moment| {
+        let prepared = |answers: &AnswersOf<I>, finding: Result<Finding, _>, moment| {
             finding
                 .and_then(|finding| answers.answer(finding, &before, asked, moment))
                 .map_err(|error| error.to_string())
@@ -517,7 +524,7 @@ where
         let made = match prepared(answers, finding, moment) {
             // Another sitemap may have come since the request did, so the one there is now is given, if any.
             Ok(Prepared::Other((Outcome::SitemapWriting, _))) => {
-                let (now, moment) = (site.answers.now(), (site.clock)());
+                let (now, moment) = (instance.answers.now(), (site.clock)());
                 let finding = now.find(wanted.path(), wanted.query(), moment);
                 prepared(&now, finding, moment)
             }

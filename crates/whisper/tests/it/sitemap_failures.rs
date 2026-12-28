@@ -3,10 +3,11 @@
 use std::thread;
 use std::time::Duration;
 
-use adapter_index::{SiteIndex, SiteSitemap};
+use adapter_index::SiteSitemap;
 use application::discovery::SitemapStore as _;
 
 use crate::crawling::{crawled, start, writings};
+use crate::indexed::present;
 use crate::serve_stop::{CTRL_C, serving, terminal};
 use crate::site_repository::{ONE, Site, assert_status};
 
@@ -17,7 +18,7 @@ fn while_another_process_writes_the_sitemap_the_site_is_served_and_the_sitemap_l
     let site = Site::new(ONE);
     assert_status(&site.pull(&[]), 0);
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
-    let index = SiteIndex::new(site.work.join("site").join("index"));
+    let index = present(&site);
     let other = SiteSitemap::new(&index);
     let writing = other.write().unwrap();
     let server = start(&site);

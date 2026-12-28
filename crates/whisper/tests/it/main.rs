@@ -13,6 +13,8 @@
 )]
 
 // Shared by the test modules below.
+#[path = "support/broken.rs"]
+mod broken;
 #[path = "support/callers.rs"]
 mod callers;
 #[path = "support/child.rs"]
@@ -37,6 +39,28 @@ mod settings;
 mod site;
 #[path = "support/site_repository.rs"]
 mod site_repository;
+#[cfg(debug_assertions)]
+mod swap;
+#[cfg(debug_assertions)]
+mod swap_docs;
+#[cfg(debug_assertions)]
+mod swap_failures;
+#[cfg(debug_assertions)]
+mod swap_https;
+mod swap_interrupt;
+#[cfg(debug_assertions)]
+mod swap_plugins;
+#[cfg(debug_assertions)]
+mod swap_reports;
+#[cfg(debug_assertions)]
+mod swap_restart;
+#[cfg(debug_assertions)]
+mod swap_signers;
+mod swap_timing;
+#[cfg(debug_assertions)]
+mod swap_visitors;
+#[cfg(debug_assertions)]
+mod swap_withdrawn;
 #[path = "support/tellers.rs"]
 mod tellers;
 #[path = "support/terminal.rs"]
@@ -170,6 +194,8 @@ mod index_equivalence;
 #[cfg(debug_assertions)]
 mod index_interrupt;
 mod index_timing;
+#[path = "support/indexed.rs"]
+mod indexed;
 #[cfg(debug_assertions)]
 mod init;
 #[cfg(debug_assertions)]
@@ -184,8 +210,6 @@ mod library_command;
 mod library_pages;
 #[cfg(debug_assertions)]
 mod live;
-#[cfg(debug_assertions)]
-mod live_configuration;
 #[cfg(debug_assertions)]
 mod live_docs;
 mod live_interrupt;
@@ -286,6 +310,8 @@ mod pull_signers;
 #[cfg(debug_assertions)]
 mod random_feeds;
 mod random_notices_timing;
+mod random_swaps;
+mod random_swaps_timing;
 #[cfg(debug_assertions)]
 mod rebuild_index;
 #[cfg(debug_assertions)]

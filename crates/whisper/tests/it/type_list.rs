@@ -3,12 +3,12 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use crate::indexed::{present, present_folder};
 use crate::process;
 use crate::site_repository;
 
 use std::process::Output;
 
-use adapter_index::SiteIndex;
 use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexRebuild, IndexStore};
 use domain::configuration::TimeZoneName;
 use domain::repository::CommitId;
@@ -167,7 +167,7 @@ fn an_index_that_does_not_match_the_site_is_refused_with_65() {
     let site = typed();
     // An index of this commit and time zone built without the declared types.
     {
-        let index = SiteIndex::new(site.work.join("site/index"));
+        let index = present(&site);
         let rebuild = index
             .rebuild(&domain::content::ContentTypes::default())
             .unwrap();
@@ -186,7 +186,8 @@ fn an_index_that_does_not_match_the_site_is_refused_with_65() {
                     .digest(testkit::content::sample_base()),
                 html: domain::html::PermittedHtml::built_in().digest(),
                 components: domain::component::Components::NONE.digest(),
-                library: domain::media::Library::NONE.digest(),
+                library: domain::media::Library::NONE.digest(testkit::content::sample_base()),
+                authors: domain::configuration::Fingerprint::of(b"ana"),
                 from_library: std::collections::BTreeMap::new(),
                 not_shown: application::index::UsesNotShown::default(),
                 language: None,
@@ -222,13 +223,13 @@ fn an_index_that_does_not_match_the_site_is_refused_with_65() {
 fn an_index_is_read_while_it_is_rebuilt_and_a_missing_one_is_refused() {
     let site = typed();
     {
-        let held = SiteIndex::new(site.work.join("site/index"));
+        let held = present(&site);
         let _rebuild = held
             .rebuild(&domain::content::ContentTypes::default())
             .unwrap();
         assert_status(&list(&site, &["--format", "json"]), 0);
     }
-    std::fs::remove_file(site.work.join("site/index/meta.json")).unwrap();
+    std::fs::remove_file(present_folder(&site).join("meta.json")).unwrap();
     refused(&list(&site, &["--format", "json"]), 65, "no_index");
 }
 

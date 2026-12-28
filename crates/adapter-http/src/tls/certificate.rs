@@ -21,8 +21,12 @@ use x509_parser::prelude::{FromDer, X509Certificate};
 /// The protocols that visitors may choose from, the better one first.
 const PROTOCOLS: [&[u8]; 2] = [super::handshake::HTTP_2, b"http/1.1"];
 
-/// The certificates of a chain, and the key of the first.
-type Read = (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>);
+/// The first certificate of a chain, all of them, and the key of the first.
+type Read = (
+    CertificateDer<'static>,
+    Vec<CertificateDer<'static>>,
+    PrivateKeyDer<'static>,
+);
 
 /// Checks `pair` for `hosts` at `now`.
 pub(super) fn check(
@@ -30,12 +34,8 @@ pub(super) fn check(
     hosts: &SiteHosts,
     now: Timestamp,
 ) -> Result<CertificateFacts, CertificateError> {
-    let (chain, key) = read(pair)?;
-    let (first, facts) = chain
-        .first()
-        .cloned()
-        .ok_or_else(empty)
-        .and_then(|first| facts(&first).map(|facts| (first, facts)))?;
+    let (first, chain, key) = read(pair)?;
+    let facts = facts(&first)?;
     config(chain, key)?;
     let missing = hosts.names().find(|host| !covers(&first, host));
     if let Some(host) = missing {
@@ -56,21 +56,23 @@ pub(super) fn check(
     }
 }
 
-/// How visitors are encrypted for with `pair`.
-pub(super) fn for_visitors(pair: &CertificatePair) -> Result<ServerConfig, CertificateError> {
-    let (chain, key) = read(pair)?;
+/// How visitors are encrypted for with `pair`, and the first certificate of its chain.
+pub(super) fn for_visitors(
+    pair: &CertificatePair,
+) -> Result<(CertificateDer<'static>, ServerConfig), CertificateError> {
+    let (first, chain, key) = read(pair)?;
     config(chain, key).map(|mut config| {
         config.alpn_protocols = PROTOCOLS.map(<[u8]>::to_vec).to_vec();
         // Data sent before the handshake ends could be sent again by someone else.
         config.max_early_data_size = 0;
-        config
+        (first, config)
     })
 }
 
 /// How `pair`, which is a proof, is shown to an authority. `rustls` does not compare it with its key, as
 /// it refuses the mark that makes it a proof.
 pub(super) fn for_authority(pair: &CertificatePair) -> Result<ServerConfig, CertificateError> {
-    let (chain, key) = read(pair)?;
+    let (_, chain, key) = read(pair)?;
     let provider = default_provider();
     let key = provider
         .key_provider
@@ -109,17 +111,11 @@ fn read(pair: &CertificatePair) -> Result<Read, CertificateError> {
     let chain = CertificateDer::pem_slice_iter(pair.chain().as_bytes())
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| unreadable("it is not written in PEM"))?;
-    if chain.is_empty() {
-        return Err(empty());
-    }
+    let first =
+        { chain.first().cloned() }.ok_or_else(|| unreadable("there is no certificate in it"))?;
     PrivateKeyDer::from_pem_slice(pair.key().expose())
-        .map(|key| (chain, key))
+        .map(|key| (first, chain, key))
         .map_err(|_| unreadable("its key is no private key in PEM"))
-}
-
-/// The error for a file without a certificate.
-fn empty() -> CertificateError {
-    unreadable("there is no certificate in it")
 }
 
 /// The error for a key of a kind that is not known.
@@ -185,7 +181,7 @@ fn address(bytes: &[u8]) -> Option<IpAddr> {
 }
 
 /// Whether `certificate` is for `host`, as browsers see it.
-fn covers(certificate: &CertificateDer<'_>, host: &str) -> bool {
+pub(super) fn covers(certificate: &CertificateDer<'_>, host: &str) -> bool {
     ParsedCertificate::try_from(certificate).is_ok_and(|certificate| {
         ServerName::try_from(host).is_ok_and(|host| verify_server_name(&certificate, &host).is_ok())
     })

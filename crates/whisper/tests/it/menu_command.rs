@@ -8,6 +8,7 @@ use std::process::Output;
 use serde_json::{Value, json};
 
 use crate::default_theme::test_site;
+use crate::indexed::present_folder;
 use crate::menu_pages::{change, site_with};
 use crate::process::text;
 use crate::site_repository::{Site, assert_status};
@@ -225,6 +226,6 @@ fn every_refusal_has_its_status() {
     assert!(message.contains("did you mean `main`?"), "{message}");
     refused(&["x"], 1, "unknown-menu");
     assert_status(&show(&site, &["--at", "soon"]), 2);
-    fs::remove_file(site.work.join("site/index/meta.json")).unwrap();
+    fs::remove_file(present_folder(&site).join("meta.json")).unwrap();
     refused(&[], 65, "no_index");
 }

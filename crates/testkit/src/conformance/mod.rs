@@ -40,6 +40,7 @@ pub mod repository;
 pub mod repository_initializer;
 pub mod sandbox;
 pub mod secrets_store;
+pub mod served_store;
 pub mod service_caller;
 pub mod shared;
 pub mod signature_verifier;

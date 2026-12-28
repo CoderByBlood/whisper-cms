@@ -1,6 +1,7 @@
 //! The suite of `ToldStore` accepts its fake, and refuses stores that break the contract.
 
-use application::live::{Told, ToldError, ToldStore};
+use application::live::{Told, ToldStore};
+use application::note::NoteError;
 use testkit::conformance::told_store::{check, first, second};
 use testkit::fakes::FakeTold;
 
@@ -13,7 +14,7 @@ fn the_fake_keeps_the_contract() {
 #[test]
 fn the_fake_fails_when_it_is_told_to() {
     let store = FakeTold::default();
-    let failure = ToldError::Unusable {
+    let failure = NoteError::Unusable {
         reason: "full".to_owned(),
     };
     assert_eq!(store.write(&first()), Ok(()));
@@ -36,7 +37,7 @@ enum Flaw {
 struct Flawed(FakeTold, Flaw);
 
 impl ToldStore for Flawed {
-    fn read(&self) -> Result<Option<Told>, ToldError> {
+    fn read(&self) -> Result<Option<Told>, NoteError> {
         let read = self.0.read();
         match self.1 {
             Flaw::HasOneAtFirst => read.map(|told| told.or_else(|| Some(first()))),
@@ -44,7 +45,7 @@ impl ToldStore for Flawed {
         }
     }
 
-    fn write(&self, told: &Told) -> Result<(), ToldError> {
+    fn write(&self, told: &Told) -> Result<(), NoteError> {
         let mut told = told.clone();
         let there = self.0.read()?;
         let stays = match self.1 {

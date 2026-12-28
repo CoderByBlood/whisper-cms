@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::child::{child, show as show_child};
 use crate::default_theme::DEFAULT;
+use crate::indexed::present_folder;
 use crate::menu_pages::change;
 use crate::process::text;
 use crate::region_plugins::{doing, site};
@@ -256,6 +257,6 @@ fn every_refusal_has_its_status() {
     assert!(message.contains("did you mean `sidebar`?"), "{message}");
     refused(&["x"], 1, "unknown-region");
     assert_status(&show(&site, &["--at", "soon"]), 2);
-    fs::remove_file(site.work.join("site/index/meta.json")).unwrap();
+    fs::remove_file(present_folder(&site).join("meta.json")).unwrap();
     refused(&[], 65, "no_index");
 }

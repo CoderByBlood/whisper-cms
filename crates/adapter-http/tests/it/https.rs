@@ -6,7 +6,7 @@
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates};
+use adapter_http::{Limits, Listening, Server, ServingCertificates};
 use application::certificates::{CertificateUse, Proof};
 use domain::address::HEALTH_ADDRESS;
 use domain::configuration::BaseAddress;
@@ -19,7 +19,7 @@ use testkit::fakes::{FakeAnswers, Gate, page};
 use testkit::http::Connection;
 
 use crate::ingress::{address, invalid_requests, request};
-use crate::support::{Encrypted, HOST, OTHER_HOST, Running, limits, rules};
+use crate::support::{Encrypted, HOST, OTHER_HOST, Rules, Running, limits, rules};
 
 const YEAR: Option<&str> = Some("max-age=31536000");
 
@@ -293,7 +293,7 @@ fn every_answer_tells_browsers_to_come_back_encrypted() {
 
 #[test]
 fn a_site_whose_address_is_not_encrypted_does_not_ask_for_it() {
-    let plain = IngressRules {
+    let plain = Rules {
         base_address: BaseAddress::parse("http://localhost:8080/").unwrap(),
         ..rules()
     };
@@ -365,7 +365,7 @@ fn behind_a_proxy_only_the_proxy_and_this_machine_are_answered() {
     };
     let trusting = |proxies: &[String]| {
         let networks = proxies.iter().map(|text| Network::parse(text).unwrap());
-        let rules = IngressRules {
+        let rules = Rules {
             trusted_proxies: TrustedProxies::new(networks.collect()).unwrap(),
             ..rules()
         };

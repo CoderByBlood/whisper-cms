@@ -16,7 +16,7 @@ use super::digest::{Digested, shown};
 use super::history::Before;
 use super::ports::{ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexStore};
 use super::prepared::{Making, Placed, Prepared, Sum};
-use super::rebuild::{RebuildError, body, build_record, index_commit, put_beside_items};
+use super::rebuild::{RebuildError, authors, body, build_record, index_commit, put_beside_items};
 use super::redirects::kept_redirects;
 use super::states::{Asked, ItemState, RecordName, RecordState};
 use crate::configuration::ConfigurationFiles;
@@ -69,15 +69,17 @@ fn asked_at(path: &RepositoryPath, rules: SiteRules<'_>) -> Option<Asked> {
 }
 
 impl Served {
-    /// What `index` says, for an update to the commit of `content`; `None` if that cannot be found out from it, so
-    /// that all is built again.
+    /// What `index` says, for an update to the commit of `content`; `None` if that cannot be found out from it, or if
+    /// a setting differs that shapes what it holds, so that all is built again.
     fn read(
         index: &impl ContentIndex,
         content: &CommitContent<'_, impl SiteRepository>,
         rules: SiteRules<'_>,
+        policy: Option<&PolicySet>,
     ) -> Option<Self> {
         let build = index.build();
-        same_site(build, &build.commit, rules).ok()?;
+        let same = same_site(build, &build.commit, rules).ok();
+        same.filter(|()| build.authors == authors(policy))?;
         let under = [CONTENT_DIRECTORY, MEDIA_DIRECTORY].map(RepositoryPath::new);
         let under: Vec<RepositoryPath> = under.into_iter().filter_map(Result::ok).collect();
         let former = Some(&build.commit);
@@ -180,10 +182,11 @@ fn items_of(states: &BTreeMap<RecordName, RecordState>) -> impl Iterator<Item = 
     })
 }
 
-/// Makes the index of `store` that of the commit of `content`, whose configuration is that of the `served` index,
-/// which the caller has open: the same as [`index_commit`] builds, by writing only the records that differ
-/// (specs/039-live-content-updates research R1). It builds all of it again when more than half of the items would be
-/// made again, and when the index of `store` is not the served one, or the served one cannot tell what differs.
+/// Makes the index of `store` that of the commit of `content`, from the `served` index, which the caller has open: the
+/// same as [`index_commit`] builds, by writing only the records that differ (specs/039-live-content-updates research
+/// R1). It builds all of it again when more than half of the items would be made again, when a setting differs that
+/// shapes an index (specs/040-blue-green-swaps research R4), and when the index of `store` is not the served one, or
+/// the served one cannot tell what differs.
 ///
 /// # Errors
 ///
@@ -228,7 +231,7 @@ pub fn update(
             rebuilt: true,
         })
     };
-    let Some(before) = Served::read(served, content, rules) else {
+    let Some(before) = Served::read(served, content, rules, policy) else {
         return again();
     };
     let known = &before.known;
@@ -284,7 +287,7 @@ pub fn update(
     let sum = write_items(&mut writing, making, content, of)?;
     put_beside_items(&mut writing, &site, &checked.patterns, &kept)
         .and_then(|_| writing.remove_rest())?;
-    let build = build_record(content.commit.clone(), rules, &checked.set, &kept);
+    let build = build_record(content.commit.clone(), (rules, policy), &checked.set, &kept);
     let (build, written) = writing.commit(sum.of_site(&site, formats.markup, build))?;
     let gone = items_of(&before.states).filter(|id| checked.set.get(id).is_none());
     Ok(Updated {

@@ -4,90 +4,89 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use adapter_config::{DocumentFrontMatter, TomlFiles};
-use adapter_git::GixRepositories;
 use adapter_index::SiteIndex;
 use adapter_markup::Markdown;
 use adapter_ops::FileTold;
-use adapter_policy::CedarEngine;
-use adapter_sandbox::WasmSandbox;
-use adapter_signing::SshSignatures;
-use adapter_telemetry::OtelMetrics;
-use adapter_templates::Templates;
-use adapter_wasm::WasmModules;
-use application::content::Formats;
 use application::index::{ContentIndex, IndexError};
 use application::live::{Before, Published, Told, ToldStore as _, changes};
-use application::repository::{GitError, SiteRepositories as _};
-use application::serving::{Answers as _, Current as _, FormerSite, StartPorts, former_site};
+use application::serving::{Answers as _, Current as _, FormerSite, former_site};
 use application::telemetry::{Label, Metrics as _, catalogue};
-use domain::configuration::SiteDirectory;
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
 use crate::follow::{LiveSite, text, warn_of};
-use crate::serve::{Bus, Index, Site};
+use crate::instances::{Answering, Instances};
+use crate::make::{Bus, Index, Site, Workshop};
 
 /// What the thread needs.
 pub struct Teller {
-    /// What visitors get.
-    pub site: LiveSite,
-    /// Tells the plugins.
-    pub events: Arc<Bus>,
-    /// Where the site is.
-    pub directory: SiteDirectory,
-    /// Opens its repository.
-    pub repositories: GixRepositories,
+    /// What visitors get, and whose plugins are told.
+    pub instances: Arc<Instances>,
+    /// Reads what was served before the start.
+    pub workshop: Arc<Workshop>,
     /// It looks at the clock at least this often.
     pub minute: Duration,
-    /// Counts.
-    pub metrics: OtelMetrics,
 }
 
-/// What the plugins know: the site that they were told of last, at which moment.
+/// What the plugins of an instance know: the site that they were told of last, at which moment.
 struct Known {
+    /// Tells them.
+    events: Arc<Bus>,
+    /// What visitors get of that instance.
+    live: LiveSite,
     site: Arc<Site>,
     moment: Timestamp,
 }
 
+impl Known {
+    /// What those of `instance` know at this `moment`, if nothing is news to them. It keeps no instance from ending.
+    fn of(instance: &Answering, moment: Timestamp) -> Self {
+        Self {
+            events: Arc::clone(instance.phases()),
+            live: instance.answers().clone(),
+            site: instance.answers().now(),
+            moment,
+        }
+    }
+}
+
 impl Teller {
-    /// Tells what changed since the last start, and then what changes, until the process ends. Neither a visitor nor a
-    /// commit waits for it: what changes meanwhile is told as one.
+    /// Tells what changed since the last start, and then what changes, also with another instance, until the process ends.
+    /// Neither a visitor nor a commit waits for it: what changes meanwhile is told as one.
     pub fn start(self) {
         // What is served later is news.
-        let site = self.site.now();
+        let first = Known::of(&self.instances.live().present(), Timestamp::now());
         thread::spawn(move || {
-            let mut known = self.begin(site);
+            let mut known = self.begin(first);
             loop {
-                known = self.wait(&known);
+                let next = self.wait(&known);
+                let former = !Arc::ptr_eq(&next.events, &known.events);
+                known = next;
+                if former {
+                    // This may have been the last that held the content of the former instance.
+                    self.forget();
+                }
             }
         });
     }
 
-    /// Tells what `site` has that the state that is noted had not.
-    fn begin(&self, site: Arc<Site>) -> Known {
-        let moment = Timestamp::now();
-        let state = &site.state;
-        // It is there if a server ended while it compared.
-        self.forget();
+    /// Tells what the `first` instance has that the state that is noted had not.
+    fn begin(&self, first: Known) -> Known {
+        let state = &first.site.state;
         let noted = self.note().read().unwrap_or_else(|error| {
             let reason = error.to_string();
             tracing::warn!(reason, "plugins are not told what changed before the start");
             None
         });
         // Nobody is told later of what came before a plugin did.
-        let noted = noted.filter(|_| self.events.follows_content());
+        let noted = noted.filter(|_| first.events.follows_content());
         match Before::of(noted, &state.environment, &state.commit) {
             Before::Nothing => {}
-            Before::Same(earlier) => self.tell(&site.published(earlier), (&site, moment), true),
+            Before::Same(earlier) => self.tell(&first.site.published(earlier), &first, true),
             Before::Other(commit, earlier) => {
                 match self.former(&commit) {
-                    Ok(former) => {
-                        self.tell(
-                            &former.published(&Markdown, earlier),
-                            (&site, moment),
-                            false,
-                        );
+                    Ok((_held, former)) => {
+                        self.tell(&former.published(&Markdown, earlier), &first, false);
                     }
                     Err(reason) => {
                         tracing::warn!(
@@ -100,7 +99,7 @@ impl Teller {
                 self.forget();
             }
         }
-        self.noted(Known { site, moment })
+        self.noted(first)
     }
 
     /// Waits until there may be something new, and tells it to those who have `known` what was before.
@@ -112,36 +111,39 @@ impl Teller {
             .map(|pause| Duration::try_from(pause).unwrap_or_default());
         // Not longer than this, as the clock can be set.
         let pause = pause.unwrap_or(self.minute).min(self.minute);
-        self.site.wait(&known.site, Instant::now() + pause);
-        let (site, moment) = (self.site.now(), Timestamp::now());
-        let same = site.state.commit == known.site.state.commit;
-        if same && next.is_none_or(|next| next > moment) {
+        known.live.wait(&known.site, Instant::now() + pause);
+        let now = Known::of(&self.instances.live().present(), Timestamp::now());
+        let alike = Arc::ptr_eq(&now.events, &known.events);
+        let same = alike && now.site.state.commit == known.site.state.commit;
+        if same && next.is_none_or(|next| next > now.moment) {
             // The index may be another one, after it was tidied.
             return Known {
-                site,
                 moment: known.moment,
+                ..now
             };
         }
-        if self.events.follows_content() {
-            self.tell(&known.site.published(known.moment), (&site, moment), true);
+        if now.events.follows_content() {
+            // Another instance has another configuration.
+            self.tell(&known.site.published(known.moment), &now, alike);
         }
-        self.noted(Known { site, moment })
+        self.noted(now)
     }
 
-    /// Tells plugins what visitors find different in `site` at `moment` from `before`, which has the same configuration
-    /// if they are `alike`.
-    fn tell<I: ContentIndex>(
-        &self,
-        before: &Published<'_, I, Markdown>,
-        (site, moment): (&Site, Timestamp),
-        alike: bool,
-    ) {
+    /// Tells plugins what visitors find different `now` from `before`, which has the same configuration if they are
+    /// `alike`.
+    fn tell<I: ContentIndex>(&self, before: &Published<'_, I, Markdown>, now: &Known, alike: bool) {
+        let Known {
+            events,
+            site,
+            moment,
+            ..
+        } = now;
         let _span = tracing::info_span!("whisper.live.tell", commit = %site.state.commit).entered();
-        let found = changes(before, &site.published(moment), alike);
+        let found = changes(before, &site.published(*moment), alike);
         let count = found.as_ref().map_or(1, Vec::len);
         let outcome = found.as_ref().map_or("failed", |_| "told");
         let told: Result<usize, IndexError> =
-            found.map(|changes| self.events.changed(&changes, &site.reading(None, moment)));
+            found.map(|changes| events.changed(&changes, &site.reading(None, *moment)));
         if told == Ok(0) {
             return;
         }
@@ -156,8 +158,8 @@ impl Teller {
         warn_of(told, "plugins are not told of changed content");
         let count = u64::try_from(count).unwrap_or(u64::MAX);
         let outcome = Label::new("outcome", outcome);
-        self.metrics
-            .add(&catalogue::LIVE_CHANGES_TOLD, count, &[outcome]);
+        let metrics = &self.workshop.metrics;
+        metrics.add(&catalogue::LIVE_CHANGES_TOLD, count, &[outcome]);
     }
 
     /// Notes that what is `known` was told.
@@ -176,41 +178,24 @@ impl Teller {
     }
 
     fn note(&self) -> FileTold {
-        FileTold::new(self.directory.operations())
+        FileTold::new(self.workshop.directory().operations())
     }
 
-    /// Where the content of a former commit is while it is compared.
-    fn store(&self) -> SiteIndex {
-        SiteIndex::new(self.directory.former_index())
-    }
-
-    /// Removes that content.
+    /// Removes the content of a former commit, which nobody uses any more.
     fn forget(&self) {
-        let removed = self.store().remove();
+        let removed = self.workshop.indexes().tidy();
         warn_of(removed, "the content of a former commit stays for now");
     }
 
-    /// The content of `commit`, with its own configuration.
-    fn former(&self, commit: &CommitId) -> Result<FormerSite<Index>, String> {
-        let path = self.directory.repository();
-        let opened = self.repositories.open(&path);
-        let repository = opened.and_then(|there| there.ok_or(GitError::NoRepository { path }));
-        let ports = StartPorts {
-            repositories: &self.repositories,
-            verifier: &SshSignatures,
-            files: &TomlFiles,
-            engine: &CedarEngine,
-            formats: Formats {
-                front_matter: &DocumentFrontMatter,
-                markup: &Markdown,
-            },
-            modules: &WasmModules::default(),
-            sandbox: &WasmSandbox::default(),
-            store: &self.store(),
-            metrics: &self.metrics,
-            templates: &Templates,
-        };
-        { repository.map_err(text) }
-            .and_then(|repository| former_site(&ports, &repository, commit).map_err(text))
+    /// The content of `commit`, with its own configuration, and what keeps its folder there.
+    fn former(&self, commit: &CommitId) -> Result<(SiteIndex, FormerSite<Index>), String> {
+        let store = { self.workshop.indexes() }.beside(None).map_err(text);
+        store.and_then(|store| {
+            let repository = self.workshop.repository().map_err(text);
+            let former = repository.and_then(|repository| {
+                former_site(&self.workshop.ports(&store), &repository, commit).map_err(text)
+            });
+            former.map(|former| (store, former))
+        })
     }
 }

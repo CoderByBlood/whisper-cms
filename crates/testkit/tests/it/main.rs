@@ -81,6 +81,8 @@ mod sandbox_conformance;
 #[cfg(debug_assertions)]
 mod secrets_conformance;
 #[cfg(debug_assertions)]
+mod served_conformance;
+#[cfg(debug_assertions)]
 mod services_conformance;
 #[cfg(debug_assertions)]
 mod shared_conformance;

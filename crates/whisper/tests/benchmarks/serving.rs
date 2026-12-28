@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use adapter_cache::MemoryItems;
 use adapter_git::{CommitFiles, GixRepositories};
-use adapter_http::{IngressRules, Limits, Listening, Server};
+use adapter_http::{IngressRules, Instance, Limits, Listening, Server};
 use adapter_index::{SiteIndex, SiteSitemap};
 use adapter_markup::Markdown;
 use adapter_sandbox::FairPlaces;
@@ -38,7 +38,7 @@ use domain::address::RequestPath;
 use domain::configuration::{EnvironmentName, Fingerprint};
 use domain::content::{ContentId, ContentKind, ContentPath, TaxonomySlug};
 use domain::feed::FeedFormat;
-use domain::ingress::{RateLimit, TrustedProxies};
+use domain::ingress::RateLimit;
 use domain::menu::{Entry, LocationName, Menu, MenuName, MenuTarget, Menus};
 use domain::policy::{AdminIdentity, DisplayName, IdentityName, PolicySet, RoleName};
 use domain::serving_way::LoopbackAddress;
@@ -569,18 +569,16 @@ fn sending(
     let server = Server::bind(Listening::SameMachine(listen)).map_err(text)?;
     let (address, stopper) = (server.address(), server.stopper());
     let rules = IngressRules {
-        trusted_proxies: TrustedProxies::default(),
         rate_limit: Some(RateLimit::new(1_000_000, Some(1_000_000)).map_err(text)?),
         cors: site.site.cors().clone(),
         base_address: site.site.base_address().clone(),
+        additional_hosts: Vec::new(),
         kept_out: false,
     };
     let running = thread::spawn(move || {
         server.run(
             Limits::default(),
-            rules,
-            site,
-            Arc::new(phases),
+            Arc::new(Instance::new(site, Arc::new(phases), rules)),
             move || moment,
             &Discarded,
         )

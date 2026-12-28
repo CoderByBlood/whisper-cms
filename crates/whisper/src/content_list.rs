@@ -6,7 +6,7 @@ use std::path::Path;
 
 use adapter_config::TomlFiles;
 use adapter_git::GixRepositories;
-use adapter_index::SiteIndex;
+use adapter_index::{SiteIndex, SiteIndexes};
 use application::configuration::load;
 use application::content::SiteRules;
 use application::menus::MenuError;
@@ -201,15 +201,20 @@ pub(crate) fn listed_beside<T>(
     };
     let directory = loaded.settings.site_directory();
     let listed = checked_out(&directory.repository()).and_then(|commit| {
-        let store = SiteIndex::new(directory.index());
-        let offered = component::of_folder((&directory.repository(), &loaded.site), metrics);
-        list(
-            &directory.repository(),
-            &store,
-            &commit,
-            (&loaded.site, offered.rules(&loaded.site)),
-            moment,
-        )
+        let present = SiteIndexes::new(directory.index()).present();
+        // Without one, the folder itself is none either, or that of an earlier version, which says so.
+        let present = present.map_err(ListError::from).map_err(Refusal::from);
+        present.and_then(|store| {
+            let store = store.unwrap_or_else(|| SiteIndex::new(directory.index()));
+            let offered = component::of_folder((&directory.repository(), &loaded.site), metrics);
+            list(
+                &directory.repository(),
+                &store,
+                &commit,
+                (&loaded.site, offered.rules(&loaded.site)),
+                moment,
+            )
+        })
     });
     match listed {
         Ok(listing) => {

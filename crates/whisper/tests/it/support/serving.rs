@@ -4,7 +4,7 @@
 
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::net::SocketAddr;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -186,7 +186,7 @@ impl Serving {
     }
 
     /// What it logged, once that is as `expected`, or after ten seconds.
-    pub fn log_when(&self, expected: impl Fn(&str) -> bool) -> String {
+    pub fn log_when(&self, mut expected: impl FnMut(&str) -> bool) -> String {
         let began = Instant::now();
         let mut log = self.log();
         while !expected(&log) && began.elapsed() < Duration::from_secs(10) {
@@ -239,8 +239,18 @@ impl Serving {
     }
 
     /// Asks it to stop, as whoever runs it does, and waits until it has. Only then what it covered is counted.
-    pub fn stop(mut self) {
-        let asked = ask_to_stop(self.child.id()).output().unwrap();
+    pub fn stop(self) {
+        let asked = self.ask_to_stop();
+        self.stopped(&asked);
+    }
+
+    /// Asks it to stop, and gives what became of asking.
+    pub fn ask_to_stop(&self) -> Output {
+        ask_to_stop(self.child.id()).output().unwrap()
+    }
+
+    /// Waits until it has stopped, as it was `asked`.
+    pub fn stopped(mut self, asked: &Output) {
         let began = Instant::now();
         let mut ended = self.child.try_wait().unwrap();
         while ended.is_none() && began.elapsed() < Duration::from_secs(60) {

@@ -20,6 +20,7 @@ use testkit::http::Connection;
 
 use crate::crawling::{addresses, crawled};
 use crate::feeds_timing::{beside_feeds, fifty_readers};
+use crate::indexed::present;
 use crate::serve_timing::{MEASURING, SLACK, over, site_with, usage};
 use crate::serving::Serving;
 use crate::site_repository::{ONE, site_toml};
@@ -78,7 +79,7 @@ fn the_sitemap_of_a_hundred_thousand_items_is_complete() {
     let _measuring = MEASURING.lock();
     let small = site_with(&site_toml(ONE), 1, 1);
     drop(Serving::start(&small, &[]));
-    let like = SiteIndex::new(small.work.join("site").join("index"));
+    let like = present(&small);
     let build = like.open().unwrap().build().clone();
     let (site, _) = load_site(&TomlFiles, &FakeMetrics::default(), &small.repository()).unwrap();
 

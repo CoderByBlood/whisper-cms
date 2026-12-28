@@ -34,8 +34,9 @@ use super::{FieldQuery, Matches, Search};
 /// the tags of its values, without lists of their own (docs/arc42 AD-055); version 15 keeps the media of items, with
 /// what is known of the files among them (specs/037-media-references research R10); version 16 can have the
 /// sitemap beside the content (specs/038-sitemaps-discovery research R1); version 17 keeps the state of each record
-/// and the former addresses, and has no sitemap (specs/039-live-content-updates research R3, R4, R6).
-pub const INDEX_SCHEMA_VERSION: u32 = 17;
+/// and the former addresses, and has no sitemap (specs/039-live-content-updates research R3, R4, R6); version 18 says who could be an author
+/// (specs/040-blue-green-swaps research R4).
+pub const INDEX_SCHEMA_VERSION: u32 = 18;
 
 /// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
 /// moment (specs/030-site-search research R17).
@@ -205,6 +206,9 @@ pub struct IndexBuild {
     /// The digest of the sources of media (`Library::digest`), with which the stored content was made
     /// (specs/037-media-references research R10).
     pub library: Fingerprint,
+    /// The digest of the names that could be authors, with which the items were checked
+    /// (specs/040-blue-green-swaps research R4).
+    pub authors: Fingerprint,
     /// In how many files of the content each source of media is used, whether it can be used or not.
     pub from_library: BTreeMap<LibraryName, u64>,
     /// What visitors do not get of the components and patterns.

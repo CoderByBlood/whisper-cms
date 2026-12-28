@@ -27,10 +27,11 @@ A new site has the [default theme](default-theme.md), which is also what you sta
 
 3. Run `whisper validate`. It reports a theme that is not installed, is refused, or has addresses that the site
    needs itself ([Problems](#problems)).
-4. Commit the changes with your signature, and start the server with that commit. Its line `theme` names the theme.
+4. Commit the changes with your signature, and start the server with that commit. Its line `theme` names the theme. A server that runs already
+   takes the theme up [by itself](live-content.md#what-comes-into-force-by-itself), once it can show every kind of page.
 
 Other themes may be installed. They are checked, and never run. To go back to the built-in pages, delete the setting.
-A server keeps its theme until it is started again.
+A theme that fails to make a kind of page that the present one makes does not come into force, and the log says which.
 
 ## Write a theme
 
@@ -75,7 +76,7 @@ ssh-keygen -Y sign -f ~/.ssh/your-key -n whispercms-extension package/files.sha2
 whisper extension install package --site path/to/site
 ```
 
-After a change, build, seal, sign, and install again with `--replace`, commit, and start the server again.
+After a change, build, seal, sign, and install again with `--replace`, and commit. A server that runs takes it up by itself.
 `whisper extension test` is quicker while you work: it needs no key, no server, and no commit.
 
 ### Handlers

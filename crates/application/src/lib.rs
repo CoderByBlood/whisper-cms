@@ -16,6 +16,7 @@ pub mod live;
 pub mod markup;
 pub mod media;
 pub mod menus;
+pub mod note;
 pub mod places;
 pub mod policy;
 pub mod proposals;

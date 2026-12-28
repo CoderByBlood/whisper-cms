@@ -179,6 +179,13 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-164 | Plugins are told of the difference between two states, not of commits | Nothing hidden is named, and nothing piles up |
 | AD-165 | Libraries are built without line tables for development and tests | The caches of CI fit |
 | AD-166 | On Linux the server has glibc give freed memory back | A server that takes up commits for months does not grow |
+| AD-167 | Two instances live in one process, and a swap exchanges a pointer | Open connections go on, and no port is handed over |
+| AD-168 | Each instance has an index folder of its own, and a lock says that it is in use | A failed instance leaves the present one untouched |
+| AD-169 | The settings that shape the index decide whether it is used on | A new title costs a second, not a rebuild |
+| AD-170 | A new instance must show sample pages, which are made without plugins | A theme that is broken for a kind of page is never seen |
+| AD-171 | Another host comes into force only if the certificate in use is for it | A site is not lost under both names |
+| AD-172 | A start whose newest commit cannot be served serves the last one that was | A mistake is no outage at the next reboot |
+| AD-173 | Withdrawing a right or the trust in a publisher always takes effect | An extension that cannot be without it stops, also the theme |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1280,7 +1287,7 @@ A server must serve only verified commits, always start in the same order, and n
 - Rejected: serving media from the working copy (it changes); reading them from Git for each request (a file cannot be read in pieces, so each visitor would cost its size in memory); following new commits now (feature 39).
 
 **Consequences:**  
-- A new commit is served after a restart. Since feature 39, only one that changes configuration needs that: the state is exchanged as a whole, and each request keeps the one that it began with (AD-160, AD-161).  
+- A new commit was served after a restart. Since features 39 and 40 none needs that: the state, or the whole instance, is exchanged, and each request keeps the one that it began with (AD-160, AD-161, AD-167).  
 - The index has schema version 8, which holds the digest of its content.  
 - A media file is read whole once (TD-33), and integrity checks grow with the history (TD-34).  
 - `clone_from` clones beside the destination and renames, so a start that is interrupted leaves nothing half-made.
@@ -1365,7 +1372,7 @@ A visitor is an IPv4 address or a 64-bit network of IPv6. Of each, only the mome
 **Consequences:**  
 - Each server counts for itself (TD-36).  
 - People behind one address share an allowance, so the default is far above what a reader needs.  
-- The limits are site configuration, so a change of them is a commit, and rebuilds the index (TD-37).
+- The limits are site configuration, so a change of them is a commit. The index is used on (AD-169).
 
 ## 9.71 AD-070 — There Is No Way to Serve Others Unencrypted
 **Context:**  
@@ -2526,7 +2533,7 @@ Menus are named lists in `site.toml`, and `[menu_locations]` assigns them. A the
 
 **Consequences:**  
 - An entry can disappear without anybody noticing (R-42).  
-- A changed menu needs a restart (TD-63).
+- A changed menu is served by a new instance (AD-167).
 
 ## 9.140 AD-139 — Menus Are Prepared Once and Marked for Each Page
 **Context:**  
@@ -2572,7 +2579,7 @@ A theme declares regions with a description in its manifest, and `[regions]` in 
 
 **Consequences:**  
 - A widget can disappear without anybody noticing (R-43).  
-- A region has the same widgets on every page (TD-64), and a changed one needs a restart (TD-63).
+- A region has the same widgets on every page (TD-64), and a changed one is served by a new instance (AD-167).
 
 ## 9.143 AD-142 — Every Widget Has a Plain Form
 **Context:**  
@@ -2902,7 +2909,7 @@ While a commit is taken up, requests are answered. A page from two commits would
 
 **Rationale:**  
 - That no request waits, and none sees two states, follows from how it is built.  
-- Rejected: changing the index under its readers; `arc-swap` (a new dependency, to save a lock that is held for nanoseconds); a second process (feature 40 needs it, for configuration).
+- Rejected: changing the index under its readers; `arc-swap` (a new dependency, to save a lock that is held for nanoseconds); a second process (feature 40 needs none either, for configuration: AD-167).
 
 **Consequences:**  
 - For a moment two states are in memory, which share all but what differs.  
@@ -2930,7 +2937,7 @@ A running server looks only at its own repository, once a minute. The host of th
 The finished sitemap was stored in the content index (AD-153), in which only one writer can be open. A filter of an extension can take minutes (TD-68), and new content would wait for it.
 
 **Decision (2026-12-27):**  
-The files are in a second index in `index/sitemap/`, behind the same port. Writing that is under way when content changes is given up between two groups of entries, and begins again. This replaces that part of AD-153. Specification: `specs/039-live-content-updates/`, research R6.
+The files are in a second index in the folder `sitemap/` of the index, behind the same port. Writing that is under way when content changes is given up between two groups of entries, and begins again. This replaces that part of AD-153. Specification: `specs/039-live-content-updates/`, research R6.
 
 **Rationale:**  
 - Two writers do not wait for each other.  
@@ -2987,3 +2994,100 @@ The module `memory` of `whisper` calls `mallopt` once at the beginning of the pr
 **Consequences:**  
 - `whisper` denies `unsafe` where it forbade it, and the allowlist check keeps it to this one module.  
 - Miri runs no functions of a C library, so the entry says that it cannot check this one, and `cargo xtask check` names it as unchecked.
+
+## 9.168 AD-167 — Two Instances Live in One Process, and a Swap Exchanges a Pointer
+**Context:**  
+AD-027 asks for a new instance that takes the traffic over once it is ready. That can be a process, or a value in the one that runs.
+
+**Decision (2026-12-28):**  
+The server is one process, which owns ports, connections, the certificate, what is counted for each visitor, and the fetcher. An *instance* is a value: site, theme, plugins, index, and rules, none of which changes but the content. `adapter-http` takes the present one through the trait `Instances` once, when a request begins. A swap makes a second instance, tries it, and exchanges the pointer. The former one ends after its last request, after 10 minutes, or when it would be the third to wait. The thread that looks for commits makes one swap at a time; a newer commit is looked at right after. Specification: `specs/040-blue-green-swaps/`, research R1, R2, R5, R7, and R8.
+
+**Rationale:**  
+- Requests on open connections can go to the new instance, which no handover between processes can do.  
+- It is the same on all three platforms. Handing over a listening socket needs `unsafe` or a new dependency, and a service manager would see its program end.  
+- Rejected: a parent process that passes traffic on (one more process for each request); giving up a swap for a newer commit (a site with frequent commits might never change).
+
+**Consequences:**  
+- A crash of the process ends both instances. Extensions cannot cause one, as they run in a sandbox with limits.  
+- For a moment the server needs memory for two instances (R-19).  
+- Settings of the machine, secrets, and a new version still need a restart.  
+- A thread that takes too long cannot be ended from outside. Its result is thrown away, and no other swap begins before it ends.
+
+## 9.169 AD-168 — Each Instance Has an Index Folder of Its Own
+**Context:**  
+The present instance must stay untouched when the new one fails, and may still read its index minutes after the swap.
+
+**Decision (2026-12-28):**  
+`index/` has numbered folders, each a whole index with its sitemap, and the file `present`, which names the one to begin with and is written at the exchange. Whoever uses a folder holds a shared lock on a file in it. One that nobody holds and that is not present is removed, after a swap and at a start. Specification: `specs/040-blue-green-swaps/`, research R3.
+
+**Rationale:**  
+- The system frees locks however a process ends, so nothing has to be cleaned up by who was killed.  
+- Nothing open is renamed or removed, which Windows refuses.  
+- Rejected: one folder that is rebuilt after a failure; two fixed folders (the next swap would wait for the last visitor of the former instance); links in the place of copies (Windows cannot remove a file while another name of it is mapped).
+
+**Consequences:**  
+- During a swap the index is on the disk twice.  
+- `whisper rebuild-index` beside a server builds a new folder; the server uses it at its next start.
+
+## 9.170 AD-169 — The Settings That Shape the Index Decide Whether It Is Used On
+**Context:**  
+The index belonged to the configuration as a whole, so a new title built it from the beginning (TD-37).
+
+**Decision (2026-12-28):**  
+An index is used on, by an update as in AD-160, if what shapes it is the same: time zone, taxonomies, types, permalinks, redirects, language, permitted HTML, components, media sources, and the names of authors. It records all of these. Otherwise it is built. Specification: `specs/040-blue-green-swaps/`, research R4.
+
+**Consequences:**  
+- A setting that newly shapes the index must be recorded in it. The tests that compare an updated index with a rebuilt one, also over random changes of the configuration, find one that is forgotten.
+
+## 9.171 AD-170 — A New Instance Must Show Sample Pages, Made Without Plugins
+**Context:**  
+A theme can load without an error and fail at every post.
+
+**Decision (2026-12-28):**  
+Before the exchange, the new instance makes the front page, a listing, one item of each type, one archive of each taxonomy, the search, and "not found", through the operation that requests use, and without plugins. If its theme fails at one that the present instance shows, the swap has failed. Specification: `specs/040-blue-green-swaps/`, research R6.
+
+**Rationale:**  
+- A page is shown without what a failing plugin adds, so plugins cannot make one fail. Running them would count visits and could call services.  
+- What was broken before is no reason to keep everything else out.
+
+**Consequences:**  
+- A fault on one particular page is not found (R-53).
+
+## 9.172 AD-171 — Another Host Comes Into Force Only if the Certificate in Use Is for It
+**Context:**  
+An owner who changes the host of a site before there is a certificate for it would lose the site under both names.
+
+**Decision (2026-12-28):**  
+If the server encrypts by itself, a swap to another host fails while the certificate in use is not for it, and is tried again as after a passing failure. One's own certificate is read again for the hosts of the site that is present. An automatic one is obtained for the hosts of the start. Specification: `specs/040-blue-green-swaps/`, research R10.
+
+**Consequences:**  
+- With an automatic certificate, another host needs a restart (TD-72).
+
+## 9.173 AD-172 — A Start Whose Newest Commit Cannot Be Served Serves the Last One That Was
+**Context:**  
+A mistake that a running server leaves out would be an outage at the next reboot.
+
+**Decision (the user's, 2026-12-28):**  
+`ops/served.toml` notes the environment and the commit that are served, after a start, a swap, and each taken up commit. If the newest commit cannot be served for a reason that lies in it, a start serves the noted one, if that is of the same environment and lies between the trusted commit and the verified head of the branch. It compares the two as a swap does. For a reason that can pass, it fails as before. `adapter-ops` implements the port `ServedStore`; feature 57 takes the note over with that of AD-164. Specification: `specs/040-blue-green-swaps/`, research R13.
+
+**Rationale:**  
+- It opens no way to a state that nobody verified, nor to one that was not served.  
+- The commit cannot be derived from Git, so it may not be in the index (IV). What plugins were told lags behind, so it needs a note of its own.
+
+**Consequences:**  
+- A server that starts is no proof that the newest commit works. The start, the log, and a metric say when it does not (R-52).  
+- An extension that a broken commit was to remove stays in force. A commit that only withdraws something is not broken by that (AD-173).
+
+## 9.174 AD-173 — Withdrawing a Right Always Takes Effect
+**Context:**  
+A swap fails if an extension is refused that the present instance has. So a right that an extension cannot be without could not be taken away.
+
+**Decision (the user's, 2026-12-28):**  
+If the new policy would refuse the package that the present instance runs, as it does not trust its key any more or does not grant a right that it needs, the extension is withdrawn: the swap goes ahead without it and without what cannot be loaded without it, and the log warns. Without the theme, visitors get the built-in pages, and no sample pages are compared. A start judges the same way against the commit that was served last. Every other refusal is a fault, and the swap fails. Specification: `specs/040-blue-green-swaps/`, FR-028, research R15.
+
+**Rationale:**  
+- Whoever withdraws a right does it for safety, so it must not wait for the extension to agree.  
+- The question is asked of the package that runs, not of the new one. A new version that wants more than was granted is a fault, as nobody took anything away.
+
+**Consequences:**  
+- A right of the theme that is withdrawn by mistake changes how the site looks at once. A commit that grants it again brings the theme back.

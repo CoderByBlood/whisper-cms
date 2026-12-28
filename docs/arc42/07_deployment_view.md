@@ -77,10 +77,10 @@ Git acts as the **delivery and control channel** between admin and server, repla
 - **Persistence:**
   - Git repository cloned to local storage by `whisper pull`, from a local path (which needs the `git` program installed) or an `https://` address; SSH addresses are refused for now (TD-17). A private remote needs its token stored as `git.remote.token` for the instance's environment; a self-hosted server with a private certificate authority is trusted through the `repository_certificate` setting. Each instance's settings also name its `trusted_commit`, which the operator copies from a source they trust; every later commit is verified from there.
   - Extension packages in `extensions/<publisher>/<name>/` in the repository, byte for byte as their publishers signed them. `whisper extension install` writes them there, with its own notes in `.git/whisper/install/`.
-  - Content index in `index/` in the site directory, a folder of files that `tantivy` writes (AD-118). It is derived: never backed up, deletable at any time, and rebuilt by `whisper rebuild-index` from the checked-out commit. Any process may read it at any time, also while a server runs; one at a time rebuilds it, and another that tries gets exit status 75.
-    It also has the finished sitemap. A server writes it after its start if nothing that fits is there, and later when something changed, on a thread of its own; requests only read it (AD-153). It is in a folder of its own, `index/sitemap/`, so that writing it holds up no new content (AD-163).
+  - Content index in `index/` in the site directory: a numbered folder of files that `tantivy` writes for each instance (AD-118, AD-168), and the file `present`, which names the one to use. It is derived: never backed up, deletable at any time, and rebuilt by `whisper rebuild-index` from the checked-out commit. Any process may read it at any time, also while a server runs; one at a time rebuilds it, and another that tries gets exit status 75.
+    It also has the finished sitemap. A server writes it after its start if nothing that fits is there, and later when something changed, on a thread of its own; requests only read it (AD-153). It is in a folder of its own, `sitemap/` beside the content, so that writing it holds up no new content (AD-163).
   - `serve.lock` in the site directory, which the running server holds: a second server on the same site directory gets exit status 75. The system frees it when the process ends.
-  - Operational store in `ops/` in the site directory, authoritative. So far it is one file, `told.toml`: up to where the plugins of this server were told of changed content. Back it up by copying the folder, and put it back while no server runs. Without it, plugins are not told what changed before the next start. Each server has its own. The rest of the operational store (feature 57) and the extension data store (feature 60) are planned, with the same rules.
+  - Operational store in `ops/` in the site directory, authoritative. So far it is two files. `told.toml` has up to where the plugins of this server were told of changed content, and `served.toml` the commit that was served last. Back them up by copying the folder, and put it back while no server runs. Without them, plugins are not told what changed before the next start, and a start cannot come back to the last commit. Each server has its own. The rest of the operational store (feature 57) and the extension data store (feature 60) are planned, with the same rules.
   - Secrets store in `secrets/` in the site directory, owner-only on Unix. With an automatic certificate it also holds that certificate, its key, and the account at the authority, so several servers for one name each have their own. It is authoritative and belongs to the instance, not the site: each instance holds only its own environments' credentials, and it is never replicated to other instances. Back it up, and back up its protection key separately.
   - Protection key: on a server, in a key file outside the site directory that only its owner can read (`secrets.key = "file"`), or in the `WHISPER_SECRETS_KEY` variable (`"environment"`). Where the host has a user session with a credential store, the platform store also works (`"platform"`).
 - **Configuration:** local instance settings identify the repository and the site directory.
@@ -92,14 +92,13 @@ Git acts as the **delivery and control channel** between admin and server, repla
 2. Check the extension packages, their signatures first, and try each once in the sandbox; leave out those that fail.
 3. Update the content index from repository content.
 4. Start the ingress controller and web server.
-5. Serve requests and dispatch events, each from one commit, and take up new commits that change only content (6.2).
+5. Serve requests and dispatch events, each from one commit. Take up new commits: content in the present instance, and configuration, extensions, and policies by a second instance that takes its place (6.2).
 
 Planned:
 
-6. Feature 40: commits that change configuration, extensions, or policies are applied by starting a new instance and switching traffic to it once it is ready (blue-green). Unauthorized commits are refused and reported.
-7. Feature 59: push change proposals that require human approval to the review branch, and pull administrators' decisions from it.
+6. Feature 59: push change proposals that require human approval to the review branch, and pull administrators' decisions from it.
 
-Blue-green updates briefly run two instances side by side, so a host needs spare capacity for a second instance (R-19).
+Blue-green updates briefly have two instances side by side in one process, so a host needs spare memory and disk space for a second one (R-19). Ports and connections stay.
 
 ## 7.4 WhisperCMS Admin Client Deployment
 **Summary:** The admin client is a native application for desktop and mobile platforms whose user interface is separated from a trusted Rust backend.

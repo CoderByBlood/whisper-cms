@@ -86,6 +86,14 @@ fn read(pair: &CertificatePair) -> Result<CertificateFacts, CertificateError> {
     }
 }
 
+/// The first of `hosts` that the certificate of these `facts` is not for.
+fn lacking(facts: &CertificateFacts, hosts: &SiteHosts) -> Option<String> {
+    let mut names = hosts.names();
+    names
+        .find(|host| facts.names().iter().all(|name| name != host))
+        .map(str::to_owned)
+}
+
 impl CertificateUse for FakeCertificateUse {
     fn check(
         &self,
@@ -94,13 +102,9 @@ impl CertificateUse for FakeCertificateUse {
         now: Timestamp,
     ) -> Result<CertificateFacts, CertificateError> {
         let facts = read(pair)?;
-        let missing = hosts
-            .names()
-            .find(|host| facts.names().iter().all(|name| name != host));
+        let missing = lacking(&facts, hosts);
         match (missing, facts.state(now)) {
-            (Some(host), _) => Err(CertificateError::NotCovered {
-                host: host.to_owned(),
-            }),
+            (Some(host), _) => Err(CertificateError::NotCovered { host }),
             (None, CertificateState::NotYet) => Err(CertificateError::NotYetValid {
                 from: facts.not_before(),
                 now,
@@ -123,6 +127,15 @@ impl CertificateUse for FakeCertificateUse {
                     Ok(())
                 }
             })
+        })
+    }
+
+    fn lacks(&self, hosts: &SiteHosts) -> Option<String> {
+        self.with(|shown| {
+            shown.in_use.last().map_or_else(
+                || hosts.names().next().map(str::to_owned),
+                |used| lacking(used, hosts),
+            )
         })
     }
 

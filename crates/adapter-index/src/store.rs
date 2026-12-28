@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use application::index::{IndexError, IndexStore};
 use domain::content::ContentTypes;
@@ -22,19 +23,67 @@ const COMMITTED: &str = "meta.json";
 /// The file whose lock a rebuild holds. The system gives it back when the process ends.
 const LOCK: &str = "rebuild.lock";
 
+/// The file that all who use an index that is one of several have locked together. The system gives that back when a
+/// process ends.
+pub const IN_USE: &str = "in_use";
+
 /// The content index of one site, in a folder. Any number of processes may read it, also while it is
 /// rebuilt, and one at a time may rebuild it. Every file is checked each time it is opened.
 #[derive(Clone, Debug)]
 pub struct SiteIndex {
     folder: PathBuf,
     each: Option<NonZeroUsize>,
+    /// What keeps the folder from being removed, if it is one of several.
+    held: Option<Arc<File>>,
 }
 
 impl SiteIndex {
     /// The index in `folder`. Does no I/O.
     #[must_use]
     pub const fn new(folder: PathBuf) -> Self {
-        Self { folder, each: None }
+        Self {
+            folder,
+            each: None,
+            held: None,
+        }
+    }
+
+    /// The index in `folder`, which stays for as long as somebody has `held`.
+    pub(crate) const fn held(folder: PathBuf, held: Arc<File>) -> Self {
+        Self {
+            folder,
+            each: None,
+            held: Some(held),
+        }
+    }
+
+    /// An index in the folder `name` of this one's, which holds that too.
+    pub(crate) fn within(&self, name: &str) -> Self {
+        Self {
+            folder: self.folder.join(name),
+            each: None,
+            held: self.held.clone(),
+        }
+    }
+
+    /// Copies the files of this index, but no folder in it, into that of `other`, which has none yet and is made if it is
+    /// not there. What does not get to the disk is found when `other` is opened.
+    pub(crate) fn copy_to(&self, other: &Self) -> Result<(), IndexError> {
+        self.locked().and_then(|_lock| {
+            let made = private_folder(&other.folder);
+            let copied = made
+                .and_then(|()| fs::read_dir(&self.folder))
+                .and_then(|files| {
+                    files.flatten().try_for_each(|file| {
+                        let (from, to) = (file.path(), other.folder.join(file.file_name()));
+                        if !from.is_file() || to.exists() || file.file_name() == LOCK {
+                            return Ok(());
+                        }
+                        fs::copy(from, to).map(drop)
+                    })
+                });
+            copied.map_err(unwritable(&other.folder))
+        })
     }
 
     /// The index in `folder`, whose rebuilds leave a segment for every `each` records, as one that is
@@ -44,6 +93,7 @@ impl SiteIndex {
         Self {
             folder,
             each: Some(each),
+            held: None,
         }
     }
 
@@ -61,17 +111,6 @@ impl SiteIndex {
         IndexFolder::open(&self.folder)
             .map_err(TantivyError::from)
             .and_then(Index::open)
-    }
-
-    /// Removes the index with its folder. Nobody may use it.
-    ///
-    /// # Errors
-    ///
-    /// [`IndexError::Unwritable`].
-    pub fn remove(&self) -> Result<(), IndexError> {
-        fs::remove_dir_all(&self.folder)
-            .or_else(|error| if absent(&error) { Ok(()) } else { Err(error) })
-            .map_err(unwritable(&self.folder))
     }
 
     /// The folder that it is in.
@@ -174,14 +213,14 @@ impl SiteIndex {
             .map(|files| {
                 files
                     .flatten()
-                    .filter(|file| file.file_name() != LOCK)
+                    .filter(|file| file.file_name() != LOCK && file.file_name() != IN_USE)
                     .for_each(|file| drop(fs::remove_file(file.path())));
             })
     }
 }
 
 /// Whether `error` says that a file is not there.
-fn absent(error: &io::Error) -> bool {
+pub fn absent(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound
 }
 
@@ -197,7 +236,7 @@ fn reader(index: &Index) -> Result<IndexReader, TantivyError> {
 
 /// Makes `folder` and its parents; on Unix only its owner can open it (R-38).
 #[cfg(unix)]
-fn private_folder(folder: &Path) -> io::Result<()> {
+pub fn private_folder(folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     fs::create_dir_all(folder)
         .and_then(|()| fs::set_permissions(folder, fs::Permissions::from_mode(0o700)))
@@ -205,7 +244,7 @@ fn private_folder(folder: &Path) -> io::Result<()> {
 
 /// Makes `folder` and its parents, with the access rights of the site directory.
 #[cfg(not(unix))]
-fn private_folder(folder: &Path) -> io::Result<()> {
+pub fn private_folder(folder: &Path) -> io::Result<()> {
     fs::create_dir_all(folder)
 }
 

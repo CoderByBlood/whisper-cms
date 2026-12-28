@@ -3,11 +3,11 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use adapter_http::{IngressRules, Limits};
+use adapter_http::Limits;
 use domain::ingress::{Network, RateLimit, TrustedProxies};
 use testkit::fakes::{FakeAnswers, page};
 
-use crate::support::{Running, limits, rules};
+use crate::support::{Rules, Running, limits, rules};
 
 /// A server that admits one request of each visitor, and trusts `proxies`.
 fn site(proxies: &[&str]) -> Running {
@@ -17,7 +17,7 @@ fn site(proxies: &[&str]) -> Running {
 /// The same, within `limits`.
 fn within(limits: Limits, proxies: &[&str]) -> Running {
     let networks = proxies.iter().map(|text| Network::parse(text).unwrap());
-    let rules = IngressRules {
+    let rules = Rules {
         trusted_proxies: TrustedProxies::new(networks.collect()).unwrap(),
         rate_limit: Some(RateLimit::new(1, Some(1)).unwrap()),
         ..rules()

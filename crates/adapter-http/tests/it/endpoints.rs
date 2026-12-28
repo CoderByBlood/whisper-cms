@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use adapter_http::{IngressRules, Limits};
+use adapter_http::Limits;
 use application::extensions::EndpointOutcome;
 use domain::configuration::BaseAddress;
 use domain::endpoint::{EndpointAnswer, WrittenEndpoint, WrittenProof};
@@ -19,7 +19,7 @@ use testkit::http::{Connection, Reply};
 
 use crate::ingress::{address, request};
 use crate::rate_limit::direct;
-use crate::support::{Encrypted, HOST, OTHER_HOST, Running, limits, rules};
+use crate::support::{Encrypted, HOST, OTHER_HOST, Rules, Running, limits, rules};
 
 /// Where the endpoints of the plugin are.
 pub const PLACE: &str = "/_whisper/plugins/acme/shop/";
@@ -216,7 +216,7 @@ fn an_endpoint_is_no_way_around_the_checks() {
         assert_eq!(site.raw(&request(line, headers)).status, status);
     }
     assert_eq!(site.phases.driven(), []);
-    let few = IngressRules {
+    let few = Rules {
         rate_limit: RateLimit::new(1, Some(1)).ok(),
         ..direct(rules())
     };
@@ -420,7 +420,7 @@ fn an_endpoint_of_a_proof_is_never_kept_by_anybody() {
 fn other_websites_may_read_answers_as_everywhere() {
     let base = BaseAddress::parse("https://example.com/").unwrap();
     let everything = CorsRule::everyone(CorsRule::parse_path("/", &base).unwrap());
-    let shared = IngressRules {
+    let shared = Rules {
         cors: CorsRules::new(vec![everything]).unwrap(),
         ..rules()
     };
@@ -474,7 +474,7 @@ fn a_panic_is_an_error_with_a_reference() {
         endpoint_places: 1,
         ..limits()
     };
-    let rules = IngressRules {
+    let rules = Rules {
         rate_limit: RateLimit::new(1_000, Some(1_000)).ok(),
         ..direct(rules())
     };

@@ -66,7 +66,8 @@ What to serve and where are settings ([Configuration](configuration.md#local-ins
 - `--environment` (`WHISPER_ENVIRONMENT`, `server.environment`) is needed when the site has several.
 
 New content is served [without a restart](live-content.md), within a minute after `whisper pull` or within seconds after a
-push. After a change of `site.toml`, the policy, an extension, or the settings, restart the server. An environment that a new commit adds to `site.toml` can be served once
+push. So is a change of `site.toml`, the policy, an extension, or its settings, from a second instance that takes the place of the first. If the newest
+commit cannot be served, a start serves the one that was served last, and [says so](live-content.md#when-the-server-starts-again). An environment that a new commit adds to `site.toml` can be served once
 `whisper pull` has fetched its branch. While the server runs, `whisper pull`, commands that
 read the index, such as `whisper content list`, and `whisper rebuild-index` work. Another server on the
 same site directory is refused with 75: stop the first, or give each a site directory of its own.
@@ -365,7 +366,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":17,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":18,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 

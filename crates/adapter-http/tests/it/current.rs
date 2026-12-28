@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use adapter_http::Server;
+use adapter_http::{Instance, Server};
 use application::serving::Current;
 use domain::address::RequestPath;
 use domain::configuration::BaseAddress;
@@ -75,10 +75,12 @@ fn serving(site: &Exchanged, test: impl FnOnce(std::net::SocketAddr)) {
     let (address, stopper) = (server.address(), server.stopper());
     let metrics: &'static FakeMetrics = Box::leak(Box::default());
     let phases = Arc::new(FakeRequestPhases::default());
-    let site = site.clone();
+    let instance = Arc::new(Instance::new(site.clone(), phases, rules().of_site()));
+    // The site itself is not for a log.
+    let shown = format!("{instance:?}");
+    assert!(shown.starts_with("Instance { rules: ") && shown.ends_with(", .. }"));
     let clock = || Timestamp::UNIX_EPOCH;
-    let running =
-        std::thread::spawn(move || server.run(limits(), rules(), site, phases, clock, metrics));
+    let running = std::thread::spawn(move || server.run(limits(), instance, clock, metrics));
     test(address);
     stopper.stop();
     running.join().unwrap();

@@ -112,6 +112,28 @@ pub fn taken_up(server: &Serving, commit: &str) -> String {
     line.unwrap()
 }
 
+/// The line in which `server` says that a new instance serves `commit`, once it is there.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+pub fn swapped(server: &Serving, commit: &str) -> String {
+    let said = format!("commit={commit}");
+    let of_it =
+        |line: &&str| line.contains(&said) && line.contains("the new instance serves the site");
+    let log = server.log_when(|log| log.lines().any(|line| of_it(&line)));
+    let line = log.lines().find(of_it).map(str::to_owned);
+    assert!(line.is_some(), "no instance of {commit}: {log}");
+    line.unwrap()
+}
+
+/// What `line` of the log has in `field`.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+pub fn field<'a>(line: &'a str, field: &str) -> &'a str {
+    let (_, rest) = line.split_once(&format!(" {field}=")).unwrap();
+    match rest.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next().unwrap(),
+        None => rest.split(' ').next().unwrap(),
+    }
+}
+
 /// The addresses on this site that `reply` leads to.
 fn leads_to(reply: &Reply) -> Vec<String> {
     let markup = reply.header("content-type");
@@ -235,4 +257,19 @@ pub fn go_to(site: &Site, commit: &str) {
     let update = ["update-ref", "refs/heads/main", commit];
     site.git.run(&site.origin, &update).unwrap();
     git(site, &update);
+}
+
+/// What the log says of a commit that is not served: while the server runs, and after a start on an earlier one.
+const NOT_SERVED: [&str; 2] = ["is not in force", "the newest commit is not served"];
+
+/// The line in which `server` says that `commit` is not in force, once it is there.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+pub fn failed(server: &Serving, commit: &str) -> String {
+    let said = format!("commit={commit}");
+    let of_it =
+        |line: &&str| line.contains(&said) && NOT_SERVED.iter().any(|text| line.contains(text));
+    let log = server.log_when(|log| log.lines().any(|line| of_it(&line)));
+    let line = log.lines().find(of_it).map(str::to_owned);
+    assert!(line.is_some(), "{commit} did not fail: {log}");
+    line.unwrap()
 }

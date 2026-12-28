@@ -7,7 +7,7 @@ use std::net::Ipv6Addr;
 
 use domain::address::{HEALTH_ADDRESS, ServersOwn, servers_own};
 use domain::endpoint::{EndpointTable, Lookup};
-use domain::serving_way::HostRole;
+use domain::serving_way::{HostRole, SiteHosts};
 use hyper::body::Body;
 use hyper::header::{
     ACCESS_CONTROL_REQUEST_METHOD, HOST, HeaderName, HeaderValue, IF_RANGE, ORIGIN, RANGE,
@@ -33,6 +33,8 @@ pub(super) struct Against<'a, 'e> {
     pub(super) body_bytes: u64,
     /// Where it came to.
     pub(super) port: &'a Port,
+    /// The hosts of the site.
+    pub(super) hosts: &'a SiteHosts,
     /// The endpoints that there are.
     pub(super) endpoints: &'e EndpointTable,
     /// What takes notices, if any are taken.
@@ -52,7 +54,7 @@ pub(super) fn check<'e, B: Body>(
         return Err(Refusal::TooManyHeaders);
     }
     let hosts = match against.port {
-        Port::Encrypted { hosts, .. } => Some(hosts),
+        Port::Encrypted { .. } => Some(against.hosts),
         Port::Plain { .. } | Port::Redirect { .. } => None,
     };
     let host = host(request)?;

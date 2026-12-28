@@ -19,6 +19,7 @@ use domain::theme::{
 };
 
 use super::compose::Forms;
+use super::counted::Counted;
 use super::lookup::OfTheme;
 use super::{ActiveTheme, Beside, Themes};
 use crate::content::{Asker, Asking, ShownItems};
@@ -50,6 +51,8 @@ pub struct Suggested<'a> {
     pub entries: &'a [MenuProposal],
     /// What plugins give for its widgets, in the same order.
     pub widgets: &'a [(ExtensionId, WidgetProposal)],
+    /// Whether a failure of the theme does not count against it, as no visitor asked.
+    pub uncounted: bool,
 }
 
 /// What a page is wanted for.
@@ -316,6 +319,7 @@ where
             feed: handed,
             step,
             instead,
+            uncounted: suggested.uncounted,
             span: &span,
         };
         let (told, invocation) = if let (Some(theme), Some(route)) = (&themes.active, route) {
@@ -676,6 +680,8 @@ struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M, Q: Places> {
     places: PagePlaces,
     /// The status that a plugin proposed.
     instead: Option<ErrorStatus>,
+    /// Whether a failure does not count.
+    uncounted: bool,
     /// The span of the answer.
     span: &'a tracing::Span,
 }
@@ -736,7 +742,10 @@ where
         );
         let ports = InvokePorts {
             sandbox: &self.themes.sandbox,
-            states: &self.themes.states,
+            states: &Counted {
+                states: &self.themes.states,
+                uncounted: self.uncounted,
+            },
             metrics: self.site.metrics,
         };
         let shown = match wanted {

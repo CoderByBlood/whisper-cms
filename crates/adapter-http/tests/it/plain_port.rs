@@ -3,16 +3,15 @@
 
 use std::net::SocketAddr;
 
-use adapter_http::{IngressRules, Listening, Server, ServingCertificates};
+use adapter_http::{Listening, Server, ServingCertificates};
 use application::certificates::{CertificateUse, Proof};
 use domain::address::HEALTH_ADDRESS;
 use domain::configuration::BaseAddress;
 use domain::ingress::{RateLimit, TrustedProxies};
-use domain::serving_way::SiteHosts;
 use testkit::fakes::{FakeAnswers, page};
 use testkit::http::{Connection, Reply};
 
-use crate::support::{ANY, Encrypted, limits, rules};
+use crate::support::{ANY, Encrypted, Rules, limits, rules};
 
 /// The answer of `address` to `text`, sent as it is.
 #[expect(
@@ -65,7 +64,7 @@ fn everyone_is_sent_to_the_same_address_of_the_site() {
 #[test]
 fn the_way_to_the_site_has_its_port() {
     let base = BaseAddress::parse("https://example.com:8443/blog/").unwrap();
-    let rules = IngressRules {
+    let rules = Rules {
         base_address: base,
         ..rules()
     };
@@ -80,7 +79,7 @@ fn the_way_to_the_site_has_its_port() {
 
 #[test]
 fn requests_are_checked_before_they_are_sent_on() {
-    let once = IngressRules {
+    let once = Rules {
         trusted_proxies: TrustedProxies::new(Vec::new()).unwrap(),
         rate_limit: RateLimit::new(1, Some(8)).ok(),
         ..rules()
@@ -157,11 +156,9 @@ fn both_ports_stop_together() {
 fn both_ports_are_listened_on_or_none() {
     let taken = std::net::TcpListener::bind(ANY).unwrap();
     let address = taken.local_addr().unwrap();
-    let base = BaseAddress::parse("https://example.com/").unwrap();
     let listening = |listen, http| Listening::Encrypted {
         listen,
         http,
-        hosts: SiteHosts::new(&base, Vec::new()),
         certificates: ServingCertificates::default(),
     };
     let free = ANY.parse().unwrap();

@@ -181,6 +181,105 @@ impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine, D: SitemapStore, Q: Places
     }
 }
 
+impl<I, F, K, P, M, S, T, E, D, Q> ServedSite<I, F, K, P, M, S, T, E, D, Q>
+where
+    Q: Places + 'static,
+    I: ContentIndex + Send + Sync + 'static,
+    F: SiteFiles + 'static,
+    K: RenderedItems + 'static,
+    P: ContentMarkup + InsertionMarkup + Send + Sync + 'static,
+    M: Metrics + Send + Sync + 'static,
+    S: Sandbox + 'static,
+    T: ExtensionStates + 'static,
+    E: TemplateEngine + Send + Sync + 'static,
+    E::Templates: Send + Sync,
+    D: SitemapStore + Send + Sync + 'static,
+{
+    /// What visitors get who found `finding`, as [`Answers::answer`] says. If it is `uncounted`, a failure of the theme does
+    /// not count against it.
+    fn answered(
+        &self,
+        finding: Finding,
+        (before, uncounted): (&BeforePage, bool),
+        asked: impl FnOnce() -> RequestFacts,
+        moment: Timestamp,
+    ) -> Result<Answer, AnswerError> {
+        let base = self.site.base_address();
+        let detour = before.detour.as_ref();
+        let page = |wanted: &Wanted<'_>, asked: &RequestFacts| {
+            let instead = match detour {
+                Some(Detour::Redirect { to, permanent }) => return Ok(moved(to, *permanent)),
+                Some(Detour::Status(status)) => Some(*status),
+                None => None,
+            };
+            let view = self.view(moment);
+            let suggested = Suggested {
+                instead,
+                entries: &before.entries,
+                widgets: &before.widgets,
+                uncounted,
+            };
+            themes::answer(&self.themes, &view, wanted, asked, suggested).map(Answer::from)
+        };
+        let feed = |wanted: &Wanted<'_>, asked: &RequestFacts| {
+            let make = || feed_or_why(feeds::make(&self.themes, &self.view(moment), wanted, asked));
+            detour.map(instead_of_a_feed).map_or_else(make, Ok)
+        };
+        let redirect = |to: &Destination, permanent, asked: &RequestFacts| Answer::Redirect {
+            location: location(to, asked.query.as_deref(), base),
+            permanent,
+        };
+        Ok(match finding.place {
+            Place::Shown { target, .. } if target.target == Target::Search => {
+                let asked = asked();
+                let view = self.view(moment);
+                return match view.searched(asked.query.as_deref(), target.page)? {
+                    Searching::Page(searched) => page(&Wanted::Search(&searched), &asked),
+                    Searching::NoPage => page(&Wanted::Page(None), &asked),
+                    Searching::Busy => Ok(Answer::SearchBusy { retry: AGAIN }),
+                };
+            }
+            Place::Shown { target, .. } if matches!(target.target, Target::Feed(_)) => {
+                return feed(&Wanted::Page(Some(&target)), &asked());
+            }
+            Place::Shown { target, .. } => page(&Wanted::Page(Some(&target)), &asked())?,
+            Place::Nothing { path } => {
+                let routes = self.themes.active.as_ref().map(ActiveTheme::routes);
+                match without_content(routes, &path) {
+                    Ok(wanted) if wanted.feed().is_some() => return feed(&wanted, &asked()),
+                    Ok(wanted) => page(&wanted, &asked())?,
+                    Err(to) => redirect(&to, true, &asked()),
+                }
+            }
+            Place::Text(file) => Answer::Text(file),
+            Place::Unwritten => Answer::Unwritten {
+                retry: UNTIL_WRITTEN,
+            },
+            Place::Outside => Answer::NotFound,
+            Place::Malformed => Answer::Malformed,
+            Place::Media {
+                file,
+                media_type,
+                version,
+            } => Answer::Media {
+                file,
+                media_type,
+                lasting: version.is_some_and(|version| {
+                    asked().query.as_deref() == Some(format!("v={version}").as_str())
+                }),
+            },
+            Place::Redirect { to, permanent } => redirect(&to, permanent, &asked()),
+            Place::Elsewhere {
+                location,
+                permanent,
+            } => Answer::Redirect {
+                location,
+                permanent,
+            },
+        })
+    }
+}
+
 impl<I, F, K, P, M, S, T, E, D, Q> Answers for ServedSite<I, F, K, P, M, S, T, E, D, Q>
 where
     Q: Places + 'static,
@@ -271,78 +370,16 @@ where
         asked: impl FnOnce() -> RequestFacts,
         moment: Timestamp,
     ) -> Result<Answer, AnswerError> {
-        let base = self.site.base_address();
-        let detour = before.detour.as_ref();
-        let page = |wanted: &Wanted<'_>, asked: &RequestFacts| {
-            let instead = match detour {
-                Some(Detour::Redirect { to, permanent }) => return Ok(moved(to, *permanent)),
-                Some(Detour::Status(status)) => Some(*status),
-                None => None,
-            };
-            let view = self.view(moment);
-            let suggested = Suggested {
-                instead,
-                entries: &before.entries,
-                widgets: &before.widgets,
-            };
-            themes::answer(&self.themes, &view, wanted, asked, suggested).map(Answer::from)
-        };
-        let feed = |wanted: &Wanted<'_>, asked: &RequestFacts| {
-            let make = || feed_or_why(feeds::make(&self.themes, &self.view(moment), wanted, asked));
-            detour.map(instead_of_a_feed).map_or_else(make, Ok)
-        };
-        let redirect = |to: &Destination, permanent, asked: &RequestFacts| Answer::Redirect {
-            location: location(to, asked.query.as_deref(), base),
-            permanent,
-        };
-        Ok(match finding.place {
-            Place::Shown { target, .. } if target.target == Target::Search => {
-                let asked = asked();
-                let view = self.view(moment);
-                return match view.searched(asked.query.as_deref(), target.page)? {
-                    Searching::Page(searched) => page(&Wanted::Search(&searched), &asked),
-                    Searching::NoPage => page(&Wanted::Page(None), &asked),
-                    Searching::Busy => Ok(Answer::SearchBusy { retry: AGAIN }),
-                };
-            }
-            Place::Shown { target, .. } if matches!(target.target, Target::Feed(_)) => {
-                return feed(&Wanted::Page(Some(&target)), &asked());
-            }
-            Place::Shown { target, .. } => page(&Wanted::Page(Some(&target)), &asked())?,
-            Place::Nothing { path } => {
-                let routes = self.themes.active.as_ref().map(ActiveTheme::routes);
-                match without_content(routes, &path) {
-                    Ok(wanted) if wanted.feed().is_some() => return feed(&wanted, &asked()),
-                    Ok(wanted) => page(&wanted, &asked())?,
-                    Err(to) => redirect(&to, true, &asked()),
-                }
-            }
-            Place::Text(file) => Answer::Text(file),
-            Place::Unwritten => Answer::Unwritten {
-                retry: UNTIL_WRITTEN,
-            },
-            Place::Outside => Answer::NotFound,
-            Place::Malformed => Answer::Malformed,
-            Place::Media {
-                file,
-                media_type,
-                version,
-            } => Answer::Media {
-                file,
-                media_type,
-                lasting: version.is_some_and(|version| {
-                    asked().query.as_deref() == Some(format!("v={version}").as_str())
-                }),
-            },
-            Place::Redirect { to, permanent } => redirect(&to, permanent, &asked()),
-            Place::Elsewhere {
-                location,
-                permanent,
-            } => Answer::Redirect {
-                location,
-                permanent,
-            },
-        })
+        self.answered(finding, (before, false), asked, moment)
+    }
+
+    fn sample(
+        &self,
+        finding: Finding,
+        asked: impl FnOnce() -> RequestFacts,
+        moment: Timestamp,
+    ) -> Result<Answer, AnswerError> {
+        self.answered(finding, (&BeforePage::default(), true), asked, moment)
     }
 
     fn commit(&self) -> &CommitId {

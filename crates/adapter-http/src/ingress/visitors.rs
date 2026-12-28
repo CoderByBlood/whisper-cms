@@ -51,7 +51,6 @@ impl Remembered {
 
 /// The allowances of the visitors who have not their full one.
 pub(super) struct Allowances {
-    limit: RateLimit,
     /// The most visitors to remember.
     most: usize,
     started: Instant,
@@ -60,21 +59,21 @@ pub(super) struct Allowances {
 }
 
 impl Allowances {
-    pub(super) fn new(limit: RateLimit, most: usize) -> Self {
+    pub(super) fn new(most: usize) -> Self {
         Self {
-            limit,
             most,
             started: Instant::now(),
             remembered: Mutex::default(),
         }
     }
 
-    /// Uses one request of the allowance of `visitor`, or gives the time until they have one.
-    pub(super) fn admit(&self, visitor: VisitorAddress) -> Result<(), Duration> {
+    /// Uses one request of the allowance that `visitor` has by `limit`, or gives the time until they have one. What was
+    /// used by another limit is still used.
+    pub(super) fn admit(&self, limit: RateLimit, visitor: VisitorAddress) -> Result<(), Duration> {
         let mut remembered = lock(&self.remembered);
         let now = self.started.elapsed();
         let known = remembered.full_at.get(&visitor).copied();
-        self.limit
+        limit
             .admit(Duration::from_nanos(known.unwrap_or_default()), now)
             .map(|next| {
                 remembered.full_at.insert(visitor, nanoseconds(next));

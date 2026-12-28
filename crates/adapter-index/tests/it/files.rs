@@ -33,7 +33,8 @@ pub fn build(schema_version: u32) -> IndexBuild {
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         html: domain::html::PermittedHtml::built_in().digest(),
         components: domain::component::Components::NONE.digest(),
-        library: domain::media::Library::NONE.digest(),
+        library: domain::media::Library::NONE.digest(testkit::content::sample_base()),
+        authors: domain::configuration::Fingerprint::of(b"ana"),
         from_library: std::collections::BTreeMap::new(),
         not_shown: application::index::UsesNotShown::default(),
         language: None,
@@ -241,27 +242,6 @@ fn rebuilds_leave_no_old_files() {
     }
     built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
     assert_eq!(names(scratch.path()).len(), after_one);
-}
-
-/// The content of a former commit is there only while it is compared (specs/039-live-content-updates research R14).
-#[test]
-fn an_index_is_removed_with_its_folder() {
-    let scratch = tempfile::tempdir().unwrap();
-    let folder = scratch.path().join("told");
-    let index = SiteIndex::new(folder.clone());
-    assert_eq!(index.remove(), Ok(()));
-    built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
-    assert!(index.open().is_ok());
-    assert_eq!(index.remove(), Ok(()));
-    assert!(!folder.exists());
-    assert_eq!(index.remove(), Ok(()));
-    built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
-    assert!(index.open().is_ok());
-    // Something else is in its place.
-    fs::write(scratch.path().join("file"), "").unwrap();
-    let index = SiteIndex::new(scratch.path().join("file"));
-    let error = index.remove().unwrap_err();
-    assert!(matches!(error, IndexError::Unwritable { .. }), "{error}");
 }
 
 /// `tantivy` would keep a list of its files. Which there are is read from the folder instead.

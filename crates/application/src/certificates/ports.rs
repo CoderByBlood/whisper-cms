@@ -33,6 +33,9 @@ pub trait CertificateUse {
     /// [`CertificateError::Unreadable`] and [`CertificateError::KeyDoesNotFit`]; then nothing changes.
     fn put_in_use(&self, pair: &CertificatePair) -> Result<(), CertificateError>;
 
+    /// The first of `hosts` that the certificate in use is not for. While none is in use, that is the first.
+    fn lacks(&self, hosts: &SiteHosts) -> Option<String>;
+
     /// Shows `proof` to an authority that asks for it, instead of any earlier one, until
     /// [`withdraw`](Self::withdraw).
     ///
@@ -145,6 +148,10 @@ impl<T: CertificateUse> CertificateUse for &T {
 
     fn put_in_use(&self, pair: &CertificatePair) -> Result<(), CertificateError> {
         (**self).put_in_use(pair)
+    }
+
+    fn lacks(&self, hosts: &SiteHosts) -> Option<String> {
+        (**self).lacks(hosts)
     }
 
     fn prove(&self, proof: Proof) -> Result<(), CertificateError> {

@@ -1,5 +1,5 @@
 //! The thread that keeps the content of a running server in step with its repository
-//! (specs/039-live-content-updates research R5, R7, R9).
+//! (specs/039-live-content-updates research R5, R7, R9, specs/040-blue-green-swaps research R5, R8, R9).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -7,89 +7,121 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use adapter_config::{DocumentFrontMatter, TomlFiles};
-use adapter_git::{CommitFiles, GixRepositories, GixRepository};
+use adapter_config::TomlFiles;
+use adapter_git::{CommitFiles, GixRepository};
+use adapter_http::ServingCertificates;
 use adapter_index::SiteIndex;
 use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
 use adapter_sandbox::Locked;
 use adapter_signing::SshSignatures;
-use adapter_telemetry::OtelMetrics;
 use application::configuration::Invalid;
-use application::content::{Formats, SiteRules};
+use application::content::SiteRules;
 use application::index::{IndexStore as _, RebuildError, Updated};
-use application::live::{Live, Looks, Present, Report, Reports, Turn, Turns, Watched, Why};
-use application::repository::{Fetched, GitError, SiteRepositories as _, Verification};
-use application::serving::{Current as _, NextCommit, ServedState, icon_of};
+use application::live::{
+    Failure, Live, Looks, News, Present, Report, Reports, Step, Swaps, Turn, Turns, Watched, Why,
+};
+use application::repository::{Fetched, Verification};
+use application::serving::{
+    Current as _, NextCommit, Served, ServedState, ServedStore as _, icon_of,
+};
 use application::telemetry::{Label, Metrics as _, catalogue};
-use domain::configuration::SiteDirectory;
 use domain::content::ContentId;
 use domain::discovery::SiteIcon;
 use domain::policy::PolicySet;
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
+use crate::announce::{index_word, refusal_text};
+use crate::choose::{Held, note};
+use crate::instances::{Instances, tidy};
+use crate::make::{FORMATS, Site, Workshop};
 use crate::memory::give_back;
-use crate::serve::{Site, refusal_text};
+use crate::swap::{Maker, New, Order};
 use crate::validate::problem_lines;
 
 /// The site that a server answers from, which changes with its content.
 pub type LiveSite = Live<Site, Locked<Present<Site>>>;
 
-/// What the thread needs beside the site.
+/// What the thread needs beside the instances.
 pub struct Source {
-    /// Opens the repository.
-    pub repositories: GixRepositories,
-    /// Where the site is.
-    pub directory: SiteDirectory,
+    /// Makes instances.
+    pub workshop: Arc<Workshop>,
     /// The commit that is trusted without a signature.
     pub trusted: CommitId,
-    /// Holds the index.
-    pub store: SiteIndex,
-    /// The policy of the commit that the server started with.
+    /// The certificate in use, if any is.
+    pub certificates: ServingCertificates,
+    /// Holds the index of the present instance.
+    pub store: Arc<SiteIndex>,
+    /// The policy of the commit that the present instance began with.
     pub policy: PolicySet,
-    /// Counts and times.
-    pub metrics: OtelMetrics,
+    /// So long the making of an instance may take.
+    pub making: Duration,
+    /// The newest commit, if the server began with an earlier one, and why.
+    pub held: Option<Held>,
 }
 
-/// Keeps `site` in step with the repository of `source` until the process ends, also in the middle of a change, which
-/// leaves the index as it was before or after. It looks each `minute`, and at once when something is sent to what it
-/// gives. No request waits for it.
-pub fn follow(site: LiveSite, source: Source, minute: Duration) -> Sender<Fetched> {
+/// Keeps the present one of `instances` in step with the repository of `source` until the process ends, also in the middle
+/// of a change, which leaves the index as it was before or after. It looks each `minute`, and at once when something is
+/// sent to what it gives. No request waits for it.
+pub fn follow(instances: Arc<Instances>, source: Source, minute: Duration) -> Sender<Fetched> {
+    let site = instances.live().present().answers().clone();
     let started = site.now().state.commit.clone();
     let (bring, brought): (Sender<Fetched>, Receiver<Fetched>) = channel();
     let given = bring.clone();
+    let mut swaps = Swaps::new(minute);
+    if let Some(Held { commit, failure }) = source.held.clone() {
+        // It is not tried again before it is due, as after a failed swap.
+        swaps.failed(commit, failure, Instant::now());
+    }
+    let mut follower = Follower {
+        instances,
+        site,
+        source,
+        started,
+        fetched: None,
+        looks: Looks::default(),
+        reports: Reports::default(),
+        swaps,
+        maker: Maker::default(),
+    };
+    follower.note();
     thread::spawn(move || {
         // It holds the other end too, so there is always one.
         let _bring = bring;
-        let mut follower = Follower {
-            site,
-            source,
-            started,
-            fetched: None,
-            looks: Looks::default(),
-            reports: Reports::default(),
-        };
         let mut turns = Turns::new(minute, Instant::now());
         loop {
             let (turn, at) = turns.next();
+            let again = follower.swaps.next();
+            let at = again.map_or(at, |again| again.min(at));
             let wait = at.saturating_duration_since(Instant::now());
             let turn = brought.recv_timeout(wait).map_or(turn, |fetched| {
                 follower.fetched = Some(fetched);
                 Turn::Look
             });
+            let again = again.is_some_and(|again| again <= Instant::now());
             match turn {
-                Turn::Look => {
-                    let changed = follower.look();
+                Turn::Tidy if !again => {
+                    follower.tidy();
+                    give_back();
+                    turns.tidied();
+                }
+                _ => {
+                    if again {
+                        follower.looks.again();
+                    }
+                    let mut changed = false;
+                    // What came while an instance was made was not looked at.
+                    while let Some(taken) = follower.look() {
+                        changed |= taken.changed;
+                        if !taken.swap {
+                            break;
+                        }
+                    }
                     if changed {
                         give_back();
                     }
                     turns.looked(Instant::now(), changed);
-                }
-                Turn::Tidy => {
-                    follower.tidy();
-                    give_back();
-                    turns.tidied();
                 }
             }
         }
@@ -98,48 +130,83 @@ pub fn follow(site: LiveSite, source: Source, minute: Duration) -> Sender<Fetche
 }
 
 struct Follower {
+    instances: Arc<Instances>,
+    /// That of the present instance.
     site: LiveSite,
     source: Source,
-    /// The commit that the server started with, whose configuration it uses.
+    /// The commit that the present instance began with, whose configuration it has.
     started: CommitId,
     /// What the remote had, until a look has used it.
     fetched: Option<Fetched>,
     looks: Looks,
     reports: Reports,
+    swaps: Swaps,
+    maker: Maker,
+}
+
+/// What a look did.
+struct Taken {
+    /// Whether another commit is served.
+    changed: bool,
+    /// Whether an instance was made, or tried to be.
+    swap: bool,
 }
 
 impl Follower {
-    /// Looks for something new and serves it. Whether another commit is served then.
-    fn look(&mut self) -> bool {
+    /// Looks for something new and serves it. Gives what was done, if anything was.
+    fn look(&mut self) -> Option<Taken> {
         let _span = tracing::info_span!("whisper.live.look").entered();
         let began = Instant::now();
-        let looked = { self.repository() }
+        let looked = { self.source.workshop.repository() }
             .map_err(RebuildError::from)
             .and_then(|repository| {
                 let site = self.site.now();
-                self.find(&repository, &site).map(|updated| {
-                    updated.map(|updated| {
-                        let taken = self.take_up(&repository, &site, &updated);
-                        taken.map(|()| updated.changed.len())
+                let found = self.find(&repository, &site);
+                found.map(|news| {
+                    news.map(|news| match news {
+                        News::Content(updated) => {
+                            let taken = self.take_up(&repository, &site, &updated);
+                            taken.map(|()| {
+                                self.note();
+                                Ok(updated.changed.len())
+                            })
+                        }
+                        News::Configuration(commit, changed) => Ok(Err((commit, changed))),
                     })
                 })
             })
-            .map_err(text);
-        let looked = looked.and_then(Option::transpose);
-        let failed = looked.as_ref().err().cloned().map(Report::Failed);
-        let found = self.looks.problems().iter().cloned().chain(failed);
+            .map_err(text)
+            .and_then(Option::transpose);
         if looked.is_ok() {
             self.fetched = None;
         }
+        let (looked, taken) = match looked {
+            Ok(Some(Err((commit, changed)))) => {
+                let taken = self.swap(commit, &changed);
+                (Ok(None), taken)
+            }
+            Ok(Some(Ok(items))) => {
+                let taken = Taken {
+                    changed: true,
+                    swap: false,
+                };
+                (Ok(Some(items)), Some(taken))
+            }
+            Ok(None) => (Ok(None), None),
+            Err(error) => (Err(error), None),
+        };
+        let failed = looked.as_ref().err().cloned().map(Report::Failed);
+        let found = self.looks.problems().iter().cloned().chain(failed);
         let due = self.reports.due(found, Timestamp::now());
         for problem in &due {
-            tell(problem, &self.site.now().state);
+            let held = self.source.held.as_ref().map(|held| &held.commit);
+            tell(problem, &self.site.now().state, held, self.swaps.next());
         }
         let taken_up = matches!(looked, Ok(Some(_))).then_some("taken_up");
         let outcomes = due.iter().filter_map(Report::outcome).chain(taken_up);
         self.count(outcomes, began.elapsed());
         match looked {
-            Ok(None) => false,
+            Ok(None) => {}
             Ok(Some(items)) => {
                 let state = &self.site.now().state;
                 tracing::info!(
@@ -149,18 +216,127 @@ impl Follower {
                     fingerprint = %state.fingerprint,
                     "a commit was taken up"
                 );
-                true
             }
-            Err(_) => {
+            Err(_) => self.looks.again(),
+        }
+        taken
+    }
+
+    /// Serves `commit`, in which these parts of the configuration `changed`, from a new instance, if one may be made of it
+    /// now. Otherwise, and if it fails, the commit waits. Gives what was done, if anything was.
+    fn swap(&mut self, commit: CommitId, changed: &[&'static str]) -> Option<Taken> {
+        let began = Instant::now();
+        if let Some(failure) = self.swaps.held(&commit, began).cloned() {
+            self.looks.failed(commit, failure, Timestamp::now());
+            return None;
+        }
+        let made = self.make(&commit, &changed.join(", "));
+        let outcome = made.as_ref().err();
+        let outcome = outcome.map_or("swapped", |failure| failure.step.as_str());
+        let label = [Label::new("outcome", outcome)];
+        let metrics = &self.source.workshop.metrics;
+        metrics.add(&catalogue::INSTANCE_SWAPS, 1, &label);
+        let took = began.elapsed().as_secs_f64();
+        metrics.record(&catalogue::INSTANCE_SWAP_DURATION, took, &label);
+        let changed = made.is_ok();
+        match made {
+            Ok(()) => {
+                self.swaps.succeeded();
+                self.looks.swapped();
+                // It may have other environments.
                 self.looks.again();
-                false
+            }
+            Err(failure) => {
+                let now = Instant::now();
+                self.swaps.failed(commit.clone(), failure.clone(), now);
+                self.looks.failed(commit, failure, Timestamp::now());
             }
         }
+        Some(Taken {
+            changed,
+            swap: true,
+        })
+    }
+
+    /// Makes an instance of `commit`, and has it take the place of the present one.
+    fn make(&mut self, commit: &CommitId, changed: &str) -> Result<(), Failure> {
+        let _span = tracing::info_span!("whisper.instance.swap", %commit).entered();
+        let began = Instant::now();
+        if self.maker.is_busy() {
+            let reason = "an instance that took too long is still being made".to_owned();
+            return Err(Failure::new(Step::Repository, reason, true));
+        }
+        let site = self.site.now();
+        let former = site.state.commit.clone();
+        tracing::info!(
+            %commit,
+            served = %former,
+            changed,
+            "a commit changes the configuration; a new instance is made for it"
+        );
+        let order = Order {
+            workshop: Arc::clone(&self.source.workshop),
+            commit: commit.clone(),
+            trusted: self.source.trusted.clone(),
+            present: Arc::clone(self.instances.live().present().phases()),
+            site,
+            content: Arc::clone(&self.source.store),
+            certificates: self.source.certificates.clone(),
+        };
+        let New {
+            manned,
+            content,
+            used,
+            policy,
+        } = self.maker.make(order, self.source.making)?;
+        let indexes = self.source.workshop.indexes();
+        if let Err(error) = indexes.take(&content) {
+            manned.give_up();
+            drop(content);
+            tidy(&indexes);
+            return Err(Failure::new(Step::Exchange, error.to_string(), true));
+        }
+        let site = manned.live();
+        let state = site.now().state.clone();
+        let is_present = self.instances.exchange(manned);
+        self.site = site;
+        self.source.store = content;
+        self.source.policy = policy;
+        self.started = state.commit.clone();
+        self.note();
+        // Whoever reads this can rely on the note.
+        if is_present {
+            tracing::info!(
+                commit = %state.commit,
+                %former,
+                changed,
+                milliseconds = began.elapsed().as_millis(),
+                fingerprint = %state.fingerprint,
+                index = index_word(used),
+                "the new instance serves the site"
+            );
+        } else {
+            tracing::info!(commit = %state.commit, "the server stops, so its new instance serves nobody");
+        }
+        // The former instance may have ended while this still held its index.
+        tidy(&indexes);
+        Ok(())
+    }
+
+    /// Notes what is served, so that a start can come back to it.
+    fn note(&self) {
+        let state = &self.site.now().state;
+        let served = Served {
+            environment: state.environment.clone(),
+            commit: state.commit.clone(),
+        };
+        let written = note(&self.source.workshop).write(&served);
+        warn_of(written, "a start cannot come back to what is served now");
     }
 
     /// Counts what a look had for `outcomes`, which took so long, and says what waits now.
     fn count(&self, outcomes: impl Iterator<Item = &'static str>, took: Duration) {
-        let metrics = &self.source.metrics;
+        let metrics = &self.source.workshop.metrics;
         for outcome in outcomes {
             let label = [Label::new("outcome", outcome)];
             metrics.add(&catalogue::LIVE_UPDATES, 1, &label);
@@ -228,19 +404,12 @@ impl Follower {
         warn_of(tidied, "what changes left behind stays for now");
     }
 
-    /// The repository as it is now: one that is open does not find all of what comes later.
-    fn repository(&self) -> Result<GixRepository, GitError> {
-        let path = self.source.directory.repository();
-        let opened = self.source.repositories.open(&path);
-        opened.and_then(|repository| repository.ok_or(GitError::NoRepository { path }))
-    }
-
     /// Looks whether `repository` has something newer than `site`, and brings the index to it.
     fn find(
         &mut self,
         repository: &GixRepository,
         site: &Site,
-    ) -> Result<Option<Updated>, RebuildError> {
+    ) -> Result<Option<News>, RebuildError> {
         let source = &self.source;
         let watched = Watched {
             verification: Verification {
@@ -248,13 +417,10 @@ impl Follower {
                 files: &TomlFiles,
                 engine: &CedarEngine,
                 trusted: &source.trusted,
-                metrics: &source.metrics,
+                metrics: &source.workshop.metrics,
             },
-            formats: Formats {
-                front_matter: &DocumentFrontMatter,
-                markup: &Markdown,
-            },
-            store: &source.store,
+            formats: FORMATS,
+            store: source.store.as_ref(),
             environments: site.site.environments(),
             environment: &site.state.environment,
             started: &self.started,
@@ -283,15 +449,18 @@ pub fn warn_of<E: std::fmt::Display>(done: Result<(), E>, what: &str) {
 /// So many problems of a commit are in the log at most.
 const PROBLEMS: usize = 20;
 
-/// Says in the log what is wrong, while the site has this `state`.
-fn tell(problem: &Report, state: &ServedState) {
+/// Says in the log what is wrong, while the site has this `state`, and `next` an instance is made again. The commit that
+/// the server was started without, if there is one, is `held`.
+fn tell(problem: &Report, state: &ServedState, held: Option<&CommitId>, next: Option<Instant>) {
     match problem {
-        Report::Waiting(commit, Why::Configuration(changed)) => tracing::warn!(
-            %commit,
-            changed = changed.join(", "),
-            "a commit changes the configuration, and waits for a restart, with all that is new"
-        ),
-        Report::Waiting(commit, Why::Invalid(invalid)) => tell_invalid(commit, invalid),
+        Report::Waiting(commit, Why::Swap(failure)) => {
+            tell_failure((commit, held), &state.commit, failure, next);
+        }
+        Report::Waiting(commit, Why::Invalid(invalid)) => {
+            let problems = invalid.total();
+            tracing::warn!(%commit, problems, "the content of a commit is invalid, and is not served");
+            tell_problems(commit, invalid);
+        }
         Report::Waiting(commit, Why::Behind) => tracing::warn!(
             %commit,
             served = %state.commit,
@@ -330,10 +499,50 @@ fn tell(problem: &Report, state: &ServedState) {
     }
 }
 
-/// Says in the log what is wrong with the content of `commit`, as `whisper validate` does.
-fn tell_invalid(commit: &CommitId, invalid: &Invalid) {
+/// Says in the log that no instance could be made of `commit`, because of `failure`, while another is `served`, and when
+/// it is tried again `next`, if at all. It is an error if the server was started without that commit, as it was `held`.
+fn tell_failure(
+    (commit, held): (&CommitId, Option<&CommitId>),
+    served: &CommitId,
+    failure: &Failure,
+    next: Option<Instant>,
+) {
+    let next = next.map(|next| {
+        let wait = next.saturating_duration_since(Instant::now());
+        tracing::field::display(
+            Timestamp::now()
+                .saturating_add(wait)
+                .unwrap_or(Timestamp::MAX),
+        )
+    });
+    let (step, reason) = (failure.step.as_str(), &failure.reason);
+    if held == Some(commit) {
+        tracing::error!(
+            %commit,
+            %served,
+            step,
+            reason,
+            next,
+            "the newest commit is not served, and the site is that of an earlier one, also after a start"
+        );
+    } else {
+        tracing::warn!(
+            %commit,
+            %served,
+            step,
+            reason,
+            next,
+            "a change of the configuration is not in force, and the site is served as before"
+        );
+    }
+    if let Some(problems) = &failure.problems {
+        tell_problems(commit, problems);
+    }
+}
+
+/// Says in the log what is wrong with files of `commit`, as `whisper validate` does.
+fn tell_problems(commit: &CommitId, invalid: &Invalid) {
     let problems = invalid.total();
-    tracing::warn!(%commit, problems, "the content of a commit is invalid, and is not served");
     let all = invalid
         .files
         .iter()
@@ -342,7 +551,7 @@ fn tell_invalid(commit: &CommitId, invalid: &Invalid) {
     for problem in all.take(PROBLEMS) {
         told += 1;
         let text = problem_lines(problem);
-        tracing::warn!(%commit, problem = text.trim_end(), "a problem of the content");
+        tracing::warn!(%commit, problem = text.trim_end(), "a problem of a file");
     }
     if problems > told {
         let more = problems - told;

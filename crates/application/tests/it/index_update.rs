@@ -310,19 +310,84 @@ fn a_store_that_lost_its_index_gets_a_new_one() {
     site.is_as_rebuilt();
 }
 
+/// The library and the service that makes variants of pictures.
+const LIBRARY: &str = "[library.photos]\nplugin = \"acme/photocloud\"\n";
+const VARIANTS: &str = "[media]\nvariants = \"photos\"\n";
+
+/// The settings that shape an index are compared, and not the files (specs/040-blue-green-swaps research R4).
 #[test]
-fn another_configuration_is_built_again() {
+fn a_setting_that_shapes_the_index_builds_it_again_and_no_other_does() {
+    let title = SITE.replace("Example", "Another");
+    let site = |line: &str| SITE.replace("[environments]", &format!("{line}\n[environments]"));
+    let and = |more: &str| format!("{SITE}{more}");
+    let used_on = [
+        title.clone(),
+        site("description = \"What it is\""),
+        // The host is in no address of the site itself.
+        SITE.replace("https://example.com/", "http://example.org:81/"),
+        and("test = \"next\"\n"),
+        and("[search]\nleave_out = [\"pages\"]\n"),
+        and("[feeds]\nentries = 3\ntext = \"summary\"\n"),
+        and("[discovery]\nsearch_engines = false\n"),
+        and("[sitemap]\nenabled = false\n"),
+        and("[robots]\ndisallow = [\"/about/\"]\n"),
+        and("[menus]\nmain = [{ item = \"pages/about\" }]\n"),
+        and("[rate_limit]\nrequests_per_minute = 7\n"),
+        and("[[cors]]\npath = \"/feed/\"\norigins = [\"https://example.net\"]\n"),
+    ];
+    let built_again = [
+        SITE.replace("https://example.com/", "https://example.com/blog/"),
+        SITE.replace("\"UTC\"", "\"Europe/London\""),
+        site("language = \"de\""),
+        site("default_category = \"tea\""),
+        and("[taxonomies.series]\nname = \"Series\"\nkinds = [\"posts\"]\n"),
+        and("[types.recipes]\nname = \"Recipes\"\n"),
+        and("[fields.posts.note]\ntype = \"text\"\n"),
+        and("[permalinks]\nposts = \"/{slug}/\"\n"),
+        and("[permalinks]\nper_page = 3\n"),
+        and("[permalinks]\nautomatic_redirects = false\n"),
+        and("[search]\nenabled = false\n"),
+        and("[feeds]\nbase = \"news\"\n"),
+        and("[front_page]\npage = \"about\"\n"),
+        and("[[redirects]]\nfrom = \"/old/\"\nto = \"/about/\"\n"),
+        and("[html]\nattributes = [\"class\"]\n"),
+        and(LIBRARY),
+    ];
+    let cases = { used_on.map(|to| (to, false)).into_iter() }
+        .chain(built_again.map(|to| (to, true)))
+        .map(|(to, again)| (SITE.to_owned(), to, again));
+    let with_variants = and(&format!("{LIBRARY}{VARIANTS}"));
+    let moved = with_variants.replace("example.com", "example.org");
+    let more = [
+        (and(LIBRARY), with_variants.clone(), true),
+        // The service is told where the site's own pictures are.
+        (with_variants, moved, true),
+    ];
+    for (from, to, again) in cases.chain(more) {
+        let mut site = Site::with(from.strip_prefix(SITE).unwrap());
+        site.settings.clone_from(&to);
+        let target = post("goal", "Here.\n");
+        let updated = site.change(&[("site.toml", &to), (TARGET, &target)]);
+        assert_eq!(updated.rebuilt, again, "{to}");
+    }
+}
+
+/// What lies between the two commits had other settings, and gave the site addresses that it does not have any more.
+#[test]
+fn settings_that_came_and_went_leave_their_former_addresses() {
     let mut site = Site::new();
-    let served = Nth::never(site.store.open().unwrap());
-    site.settings = format!("{SITE}[permalinks]\nposts = \"/{{slug}}/\"\n");
-    let settings = site.settings.clone();
-    site.commit(&[("site.toml", &settings)]);
-    let updated = site
-        .history
-        .update(&settings, (&site.store, &served))
-        .unwrap();
-    assert!(updated.rebuilt);
-    site.is_as_rebuilt();
+    let other = format!("{SITE}[permalinks]\nposts = \"/{{slug}}/\"\n");
+    site.commit(&[("site.toml", &other)]);
+    site.commit(&[("content/pages/new.md", &page("slug = \"new\"", "New.\n"))]);
+    let updated = site.change(&[("site.toml", SITE)]);
+    assert!(!updated.rebuilt);
+    assert_eq!(updated.build.line, 4);
+    let former = site.store.open().unwrap().former().unwrap();
+    let had = |address: &str| {
+        let mut all = former.values().flatten();
+        all.any(|one| one.address.to_string() == address)
+    };
+    assert!(had("/target/") && !had("/goal/"));
 }
 
 #[test]

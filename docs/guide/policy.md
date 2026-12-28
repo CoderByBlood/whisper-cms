@@ -255,8 +255,9 @@ keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC7pTlN1laDT6iFyPKIt8hD5lCF+l35ER6m
 The name is the one before the `/` in the names of the publisher's extensions. Get a key, or its
 fingerprint, from a place you trust, such as the publisher's own website, and not from the package
 that it signed. Keys have the same types as admins' keys, and one key belongs to at most one
-publisher. Extensions are checked again at every start, so removing a key stops every extension that
-was signed with it, from the next start on.
+publisher. Extensions are checked again at every start, and whenever a change of the policy comes into force. A
+server that runs does not drop an extension by itself, though: if a removed key leaves one refused, the
+change [is not in force](live-content.md#why-is-my-post-not-there) until a commit removes that extension too.
 
 Releases of WhisperCMS before this kind of file was added refuse a policy that has one.
 
@@ -321,8 +322,9 @@ read. It cannot shut out all crawlers.
 needs them is not loaded without the grant.
 
 Every extension is named by its full name. There are no grants for all extensions or for all of one
-publisher, so installing another extension never gives it anything. A grant applies from the next
-start of a server on. Grants say what an extension can reach, and an extension's roles say what it may do
+publisher, so installing another extension never gives it anything. A running server takes up a changed grant [by
+itself](live-content.md#what-comes-into-force-by-itself). Taking away a right that an extension needs, or a publisher, always
+takes effect: the extension is not loaded any more, and without its theme a site has the built-in pages. Grants say what an extension can reach, and an extension's roles say what it may do
 there.
 
 Releases of WhisperCMS before this kind of file was added refuse a policy that has one.

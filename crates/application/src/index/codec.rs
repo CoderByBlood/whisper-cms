@@ -336,7 +336,9 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 ///     html: domain::html::PermittedHtml::built_in().digest(),
 ///     language: None,
 ///     components: domain::component::Components::NONE.digest(),
-///     library: domain::media::Library::NONE.digest(),
+///     library: domain::media::Library::NONE
+///         .digest(&domain::configuration::BaseAddress::parse("https://example.com/").unwrap()),
+///     authors: domain::configuration::Fingerprint::of(b"ana"),
 ///     from_library: std::collections::BTreeMap::new(),
 ///     not_shown: application::index::UsesNotShown::default(),
 ///     former_page_bases: Vec::new(),
@@ -412,6 +414,7 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     record.0.extend_from_slice(build.html.as_bytes());
     record.0.extend_from_slice(build.components.as_bytes());
     record.0.extend_from_slice(build.library.as_bytes());
+    record.0.extend_from_slice(build.authors.as_bytes());
     record.length(build.from_library.len());
     for (source, files) in &build.from_library {
         record.text(source.as_str());
@@ -503,6 +506,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     let html = Fingerprint::from_bytes(reader.array()?);
     let components = Fingerprint::from_bytes(reader.array()?);
     let library = Fingerprint::from_bytes(reader.array()?);
+    let authors = Fingerprint::from_bytes(reader.array()?);
     let from_library = reader.libraries()?;
     let not_shown = reader.uses_not_shown()?;
     let former_page_bases = reader.former_page_bases(&permalinks.page_base)?;
@@ -524,6 +528,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
         html,
         components,
         library,
+        authors,
         from_library,
         not_shown,
         former_page_bases,

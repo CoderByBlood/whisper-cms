@@ -49,6 +49,12 @@ struct Opened {
 /// The folder of the sitemap in that of the content index.
 const FOLDER: &str = "sitemap";
 
+/// Copies the sitemap beside `from`, if there is one that nobody writes, to that beside `to`. Without it, or with only a
+/// part of it, the sitemap is made again.
+pub fn copy(from: &SiteIndex, to: &SiteIndex) {
+    drop(from.within(FOLDER).copy_to(&to.within(FOLDER)));
+}
+
 /// The sitemap beside a [`SiteIndex`], with whose folder it goes. It keeps the committed state open that it read last, and
 /// opens another one once there is one.
 pub struct SiteSitemap {
@@ -70,7 +76,7 @@ impl SiteSitemap {
     #[must_use]
     pub fn new(index: &SiteIndex) -> Self {
         Self {
-            index: SiteIndex::new(index.folder().join(FOLDER)),
+            index: index.within(FOLDER),
             opened: Mutex::new(None),
         }
     }

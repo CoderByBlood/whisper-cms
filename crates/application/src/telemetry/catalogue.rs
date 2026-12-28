@@ -469,7 +469,7 @@ pub const GIT_REMOTE_AHEAD: Gauge = Gauge::new(
 );
 
 /// Commits that a running server took up, and what kept it from doing so, once for each; `outcome` is `taken_up`,
-/// `configuration`, `invalid`, `refused`, `behind`, `rewritten`, `missing`, or `failed`.
+/// `swap`, `invalid`, `refused`, `behind`, `rewritten`, `missing`, or `failed`.
 pub const LIVE_UPDATES: Counter = Counter::new(
     "whisper.live.updates",
     Unit::Count,
@@ -483,6 +483,31 @@ pub const LIVE_UPDATE_DURATION: Histogram = Histogram::new(
     Unit::Seconds,
     "Time that taking up a commit took, or finding out why not.",
     &["outcome"],
+);
+
+/// Instances made for another configuration; `outcome` is `swapped`, or the step at which it failed, as
+/// [`Step`](crate::live::Step) names it.
+pub const INSTANCE_SWAPS: Counter = Counter::new(
+    "whisper.instance.swaps",
+    Unit::Count,
+    "New instances that took the place of the present one, or could not be made.",
+    &["outcome"],
+);
+
+/// How long that took.
+pub const INSTANCE_SWAP_DURATION: Histogram = Histogram::new(
+    "whisper.instance.swap.duration",
+    Unit::Seconds,
+    "Time that making a new instance took, until it was present or failed.",
+    &["outcome"],
+);
+
+/// The instances that answer requests: the present one, and those that finish theirs.
+pub const INSTANCE_PRESENT: Gauge = Gauge::new(
+    "whisper.instance.present",
+    Unit::Count,
+    "Instances in memory, with those that finish their requests.",
+    &[],
 );
 
 /// Whether a commit waits; `reason` is that of `whisper.live.updates`, but for `taken_up` and `failed`.
@@ -575,6 +600,9 @@ pub const CATALOGUE: &[Metric] = &[
     GIT_REMOTE_AHEAD.metric(),
     LIVE_UPDATES.metric(),
     LIVE_UPDATE_DURATION.metric(),
+    INSTANCE_SWAPS.metric(),
+    INSTANCE_SWAP_DURATION.metric(),
+    INSTANCE_PRESENT.metric(),
     LIVE_WAITING.metric(),
     LIVE_WAITING_SINCE.metric(),
     LIVE_CHANGES_TOLD.metric(),

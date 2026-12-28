@@ -1,5 +1,5 @@
 //! Looking whether the repository has something newer than what is served, and taking it up
-//! (specs/039-live-content-updates research R8, R9).
+//! (specs/039-live-content-updates research R8, R9; for a changed configuration specs/040-blue-green-swaps research R8).
 
 use domain::configuration::{EnvironmentName, Environments, SITE_CONFIGURATION_FILE};
 use domain::extension::EXTENSIONS_DIRECTORY;
@@ -9,7 +9,8 @@ use domain::setting::SETTINGS_DIRECTORY;
 use jiff::Timestamp;
 
 use super::report::Report;
-use crate::configuration::{ConfigurationFiles, Invalid, ProblemCode};
+use super::swaps::Failure;
+use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::content::{Formats, FrontMatter, SiteRules};
 use crate::index::{CommitContent, ContentIndex, IndexStore, RebuildError, Updated, update};
 use crate::markup::ContentMarkup;
@@ -20,7 +21,7 @@ use crate::repository::{
 };
 use crate::telemetry::Metrics;
 
-/// The parts of a commit that a server takes up only when it starts.
+/// The parts of a commit that an instance has for as long as it exists.
 const CONFIGURATION: [&str; 4] = [
     SITE_CONFIGURATION_FILE,
     POLICY_DIRECTORY,
@@ -28,7 +29,7 @@ const CONFIGURATION: [&str; 4] = [
     SETTINGS_DIRECTORY,
 ];
 
-/// What looks go by, which stays the same for as long as a server runs.
+/// What looks go by, which stays the same for as long as an instance is present.
 #[derive(Debug)]
 pub struct Watched<'a, S, F, E, P, K, I, M> {
     /// Verifies new commits.
@@ -41,7 +42,7 @@ pub struct Watched<'a, S, F, E, P, K, I, M> {
     pub environments: &'a Environments,
     /// The one that is served.
     pub environment: &'a EnvironmentName,
-    /// The commit that the server started with, whose configuration it uses.
+    /// The commit that the present instance began with, whose configuration it has.
     pub started: &'a CommitId,
     /// The rules of that configuration.
     pub rules: SiteRules<'a>,
@@ -52,8 +53,8 @@ pub struct Watched<'a, S, F, E, P, K, I, M> {
 /// Why something new is not served.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Why {
-    /// These parts of the configuration are not those of the server's start, so that it needs a restart.
-    Configuration(Vec<&'static str>),
+    /// It has another configuration, and no instance could be made of it.
+    Swap(Failure),
     /// The content is not valid.
     Invalid(Invalid),
     /// A commit was refused, or the branch of the remote has another history.
@@ -69,7 +70,7 @@ pub enum Why {
 impl Why {
     /// All that [`Self::kind`] gives.
     pub const KINDS: [&str; 6] = [
-        "configuration",
+        "swap",
         "invalid",
         "refused",
         "behind",
@@ -81,7 +82,7 @@ impl Why {
     #[must_use]
     pub const fn kind(&self) -> &'static str {
         match self {
-            Self::Configuration(_) => "configuration",
+            Self::Swap(_) => "swap",
             Self::Invalid(_) => "invalid",
             Self::Refused(_) => "refused",
             Self::Behind => "behind",
@@ -100,6 +101,16 @@ pub struct Waiting {
     pub since: Timestamp,
     /// Why it does.
     pub why: Why,
+}
+
+/// Something newer than what is served, that a look found.
+#[derive(Clone, Debug, PartialEq)]
+pub enum News {
+    /// Only the content differs, and the index in the store is brought to it.
+    Content(Box<Updated>),
+    /// These parts of the configuration differ too, so that a new instance is to be made of this verified commit, with all
+    /// that is new. The store is as it was.
+    Configuration(CommitId, Vec<&'static str>),
 }
 
 /// What earlier looks found.
@@ -135,8 +146,8 @@ impl Looks {
     /// Looks at `now` whether the branches of `repository` have moved since the last look, or `fetched` brought
     /// something. If so, their new commits are verified as at a start, and the branches moved. If then that of the
     /// served environment is at a commit newer than that of the `served` index, with the same configuration and with
-    /// valid content, the index in the store is brought to it, to be served from now on. Otherwise [`Self::waiting`]
-    /// says why not. Never contacts anybody.
+    /// valid content, the index in the store is brought to it, to be served from now on. One with another configuration is
+    /// given as it is. Otherwise [`Self::waiting`] says why not. Never contacts anybody.
     ///
     /// # Errors
     ///
@@ -156,7 +167,7 @@ impl Looks {
         >,
         served: &impl ContentIndex,
         (fetched, now): (Option<&Fetched>, Timestamp),
-    ) -> Result<Option<Updated>, RebuildError>
+    ) -> Result<Option<News>, RebuildError>
     where
         S: SignatureVerifier,
         F: ConfigurationFiles,
@@ -179,6 +190,11 @@ impl Looks {
         }
         // What somebody brought by hand is verified too, also when the remote had something.
         let verified = verify_branches(repository, environments, verification)?;
+        // Where the branches were verified to be. They are not read again: somebody may have moved one since, to a commit
+        // that nobody has verified. The next look sees that it moved.
+        let after: Vec<_> = { verified.updates.iter() }
+            .map(|update| (update.environment.clone(), update.status.after().cloned()))
+            .collect();
         moves.extend(verified.updates);
         let working_copy = verified.working_copy.err().or(working_copy);
         let held: Vec<BranchUpdate> = moves.into_iter().filter(is_held_up).collect();
@@ -186,19 +202,40 @@ impl Looks {
         let refused = { held.iter() }
             .find(|update| update.environment == *watched.environment)
             .map(|update| held_up(update.clone(), present));
-        // Before the index is touched, as nothing may fail after it: what was taken up would not be told.
-        let after = heads(repository, environments)?;
-        let (updated, waits) = newer(repository, watched, served)?;
+        let newest = { after.iter() }
+            .find(|(environment, _)| environment == watched.environment)
+            .and_then(|(_, head)| head.clone());
+        let (news, waits) = newer(repository, watched, served, newest)?;
         // What could not be read may be there the next time, without another commit.
-        self.heads = (!waits.as_ref().is_some_and(is_unread)).then_some(after);
+        self.heads = (!waits.as_ref().is_some_and(is_unread))
+            .then(|| after.into_iter().map(|(_, head)| head).collect());
         self.fetched = fetched.cloned().or(self.fetched.take());
         let waiting =
             { waits.iter() }.map(|(commit, why)| Report::Waiting(commit.clone(), why.clone()));
         let working_copy = working_copy.map(|error| Report::WorkingCopy(error.to_string()));
         let held = { held.into_iter() }.map(|update| Report::Held(Box::new(update)));
         self.problems = waiting.chain(held).chain(working_copy).collect();
-        self.wait(waits.or(refused), now);
-        Ok(updated)
+        if !matches!(news, Some(News::Configuration(..))) || refused.is_some() {
+            self.wait(waits.or(refused), now);
+        }
+        Ok(news)
+    }
+
+    /// The `commit` of the last look's [`News::Configuration`] is not served, because of `failure`. It waits since `now`,
+    /// unless it did so before.
+    pub fn failed(&mut self, commit: CommitId, failure: Failure, now: Timestamp) {
+        let why = Why::Swap(failure);
+        self.problems
+            .insert(0, Report::Waiting(commit.clone(), why.clone()));
+        self.wait(Some((commit, why)), now);
+    }
+
+    /// The commit of the last look's [`News::Configuration`] is served now.
+    pub fn swapped(&mut self) {
+        let is_swap = |why: &Why| matches!(why, Why::Swap(_));
+        self.waiting.take_if(|waiting| is_swap(&waiting.why));
+        self.problems
+            .retain(|problem| !matches!(problem, Report::Waiting(_, why) if is_swap(why)));
     }
 
     /// Remembers what `waits`, and since when if it did so before.
@@ -233,14 +270,7 @@ fn is_held_up(update: &BranchUpdate) -> bool {
 
 /// Whether the content waits because some of it cannot be read, rather than for what it says.
 fn is_unread((_, why): &(CommitId, Why)) -> bool {
-    let Why::Invalid(invalid) = why else {
-        return false;
-    };
-    let mut problems = invalid
-        .files
-        .iter()
-        .flat_map(|(_, problems)| problems.iter());
-    problems.any(|problem| problem.code == ProblemCode::Unreadable)
+    matches!(why, Why::Invalid(invalid) if invalid.is_unread())
 }
 
 /// The commit that holds the branch of `update` up, and why, while `served` is served.
@@ -257,10 +287,10 @@ fn held_up(update: BranchUpdate, served: &CommitId) -> (CommitId, Why) {
 }
 
 /// What a look did about the commit of the served branch, and what about it waits.
-type Newer = (Option<Updated>, Option<(CommitId, Why)>);
+type Newer = (Option<News>, Option<(CommitId, Why)>);
 
-/// Brings the index to the commit of the served branch, if it is newer than that of the `served` index and can be
-/// served.
+/// Brings the index to `head`, the verified commit of the served branch, if it is newer than that of the `served` index
+/// and can be served.
 fn newer<S, F, E, M>(
     repository: &impl SiteRepository,
     watched: &Watched<
@@ -274,14 +304,13 @@ fn newer<S, F, E, M>(
         M,
     >,
     served: &impl ContentIndex,
+    head: Option<CommitId>,
 ) -> Result<Newer, RebuildError>
 where
     F: ConfigurationFiles,
     M: Metrics,
 {
     let present = &served.build().commit;
-    let branch = watched.environments.branch(watched.environment.as_str());
-    let head = branch.map_or(Ok(None), |branch| repository.head(branch))?;
     let Some(commit) = head else {
         return Ok((None, Some((present.clone(), Why::Missing))));
     };
@@ -296,7 +325,7 @@ where
     }
     let changed = changed_configuration(repository, watched.started, &commit)?;
     if !changed.is_empty() {
-        return Ok((None, Some((commit, Why::Configuration(changed)))));
+        return Ok((Some(News::Configuration(commit, changed)), None));
     }
     let span = update_span(&commit);
     let updating = span.enter();
@@ -313,7 +342,7 @@ where
     match updated {
         Ok(updated) => {
             span.record("items", updated.changed.len());
-            Ok((Some(updated), None))
+            Ok((Some(News::Content(Box::new(updated))), None))
         }
         Err(RebuildError::Invalid(invalid)) => Ok((None, Some((commit, Why::Invalid(invalid))))),
         Err(error) => Err(error),
@@ -326,7 +355,7 @@ fn update_span(commit: &CommitId) -> tracing::Span {
 }
 
 /// The parts of the configuration that are not the same in `commit` as in `started`.
-pub fn changed_configuration(
+fn changed_configuration(
     repository: &impl SiteRepository,
     started: &CommitId,
     commit: &CommitId,

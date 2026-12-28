@@ -18,7 +18,7 @@ use domain::address::HEALTH_ADDRESS;
 use domain::configuration::BaseAddress;
 use domain::endpoint::{EndpointTable, Found};
 use domain::ingress::{CorsRules, RateLimit, TrustedProxies, Visitor, VisitorAddress};
-use domain::serving_way::HostRole;
+use domain::serving_way::{HostName, HostRole, SiteHosts};
 use hyper::body::Body;
 use hyper::header::{
     AsHeaderName, HeaderMap, HeaderName, HeaderValue, IF_NONE_MATCH, IF_RANGE, RANGE,
@@ -48,17 +48,17 @@ pub(crate) const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-ta
 /// Not to list an answer, and not to follow its links.
 const NOTHING: HeaderValue = HeaderValue::from_static("noindex, nofollow");
 
-/// What the ingress controller goes by.
+/// What the ingress controller goes by, of one site.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IngressRules {
-    /// The machines whose word about the visitor is taken.
-    pub trusted_proxies: TrustedProxies,
     /// How often one visitor may ask; `None` for no limit.
     pub rate_limit: Option<RateLimit>,
     /// Which other websites may read the answers.
     pub cors: CorsRules,
     /// The base address of the site, below which the paths of `cors` are.
     pub base_address: BaseAddress,
+    /// The hosts besides that of the base address, from which visitors are sent there.
+    pub additional_hosts: Vec<HostName>,
     /// Whether search engines are asked not to list anything of the site.
     pub kept_out: bool,
 }
@@ -260,12 +260,13 @@ impl Telling {
     }
 }
 
-/// The ingress controller of one server.
+/// The ingress controller of one server: what stays when the site and its rules are exchanged.
 pub(crate) struct Ingress {
-    rules: IngressRules,
+    /// The machines whose word about the visitor is taken.
+    trusted_proxies: TrustedProxies,
     address_bytes: usize,
     body_bytes: u64,
-    allowances: Option<Arc<Allowances>>,
+    allowances: Arc<Allowances>,
     connections: Arc<Connections>,
     shares: Arc<Shares>,
     /// Interior mutability: whether the operator was told, by whichever request came first, that a
@@ -274,15 +275,12 @@ pub(crate) struct Ingress {
 }
 
 impl Ingress {
-    pub(crate) fn new(rules: IngressRules, limits: &Limits) -> Self {
-        let allowances = rules
-            .rate_limit
-            .map(|limit| Arc::new(Allowances::new(limit, limits.visitors)));
+    pub(crate) fn new(trusted_proxies: TrustedProxies, limits: &Limits) -> Self {
         Self {
-            rules,
+            trusted_proxies,
             address_bytes: limits.address_bytes,
             body_bytes: limits.body_bytes,
-            allowances,
+            allowances: Arc::new(Allowances::new(limits.visitors)),
             connections: Arc::new(Connections::new(limits.visitor_connections)),
             shares: Arc::new(Shares::new(
                 limits.visitor_answers,
@@ -296,7 +294,7 @@ impl Ingress {
     /// the port is not for that machine, or that visitor has as many as one may. A trusted proxy has
     /// one for every visitor, so it may have any number.
     pub(crate) fn place(&self, peer: IpAddr, port: &Port) -> Result<Place, &'static str> {
-        let trusted = self.rules.trusted_proxies.trusts(peer);
+        let trusted = self.trusted_proxies.trusts(peer);
         let welcome = match port {
             Port::Plain { proxies } => (trusted && *proxies) || peer.to_canonical().is_loopback(),
             Port::Encrypted { .. } | Port::Redirect { .. } => true,
@@ -315,17 +313,17 @@ impl Ingress {
         Shares::take(&self.shares, visitor).await
     }
 
-    /// What has to be done from time to time, when visitors are limited.
-    pub(crate) fn forgetting(&self) -> Option<Forgetting> {
-        self.allowances.as_ref().map(Forgetting::of)
+    /// What has to be done from time to time.
+    pub(crate) fn forgetting(&self) -> Forgetting {
+        Forgetting::of(&self.allowances)
     }
 
-    /// Decides whether `request`, which came from the machine `peer` to `port`, is admitted, on a server
-    /// that has these `endpoints`, and may be `receiving` notices.
+    /// Decides by the `rules` of a site with these `hosts` whether `request`, which came from the machine `peer` to `port`,
+    /// is admitted, where there are these `endpoints`, on a server that may be `receiving` notices.
     pub(crate) fn decide<'a, B: Body>(
         &self,
-        peer: IpAddr,
-        port: &Port,
+        (rules, hosts): (&IngressRules, &SiteHosts),
+        (peer, port): (IpAddr, &Port),
         (endpoints, receiving): (&'a EndpointTable, Option<&'a Receiving>),
         request: &Request<B>,
     ) -> Decided<'a> {
@@ -335,19 +333,20 @@ impl Ingress {
             address_bytes: self.address_bytes,
             body_bytes: self.body_bytes,
             port,
+            hosts,
             endpoints,
             receiving,
         };
         let checked = self
-            .within_allowance(visitor)
+            .within_allowance(rules.rate_limit, visitor)
             .and_then(|()| check::check(request, way, &against));
-        let base = &self.rules.base_address;
+        let base = &rules.base_address;
         let preflight = matches!(checked, Err(Refusal::Preflight));
         let redirects = matches!(port, Port::Redirect { .. });
         let telling = Telling {
-            sharing: (!redirects).then(|| Sharing::of(&self.rules.cors, base, request, preflight)),
+            sharing: (!redirects).then(|| Sharing::of(&rules.cors, base, request, preflight)),
             encrypted_only: !redirects && base.is_encrypted(),
-            kept_out: self.rules.kept_out,
+            kept_out: rules.kept_out,
         };
         let (checked, goal) = match checked {
             Ok((role, goal)) => (Ok(role), goal),
@@ -372,14 +371,16 @@ impl Ingress {
         }
     }
 
-    /// Uses one request of the allowance of `visitor`.
-    fn within_allowance(&self, visitor: Option<VisitorAddress>) -> Result<(), Refusal> {
-        self.allowances
-            .as_ref()
-            .zip(visitor)
-            .map_or(Ok(()), |(allowances, visitor)| {
-                allowances.admit(visitor).map_err(Refusal::RateLimited)
-            })
+    /// Uses one request of the allowance of `visitor`, if there is a `limit`.
+    fn within_allowance(
+        &self,
+        limit: Option<RateLimit>,
+        visitor: Option<VisitorAddress>,
+    ) -> Result<(), Refusal> {
+        limit.zip(visitor).map_or(Ok(()), |(limit, visitor)| {
+            let admitted = self.allowances.admit(limit, visitor);
+            admitted.map_err(Refusal::RateLimited)
+        })
     }
 
     /// Who sent `request`, which came from the machine `peer`; `None` when a trusted proxy does not say,
@@ -395,7 +396,7 @@ impl Ingress {
             // One that is not text is an entry that cannot be read.
             .map(|line| line.to_str().unwrap_or_default())
             .collect();
-        match self.rules.trusted_proxies.visitor(peer, &stated) {
+        match self.trusted_proxies.visitor(peer, &stated) {
             Visitor::Known(visitor) => Some(visitor),
             Visitor::Unknown => {
                 if !self.warned.swap(true, Ordering::Relaxed) {

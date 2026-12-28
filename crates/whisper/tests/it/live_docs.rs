@@ -13,15 +13,16 @@ use crate::theme_docs::blocks;
 const DOCS: &str = include_str!("../../../../docs/guide/live-content.md");
 
 /// Where the server says what became of a commit, a notice, and a fetch.
-const SAYING: [&str; 3] = [
+const SAYING: [&str; 4] = [
     include_str!("../../src/follow.rs"),
+    include_str!("../../src/instances.rs"),
     include_str!("../../src/fetch.rs"),
     include_str!("../../../adapter-http/src/notice.rs"),
 ];
 
 /// Lines about what needs nobody, or that only tell more of another one.
 const NOT_IN_THE_TABLE: [&str; 2] = [
-    "a problem of the content",
+    "a problem of a file",
     "what changes left behind stays for now",
 ];
 

@@ -1,7 +1,7 @@
 //! What an operator is told of: each problem once, and again after a day
 //! (specs/039-live-content-updates FR-030).
 
-use application::live::{Report, Reports, Why};
+use application::live::{Failure, Report, Reports, Step, Why};
 use domain::configuration::{BranchName, EnvironmentName};
 use domain::repository::{BranchUpdate, CommitId, Refusal, RefusalReason, UpdateStatus};
 use jiff::Timestamp;
@@ -21,7 +21,10 @@ fn waiting(why: Why) -> Report {
 
 #[test]
 fn each_problem_is_told_once_and_again_after_a_day() {
-    let changed = |name| waiting(Why::Configuration(vec![name]));
+    let changed = |name: &str| {
+        let failure = Failure::new(Step::Content, name.to_owned(), false);
+        waiting(Why::Swap(failure))
+    };
     // The minute of a look, what it finds, and which of that is told.
     let looks = [
         (0, vec![], vec![]),
@@ -30,8 +33,8 @@ fn each_problem_is_told_once_and_again_after_a_day() {
         // Something else is told beside it, and is not the same for another reason.
         (3, vec![failed("full"), failed("away")], vec![1]),
         (4, vec![waiting(Why::Behind), failed("away")], vec![0]),
-        (5, vec![changed("site.toml")], vec![0]),
-        (6, vec![changed("policy")], vec![0]),
+        (5, vec![changed("the disk is full")], vec![0]),
+        (6, vec![changed("the disk is gone")], vec![0]),
         // Twice at once is once.
         (7, vec![changed("settings"), changed("settings")], vec![0]),
         // It was gone and is there again.

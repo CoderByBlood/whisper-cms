@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Instant;
 
 use adapter_config::TomlFiles;
-use adapter_http::{IngressRules, Limits, Listening, Server};
+use adapter_http::{IngressRules, Instance, Limits, Listening, Server};
 use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
 use adapter_signing::SshSignatures;
 use adapter_wasm::WasmModules;
@@ -22,7 +22,7 @@ use application::serving::{Answer, FoundItem};
 use domain::configuration::BaseAddress;
 use domain::content::ContentKind;
 use domain::extension::Access;
-use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
+use domain::ingress::{CorsRules, RateLimit};
 use domain::media::MediaType;
 use domain::serving_way::LoopbackAddress;
 use jiff::Timestamp;
@@ -407,10 +407,10 @@ pub fn heard(packages: &[(&str, Package)], requests: u64) -> (Record, Record) {
     let server = Server::bind(Listening::SameMachine(listen)).unwrap();
     let (address, stopper) = (server.address(), server.stopper());
     let rules = IngressRules {
-        trusted_proxies: TrustedProxies::default(),
         rate_limit: Some(RateLimit::new(1_000_000, Some(1_000_000)).unwrap()),
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("http://localhost:8080/").unwrap(),
+        additional_hosts: Vec::new(),
         kept_out: false,
     };
     let phases = Arc::clone(&bus);
@@ -418,9 +418,7 @@ pub fn heard(packages: &[(&str, Package)], requests: u64) -> (Record, Record) {
     let running = thread::spawn(move || {
         server.run(
             Limits::default(),
-            rules,
-            Arc::new(answers),
-            phases,
+            Arc::new(Instance::new(Arc::new(answers), phases, rules)),
             Timestamp::now,
             counted,
         )

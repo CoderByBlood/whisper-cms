@@ -9,14 +9,16 @@ use application::configuration::{Node, Position, ProblemCode, SourceFile, Value}
 use application::content::Formats;
 use application::extensions::{Invocation, LoadedExtensions};
 use application::index::{ContentIndex, IndexError, IndexStore as _, RebuildError};
+use application::live::{Failure, Step};
 use application::repository::GitError;
+use application::repository::SiteRepository;
 use application::serving::{
-    FormerSite, IndexUse, StartError, StartPorts, StartStep, StartWarning, Started, former_site,
-    start,
+    Branches, FormerSite, IndexUse, Next, Served, StartError, StartPorts, StartStep, StartWarning,
+    Started, ToServe, dropped, former_site, may_return, next_to_serve, start, start_at,
 };
 use application::templates::TemplateEngine;
 use domain::configuration::{
-    EnvironmentName, InstanceSettings, RepositorySource, ServerSettings, SiteDirectory,
+    BranchName, EnvironmentName, InstanceSettings, RepositorySource, ServerSettings, SiteDirectory,
 };
 use domain::extension::{Capability, Ending, Need};
 use domain::repository::{CommitId, EntryKind, RefusalReason};
@@ -29,7 +31,7 @@ use testkit::packages::{Package, document, modules};
 
 use crate::history::post;
 use crate::live_look::written;
-use crate::signed::{Site, by, clone_path, key as signer, source};
+use crate::signed::{IDENTITIES, Site, by, clone_path, key as signer, source};
 use crate::support::packages;
 use crate::support::{abs, entry, replace, site_entries, site_table, table, text};
 
@@ -191,6 +193,33 @@ impl Instance {
             |_| FakeCredentials::default(),
             |step| told.push(shown(&step)),
         );
+        (started, told)
+    }
+
+    /// Does the steps of a start on `commit`, with the index in `store`, beside `first`.
+    fn start_at(
+        &self,
+        first: &Ready,
+        commit: &CommitId,
+        store: &FakeIndexStore,
+    ) -> (Outcome, Vec<String>) {
+        let mut told = Vec::new();
+        let clone = self.site.fakes.repository(&clone_path());
+        let served = ToServe {
+            environment: EnvironmentName::new("production").unwrap(),
+            branch: self.site.names.main.clone(),
+            commit: commit.clone(),
+        };
+        let environments = first.site.environments();
+        let of = (
+            &clone,
+            environments,
+            Some(&self.site.trusted),
+            Branches::Followed,
+        );
+        let started = start_at(&ports!(self, store), of, served, |step| {
+            told.push(shown(&step));
+        });
         (started, told)
     }
 
@@ -358,10 +387,10 @@ fn used(instance: &mut Instance) -> (CommitId, String) {
     (started.state.commit, word)
 }
 
-/// The index of an earlier commit is only brought to the present one if nothing but content differs
-/// (specs/039-live-content-updates FR-016).
+/// The index of an earlier commit is brought to the present one unless a setting differs that shapes it
+/// (specs/040-blue-green-swaps research R4).
 #[test]
-fn an_index_with_the_same_configuration_is_updated_and_any_other_built_anew() {
+fn an_index_is_updated_when_that_gives_the_same_as_building_it() {
     let mut instance = Instance::new();
     let word = |word: &str| word.to_owned();
     let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
@@ -371,19 +400,155 @@ fn an_index_with_the_same_configuration_is_updated_and_any_other_built_anew() {
     assert_eq!(used(&mut instance), (second, word("Updated")));
     let nothing = instance.site.main(by("ana", "README.md", "another"));
     assert_eq!(used(&mut instance), (nothing, word("Updated")));
-    // Content and configuration in one commit.
+    // Content and configuration in one commit: the title shapes nothing.
     let commit = by("ana", "site.toml", "second");
     let commit = written(&instance.front_matter, commit, "d", &post("d", "2\n"));
     let configured = instance.site.main(commit);
-    assert_eq!(used(&mut instance), (configured, word("Built")));
+    assert_eq!(used(&mut instance), (configured, word("Updated")));
     // So much that an update would not be faster.
     let many = posts(&instance, &names, "3\n");
     assert_eq!(used(&mut instance), (many, word("Built")));
+    // Another right of somebody shapes nothing, and another who may be an author does.
+    for (people, index) in [("bo rests", "Updated"), ("with cy", "Built")] {
+        let commit = instance.site.main(by("ana", IDENTITIES, people));
+        assert_eq!(used(&mut instance), (commit, word(index)));
+    }
     // The commit of the index is gone.
     let mut other = Instance::new();
     other.store = instance.store.clone();
     let (started, told) = other.start();
     assert!(started.is_ok() && told[5].ends_with("Built"), "{told:?}");
+}
+
+/// A second instance beside one that is served: what it gives and tells is what a start on that commit does, and the index
+/// of the first stays as it is (specs/040-blue-green-swaps FR-006, FR-010).
+#[test]
+fn an_instance_of_a_given_commit_is_that_of_a_start_on_it() {
+    let instance = Instance::new();
+    let first = instance.started();
+    let before = first.index.build().clone();
+    let commit = by("ana", "site.toml", "second");
+    let commit = written(&instance.front_matter, commit, "a", &post("a", "1\n"));
+    let commit = instance.site.main(commit);
+    instance.pull();
+    // Whether its index begins empty, or as a copy of the present one.
+    let copy = FakeIndexStore::default();
+    let _ = instance.start_at(&first, &before.commit, &copy).0.unwrap();
+    for store in [&FakeIndexStore::default(), &copy] {
+        let (made, told) = instance.start_at(&first, &commit, store);
+        let made = made.unwrap();
+        assert_eq!(made.site.title().as_str(), "Second");
+        assert_eq!(instance.store.open().unwrap().build(), &before);
+        let other = Instance {
+            store: FakeIndexStore::default(),
+            ..Instance::new()
+        };
+        assert_eq!(other.store.commits(), 0);
+        let mut again = instance.start_at(&first, &commit, &other.store);
+        assert_eq!(again.0.unwrap().state, made.state);
+        // Only how the index came to be may differ.
+        assert_eq!(
+            (again.1.pop().is_some(), told.len()),
+            (true, again.1.len() + 1)
+        );
+        assert_eq!(again.1, told[..again.1.len()]);
+    }
+    let (restarted, told) = instance.start();
+    let (made, same) = instance.start_at(&first, &commit, &instance.store);
+    let (restarted, made) = (restarted.unwrap(), made.unwrap());
+    assert_eq!(restarted.state, made.state);
+    assert_eq!(told[..5], same[..5]);
+    // A commit that is not there.
+    let gone = CommitId::from_bytes([9; 20]);
+    let error = instance.start_at(&first, &gone, &copy).0.unwrap_err();
+    assert!(matches!(error, StartError::Configuration(_)), "{error:?}");
+}
+
+/// Which reasons lie in the commit, so that only another one helps, and which can pass
+/// (specs/040-blue-green-swaps research R9).
+#[test]
+fn a_reason_lies_in_the_commit_or_can_pass() {
+    let invalid = |code| {
+        let instance = Instance::of(Site::with_people("not a document"));
+        let StartError::Policy(mut invalid) = instance.error() else {
+            panic!("the policy is valid");
+        };
+        let mut problem = invalid.files.remove(0).1.iter().next().unwrap().clone();
+        problem.code = code;
+        application::configuration::Invalid::one(problem)
+    };
+    let path = || "content/a.md".to_owned();
+    let environment = || EnvironmentName::new("production").unwrap();
+    let io = GitError::Unreachable {
+        address: "here".to_owned(),
+        reason: "away".to_owned(),
+    };
+    let in_commit = [
+        StartError::EnvironmentRequired { defined: vec![] },
+        StartError::Git(GitError::UnknownEnvironment {
+            environment: path(),
+            defined: vec![],
+        }),
+        StartError::Configuration(invalid(ProblemCode::MissingSetting)),
+        StartError::Policy(invalid(ProblemCode::MissingSetting)),
+        StartError::Index(RebuildError::Invalid(invalid(ProblemCode::UnknownAuthor))),
+        StartError::Index(RebuildError::Git(GitError::TooLarge {
+            path: path(),
+            environment: environment(),
+            size: 9,
+            limit: 1,
+        })),
+    ];
+    let passing = [
+        StartError::Git(io.clone()),
+        StartError::Configuration(invalid(ProblemCode::Unreadable)),
+        StartError::Policy(invalid(ProblemCode::Unreadable)),
+        StartError::Index(RebuildError::Invalid(invalid(ProblemCode::Unreadable))),
+        StartError::Index(RebuildError::Git(io)),
+        StartError::Index(RebuildError::Index(IndexError::InUse)),
+        StartError::Damaged(domain::repository::IntegrityReport {
+            heads: vec![],
+            checked_out: None,
+            problems: vec![],
+        }),
+    ];
+    for (errors, passes) in [(&in_commit[..], false), (&passing, true)] {
+        for error in errors {
+            assert_eq!(error.is_passing(), passes, "{error:?}");
+            let failure = Failure::of(Step::Content, error.clone());
+            assert_eq!(
+                (failure.passing, failure.reason),
+                (passes, error.to_string())
+            );
+            assert_eq!(
+                failure.problems.is_some(),
+                format!("{error:?}").contains("Invalid {")
+            );
+        }
+    }
+}
+
+/// The items of somebody who is no author any more are not valid, though their files are as before.
+#[test]
+fn a_removed_author_makes_their_items_invalid() {
+    let instance = Instance::new();
+    let text = post("a", "1\n").replace("\"ana\"", "\"bo\"");
+    let first = by("ana", "README.md", "1");
+    let first = written(&instance.front_matter, first, "a", &text);
+    let _ = instance.site.main(first);
+    let _ = instance.started();
+    let _ = instance.site.main(by("ana", IDENTITIES, "without bo"));
+    instance.pull();
+    let error = instance.error();
+    let StartError::Index(RebuildError::Invalid(invalid)) = &error else {
+        panic!("{error:?}");
+    };
+    let [(file, problems)] = &invalid.files[..] else {
+        panic!("{invalid:?}");
+    };
+    assert!(file.ends_with("a.md"), "{file:?}");
+    let codes: Vec<_> = problems.iter().map(|problem| problem.code).collect();
+    assert_eq!(codes, [ProblemCode::UnknownAuthor]);
 }
 
 #[test]
@@ -472,6 +637,40 @@ fn a_refused_commit_is_told_and_the_last_verified_one_served() {
     let (started, told) = instance.start();
     assert_eq!(started.unwrap().state.commit, verified);
     assert_eq!(told[0], "refused production None");
+}
+
+/// Somebody moves the branch when its commits are verified already: the integrity check finds the one that is not, and
+/// the next start goes back to what was verified.
+#[test]
+fn a_commit_that_comes_while_others_are_verified_is_not_served() {
+    let instance = Instance::new();
+    let verified = instance.site.main(by("ana", "media/a.txt", "a"));
+    let _ = instance.started();
+    let late = instance.site.main(by("mallory", "media/a.txt", "b"));
+    let clone = instance.site.fakes.repository(&clone_path());
+    clone.move_before("checked_out", &instance.site.names.main, &late);
+    assert!(matches!(instance.error(), StartError::Damaged(_)));
+    assert_eq!(instance.started().state.commit, verified);
+}
+
+/// While a server makes an instance of a commit, the next one can come. Its next look verifies that one, and nothing is wrong
+/// with the instance. Something that is missing from the repository still is.
+#[test]
+fn a_commit_that_comes_while_an_instance_is_made_is_no_damage() {
+    let instance = Instance::new();
+    let verified = instance.site.main(by("ana", "media/a.txt", "a"));
+    let first = instance.started();
+    let late = instance.site.main(by("mallory", "media/a.txt", "b"));
+    let clone = instance.site.fakes.repository(&clone_path());
+    clone.move_before("verify", &instance.site.names.main, &late);
+    let store = FakeIndexStore::default();
+    let made = instance.start_at(&first, &verified, &store).0;
+    assert_eq!(made.unwrap().state.commit, verified);
+    let head = SiteRepository::head(&clone, &instance.site.names.main);
+    assert_eq!(head, Ok(Some(late)));
+    clone.lose(&verified);
+    let error = instance.start_at(&first, &verified, &store).0.unwrap_err();
+    assert!(matches!(error, StartError::Damaged(_)), "{error:?}");
 }
 
 #[test]
@@ -960,4 +1159,287 @@ fn a_library_that_cannot_be_used_is_told_of() {
         .filter(|one| one.starts_with("library"))
         .collect();
     assert_eq!(library, ["library photos 0: the plugin is not installed"]);
+}
+
+/// What a server of `production`, now in the branch `main`, serves after the commit `after`.
+fn next(instance: &Instance, after: &CommitId) -> Result<Next, Box<StartError>> {
+    let clone = instance.site.fakes.repository(&clone_path());
+    let production = EnvironmentName::new("production").unwrap();
+    let present = (&production, Some(&instance.site.names.main));
+    let trusted = &instance.site.trusted;
+    next_to_serve(
+        &ports!(instance, &instance.store),
+        &clone,
+        present,
+        after,
+        trusted,
+    )
+    .map_err(Box::new)
+}
+
+/// The `site.toml` whose environments are `entries`.
+fn environments(entries: &[(&str, &str)]) -> Node {
+    let mut site = site_entries();
+    let all = entries
+        .iter()
+        .map(|(name, branch)| entry(7, name, text(branch)));
+    replace(
+        &mut site,
+        "environments",
+        entry(6, "environments", table(all.collect())),
+    );
+    crate::support::file("site.toml", site).root
+}
+
+/// Another branch for the environment is served only if it exists, is verified, and says so itself: otherwise a server
+/// would go to and fro (specs/040-blue-green-swaps, edge cases).
+#[test]
+fn a_commit_can_lead_to_another_branch() {
+    let mut instance = Instance::new();
+    let files = std::mem::take(&mut instance.site.files);
+    instance.site.files = files
+        .with_document("moved", environments(&[("production", "staging")]))
+        .with_document("absent", environments(&[("production", "nowhere")]))
+        .with_document("dropped", environments(&[("staging", "staging")]))
+        .with_document("invalid", table_of_nothing());
+    let _ = instance.started();
+    let same = instance.site.main(by("ana", "media/a.txt", "a"));
+    instance.pull();
+    let (served, environments, warning) = next(&instance, &same).unwrap();
+    assert_eq!(
+        (served.commit, served.branch),
+        (same, instance.site.names.main.clone())
+    );
+    assert!(environments.branch("production").is_some() && warning.is_none());
+
+    for (text, kind) in [
+        ("absent", "missing_branch"),
+        ("dropped", "unknown_environment"),
+        ("invalid", "invalid"),
+    ] {
+        let commit = instance.site.main(by("ana", "site.toml", text));
+        instance.pull();
+        assert_eq!(next(&instance, &commit).unwrap_err().kind(), kind, "{text}");
+    }
+
+    // The branch says that the environment has the former one.
+    let moved = instance.site.main(by("ana", "site.toml", "moved"));
+    let _ = instance.site.staging(by("ana", "site.toml", "title = 1\n"));
+    instance.pull();
+    let error = next(&instance, &moved).unwrap_err();
+    assert_eq!(error.kind(), "branches_disagree");
+    assert!(!error.is_passing());
+    assert!(error.to_string().contains("`staging`") && error.to_string().contains("`main`"));
+
+    let head = instance.site.staging(by("ana", "site.toml", "moved"));
+    instance.pull();
+    let (served, _, warning) = next(&instance, &moved).unwrap();
+    assert_eq!(
+        (&served.commit, &served.branch),
+        (&head, &instance.site.names.staging)
+    );
+    assert_eq!(warning, None);
+    // What nobody may add there is not served, and the operator is told.
+    let _ = instance.site.staging(by("mallory", "media/c.txt", "c"));
+    let clone = instance.site.fakes.repository(&clone_path());
+    let _ = instance.site.pull(&clone);
+    let (served, _, _) = next(&instance, &moved).unwrap();
+    assert_eq!(served.commit, head);
+}
+
+/// That `ask` fails whichever of its calls of the repository does.
+fn ends_with_each_failure<T: std::fmt::Debug>(
+    instance: &Instance,
+    ask: impl Fn() -> Result<T, Box<StartError>>,
+) {
+    let called = instance.site.fakes.calls().len();
+    assert!(ask().is_ok());
+    let calls = instance.site.fakes.calls().split_off(called);
+    assert_ne!(calls, [] as [&str; 0]);
+    for (index, operation) in calls.iter().enumerate() {
+        let broken = GitError::Io {
+            path: PathBuf::from("broken"),
+            reason: "broken".to_owned(),
+        };
+        instance.site.fakes.fail_after(index, broken);
+        let asked = ask();
+        // Nothing is served from the working copy, so it keeps nothing back.
+        let is_beside = *operation == "update_working_copy";
+        assert!(
+            asked.is_err() || is_beside,
+            "{index} {operation}: {asked:?}"
+        );
+    }
+}
+
+/// No failure of the repository is lost while a server looks for what it serves next, or may go back to.
+#[test]
+fn every_failure_of_the_repository_ends_looking_for_a_commit() {
+    let mut instance = Instance::new();
+    let files = std::mem::take(&mut instance.site.files);
+    let elsewhere = environments(&[("production", "staging")]);
+    instance.site.files = files.with_document("moved", elsewhere);
+    let _ = instance.started();
+    let first = instance.site.main(by("ana", "media/a.txt", "1"));
+    let _ = instance.site.main(by("ana", "media/a.txt", "2"));
+    instance.pull();
+    ends_with_each_failure(&instance, || again(&instance, ("production", &first), None));
+    let head = instance.site.staging(by("ana", "site.toml", "moved"));
+    let moved = instance.site.main(by("ana", "site.toml", "moved"));
+    instance.pull();
+    ends_with_each_failure(&instance, || next(&instance, &moved));
+
+    // Somebody moves the branch by hand to what nobody may add: the one before it is served, and the operator is told.
+    let late = instance.site.staging(by("mallory", "media/c.txt", "c"));
+    let clone = instance.site.fakes.repository(&clone_path());
+    clone.move_before("head", &instance.site.names.staging, &late);
+    let (served, _, warning) = next(&instance, &moved).unwrap();
+    assert_eq!(served.commit, head);
+    assert!(
+        matches!(warning, Some(StartWarning::Refused(_))),
+        "{warning:?}"
+    );
+}
+
+/// A document without anything.
+fn table_of_nothing() -> Node {
+    Node {
+        position: Position::new(1, 1),
+        value: table(vec![]),
+    }
+}
+
+/// An extension that was refused before stays so, and one that is refused now is found. A file that belongs to none is no
+/// extension (specs/040-blue-green-swaps FR-028).
+#[test]
+fn only_an_extension_that_is_newly_refused_is_found() {
+    let instance = Instance::with_publisher();
+    let none = instance.started().extensions;
+    let _ = instance.site.main(gallery("1.0.0", "acme"));
+    let good = instance.pulled().extensions;
+    let _ = instance
+        .site
+        .main(by("ana", "extensions/acme/note.txt", "x"));
+    let stray = instance.pulled().extensions;
+    assert!(good.refused.is_empty() && stray.refused.len() == 1);
+    let _ = instance.site.main(gallery("1.0.1", "bo"));
+    let ready = instance.pulled();
+    let (bad, policy) = (ready.extensions, ready.policy.set);
+    assert_eq!(bad.refused.len(), 2);
+    let places = |old, new| -> Vec<String> {
+        let found = dropped(old, (new, &policy));
+        assert!(found.withdrawn.is_empty(), "{found:?}");
+        { found.failed.iter() }
+            .map(|one| one.place.clone())
+            .collect()
+    };
+    assert_eq!(places(&none, &good), [""; 0]);
+    assert_eq!(places(&good, &stray), [""; 0]);
+    for old in [&none, &good, &stray] {
+        assert_eq!(places(old, &bad), ["extensions/acme/gallery"]);
+    }
+    assert_eq!(places(&bad, &bad), [""; 0]);
+}
+
+/// Whether `commit`, which was served last in `environment`, may be served again by a server of the environment `named`:
+/// it and the newest one.
+fn again(
+    instance: &Instance,
+    (environment, commit): (&str, &CommitId),
+    named: Option<&str>,
+) -> Result<Option<(CommitId, CommitId)>, Box<StartError>> {
+    let clone = instance.site.fakes.repository(&clone_path());
+    let name = |name| EnvironmentName::new(name).unwrap();
+    let noted = Served {
+        environment: name(environment),
+        commit: commit.clone(),
+    };
+    let trusted = &instance.site.trusted;
+    let ports = &ports!(instance, &instance.store);
+    let found = may_return(ports, &clone, &noted, named.map(name).as_ref(), trusted);
+    let found = found.map_err(Box::new)?;
+    Ok(found.map(|earlier| {
+        assert_eq!(earlier.served.environment, noted.environment);
+        assert_eq!(
+            earlier.environments.branch(environment),
+            Some(&earlier.served.branch)
+        );
+        (earlier.served.commit, earlier.newest)
+    }))
+}
+
+/// Only what lies in the verified history of the branch may be served again (specs/040-blue-green-swaps FR-027, research
+/// R13).
+#[test]
+fn only_a_state_that_the_branch_had_may_be_served_again() {
+    let instance = Instance::new();
+    let start = instance.started().state.commit;
+    assert_eq!(start, instance.site.trusted);
+    let first = instance.site.main(by("ana", "media/a.txt", "1"));
+    let newest = instance.site.main(by("ana", "site.toml", "nothing"));
+    instance.pull();
+    for earlier in [&start, &first] {
+        for named in [None, Some("production")] {
+            let expected = Some((earlier.clone(), newest.clone()));
+            assert_eq!(
+                again(&instance, ("production", earlier), named),
+                Ok(expected)
+            );
+        }
+    }
+    let none = |found| assert_eq!(found, Ok(None));
+    // It is the newest one, which is not valid either.
+    let error = again(&instance, ("production", &newest), None).unwrap_err();
+    assert_eq!(error.kind(), "invalid");
+    // Another environment is served now, or is asked for.
+    none(again(&instance, ("production", &first), Some("staging")));
+    // Nobody has it.
+    let gone = CommitId::from_bytes([9; 20]);
+    none(again(&instance, ("production", &gone), None));
+    let error = again(&instance, ("elsewhere", &first), None).unwrap_err();
+    assert_eq!(error.kind(), "unknown_environment");
+
+    // The newest one that may be served is the one before a commit that is refused.
+    let _ = instance.site.main(by("mallory", "media/a.txt", "2"));
+    let clone = instance.site.fakes.repository(&clone_path());
+    let _ = instance.site.pull(&clone);
+    let expected = Some((first.clone(), newest));
+    assert_eq!(again(&instance, ("production", &first), None), Ok(expected));
+}
+
+/// The newest one is not served again.
+#[test]
+fn the_newest_commit_is_no_earlier_one() {
+    let instance = Instance::new();
+    let _ = instance.started();
+    let newest = instance.site.main(by("ana", "media/a.txt", "1"));
+    instance.pull();
+    assert_eq!(again(&instance, ("production", &newest), None), Ok(None));
+    // What was merged was never a state of the branch.
+    let side = instance.site.staging(by("ana", "media/b.txt", "1"));
+    let merge = by("ana", "media/c.txt", "1").merging(&side);
+    let _ = instance.site.main(merge);
+    instance.pull();
+    assert_eq!(again(&instance, ("production", &side), None), Ok(None));
+    assert!(
+        again(&instance, ("production", &newest), None)
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// Whether a start serves an earlier commit instead lies in the reason.
+#[test]
+fn only_a_reason_in_the_commit_leaves_the_earlier_one() {
+    let environment = EnvironmentName::new("production").unwrap();
+    let branch = BranchName::new("nowhere").unwrap();
+    let missing = StartError::Git(GitError::MissingBranch {
+        environment,
+        branch,
+    });
+    assert!(missing.is_passing() && missing.leaves_the_earlier());
+    let in_commit = StartError::EnvironmentRequired { defined: vec![] };
+    assert!(!in_commit.is_passing() && in_commit.leaves_the_earlier());
+    let passing = StartError::Index(RebuildError::Index(IndexError::InUse));
+    assert!(passing.is_passing() && !passing.leaves_the_earlier());
 }

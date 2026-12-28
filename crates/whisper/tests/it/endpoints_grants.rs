@@ -303,6 +303,7 @@ fn nothing_else_answers_at_the_address_of_an_endpoint() {
     assert!(!reply.text().contains("Taken"), "{}", reply.text());
     drop(server);
     // A redirect of the site cannot begin there.
+    site.forget_served();
     let toml = crate::themes::configuration(Some(crate::themes::THEME));
     let toml = toml.replace("\"/old/\"", &format!("\"{SHOP}events.ics\""));
     site.commit("main", &[("site.toml", toml.as_bytes())]);

@@ -10,16 +10,17 @@ use adapter_http::ServingCertificates;
 use adapter_secrets::{AnyKeySource, FileSecretsStore, PemFiles};
 use adapter_telemetry::OtelMetrics;
 use application::certificates::{
-    CertificateError, Event, KeepAutomatic, KeepOwn, OpenError, Places, Step,
+    CertificateError, CertificateFiles as _, CertificateUse as _, Event, KeepAutomatic, KeepOwn,
+    OpenError, Places, Step,
 };
 use application::configuration::OutboundProxy;
 use domain::configuration::EnvironmentName;
-use domain::serving_way::{CertificateSource, SiteHosts};
+use domain::serving_way::{CertificateSource, ServingWay, SiteHosts};
 use jiff::Timestamp;
 
+use crate::announce::Announcement;
 use crate::report::ExitStatus;
 use crate::secret::secrets_status;
-use crate::serve::Announcement;
 
 /// The longest time between two steps, so that a clock that is set is noticed.
 const AT_MOST: Duration = Duration::from_secs(30);
@@ -72,6 +73,24 @@ impl NoCertificate {
             Self::Open(OpenError::Secrets(error)) => secrets_status(error),
             Self::Open(OpenError::Kept(_)) => ExitStatus::InvalidInput,
         }
+    }
+}
+
+/// The host of a site, served in this `way`, that the operator's own certificate is not for, if it can be read.
+pub fn own_lacks(way: &ServingWay) -> Option<String> {
+    let ServingWay::Encrypted {
+        source: CertificateSource::Own { chain, key },
+        hosts,
+        ..
+    } = way
+    else {
+        return None;
+    };
+    let read = PemFiles.read(chain, key);
+    let shown = ServingCertificates::default();
+    match read.and_then(|pair| shown.check(&pair, hosts, Timestamp::now())) {
+        Err(CertificateError::NotCovered { host }) => Some(host),
+        _ => None,
     }
 }
 
@@ -136,12 +155,22 @@ impl Keeper {
     }
 
     /// Does what is due from `next` on, on a thread of its own, until the process ends: nobody waits for
-    /// an authority that is being asked. When the first certificate is in use, `waiting` tells it.
-    pub fn keep(mut self, mut next: Timestamp, mut waiting: Option<Announcement>) {
+    /// an authority that is being asked. When the first certificate is in use, `waiting` tells it. The next certificate
+    /// must be for the `hosts` that the site has then.
+    pub fn keep(
+        mut self,
+        mut next: Timestamp,
+        mut waiting: Option<Announcement>,
+        hosts: impl Fn() -> SiteHosts + Send + 'static,
+    ) {
         thread::spawn(move || {
             loop {
                 let pause = Duration::try_from(next.duration_since(Timestamp::now()));
                 thread::sleep(pause.unwrap_or_default().min(AT_MOST));
+                // Those of an automatic one stay: it is for them alone, so no others come into force before a new start.
+                if let Self::Own(own) = &mut self {
+                    own.serve(hosts());
+                }
                 let step = self.step();
                 next = step.next;
                 if let Some((announcement, facts)) = waiting

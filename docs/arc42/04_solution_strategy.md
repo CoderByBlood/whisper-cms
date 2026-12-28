@@ -92,7 +92,7 @@ Each store is owned by one adapter crate and reached only through ports, so the 
 
 **Key property:** Plugins and themes interact only via the event bus — no direct access to core or filesystem.
 
-**Updates:** a verified commit that changes only content is taken up by the running instance, as a whole and between two requests (AD-160, AD-161). One that changes configuration, extensions, or policies waits for a restart; with feature 40 it is applied by starting a new instance on that commit and switching traffic once it is ready (blue-green).
+**Updates:** a verified commit that changes only content is taken up by the running instance, as a whole and between two requests (AD-160, AD-161). One that changes configuration, extensions, or policies is applied by making a second instance of that commit in the same process, trying it, and exchanging it for the present one (blue-green; AD-167 to AD-172).
 
 ### **Admin Client Runtime**
 1. Initialize or connect to a local Git repo.

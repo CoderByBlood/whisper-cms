@@ -369,9 +369,10 @@ impl Library {
     }
 
     /// The digest of all that decides an address: finished HTML is right only for the one it was made with
-    /// (research R10).
+    /// (research R10). The address of the site's host is part of that when a service makes variants of the site's own
+    /// pictures, as it is told where they are; the path of `base` is not in it.
     #[must_use]
-    pub fn digest(&self) -> Fingerprint {
+    pub fn digest(&self, base: &BaseAddress) -> Fingerprint {
         let all = self.all.iter().map(|(name, (_, source))| {
             let source = source.as_ref().ok();
             let forms = source.map(|one| (&one.address, &one.widths, &one.variant, &one.local));
@@ -380,7 +381,7 @@ impl Library {
         let variants = self
             .variants
             .iter()
-            .map(|name| ("variants of".to_owned(), name.to_string()));
+            .map(|name| (format!("variants of {}", base.origin()), name.to_string()));
         Fingerprint::of_lines(b"whispercms-library\n", all.chain(variants))
     }
 }
