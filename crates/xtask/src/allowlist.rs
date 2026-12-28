@@ -36,6 +36,8 @@ pub struct UnsafeEntry {
     pub reason: String,
     /// The plan that approved it.
     pub plan: String,
+    /// Why Miri cannot check it, if it cannot.
+    pub no_miri: Option<String>,
 }
 
 /// The parsed `allowlist.toml`.
@@ -66,6 +68,7 @@ struct RawEntry {
     module: Option<String>,
     reason: Option<String>,
     plan: Option<String>,
+    no_miri: Option<String>,
 }
 
 const FILE: &str = "allowlist.toml";
@@ -99,6 +102,7 @@ pub fn parse_allowlist(text: &str, root: &Path) -> Result<Allowlist, Vec<Finding
             let plan = check.plan(entry.plan);
             check.absent("crate", entry.crate_name.as_ref());
             check.absent("module", entry.module.as_ref());
+            check.absent("no_miri", entry.no_miri.as_ref());
             check.relative_path(path.as_deref());
             match (path, trait_object, reason, plan) {
                 (Some(path), Some(trait_object), Some(reason), Some(plan)) => Some(DynEntry {
@@ -121,6 +125,9 @@ pub fn parse_allowlist(text: &str, root: &Path) -> Result<Allowlist, Vec<Finding
             let module = check.field("module", entry.module);
             let reason = check.field("reason", entry.reason);
             let plan = check.plan(entry.plan);
+            let no_miri = entry
+                .no_miri
+                .and_then(|reason| check.field("no_miri", Some(reason)));
             check.absent("path", entry.path.as_ref());
             check.absent("trait_object", entry.trait_object.as_ref());
             match (crate_name, module, reason, plan) {
@@ -129,6 +136,7 @@ pub fn parse_allowlist(text: &str, root: &Path) -> Result<Allowlist, Vec<Finding
                     module,
                     reason,
                     plan,
+                    no_miri,
                 }),
                 _ => None,
             }

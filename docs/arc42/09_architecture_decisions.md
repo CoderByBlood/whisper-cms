@@ -562,7 +562,7 @@ Forbid `unsafe` in every crate except those on a reviewed allowlist, and never p
 - Confines any residual risk to small, reviewed, documented modules.  
 
 **Consequences:**  
-- Allowlisted crates confine `unsafe` behind safe APIs, document every block's safety invariants, and run under Miri in CI.  
+- Allowlisted crates confine `unsafe` behind safe APIs, document every block's safety invariants, and run under Miri in CI, unless their entry says why Miri cannot check them (AD-166).  
 - When crates otherwise tie, ones that forbid `unsafe` are preferred.
 
 ## 9.23 AD-022 — Functional Style in Idiomatic Rust
@@ -2985,4 +2985,5 @@ The module `memory` of `whisper` calls `mallopt` once at the beginning of the pr
 - Rejected: `GLIBC_TUNABLES` (does little for an idle server, and whoever runs one would have to set it); another allocator (a dependency in C, and `mimalloc` took more).
 
 **Consequences:**  
-- `whisper` denies `unsafe` where it forbade it, and the allowlist check keeps it to this one module.
+- `whisper` denies `unsafe` where it forbade it, and the allowlist check keeps it to this one module.  
+- Miri runs no functions of a C library, so the entry says that it cannot check this one, and `cargo xtask check` names it as unchecked.

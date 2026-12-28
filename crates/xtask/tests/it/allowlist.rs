@@ -34,6 +34,7 @@ fn unsafe_entry(crate_name: &str, module: &str) -> UnsafeEntry {
         module: module.into(),
         reason: "reviewed".into(),
         plan: "specs/001/plan.md".into(),
+        no_miri: None,
     }
 }
 
@@ -279,6 +280,33 @@ fn missing_or_empty_fields_are_findings_naming_the_entry() -> Result<(), String>
             "allowlist.toml [[dyn]] entry 1 | `plan` is missing or empty",
             "allowlist.toml [[unsafe]] entry 1 | `module` is missing or empty",
         ]
+    );
+    Ok(())
+}
+
+/// contracts/allowlist-format.md, `no_miri`: a reason, for `unsafe` only.
+#[test]
+fn why_miri_cannot_check_a_module_is_a_reason_of_its_own() -> Result<(), String> {
+    let root = root("no-miri")?;
+    let with = |line: &str| {
+        format!(
+            "[[unsafe]]\ncrate = \"c\"\nmodule = \"m\"\nreason = \"reviewed\"\nplan = \"specs/001/plan.md\"\n{line}"
+        )
+    };
+    let given = parse_allowlist(&with("no_miri = \"it calls C\"\n"), &root);
+    let expected = UnsafeEntry {
+        no_miri: Some("it calls C".into()),
+        ..unsafe_entry("c", "m")
+    };
+    assert_eq!(given.map(|list| list.unsafe_entries), Ok(vec![expected]));
+    assert_eq!(
+        parse_errors(&with("no_miri = \" \"\n"), &root),
+        ["allowlist.toml [[unsafe]] entry 1 | `no_miri` is missing or empty"]
+    );
+    let text = "[[dyn]]\npath = \"a.rs\"\ntrait_object = \"dyn A\"\nreason = \"r\"\nplan = \"specs/001/plan.md\"\nno_miri = \"r\"\n";
+    assert_eq!(
+        parse_errors(text, &root),
+        ["allowlist.toml [[dyn]] entry 1 | `no_miri` does not belong in this kind of entry"]
     );
     Ok(())
 }

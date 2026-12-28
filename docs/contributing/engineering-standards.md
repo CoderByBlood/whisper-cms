@@ -93,7 +93,8 @@ when a change could affect speed on a platform that CI does not time.
   runs on Linux with Valgrind 3.22 or later (`sudo apt-get install valgrind`) and is not applicable on
   macOS and Windows, where a Linux container or CI answers it.
 - `miri` runs the tests of each crate with an `[[unsafe]]` allowlist entry under Miri on the
-  pinned nightly; it is not applicable while there are none.
+  pinned nightly; it is not applicable while there are none. An entry whose module Miri cannot check, as it
+  calls a C library, says why in `no_miri`. A crate of which each entry does is left out, and the report names it.
 - `source-rules` also requires every `uses:` in `.github/workflows/*.yml` and
   `.github/actions/**/action.yml` to name a full 40-character commit (`pinned-action`).
 - `source-rules` also enforces the conventions of [observability.md](observability.md) in library

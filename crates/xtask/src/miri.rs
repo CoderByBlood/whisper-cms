@@ -1,10 +1,11 @@
 //! The `miri` guardrail: every crate with an `[[unsafe]]` allowlist entry passes its tests under
-//! Miri on the pinned nightly (Principle XIV.5, research R6).
+//! Miri on the pinned nightly (Principle XIV.5, research R6). A crate of which each entry says why Miri
+//! cannot check it is left out, and said to be.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::allowlist::read_allowlist;
+use crate::allowlist::{UnsafeEntry, read_allowlist};
 use crate::commands::{Planned, Ran, failure, outcome_of_runs, run_all};
 use crate::report::{Finding, Outcome};
 use crate::runner::ToolRunner;
@@ -17,24 +18,56 @@ const TOOL_RULE: &str = "miri: required tool";
 /// The `miri` guardrail.
 pub(crate) fn guardrail<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
     match plan(root) {
-        Ok((toolchain, commands)) => outcome(&toolchain, run_all(commands, root, runner)),
+        Ok(plan) => outcome(
+            &plan.toolchain,
+            run_all(plan.commands, root, runner),
+            plan.left_out,
+        ),
         Err(outcome) => outcome,
     }
 }
 
-/// The toolchain and the commands to run: the version check first, then one test run per crate.
-fn plan(root: &Path) -> Result<(String, Vec<Planned>), Outcome> {
+/// What the guardrail does.
+struct Plan {
+    toolchain: String,
+    /// The version check first, then one test run per crate.
+    commands: Vec<Planned>,
+    /// A line for each module of a crate that is left out.
+    left_out: Vec<String>,
+}
+
+/// The lines for the modules of `entries` that Miri cannot check, whose crates are not in `checked`.
+fn left_out(entries: &[UnsafeEntry], checked: &BTreeSet<&str>) -> Vec<String> {
+    { entries.iter() }
+        .filter(|entry| !checked.contains(entry.crate_name.as_str()))
+        .filter_map(|entry| {
+            let reason = entry.no_miri.as_ref();
+            reason.map(|reason| {
+                format!(
+                    "not checked: `{}` of `{}`: {reason}",
+                    entry.module, entry.crate_name
+                )
+            })
+        })
+        .collect()
+}
+
+fn plan(root: &Path) -> Result<Plan, Outcome> {
     let allowlist = read_allowlist(root).map_err(Outcome::from_findings)?;
-    let crates: BTreeSet<String> = allowlist
-        .unsafe_entries
-        .into_iter()
-        .map(|entry| package_name(root, entry.crate_name))
+    let entries = allowlist.unsafe_entries;
+    let checked: BTreeSet<&str> = { entries.iter() }
+        .filter(|entry| entry.no_miri.is_none())
+        .map(|entry| entry.crate_name.as_str())
         .collect();
-    if crates.is_empty() {
-        return Err(Outcome::NotApplicable(
-            "no [[unsafe]] entries in allowlist.toml".to_owned(),
-        ));
+    let left_out = left_out(&entries, &checked);
+    if checked.is_empty() {
+        let none = "no [[unsafe]] entries that Miri can check in allowlist.toml".to_owned();
+        let all: Vec<String> = std::iter::once(none).chain(left_out).collect();
+        return Err(Outcome::NotApplicable(all.join("; ")));
     }
+    let crates: BTreeSet<String> = { checked.into_iter() }
+        .map(|name| package_name(root, name.to_owned()))
+        .collect();
     let toolchain = read_settings(root, SETTINGS_RULE)
         .map_err(Outcome::failed)?
         .miri_toolchain
@@ -67,10 +100,14 @@ fn plan(root: &Path) -> Result<(String, Vec<Planned>), Outcome> {
             name,
         )
     });
-    Ok((toolchain, std::iter::once(version).chain(tests).collect()))
+    Ok(Plan {
+        toolchain,
+        commands: std::iter::once(version).chain(tests).collect(),
+        left_out,
+    })
 }
 
-fn outcome(toolchain: &str, ran: Vec<Ran>) -> Outcome {
+fn outcome(toolchain: &str, ran: Vec<Ran>, left_out: Vec<String>) -> Outcome {
     let mut ran = ran.into_iter();
     let version_failed = ran.next().and_then(|(_, result)| failure(&result));
     match version_failed {
@@ -82,7 +119,10 @@ fn outcome(toolchain: &str, ran: Vec<Ran>) -> Outcome {
                  `rustup toolchain install {toolchain} --component miri`\n{output}"
             ),
         )),
-        None => outcome_of_runs(RULE, &ran.collect::<Vec<_>>()),
+        None => match outcome_of_runs(RULE, &ran.collect::<Vec<_>>()) {
+            Outcome::Passed if !left_out.is_empty() => Outcome::PassedWith(left_out),
+            outcome => outcome,
+        },
     }
 }
 

@@ -423,7 +423,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Security Tests:** Sandboxing boundaries fuzz-tested for isolation regressions.
 - **Invariant Tests:** Verify that request-path handlers cannot reach the model gateway, that every write path other than change-proposal submission rejects extension identities, that a change proposal no policy covers is held for human approval, that a configuration change is never applied to a running instance, and that committed content contains no visitor personal data.
 - **Benchmark Suite:** Compares the cost of each hot path with the commit a change starts from (section 8.3, AD-063). Each feature adds the benchmarks of its own hot paths, such as the cost of the sandbox boundary.
-- **Unsafe Verification:** The few allowlisted `unsafe` crates run under Miri. `sdk`'s bridge runs only in WebAssembly, which Miri cannot host, so Miri runs the crate's native tests.
+- **Unsafe Verification:** The few allowlisted `unsafe` crates run under Miri. `sdk`'s bridge runs only in WebAssembly, which Miri cannot host, so Miri runs the crate's native tests. An entry of the allowlist can say why Miri cannot check its module; `memory` of `whisper` calls only functions of a C library, which Miri does not run.
 - **Accessibility Tests:** Every page of the default theme's two test sites is checked without a browser on each platform, for names, order, and languages, and in a pinned Chromium with `axe-core` on Linux in CI and on macOS and Linux locally, on a small and a large screen, in light and in dark (AD-134).
 - **SDK Parity:** Both SDKs are checked against the host's own tables of events and functions, and each event is sent with the host's documented examples and compared value by value, so an SDK cannot fall behind the host interface unseen (R-29).
 - **Platform Matrix:** Every component is built and tested on each platform it runs on.
@@ -431,7 +431,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 ## 8.15 Code Conventions
 **Summary:** WhisperCMS is written in safe, idiomatic, functional Rust.
 
-- **Safe Rust:** `unsafe` is forbidden in every crate except a reviewed allowlist, and never permitted in `domain` or `application`. Each allowed use is minimal, documented with its safety invariants, and Miri-tested.
+- **Safe Rust:** `unsafe` is forbidden in every crate except a reviewed allowlist, and never permitted in `domain` or `application`. Each allowed use is minimal, documented with its safety invariants, and Miri-tested where Miri supports it.
 - **Functional Core, Imperative Shell:** Domain and application logic are pure functions over immutable data; side effects live in adapters behind ports. What changes while a server runs and several threads share, such as calls that wait, is kept by an adapter behind the ports `Shared` and `Places` (AD-159); the `source-rules` check refuses locks, cells, and atomics in the core. A value that is filled once and is the same from then on is allowed. So is reading a clock that only goes forward, to measure or limit how long something takes; what depends on the date or time of day is given the moment.
 - **Types as Guarantees:** Newtypes and enums make illegal states unrepresentable; input is parsed into validated types at the boundaries.
 - **Total Functions:** Failure is returned as `Result` or `Option`. `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, `unimplemented!`, and unchecked indexing are not used outside tests.
