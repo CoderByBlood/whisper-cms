@@ -165,12 +165,14 @@ fn after_each_commit_it_answers_as_a_server_that_was_started_on_it() {
     // Nobody was asked anything, and nothing failed.
     let log = server.log();
     assert_eq!(log.matches("a commit was taken up").count(), 5, "{log}");
-    // It listens on this machine only, behind a proxy that says nothing.
+    // It listens on this machine only, behind a proxy that says nothing. A busy computer can hold up a theme, which is
+    // said and is no failure (AD-158).
+    let expected = ["a trusted proxy does not say", "which is not its fault"];
     let mut bad = log
         .lines()
         .filter(|line| line.contains("WARN") || line.contains("ERROR"));
     assert!(
-        bad.all(|line| line.contains("a trusted proxy does not say")),
+        bad.all(|line| expected.iter().any(|part| line.contains(part))),
         "{log}"
     );
     // Each has its own sitemap, and no more than that one.

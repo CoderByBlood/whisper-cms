@@ -1,6 +1,6 @@
 //! Ten thousand notices that nobody proves, or that are too large (specs/039-live-content-updates SC-011, FR-006): none
-//! makes the server fetch, and they take no memory.
-
+//! makes the server fetch, and they take no memory. Unix only, for `ps`.
+#![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 
 use std::fmt::Write as _;
@@ -91,6 +91,8 @@ fn ten_thousand_notices_without_a_proof_make_it_do_nothing() {
     set_up(&site, &remote.url("origin"), "github", certificate);
     assert_status(&store(&site, SECRET), 0);
     let server = Serving::start(&site, &["--log", "info"]);
+    // It asks the remote once by itself after its start.
+    server.log_with(&["the remote has"]);
     let commit = pushed(&site, 0);
     let before = remote.requests();
     let first = memory(server.child.id());
