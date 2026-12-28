@@ -150,6 +150,24 @@ fn a_fault_is_told_as_a_failure() {
     assert!(said.contains("step=\"repository\""), "{said}");
 }
 
+/// While one that took too long is still being made, no other is begun: the next try says so.
+#[test]
+fn no_two_are_made_at_once() {
+    let site = site();
+    let all = ["--log", "info", "--minute", "200", "--making", "1"];
+    let server = Serving::start(&site, &all);
+    // Whoever makes an instance waits for this, as for another process that uses the folder.
+    let held = fs::File::create(site.work.join("site/index/folders.lock")).unwrap();
+    held.lock().unwrap();
+    let commit = brought(&site, &titled("Slow"));
+    failed(&server, &commit);
+    server.log_with(&["an instance that took too long is still being made"]);
+    assert_eq!(server.log().matches("a new instance is made").count(), 1);
+    held.unlock().unwrap();
+    assert!(server.get("/").text().contains("GET home"));
+    server.stop();
+}
+
 /// Moves the server of `site` to a commit with another title whose objects it has, without a file that the commit has too.
 /// Gives the commit, and where the file is and belongs.
 fn moved_to_a_part(site: &Site, title: &str) -> (String, PathBuf, PathBuf) {

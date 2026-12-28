@@ -85,7 +85,6 @@ pub fn follow(instances: Arc<Instances>, source: Source, minute: Duration) -> Se
         swaps,
         maker: Maker::default(),
     };
-    follower.note();
     thread::spawn(move || {
         // It holds the other end too, so there is always one.
         let _bring = bring;
@@ -127,6 +126,16 @@ pub fn follow(instances: Arc<Instances>, source: Source, minute: Duration) -> Se
         }
     });
     given
+}
+
+/// Notes that `site` is served, so that a start can come back to it.
+pub fn note_served(workshop: &Workshop, site: &Site) {
+    let served = Served {
+        environment: site.state.environment.clone(),
+        commit: site.state.commit.clone(),
+    };
+    let written = note(workshop).write(&served);
+    warn_of(written, "a start cannot come back to what is served now");
 }
 
 struct Follower {
@@ -325,13 +334,7 @@ impl Follower {
 
     /// Notes what is served, so that a start can come back to it.
     fn note(&self) {
-        let state = &self.site.now().state;
-        let served = Served {
-            environment: state.environment.clone(),
-            commit: state.commit.clone(),
-        };
-        let written = note(&self.source.workshop).write(&served);
-        warn_of(written, "a start cannot come back to what is served now");
+        note_served(&self.source.workshop, &self.site.now());
     }
 
     /// Counts what a look had for `outcomes`, which took so long, and says what waits now.

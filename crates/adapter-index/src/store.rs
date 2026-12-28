@@ -66,7 +66,7 @@ impl SiteIndex {
         }
     }
 
-    /// Copies the files of this index, but no folder in it, into that of `other`, which has none yet and is made if it is
+    /// Copies the files of this index, but no lock and no folder in it, into that of `other`, which has none yet and is made if it is
     /// not there. What does not get to the disk is found when `other` is opened.
     pub(crate) fn copy_to(&self, other: &Self) -> Result<(), IndexError> {
         self.locked().and_then(|_lock| {
@@ -76,7 +76,11 @@ impl SiteIndex {
                 .and_then(|files| {
                     files.flatten().try_for_each(|file| {
                         let (from, to) = (file.path(), other.folder.join(file.file_name()));
-                        if !from.is_file() || to.exists() || file.file_name() == LOCK {
+                        // Windows turns away whoever wants the lock of a file while that is copied.
+                        let is_lock = from
+                            .extension()
+                            .is_some_and(|extension| extension == "lock");
+                        if is_lock || !from.is_file() || to.exists() {
                             return Ok(());
                         }
                         fs::copy(from, to).map(drop)

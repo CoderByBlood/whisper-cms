@@ -257,6 +257,15 @@ fn what_follows_an_index_is_a_copy_or_empty() {
         snapshot(&copy.open().unwrap()).unwrap(),
         snapshot(&first.open().unwrap()).unwrap()
     );
+    // Whoever opens an index has a lock in its folder, which is none of the copy.
+    let locks = |folder: &str| -> Vec<String> {
+        let names = names(&scratch.path().join(folder)).into_iter();
+        names.filter(|name| name.contains("lock")).collect()
+    };
+    let untouched = indexes.following(&first).unwrap();
+    assert_ne!(locks("1"), [""; 0]);
+    assert_eq!(locks("3"), [""; 0]);
+    drop(untouched);
     let writing = first.rebuild(&ContentTypes::default()).unwrap();
     let empty = indexes.following(&first).unwrap();
     assert_eq!(empty.open().err(), Some(IndexError::Missing));

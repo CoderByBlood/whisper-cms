@@ -171,3 +171,14 @@ fn a_start_can_find_nothing_that_it_can_serve() {
     assert_eq!(server.report["commit"], earlier.as_str());
     server.stop();
 }
+
+/// A server that says that it serves has noted what, so a start can come back to that however the server ends.
+#[test]
+fn what_is_served_is_noted_before_anybody_is_told() {
+    let site = site();
+    let server = living(&site);
+    let commit = server.report["commit"].as_str().unwrap().to_owned();
+    server.kill();
+    let note = fs::read_to_string(site.work.join("site/ops/served.toml")).unwrap();
+    assert!(note.contains(&commit), "{note}");
+}

@@ -31,7 +31,7 @@ use crate::certificate::{Keeper, KeptFor};
 use crate::choose::{Chosen, Held, choose};
 use crate::cli::{ReportFormat, ServeArgs};
 use crate::fetch::{Remote, Told};
-use crate::follow::{Source, follow};
+use crate::follow::{Source, follow, note_served};
 use crate::instance::{current_directory, overrides, settings_location, variable};
 use crate::instances::{Instances, Manned};
 use crate::make::{Bus, Made, Site, Workshop};
@@ -363,6 +363,8 @@ fn serve(format: ReportFormat, ready: Ready, (minute, making): (Duration, Durati
     let metrics = workshop.metrics.clone();
     let instances = Instances::new(first, workshop.indexes(), metrics.clone(), minute);
     let instances = Arc::new(instances);
+    // Whoever reads that it serves can rely on the note.
+    note_served(&workshop, &instances.site());
     match keeper {
         None => announcement.tell(None),
         Some((keeper, first)) => {

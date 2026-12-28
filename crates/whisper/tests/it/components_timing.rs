@@ -41,7 +41,10 @@ fn fifty_visitors_are_shown_components_in_fifty_milliseconds() {
     )];
     let key = [("key", "<kbd class=\"key\">{{ inside }}</kbd>")];
     let forms = [&FORMS[..], &picture, &key].concat();
-    let package = theme("acme/theme-1", &forms).signed(&acme()).unwrap();
+    // A start does not go over to a theme that fails at the front page, as this one does without the template.
+    let front = b"<!DOCTYPE html>\n<title>x</title>\n";
+    let package = theme("acme/theme-1", &forms).with("templates/gone.html", front);
+    let package = package.signed(&acme()).unwrap();
     commit(&site, "acme/theme-1", &package);
     let started = Instant::now();
     let server = Serving::start(&site, &[]);
