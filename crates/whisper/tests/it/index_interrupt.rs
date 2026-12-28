@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use adapter_index::SiteIndex;
 use application::index::{IndexSnapshot, IndexStore, snapshot};
-use process::command;
+use process::{command, to_be_killed};
 use site_repository::{KEY, ONE, Site, assert_status};
 
 /// How many posts the new commit holds: enough that a rebuild takes a while to kill, and few
@@ -91,7 +91,8 @@ fn start(site: &Site) -> Child {
         ("GIT_CONFIG_GLOBAL", global.as_str()),
         ("WHISPER_SECRETS_KEY", KEY),
     ];
-    command(&["rebuild-index", "--settings", "settings.toml"], &env)
+    let mut rebuild = command(&["rebuild-index", "--settings", "settings.toml"], &env);
+    to_be_killed(&mut rebuild, &site.work)
         .current_dir(&site.work)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

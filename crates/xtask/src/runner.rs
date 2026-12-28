@@ -73,8 +73,8 @@ impl fmt::Display for ToolError {
     }
 }
 
-/// Runs external programs. Consumed through generics (Principle II).
-pub trait ToolRunner {
+/// Runs external programs, also several at a time. Consumed through generics (Principle II).
+pub trait ToolRunner: Sync {
     /// Runs `program` with `args` in `dir`, waits for it, and returns what it printed.
     ///
     /// # Errors

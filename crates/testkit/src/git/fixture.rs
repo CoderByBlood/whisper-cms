@@ -1,11 +1,16 @@
-//! Git fixtures built with the `git` program.
+//! Git fixtures built with the `git` program. What a test makes most, objects and the commits of branches,
+//! is written without it: tests make thousands of commits, and each program that is started takes time, most
+//! of all on Windows.
 
+use std::fmt::Display;
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 use domain::repository::CommitId;
+use gix::index::{Entry, State};
+use gix::objs::Write as _;
+use gix::objs::{Kind, Tree, tree};
 
 use super::Signer;
 use crate::conformance::repository::TreeChange;
@@ -161,7 +166,7 @@ impl Git {
     }
 
     /// As [`Git::commit`], signed by `signer`: the commit that [`Git::sign`] makes of that one, made at
-    /// once, as each program that is started takes time, most of all on Windows.
+    /// once.
     ///
     /// # Errors
     ///
@@ -179,13 +184,15 @@ impl Git {
                 .iter()
                 .try_for_each(|(path, content)| write(&directory.join(path), content))
                 .and_then(|()| git.run(directory, &["add", "--all"]))
-                .and_then(|_| git.run(directory, &["write-tree"]))
+                .and_then(|_| added(directory))
                 .and_then(|tree| {
                     // The first commit of a repository has no parent.
-                    let parent = git.head(directory, branch).map_or_else(
-                        |_| String::new(),
-                        |parent| format!("parent {}\n", parent.as_str()),
-                    );
+                    let kept = [own(directory, branch), packed(directory)];
+                    let parent = kept.iter().any(|file| file.exists());
+                    let parent = parent.then(|| git.head(directory, branch).ok()).flatten();
+                    let parent = parent.map_or_else(String::new, |parent| {
+                        format!("parent {}\n", parent.as_str())
+                    });
                     let headers =
                         format!("tree {tree}\n{parent}author {PERSON}\ncommitter {PERSON}");
                     signer
@@ -266,34 +273,28 @@ impl Git {
         })
     }
 
-    /// Makes `id` the last commit of `branch`.
-    fn point(&self, directory: &Path, branch: &str, id: &str) -> Result<String, String> {
-        let reference = format!("refs/heads/{branch}");
-        self.run(directory, &["update-ref", &reference, id])
+    /// Makes `id` the last commit of `branch`, which is made when it is new.
+    ///
+    /// # Errors
+    ///
+    /// A message when the branch cannot be written.
+    pub fn point(&self, directory: &Path, branch: &str, id: &str) -> Result<String, String> {
+        write(&own(directory, branch), format!("{id}\n").as_bytes()).map(|()| id.to_owned())
     }
 
     /// Stores an object of `kind` holding `content`, without checking it, and returns its id.
     ///
     /// # Errors
     ///
-    /// As [`Git::run`].
+    /// A message when `directory` holds no repository, there is no such kind, or the object cannot be
+    /// written.
     pub fn store(&self, directory: &Path, kind: &str, content: &[u8]) -> Result<String, String> {
-        self.command(directory)
-            .args(["hash-object", "--literally", "-t", kind, "-w", "--stdin"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .and_then(|mut child| {
-                // Dropping the pipe after writing ends the program's input.
-                child
-                    .stdin
-                    .take()
-                    .map_or(Ok(()), |mut input| input.write_all(content))
-                    .and_then(|()| child.wait_with_output())
-            })
-            .map_err(|error| error.to_string())
-            .and_then(|output| succeeded(&output))
+        let stored = opened(directory).and_then(|repository| {
+            Kind::from_bytes(kind.as_bytes())
+                .map_err(said)
+                .and_then(|kind| repository.objects.write_buf(kind, content).map_err(said))
+        });
+        stored.map(|id| id.to_string())
     }
 
     /// Runs `change` with `branch` checked out (created when new), reads the branch's commit,
@@ -332,12 +333,85 @@ impl Git {
     /// As [`Git::run`], or a message when the output is not a commit id.
     pub fn head(&self, directory: &Path, revision: &str) -> Result<CommitId, String> {
         // Git keeps the commit of a branch in a file of its own, or in one for all once it tidies up.
-        let own = directory.join(".git").join("refs/heads").join(revision);
-        fs::read_to_string(own)
+        fs::read_to_string(own(directory, revision))
             .map(|id| id.trim_end().to_owned())
             .or_else(|_| self.run(directory, &["rev-parse", revision]))
             .and_then(|id| CommitId::parse(&id).map_err(|error| format!("`{id}` {error}")))
     }
+}
+
+/// The file that holds the commit of `branch`, unless Git has packed it.
+fn own(directory: &Path, branch: &str) -> PathBuf {
+    directory.join(".git").join("refs/heads").join(branch)
+}
+
+/// The file that holds the commits of the branches that Git has packed.
+fn packed(directory: &Path) -> PathBuf {
+    directory.join(".git").join("packed-refs")
+}
+
+/// The repository at `directory`, read without the user's and the system's configuration.
+fn opened(directory: &Path) -> Result<gix::Repository, String> {
+    gix::open_opts(directory, gix::open::Options::isolated()).map_err(said)
+}
+
+/// What `error` says.
+fn said(error: impl Display) -> String {
+    error.to_string()
+}
+
+/// Stores the tree of what was added to the repository at `directory`, as `git write-tree` does, and
+/// returns its id.
+fn added(directory: &Path) -> Result<String, String> {
+    opened(directory).and_then(|repository| {
+        let index = repository.open_index().map_err(said);
+        index
+            .and_then(|index| tree_of(&repository, &index, index.entries(), 0))
+            .map(|id| id.to_string())
+    })
+}
+
+/// Stores the tree of `entries` of `index`, whose paths share their first `above` bytes, the folder that the
+/// tree is of. An index is in the order that Git wants in trees too.
+fn tree_of(
+    repository: &gix::Repository,
+    index: &State,
+    entries: &[Entry],
+    above: usize,
+) -> Result<gix::ObjectId, String> {
+    // The name of what an entry is in the folder of the tree, and whether that is a folder.
+    let named = |entry: &Entry| {
+        let path = entry.path(index).get(above..).unwrap_or_default();
+        let mut parts = path.splitn(2, |byte| *byte == b'/');
+        let name = parts.next().unwrap_or_default().to_vec();
+        (name, parts.next().is_some())
+    };
+    let entries = entries
+        .chunk_by(|one, next| named(one) == named(next))
+        .filter_map(|chunk| chunk.first().map(|first| (chunk, first)))
+        .map(|(chunk, first)| {
+            let (name, folder) = named(first);
+            let held = if folder {
+                tree_of(repository, index, chunk, above + name.len() + 1)
+                    .map(|id| (tree::EntryKind::Tree.into(), id))
+            } else {
+                let mode = first.mode.to_tree_entry_mode();
+                mode.map(|mode| (mode, first.id))
+                    .ok_or("an entry that no tree can have")
+                    .map_err(str::to_owned)
+            };
+            let filename = name.into();
+            held.map(|(mode, oid)| tree::Entry {
+                mode,
+                filename,
+                oid,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>();
+    entries.and_then(|entries| {
+        let stored = repository.write_object(&Tree { entries });
+        stored.map(gix::Id::detach).map_err(said)
+    })
 }
 
 /// The commit with `headers` and `message` that carries `signature`.

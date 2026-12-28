@@ -2,6 +2,7 @@
 //! (contracts/xtask-lib.md, contracts/xtask-cli.md, research R3, R7, R11, R12).
 
 use crate::fixtures;
+use crate::locked::locked;
 use crate::temp;
 
 use std::path::Path;
@@ -779,16 +780,14 @@ fn a_node_version_that_cannot_be_read_is_a_toolchain_failure() -> Result<(), Str
 
 /// The `tests` guardrail installs the AssemblyScript fixtures' packages before the tests, and
 /// `audit` checks them, in the fixtures' folder.
-struct Calls(std::cell::RefCell<Vec<String>>, bool);
+struct Calls(std::sync::Mutex<Vec<String>>, bool);
 
 impl ToolRunner for Calls {
     fn run(&self, program: &str, args: &[&str], dir: &Path) -> Result<ToolOutput, ToolError> {
         let folder = dir
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-        self.0
-            .borrow_mut()
-            .push(format!("{folder}: {program} {}", args.join(" ")));
+        locked(&self.0).push(format!("{folder}: {program} {}", args.join(" ")));
         match (self.1, program, args.first()) {
             (true, NPM, Some(&"ci")) => output(1, "", "npm error code E404"),
             (true, NPM, _) => Err(ToolError::NotFound {
@@ -802,14 +801,14 @@ impl ToolRunner for Calls {
 #[test]
 fn the_sdk_fixtures_are_installed_before_the_tests_and_audited() -> Result<(), String> {
     let root = sdk_workspace("tests-sdk")?;
-    let runner = Calls(std::cell::RefCell::default(), false);
+    let runner = Calls(std::sync::Mutex::default(), false);
     let report = check(
         &root,
         &[GuardrailName::Tests, GuardrailName::Audit],
         &runner,
     );
     assert!(report.passed(), "{}", report.render());
-    let calls = runner.0.borrow().clone();
+    let calls = locked(&runner.0).clone();
     let install = format!("assemblyscript: {NPM} ci --no-audit --no-fund");
     let audit = format!("assemblyscript: {NPM} audit --audit-level=low");
     let position = |wanted: &str| calls.iter().position(|call| call == wanted);
@@ -821,16 +820,16 @@ fn the_sdk_fixtures_are_installed_before_the_tests_and_audited() -> Result<(), S
         "{calls:?}"
     );
     assert!(position(&audit).is_some(), "{calls:?}");
-    let timing = Calls(std::cell::RefCell::default(), false);
+    let timing = Calls(std::sync::Mutex::default(), false);
     assert!(check(&root, &[GuardrailName::Timing], &timing).passed());
     assert_eq!(
-        timing.0.borrow().first(),
+        locked(&timing.0).first(),
         Some(&install),
         "{:?}",
-        timing.0.borrow()
+        locked(&timing.0)
     );
 
-    let failing = Calls(std::cell::RefCell::default(), true);
+    let failing = Calls(std::sync::Mutex::default(), true);
     let report = check(
         &root,
         &[GuardrailName::Tests, GuardrailName::Audit],
@@ -842,9 +841,7 @@ fn the_sdk_fixtures_are_installed_before_the_tests_and_audited() -> Result<(), S
         "{tests}"
     );
     assert!(
-        !failing
-            .0
-            .borrow()
+        !locked(&failing.0)
             .iter()
             .any(|call| call.contains("nextest --workspace")),
         "tests ran without their fixtures"

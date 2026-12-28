@@ -13,6 +13,7 @@ application = { path = "../application" }
 arbitrary.workspace = true
 base64ct.workspace = true
 domain = { path = "../domain" }
+gix.workspace = true
 h2.workspace = true
 hyper.workspace = true
 jiff.workspace = true

@@ -48,6 +48,12 @@ fn commits_are_signed_without_changing_anything_else() {
     let missing = scratch.path().join("missing");
     assert!(git.sign(&missing, "main", &ana).is_err());
     assert!(git.store(&missing, "blob", b"x").is_err());
+    assert!(git.store(&source, "nothing", b"x").is_err());
+    let stored = git.store(&source, "blob", b"x").unwrap();
+    assert_eq!(
+        git.run(&source, &["cat-file", "blob", &stored]).unwrap(),
+        "x"
+    );
 }
 
 #[test]
@@ -56,9 +62,14 @@ fn a_commit_signed_at_once_is_the_one_that_signing_it_later_makes() {
     let git = Git::new(scratch.path()).unwrap();
     let ana = Signer::new(1).unwrap();
     let (once, later) = (scratch.path().join("once"), scratch.path().join("later"));
-    let changes: [(&str, &str, &[u8]); 5] = [
+    let changes: [(&str, &str, &[u8]); 9] = [
         ("main", "a/b.md", b"one"),
         ("main", "a/b.md", b"two"),
+        // Git has its own order for a folder and what is named like it.
+        ("main", "a.md", b"beside"),
+        ("main", "a-b/c/d.md", b"deep"),
+        ("main", "a/c/d.md", b"deep"),
+        ("main", "a0", b"after"),
         ("staging", "c.md", b"three"),
         ("main", "d.md", b"four"),
         ("staging", "c.md", b"five"),

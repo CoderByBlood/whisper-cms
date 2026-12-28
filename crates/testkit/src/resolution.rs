@@ -192,6 +192,8 @@ struct Model<'a> {
     site: &'a Site<'a>,
     stored: BTreeMap<AddressKey, Target>,
     redirects: BTreeMap<AddressKey, &'a StoredRedirect>,
+    /// The declared redirects, each after the key of the address it leads from.
+    declared: Vec<(AddressKey, &'a Declared)>,
 }
 
 impl<'a> Model<'a> {
@@ -202,12 +204,15 @@ impl<'a> Model<'a> {
             stored.entry(address.key()).or_insert(target);
         }
         let redirects = site.redirects.iter();
+        let declared = redirects.clone().filter_map(StoredRedirect::declared);
+        let declared = declared.map(|redirect| (redirect.from().key(), redirect));
         Self {
             site,
             stored,
             redirects: redirects
                 .map(|redirect| (redirect.address().key(), redirect))
                 .collect(),
+            declared: declared.collect(),
         }
     }
 
@@ -393,11 +398,10 @@ impl<'a> Model<'a> {
     /// longest address.
     fn declared(&self, request: &RequestPath) -> Option<&Declared> {
         let key = request.key();
-        self.site
-            .redirects
+        self.declared
             .iter()
-            .filter_map(StoredRedirect::declared)
-            .filter(|redirect| redirect.covers(&key))
+            .filter(|(from, redirect)| *from == key || (redirect.below() && key.is_below(from)))
+            .map(|(_, redirect)| *redirect)
             .max_by_key(|redirect| redirect.from().segments().len())
     }
 

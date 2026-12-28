@@ -8,6 +8,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use domain::certificate::CertificatePair;
 use testkit::git::{Git, HttpsServer, Signer};
@@ -43,6 +44,8 @@ pub struct Site {
     pub origin: PathBuf,
     /// The commit the settings name as `trusted_commit`.
     pub trusted: String,
+    /// Whether commits were imported, which the origin's working copy does not have.
+    pub imported: AtomicBool,
 }
 
 /// The roles of the fixture's policy.
@@ -123,7 +126,7 @@ impl Site {
             .unwrap()
             .as_str()
             .to_owned();
-        git.run(&origin, &["branch", "staging"]).unwrap();
+        git.point(&origin, "staging", &trusted).unwrap();
         // A global Git configuration that would run a hook on every checkout, if it were read.
         let hooks = work.join("hooks");
         fs::create_dir(&hooks).unwrap();
@@ -149,6 +152,7 @@ impl Site {
             git,
             origin,
             trusted,
+            imported: AtomicBool::new(false),
         };
         site.settings(&site.origin.display().to_string(), "");
         site
@@ -238,6 +242,7 @@ impl Site {
         });
         let update = ["update-ref", "refs/heads/main", &tip];
         let _ = self.git.run(&self.origin, &update).unwrap();
+        self.imported.store(true, Ordering::Relaxed);
         tip
     }
 

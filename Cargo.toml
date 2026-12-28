@@ -151,6 +151,13 @@ codegen-units = 1
 [profile.dev]
 debug = "line-tables-only"
 
+# Tests start `whisper` thousands of times, and what it does then is mostly done by libraries: this takes a
+# quarter to a third of its work away. They are compiled once and kept, so it costs no build any time; the
+# workspace's own crates, which each change compiles again, would take four times as long. The
+# builds for phones, which nothing runs, leave it out (crates/xtask/src/mobile.rs).
+[profile.dev.package."*"]
+opt-level = 1
+
 # Without these, an extension that uses its whole budget takes seconds in tests, and the first call of one
 # takes several times as long as later ones: the others read and translate its code for `wasmi`.
 [profile.dev.package.wasmi]

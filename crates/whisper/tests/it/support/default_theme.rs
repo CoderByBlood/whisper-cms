@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use testkit::packages::Package;
 
@@ -54,23 +55,16 @@ pub fn commit_files(site: &Site, folder: &Path) {
 #[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 pub fn add_to(site: &Site) {
     let origin = &site.origin;
-    // Posts may have been imported past the working copy, whose files the next commit has.
-    let reset = ["reset", "--hard", "--quiet"];
-    site.git.run(origin, &reset).unwrap();
+    if site.imported.swap(false, Ordering::Relaxed) {
+        // The next commit has the files of the working copy, so it must have what was imported.
+        let reset = ["reset", "--hard", "--quiet"];
+        site.git.run(origin, &reset).unwrap();
+    }
     let place = origin.display().to_string();
     let added = command(&["theme", "add", "--site", &place], &[]).output();
     assert_status(&added.unwrap(), 0);
-    let list = ["ls-files", "--others", "--modified", "--exclude-standard"];
-    let written = site.git.run(origin, &list).unwrap();
-    let files: Vec<(&str, Vec<u8>)> = written
-        .lines()
-        .map(|path| (path, fs::read(origin.join(path)).unwrap()))
-        .collect();
-    let files: Vec<(&str, &[u8])> = files
-        .iter()
-        .map(|(path, bytes)| (*path, bytes.as_slice()))
-        .collect();
-    site.commit("main", &files);
+    // A commit has all that is in the working copy.
+    site.commit("main", &[]);
 }
 
 /// The site in `folder`, shown through the default theme.

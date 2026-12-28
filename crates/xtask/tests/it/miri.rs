@@ -3,7 +3,9 @@
 
 use crate::temp;
 
-use std::cell::RefCell;
+use std::sync::Mutex;
+
+use crate::locked::locked;
 use std::path::{Path, PathBuf};
 
 use xtask::{GuardrailName, Outcome, Report, ToolError, ToolOutput, ToolRunner, check};
@@ -15,7 +17,7 @@ use temp::temp_workspace;
 struct Recorder {
     installed: bool,
     failing: &'static [&'static str],
-    calls: RefCell<Vec<String>>,
+    calls: Mutex<Vec<String>>,
 }
 
 impl Recorder {
@@ -23,16 +25,14 @@ impl Recorder {
         Self {
             installed,
             failing,
-            calls: RefCell::new(Vec::new()),
+            calls: Mutex::new(Vec::new()),
         }
     }
 }
 
 impl ToolRunner for Recorder {
     fn run(&self, program: &str, args: &[&str], _dir: &Path) -> Result<ToolOutput, ToolError> {
-        self.calls
-            .borrow_mut()
-            .push(format!("{program} {}", args.join(" ")));
+        locked(&self.calls).push(format!("{program} {}", args.join(" ")));
         let fails = match args {
             [_, "miri", "--version"] => !self.installed,
             _ => args.iter().any(|arg| self.failing.contains(arg)),
@@ -93,7 +93,7 @@ fn each_allowlisted_crate_runs_once_under_the_pinned_nightly() -> Result<(), Str
     let report = check(&root, &[GuardrailName::Miri], &runner);
     assert_eq!(miri(&report), Some(&Outcome::Passed), "{}", report.render());
     assert_eq!(
-        runner.calls.borrow().clone(),
+        locked(&runner.calls).clone(),
         vec![
             "cargo +nightly-2026-12-14 miri --version",
             "cargo +nightly-2026-12-14 miri test --locked -p adapter-a",
@@ -126,7 +126,7 @@ fn a_crate_is_run_by_the_package_name_of_its_folder() -> Result<(), String> {
     let report = check(&root, &[GuardrailName::Miri], &runner);
     assert_eq!(miri(&report), Some(&Outcome::Passed), "{}", report.render());
     assert_eq!(
-        runner.calls.borrow().last().cloned(),
+        locked(&runner.calls).last().cloned(),
         Some("cargo +nightly-2026-12-14 miri test --locked -p whispercms".to_owned())
     );
     Ok(())

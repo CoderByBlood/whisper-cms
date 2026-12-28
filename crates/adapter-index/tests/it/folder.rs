@@ -9,7 +9,7 @@ use std::time::Duration;
 use adapter_index::{IndexFolder, SiteIndex};
 use application::index::{INDEX_SCHEMA_VERSION, IndexStore};
 use tantivy::Directory;
-use tantivy::directory::error::OpenReadError;
+use tantivy::directory::error::{OpenReadError, OpenWriteError};
 use tantivy::directory::{TerminatingWrite, WatchCallback};
 
 use crate::files::{build, built};
@@ -39,6 +39,44 @@ fn files_are_written_read_replaced_and_removed() {
     assert!(!folder.exists(data).unwrap());
     drop(folder.watch(WatchCallback::new(|| ())).unwrap());
     assert!(IndexFolder::open(&scratch.path().join("none")).is_err());
+}
+
+#[test]
+fn a_new_file_replaces_none_and_many_can_be_written_at_once() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = IndexFolder::open(scratch.path()).unwrap();
+    // More than are kept open until the disk has them.
+    let names: Vec<_> = (0..100).map(|number| format!("file{number}")).collect();
+    std::thread::scope(|scope| {
+        for names in names.chunks(25) {
+            let folder = folder.clone();
+            scope.spawn(move || {
+                for name in names {
+                    let mut writing = folder.open_write(Path::new(name)).unwrap();
+                    writing.write_all(name.as_bytes()).unwrap();
+                    writing.flush().unwrap();
+                    writing.terminate().unwrap();
+                }
+                folder.sync_directory().unwrap();
+            });
+        }
+    });
+    for name in &names {
+        assert_eq!(
+            fs::read_to_string(scratch.path().join(name)).unwrap(),
+            *name
+        );
+        let again = folder.open_write(Path::new(name)).err().unwrap();
+        assert!(
+            matches!(again, OpenWriteError::FileAlreadyExists(_)),
+            "{again}"
+        );
+    }
+    let nowhere = folder.open_write(Path::new("none/file")).err().unwrap();
+    assert!(
+        matches!(nowhere, OpenWriteError::IoError { .. }),
+        "{nowhere}"
+    );
 }
 
 #[test]

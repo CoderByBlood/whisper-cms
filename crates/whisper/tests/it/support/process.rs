@@ -1,5 +1,6 @@
 //! Runs the built `whisper` binary with a clean environment, for this crate's process tests.
 
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 /// Every environment variable `whisper` reads; tests start with none of them set.
@@ -47,6 +48,12 @@ pub fn command(args: &[&str], env: &[(&str, &str)]) -> Command {
     command.env("NO_COLOR", "1");
     command.envs(env.iter().copied());
     command
+}
+
+/// Has `command`, which a test kills while it may be ending, write what it covered into `folder`, which
+/// nobody reads: the file that a program was killed in cannot be read, and then no coverage can be.
+pub fn to_be_killed<'a>(command: &'a mut Command, folder: &Path) -> &'a mut Command {
+    command.env("LLVM_PROFILE_FILE", folder.join("killed.profraw"))
 }
 
 /// Runs `whisper` and collects its output.

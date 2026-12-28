@@ -5548,6 +5548,7 @@ dependencies = [
  "arbitrary",
  "base64ct",
  "domain",
+ "gix",
  "h2",
  "hyper",
  "jiff 1.1.1",
