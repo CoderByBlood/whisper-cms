@@ -492,3 +492,107 @@ fn a_branch_that_is_moved_back_takes_the_working_copy_along() {
     assert_eq!(fs::read(path.join("a.md")).unwrap(), b"two\n");
     assert_eq!(status(&fixture, &path), "");
 }
+
+/// What the index says about the size and the times of the file at `path`, as `git ls-files --debug` does.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn recorded(clone: &Path, path: &str) -> gix::index::entry::Stat {
+    let index = gix::open(clone).unwrap().open_index().unwrap();
+    index.entry_by_path(path.into()).unwrap().stat
+}
+
+/// Moves `clone` and its source to a commit that changes `files`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn advance(fixture: &GitFixture, clone: &adapter_git::GixRepository, files: &[(&str, &[u8])]) {
+    let before = clone.head(&main()).unwrap();
+    let to = fixture.commit(&main(), files).unwrap();
+    let _ = clone
+        .fetch(&fixture.source(), &[main()], &FakeCredentials::default())
+        .unwrap();
+    let branch = main();
+    let from = before;
+    clone
+        .move_branches(&[BranchMove { branch, from, to }])
+        .unwrap();
+}
+
+/// Writes the size and the times that the file at `path` has now into the index, which was written so many `seconds`
+/// after the file changed.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn record_now(clone: &Path, path: &str, seconds: u64) {
+    let mut index = gix::open(clone).unwrap().open_index().unwrap();
+    let file = clone.join(path);
+    let metadata = gix::index::fs::Metadata::from_path_no_follow(&file).unwrap();
+    let stat = gix::index::entry::Stat::from_fs(&metadata).unwrap();
+    let at = index.entry_index_by_path(path.into()).unwrap();
+    index.entries_mut().get_mut(at).unwrap().stat = stat;
+    let mut bytes = Vec::new();
+    index
+        .write_to(&mut bytes, gix::index::write::Options::default())
+        .unwrap();
+    fs::write(index.path(), bytes).unwrap();
+    let changed = fs::metadata(&file).unwrap().modified().unwrap();
+    let written = fs::File::options().write(true).open(index.path()).unwrap();
+    written
+        .set_modified(changed + std::time::Duration::from_secs(seconds))
+        .unwrap();
+}
+
+/// specs/039-live-content-updates research R19: what an update found to be right is in the index, but not what it
+/// wrote itself.
+#[test]
+fn an_update_records_the_files_that_it_found_unchanged() {
+    let fixture = GitFixture::default();
+    let _ = fixture.commit(&main(), &[("start.md", b"0")]).unwrap();
+    let (clone, ..) = advanced(&fixture, &[("one.md", b"1"), ("two.md", b"2")]);
+    let folder = fixture.destination("clone");
+    clone.update_working_copy().expect("no update");
+    let nothing = gix::index::entry::Stat::default();
+    assert_eq!(recorded(&folder, "one.md"), nothing);
+    advance(&fixture, &clone, &[("two.md", b"3")]);
+    clone.update_working_copy().expect("no update");
+    let one = recorded(&folder, "one.md");
+    assert_eq!((one.size, recorded(&folder, "two.md")), (1, nothing));
+    // A change by hand is found all the same, also one of the same size.
+    fs::write(folder.join("one.md"), "x").expect("not written");
+    advance(&fixture, &clone, &[("two.md", b"4")]);
+    let paths = vec!["one.md".to_owned()];
+    let refused = Err(GitError::WorkingCopyChanged { paths });
+    assert_eq!(clone.update_working_copy(), refused);
+}
+
+/// A file that is as the index says is not read, unless it changed in the second in which the index was written. A
+/// check for problems reads each.
+#[test]
+fn an_update_reads_the_files_that_may_have_changed() {
+    let fixture = GitFixture::default();
+    let _ = fixture.commit(&main(), &[("one.md", b"1")]).unwrap();
+    let (clone, ..) = advanced(&fixture, &[("one.md", b"1"), ("two.md", b"2")]);
+    let folder = fixture.destination("clone");
+    clone.update_working_copy().expect("no update");
+    fs::write(folder.join("one.md"), "x").expect("not written");
+    advance(&fixture, &clone, &[("two.md", b"3")]);
+    let path = "one.md".to_owned();
+    record_now(&folder, &path, 0);
+    let paths = vec![path.clone()];
+    let refused = Err(GitError::WorkingCopyChanged { paths });
+    assert_eq!(clone.update_working_copy(), refused);
+    record_now(&folder, &path, 2);
+    assert!(clone.update_working_copy().is_ok());
+    let problems = clone
+        .verify(&Names::new().unwrap().environments, None)
+        .expect("no answer")
+        .problems;
+    assert!(
+        problems.contains(&IntegrityProblem::ChangedFile { path }),
+        "{problems:?}"
+    );
+}

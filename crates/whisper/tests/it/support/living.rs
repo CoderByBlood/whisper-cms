@@ -87,10 +87,12 @@ pub fn bring(site: &Site, way: Way, files: &[(&str, &[u8])]) -> String {
 #[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 pub fn taken_up(server: &Serving, commit: &str) -> String {
     let said = format!("commit={commit}");
-    let log = server.log_with(&["a commit was taken up", &said]);
-    let mut lines = log.lines();
-    let line = lines.find(|line| line.contains(&said) && line.contains("was taken up"));
-    line.unwrap().to_owned()
+    // Others can name the commit before: those who tell plugins do not wait for this line.
+    let of_it = |line: &&str| line.contains(&said) && line.contains("a commit was taken up");
+    let log = server.log_when(|log| log.lines().any(|line| of_it(&line)));
+    let line = log.lines().find(of_it).map(str::to_owned);
+    assert!(line.is_some(), "{commit} was not taken up: {log}");
+    line.unwrap()
 }
 
 /// The addresses on this site that `reply` leads to.

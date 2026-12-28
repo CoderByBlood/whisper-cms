@@ -238,3 +238,13 @@ Written after the implementation, 2026-12-28. No requirement of the spec changes
 - **R11**: a first start that ended between its clone and its first pull would have served an old commit at the next one. A mark in `.git/whisper/` says that the first pull is still to be done.
 - **R12**: the secret of notices is asked for by the name `repository.notice` in the environment of the server. What Forgejo sends was taken from its documentation. Neither it nor GitLab publishes a whole example, so only GitHub's is in the tests.
 - **R13**: what a plugin is told is only noted once all parts were sent. The note is also written if no plugin follows the content, so that one that is installed later begins with the present.
+
+## R19. A look reads only the files of the working copy that may have changed
+
+Written after the first runs of CI, 2026-12-28.
+
+**Decision**: the index of the repository has the size and the times of each file that an update found to be its blob, as Git's own has. The next update reads a file only if these differ, or if the file changed in the second in which the index was written, or later. A file that an update wrote itself is not in it and is read once more by the next: what is seen of it after the writing could be of somebody else's change. `whisper integrity` still reads every file.
+
+**Rationale**: before a server moves the working copy to a commit, it makes sure that nobody changed a file by hand. It read and hashed all of them for that, also when three of 10,000 changed: on macOS half of the time in which a commit is taken up, on Linux a fifth to a quarter. Times are compared to the nanosecond, which is stricter than Git.
+
+**Alternatives considered**: looking only at the files that the commit changes, as `git pull` does. It is as fast, but a server would no longer report a file that was changed by hand elsewhere, which the spec wants as `whisper pull` does it.

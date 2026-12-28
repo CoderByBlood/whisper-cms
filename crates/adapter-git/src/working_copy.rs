@@ -7,6 +7,10 @@
 //! changes any file it records the target in `.git/whisper/checkout`, and removes the record only
 //! once the index is written, so an interrupted update is finished by the next one. The commit
 //! the working copy holds is kept in `.git/whisper/working-copy`.
+//!
+//! The index also has the size and the times of each file that an update found to be its blob, as Git's
+//! own has. The next update reads only the files of which these differ
+//! (specs/039-live-content-updates research R19).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,7 +21,8 @@ use domain::repository::{
     CommitId, IntegrityProblem, RepositoryPath, UncommittedChange, WorkingCopyUpdate,
 };
 use gix::bstr::{BString, ByteSlice};
-use gix::index::entry::Mode;
+use gix::index::entry::{Mode, Stat, stat};
+use gix::index::fs::Metadata;
 
 use crate::branches::{checked_out, object_id};
 use crate::references::open;
@@ -25,6 +30,9 @@ use crate::{GixRepository, damaged, io_error};
 
 /// A tracked path's blob and mode.
 type Entries = BTreeMap<BString, (gix::ObjectId, Mode)>;
+
+/// The size and the times that tracked paths had when their content was their blob.
+type Stats = BTreeMap<BString, Stat>;
 
 /// The record of an update in progress.
 fn record(clone: &GixRepository) -> PathBuf {
@@ -62,6 +70,22 @@ fn entries(index: &gix::index::State) -> Entries {
         .collect()
 }
 
+/// What `index` says of its files, without those that changed in the second in which it was written or
+/// later: they can have changed again since, and look the same.
+fn stats(index: &gix::index::File) -> Stats {
+    let written = index.timestamp();
+    { index.entries().iter() }
+        .filter(|entry| !entry.stat.is_racy(written, stat::Options::default()))
+        .map(|entry| (entry.path(index).to_owned(), entry.stat))
+        .collect()
+}
+
+/// The size and the times of the file at `disk` now.
+fn stat_of(disk: &Path) -> Option<Stat> {
+    let metadata = Metadata::from_path_no_follow(disk).ok();
+    metadata.and_then(|metadata| Stat::from_fs(&metadata).ok())
+}
+
 /// The path of the tracked path `path` in the working copy.
 fn on_disk(clone: &GixRepository, path: &BString) -> PathBuf {
     path.split_str("/").fold(clone.path.clone(), |disk, part| {
@@ -69,19 +93,47 @@ fn on_disk(clone: &GixRepository, path: &BString) -> PathBuf {
     })
 }
 
-/// The tracked files whose content on disk is not their blob: `(changed, missing)`.
-fn differences(clone: &GixRepository, tracked: &Entries) -> (Vec<String>, Vec<String>) {
-    let mut changed = Vec::new();
-    let mut missing = Vec::new();
+/// How the tracked files are on disk.
+#[derive(Default)]
+struct Found {
+    /// Those whose content is not their blob.
+    changed: Vec<String>,
+    missing: Vec<String>,
+    /// The others, as they were before their content was looked at.
+    same: Stats,
+}
+
+/// How the `tracked` files are on disk. Those that are still as `known` says are not read.
+fn differences(clone: &GixRepository, tracked: &Entries, known: &Stats) -> Found {
+    let exactly = stat::Options {
+        use_nsec: true,
+        ..stat::Options::default()
+    };
+    let mut found = Found::default();
     for (path, (id, _)) in tracked {
-        let name = path.to_str_lossy().into_owned();
-        match fs::read(on_disk(clone, path)) {
-            Ok(bytes) if blob_id(&bytes) == Some(*id) => {}
-            Ok(_) => changed.push(name),
-            Err(_) => missing.push(name),
+        let disk = on_disk(clone, path);
+        // Before the content: a change in between makes it differ from this.
+        let now = stat_of(&disk);
+        let is_known = now
+            .zip(known.get(path))
+            .is_some_and(|(now, known)| known.matches(&now, exactly));
+        let name = || path.to_str_lossy().into_owned();
+        if !is_known {
+            match fs::read(&disk) {
+                Ok(bytes) if blob_id(&bytes) == Some(*id) => {}
+                Ok(_) => {
+                    found.changed.push(name());
+                    continue;
+                }
+                Err(_) => {
+                    found.missing.push(name());
+                    continue;
+                }
+            }
         }
+        found.same.extend(now.map(|now| (path.clone(), now)));
     }
-    (changed, missing)
+    found
 }
 
 /// The id of a blob holding `bytes`.
@@ -135,7 +187,9 @@ pub fn uncommitted(
 ) -> Result<Vec<UncommittedChange>, GitError> {
     let index = clone.repository.index_or_empty().map_err(damaged)?;
     let tracked = entries(&index);
-    let (changed, missing) = differences(clone, &tracked);
+    let Found {
+        changed, missing, ..
+    } = differences(clone, &tracked, &Stats::new());
     under
         .iter()
         .map(|path| on_disk_below(clone, path.as_str()))
@@ -171,7 +225,10 @@ pub fn problems(clone: &GixRepository) -> Result<Vec<IntegrityProblem>, GitError
         .index_or_empty()
         .map_err(damaged)
         .map(|index| {
-            let (changed, missing) = differences(clone, &entries(&index));
+            // Whoever asks for problems does not want to trust what is written about the files.
+            let Found {
+                changed, missing, ..
+            } = differences(clone, &entries(&index), &Stats::new());
             changed
                 .into_iter()
                 .map(|path| IntegrityProblem::ChangedFile { path })
@@ -229,6 +286,8 @@ struct Plan {
     interrupted: bool,
     /// What the working copy has.
     before: Entries,
+    /// What is known about these files.
+    known: Stats,
     /// What it is to have.
     after: Entries,
     /// The same, as the index is written.
@@ -260,6 +319,7 @@ fn planned(clone: &GixRepository, target: &CommitId) -> Result<Option<Plan>, Git
     Ok(Some(Plan {
         interrupted,
         before: entries(&old),
+        known: stats(&old),
         after: entries(&index),
         index,
     }))
@@ -274,10 +334,15 @@ fn carry_out(
     let Plan {
         interrupted,
         before,
+        known,
         after,
-        index,
+        mut index,
     } = plan;
-    let (changed, missing) = differences(clone, &before);
+    let Found {
+        changed,
+        missing,
+        same,
+    } = differences(clone, &before, &known);
     if !interrupted && (!changed.is_empty() || !missing.is_empty()) {
         let mut paths: Vec<String> = changed.into_iter().chain(missing).collect();
         paths.sort();
@@ -300,6 +365,14 @@ fn carry_out(
             write_blob(clone, path, *id, *mode)?;
             written += 1;
         }
+    }
+    // A file that was just written is not in it, and is read by the next update: what is seen of it now could be of
+    // somebody else's change.
+    for (entry, path) in index.entries_mut_with_paths() {
+        let is_kept = before.get(path) == Some(&(entry.id, entry.mode));
+        entry.stat = { same.get(path).copied() }
+            .filter(|_| is_kept)
+            .unwrap_or_default();
     }
     write_index(&clone.repository, &index)
         .and_then(|()| write_text(&held(clone), target.as_str()))
