@@ -47,6 +47,48 @@ pub fn late(log: &str) -> usize {
 /// How the log says that a handler used up its part of what another plugin left, of time or of work.
 pub const USED_UP: &str = "used up";
 
+/// Lets `command` be asked to stop without any other program.
+#[cfg(not(windows))]
+const fn alone(_: &mut Command) {}
+
+/// Lets `command` be asked to stop without any other program: it gets a console of its own, without a window
+/// (`CREATE_NO_WINDOW`).
+#[cfg(windows)]
+fn alone(command: &mut Command) {
+    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
+}
+
+/// Asks the program `id` to stop, as a machine does that shuts down.
+#[cfg(not(windows))]
+fn ask_to_stop(id: u32) -> Command {
+    let mut kill = Command::new("kill");
+    kill.args(["-TERM", &id.to_string()]);
+    kill
+}
+
+/// Asks the program `id` to stop, as Ctrl+Break does in its console, which is [`alone`] its own. What asks can be ended
+/// by it too, so its status says nothing.
+#[cfg(windows)]
+fn ask_to_stop(id: u32) -> Command {
+    // Double quotes would not all arrive, so `~` stands for them.
+    let calls = [
+        "FreeConsole()",
+        "AttachConsole(uint id)",
+        "GenerateConsoleCtrlEvent(uint key, uint to)",
+    ]
+    .map(|call| format!("[DllImport(~kernel32.dll~)] public static extern bool {call};"))
+    .concat();
+    let script = format!(
+        "$calls = '{calls}'.Replace('~', [string][char]34); \
+         $console = Add-Type -PassThru -Name Console -Namespace Tests -MemberDefinition $calls; \
+         [void]$console::FreeConsole(); [void]$console::AttachConsole({id}); \
+         [void]$console::GenerateConsoleCtrlEvent(1, 0)"
+    );
+    let mut shell = Command::new("powershell");
+    shell.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    shell
+}
+
 /// A running server, ended when it is dropped.
 pub struct Serving {
     pub child: Child,
@@ -91,6 +133,7 @@ impl Serving {
 
     /// Starts `command`, which is `whisper serve --format json`, and waits until it serves.
     pub fn running(mut command: Command) -> Self {
+        alone(&mut command);
         let mut child = command.spawn().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
@@ -195,14 +238,17 @@ impl Serving {
         self.get_in_time(target, |reply| reply.text().contains("id=\"mode\""))
     }
 
-    /// Asks it to stop, as a machine does that shuts down, and waits until it has. On Windows it is killed.
+    /// Asks it to stop, as whoever runs it does, and waits until it has. Only then what it covered is counted.
     pub fn stop(mut self) {
-        if cfg!(unix) {
-            let process = self.child.id().to_string();
-            let sent = Command::new("kill").args(["-TERM", &process]).status();
-            assert!(sent.unwrap().success());
-            assert_eq!(self.child.wait().unwrap().code(), Some(0));
+        let asked = ask_to_stop(self.child.id()).output().unwrap();
+        let began = Instant::now();
+        let mut ended = self.child.try_wait().unwrap();
+        while ended.is_none() && began.elapsed() < Duration::from_secs(60) {
+            thread::sleep(Duration::from_millis(10));
+            ended = self.child.try_wait().unwrap();
         }
+        let code = ended.map(|status| status.code());
+        assert_eq!(code, Some(Some(0)), "{asked:?}, {}", self.log());
     }
 
     /// Ends it at once, as a power failure would.
