@@ -10,5 +10,5 @@ mod https;
 mod signer;
 
 pub use fixture::Git;
-pub use https::{HttpsServer, TOKEN_USER};
+pub use https::{HttpsServer, Pace, TOKEN_USER};
 pub use signer::Signer;

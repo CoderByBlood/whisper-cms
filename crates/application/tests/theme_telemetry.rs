@@ -28,6 +28,7 @@ mod support;
 #[path = "it/support/themed.rs"]
 mod themed;
 
+use crate::served::themes;
 use served::{Served, ask};
 use themed::{
     PLAIN, activated, choosing, now, post, says, site, theme_module, themed as with_theme,
@@ -176,15 +177,16 @@ fn a_feed_is_recorded_as_a_page_of_its_own_route() {
 fn a_feed_that_breaks_a_rule_is_in_the_log_with_its_place() {
     let mut served = shown(&[], Vec::new());
     let name = TemplateName::new("feed.xml").unwrap();
-    served.themes.engine = FakeTemplates::default().rendering(&name, "<rss>\n<Hidden-element>");
+    themes(&mut served).engine =
+        FakeTemplates::default().rendering(&name, "<rss>\n<Hidden-element>");
     let package = Package::theme(PLAIN, "1.0.0")
         .routing(&["GET fallback", "GET feed:rss"], &theme_module())
         .manifest_with("\"^0.3\"", "\"^0.3.8\"")
         .with("templates/feed.xml", b"feed");
     let theme = activated(package, &served.themes.engine, served.site.base_address());
-    served.themes.active = Some(theme);
+    themes(&mut served).active = Some(theme);
     let answer = says(r#"{"template":"feed.xml"}"#);
-    served.themes.sandbox = FakeSandbox::default().running(&theme_module(), [answer]);
+    themes(&mut served).sandbox = FakeSandbox::default().running(&theme_module(), [answer]);
     let captured = recorded(&served, &["/feed/"]);
     let answers = counted(&captured, "whisper.theme.answers");
     assert_eq!(answers, sums([("failed", 1.0)]));

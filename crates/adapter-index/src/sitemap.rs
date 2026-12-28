@@ -1,5 +1,5 @@
-//! The sitemap in the folder of the content index: records of its own, in a segment of its own
-//! (specs/038-sitemaps-discovery research R1).
+//! The sitemap, in an index of its own in the folder of the content index: so it can be written while the
+//! content changes, and the other way round (specs/039-live-content-updates research R6).
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -15,11 +15,10 @@ use domain::discovery::SitemapFile;
 use jiff::Timestamp;
 use tantivy::directory::OwnedBytes;
 use tantivy::merge_policy::NoMergePolicy;
-use tantivy::schema::Term;
 use tantivy::{IndexWriter, TantivyDocument};
 
 use crate::given::{GIVEN, GivenWords};
-use crate::layout::{Layout, Record, record_key, sitemap_range, stored_record};
+use crate::layout::{Layout, Record, record_key, stored_record};
 use crate::lists::Lists;
 use crate::rebuild::{unwritable, writer};
 use crate::store::SiteIndex;
@@ -47,7 +46,10 @@ struct Opened {
     lists: Arc<Lists>,
 }
 
-/// The sitemap that is in a [`SiteIndex`]. It keeps the committed state open that it read last, and
+/// The folder of the sitemap in that of the content index.
+const FOLDER: &str = "sitemap";
+
+/// The sitemap beside a [`SiteIndex`], with whose folder it goes. It keeps the committed state open that it read last, and
 /// opens another one once there is one.
 pub struct SiteSitemap {
     index: SiteIndex,
@@ -64,32 +66,33 @@ impl std::fmt::Debug for SiteSitemap {
 }
 
 impl SiteSitemap {
-    /// The sitemap in `index`. Does no I/O.
+    /// The sitemap beside `index`. Does no I/O.
     #[must_use]
-    pub const fn new(index: SiteIndex) -> Self {
+    pub fn new(index: &SiteIndex) -> Self {
         Self {
-            index,
+            index: SiteIndex::new(index.folder().join(FOLDER)),
             opened: Mutex::new(None),
         }
     }
 
-    /// The state that is committed now.
-    fn current(&self) -> Result<Arc<Lists>, IndexError> {
+    /// The state that is committed now, if there is one.
+    fn current(&self) -> Result<Option<Arc<Lists>>, IndexError> {
         let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
-        let committed = self.index.committed();
-        let committed = committed.and_then(|state| state.ok_or(IndexError::Missing))?;
+        let Some(committed) = self.index.committed()? else {
+            return Ok(None);
+        };
         if let Some(opened) = opened.as_ref().filter(|last| last.committed == committed) {
-            return Ok(opened.lists.clone());
+            return Ok(Some(opened.lists.clone()));
         }
         // What was open is closed first, so that Windows can remove its files.
         *opened = None;
-        let (committed, lists) = self.index.settled(SiteIndex::sitemap)?;
+        let (committed, lists) = self.index.settled(SiteIndex::lists)?;
         let lists = Arc::new(lists);
         *opened = Some(Opened {
             committed,
             lists: lists.clone(),
         });
-        Ok(lists)
+        Ok(Some(lists))
     }
 }
 
@@ -152,7 +155,8 @@ impl SitemapStore for SiteSitemap {
     type Text = SiteSitemapText;
 
     fn made(&self) -> Result<Option<Made>, IndexError> {
-        self.current().and_then(|lists| made(&lists))
+        self.current()
+            .and_then(|lists| lists.map_or(Ok(None), |lists| made(&lists)))
     }
 
     fn file(
@@ -161,13 +165,17 @@ impl SitemapStore for SiteSitemap {
         now: Timestamp,
         wanted: &SitemapFile,
     ) -> Result<Stored, IndexError> {
-        let lists = self.current()?;
-        let there = made(&lists).map(|made| made.is_some_and(|made| made.is_for(key, now)));
-        there.and_then(|there| {
-            if !there {
+        self.current().and_then(|lists| {
+            let Some(lists) = lists else {
                 return Ok(Stored::NoSitemap);
-            }
-            file(&lists, &wanted.name()).map(|file| file.map_or(Stored::NoFile, Stored::File))
+            };
+            let there = made(&lists).map(|made| made.is_some_and(|made| made.is_for(key, now)));
+            there.and_then(|there| {
+                if !there {
+                    return Ok(Stored::NoSitemap);
+                }
+                file(&lists, &wanted.name()).map(|file| file.map_or(Stored::NoFile, Stored::File))
+            })
         })
     }
 
@@ -178,6 +186,9 @@ impl SitemapStore for SiteSitemap {
     ) -> Result<Option<SiteSitemapText>, IndexError> {
         let name = wanted.name();
         self.current().and_then(|lists| {
+            let Some(lists) = lists else {
+                return Ok(None);
+            };
             file(&lists, &name).map(|file| {
                 file.filter(|file| file.tag == *tag)
                     .map(|file| SiteSitemapText {
@@ -193,43 +204,33 @@ impl SitemapStore for SiteSitemap {
 
     fn write(&self) -> Result<SiteSitemapWriting, IndexError> {
         let folder = self.index.folder();
-        let committed = self.index.committed();
-        committed.and_then(|state| state.ok_or(IndexError::Missing))?;
-        let locks = self.index.locked_for_sitemap()?;
-        let (index, lists) = self.index.for_sitemap()?;
+        let (index, lock) = self.index.to_write()?;
         index.tokenizers().register(GIVEN, GivenWords);
-        let layout = Layout::new().1;
-        let former = lists.keys(&sitemap_range());
-        let writer = writer(&index, MEMORY);
-        let writer = former.and_then(|former| {
-            let writer = writer.map_err(unwritable(folder));
-            writer.map(|writer| (writer, former))
-        });
-        writer.map(|(writer, former): (IndexWriter, _)| {
-            writer.set_merge_policy(Box::new(NoMergePolicy));
-            // A writing that was killed may have left a file with a name that this one needs.
-            drop(writer.garbage_collect_files().wait());
-            // The former files go with the commit that brings the new ones.
-            for key in &former {
-                writer.delete_term(Term::from_field_bytes(layout.key, key));
-            }
-            SiteSitemapWriting {
+        writer(&index, MEMORY)
+            .and_then(|writer| {
+                writer.set_merge_policy(Box::new(NoMergePolicy));
+                // A writing that was killed may have left a file with a name that this one needs.
+                drop(writer.garbage_collect_files().wait());
+                // The former files go with the commit that brings the new ones.
+                writer.delete_all_documents().map(|_| writer)
+            })
+            .map_err(unwritable(folder))
+            .map(|writer| SiteSitemapWriting {
                 writer,
-                layout,
+                layout: Layout::new().1,
                 folder: folder.to_path_buf(),
-                _locks: locks,
-            }
-        })
+                _lock: lock,
+            })
     }
 }
 
-/// A sitemap that is written into a [`SiteIndex`]. While it lives, no rebuild of the index starts.
+/// A sitemap that is written beside a [`SiteIndex`]. While it lives, no other one can be.
 pub struct SiteSitemapWriting {
     writer: IndexWriter,
     layout: Layout,
     folder: PathBuf,
     /// Held until the writer is gone.
-    _locks: [File; 2],
+    _lock: File,
 }
 
 impl std::fmt::Debug for SiteSitemapWriting {

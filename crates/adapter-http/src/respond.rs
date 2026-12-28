@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use application::extensions::{AnswerFacts, Applied, RequestFacts, RequestPhases, TraceHeaders};
 use application::proposals::Made;
-use application::serving::{Answer, Answers, Finding, Place, TextFile, UNTIL_WRITTEN};
+use application::serving::{Answer, Answers, Current, Finding, Place, TextFile, UNTIL_WRITTEN};
 use application::telemetry::catalogue::{
     HTTP_CONNECTIONS_REFUSED, HTTP_REQUEST_DURATION, HTTP_REQUESTS, TLS_HANDSHAKES,
 };
@@ -29,8 +29,9 @@ use tokio::task::spawn_blocking;
 
 use crate::budget::Asking;
 use crate::endpoint::{self, Call, Endpoints};
-use crate::ingress::{Admitted, Decided, Ingress, Preparing, Share, Way, X_ROBOTS_TAG};
+use crate::ingress::{Admitted, Decided, Goal, Ingress, Preparing, Share, Way, X_ROBOTS_TAG};
 use crate::media::deliver;
+use crate::notice::{self, Receiving};
 use crate::page::{self, Pending, Room};
 use crate::pages::{self, Page};
 use crate::server::{ANSWERING_THREADS, Asked, Port};
@@ -38,9 +39,13 @@ use crate::stream::{AnswerBody, Content, Finish, Pieces, Sizes};
 use crate::text;
 use crate::tls::Handshake;
 
+/// An open file of the site that `A` gives.
+pub(crate) type FileOf<A> = <<A as Current>::Answers as Answers>::File;
+
 /// What every request is answered from.
 pub(crate) struct Site<A, P, C, M> {
-    pub(crate) answers: Arc<A>,
+    /// The site as it is now; each request takes it once.
+    pub(crate) answers: A,
     /// Runs the phases of each request that is answered from the site.
     pub(crate) phases: Arc<P>,
     pub(crate) clock: C,
@@ -50,6 +55,8 @@ pub(crate) struct Site<A, P, C, M> {
     references: References,
     room: Room,
     pub(crate) endpoints: Endpoints,
+    /// What takes notices, if any are taken.
+    pub(crate) receiving: Option<Receiving>,
     /// The places of the pages that are being made. The others wait, without a thread.
     making: Arc<Semaphore>,
     /// Each request has a permit until it is finalized.
@@ -88,7 +95,7 @@ impl<A, P, C, M> Site<A, P, C, M> {
         reason = "each is one part of the server, made in one place"
     )]
     pub(crate) fn new(
-        answers: Arc<A>,
+        answers: A,
         phases: Arc<P>,
         clock: C,
         metrics: M,
@@ -96,6 +103,7 @@ impl<A, P, C, M> Site<A, P, C, M> {
         ingress: Ingress,
         room: Room,
         endpoints: Endpoints,
+        receiving: Option<Receiving>,
         pages: u16,
     ) -> Self {
         Self {
@@ -111,6 +119,7 @@ impl<A, P, C, M> Site<A, P, C, M> {
             },
             room,
             endpoints,
+            receiving,
             making: Arc::new(Semaphore::new(usize::from(pages))),
             // As many as every platform allows: a semaphore holds an eighth of a `usize`.
             unfinished: Arc::new(Semaphore::new(REQUESTS as usize)),
@@ -182,6 +191,8 @@ pub(crate) enum Outcome {
     EndpointUnavailable,
     Unproven,
     MessageTooSlow,
+    Notice,
+    NoticeBusy,
 }
 
 impl Outcome {
@@ -231,6 +242,8 @@ impl Outcome {
             Self::EndpointUnavailable => "endpoint_unavailable",
             Self::Unproven => "unproven",
             Self::MessageTooSlow => "message_too_slow",
+            Self::Notice => "notice",
+            Self::NoticeBusy => "notice_busy",
         }
     }
 }
@@ -298,9 +311,9 @@ pub(crate) async fn handle<A, P, C, M>(
     visit: Visit<A, P, C, M>,
     asking: Option<Asking>,
     mut request: Request<Incoming>,
-) -> Result<Response<AnswerBody<A::File, P>>, Infallible>
+) -> Result<Response<AnswerBody<FileOf<A>, P>>, Infallible>
 where
-    A: Answers,
+    A: Current,
     P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
@@ -314,22 +327,16 @@ where
         telling,
         visitor,
         admitted,
-        endpoint,
+        goal,
     } = {
         let endpoints = site.phases.endpoints().table();
-        site.ingress.decide(peer, &port, endpoints, &request)
+        let own = (endpoints, site.receiving.as_ref());
+        site.ingress.decide(peer, &port, own, &request)
     };
     let http2 = request.version() == Version::HTTP_2;
     let protocol = protocol(request.version());
     let span = request_span(way);
-    // Health needs nothing of the site, so that it is told however busy the site is.
-    let wanted = admitted.and_then(|wanted| {
-        if wanted.path() == HEALTH_ADDRESS {
-            Err((Outcome::Health, pages::health(site.asked.finishing())))
-        } else {
-            Ok(wanted)
-        }
-    });
+    let wanted = admitted.and_then(|wanted| unless_health(wanted, site.asked.finishing()));
     let headers = std::mem::take(request.headers_mut());
     let asking_for = wanted.map(|wanted| Asks {
         wanted,
@@ -343,11 +350,11 @@ where
         share,
         preparing,
         unread,
-    } = match (asking_for, endpoint) {
+    } = match (asking_for, goal) {
         (Err((outcome, page)), _) => {
             Answered::by_server((outcome, page.map(Content::Ready)), has_body)
         }
-        (Ok(asks), Some(found)) => {
+        (Ok(asks), Goal::Endpoint(found)) => {
             let method = request.method().clone();
             let call = Call {
                 found,
@@ -357,7 +364,11 @@ where
             };
             endpoint::answer(&site, asks, call).await
         }
-        (Ok(asks), None) => {
+        (Ok(asks), Goal::Notice(receiving)) => {
+            let asked = (asks, request.into_body());
+            notice::answer(&site, receiving, asked, asking.as_ref()).await
+        }
+        (Ok(asks), Goal::Site) => {
             let sizes = if http2 { Sizes::HTTP_2 } else { Sizes::HTTP_1 };
             let answered = from_site(&site, asks, sizes).await;
             Answered {
@@ -407,14 +418,24 @@ where
     Ok(answer.map(|content| AnswerBody::new(content, share, asking, finish)))
 }
 
+/// What is `wanted`, unless that is the health of a server, which may be `finishing`: it needs nothing of the site, so
+/// that it is told however busy the site is.
+fn unless_health(wanted: Admitted, finishing: bool) -> Result<Admitted, (Outcome, Page)> {
+    if wanted.path() == HEALTH_ADDRESS {
+        Err((Outcome::Health, pages::health(finishing)))
+    } else {
+        Ok(wanted)
+    }
+}
+
 /// The answer of `site` to `asks`, whose files are sent in pieces of these `sizes`.
 async fn from_site<A, P, C, M>(
     site: &Arc<Site<A, P, C, M>>,
     asks: Asks,
     sizes: Sizes,
-) -> Answered<A::File, P::State>
+) -> Answered<FileOf<A>, P::State>
 where
-    A: Answers,
+    A: Current,
     P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
@@ -466,12 +487,13 @@ fn answer_and_observe<A, P, C, M>(
     moment: Timestamp,
     sizes: Sizes,
     place: Option<OwnedSemaphorePermit>,
-) -> (Reply<A::File>, Option<Applied<P::State>>)
+) -> (Reply<FileOf<A>>, Option<Applied<P::State>>)
 where
-    A: Answers,
+    A: Current,
     P: RequestPhases,
 {
-    let (answers, phases) = (&*site.answers, &site.phases);
+    let (now, phases) = (site.answers.now(), &site.phases);
+    let answers = &*now;
     let asked = || asked(wanted, headers);
     let finding = answers.find(wanted.path(), wanted.query(), moment);
     let searching = finding.as_ref().is_ok_and(|found| {
@@ -734,4 +756,12 @@ pub(crate) fn connection_refused(metrics: &impl Metrics, reason: &'static str) {
 pub(crate) fn handshake_ended(metrics: &impl Metrics, failure: Option<Handshake>) {
     let outcome = failure.map_or("ok", Handshake::name);
     metrics.add(&TLS_HANDSHAKES, 1, &[Label::new("outcome", outcome)]);
+}
+
+/// `headers` by their names.
+pub(crate) fn named(headers: &HeaderMap) -> Vec<(&str, &[u8])> {
+    let pairs = headers.iter();
+    pairs
+        .map(|(name, value)| (name.as_str(), value.as_bytes()))
+        .collect()
 }

@@ -1,9 +1,12 @@
 //! A reader: one committed state, which stays as it is while later rebuilds commit.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use application::index::{
-    Among, Around, Condition, ContentIndex, Direction, FieldQuery, IndexBuild, IndexError,
-    IndexedItem, IndexedTerm, Matches, Search, StoredContent, Test, decode_build, decode_content,
-    decode_item, decode_redirect, decode_target, decode_term,
+    self, Among, Around, Condition, ContentIndex, Direction, FieldQuery, FormerAddress, IndexBuild,
+    IndexError, IndexedItem, IndexedTerm, Matches, RecordName, RecordState, Search, StoredContent,
+    Test, decode_build, decode_content, decode_former, decode_item, decode_redirect, decode_state,
+    decode_target, decode_term,
 };
 use domain::address::{AddressKey, Target};
 use domain::content::PatternName;
@@ -15,10 +18,10 @@ use domain::redirect::StoredRedirect;
 use jiff::Timestamp;
 
 use crate::layout::{
-    Range, Record, addressed_item, all_range, ascending, author_range, between_range,
-    children_range, damaged, date_range, entry_parts, item_key, record_key, redirects_after,
-    schedule_after, scheduled_instant, seen, slug_range, sorted_tags, sticky_range, taxonomy_range,
-    term_key, term_range, term_tag, test_range, visible_entries,
+    Range, Record, addressed_item, all_range, ascending, asked_range, asking_item, author_range,
+    between_range, children_range, damaged, date_range, entry_parts, every, item_key, record_key,
+    redirects_after, schedule_after, scheduled_instant, seen, slug_range, sorted_tags,
+    sticky_range, taxonomy_range, term_key, term_range, term_tag, test_range, visible_entries,
 };
 use crate::lists::{Lists, Window};
 use crate::search::{Asked, Kind};
@@ -427,6 +430,33 @@ impl ContentIndex for SiteReader {
                 })
                 .collect();
             items.map(|items| Matches { items, total })
+        })
+    }
+
+    fn states(&self) -> Result<BTreeMap<RecordName, RecordState>, IndexError> {
+        let records = self.lists.records(&every(Record::State), usize::MAX);
+        records.and_then(|records| {
+            let types = &self.build.types;
+            { records.iter().map(|record| decode_state(record, types)) }.collect()
+        })
+    }
+
+    fn asked_for(&self, asked: &index::Asked) -> Result<BTreeSet<ContentId>, IndexError> {
+        let window = Window::new(0, u64::MAX);
+        let entries = self.lists.listed(&asked_range(asked), EVER, window);
+        entries.and_then(|entries| {
+            let types = &self.build.types;
+            { entries.iter() }
+                .map(|entry| asking_item(entry, asked, types))
+                .collect()
+        })
+    }
+
+    fn former(&self) -> Result<BTreeMap<Target, Vec<FormerAddress>>, IndexError> {
+        let records = self.lists.records(&every(Record::Former), usize::MAX);
+        records.and_then(|records| {
+            let types = &self.build.types;
+            { records.iter().map(|record| decode_former(record, types)) }.collect()
         })
     }
 

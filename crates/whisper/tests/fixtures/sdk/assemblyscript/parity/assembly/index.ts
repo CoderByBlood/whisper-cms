@@ -6,6 +6,7 @@
 // (specs/024-extension-sdk SC-003, FR-022).
 
 import {
+  ContentChanged,
   ContentResolved,
   HOST_INTERFACE,
   Level,
@@ -155,6 +156,20 @@ export function systemStarted(event: SystemStarted): void {
   const values = new Values();
   values.say("commit", event.commit);
   values.cut(event.cut, event.cut.length == 0 || event.wasCut(event.cut[0]));
+  values.write();
+}
+
+export function contentChanged(event: ContentChanged): void {
+  const changes: string[] = [];
+  for (let index = 0; index < event.changes.length; index++) {
+    const one = event.changes[index];
+    const former = one.former;
+    changes.push(one.change + " " + one.kind + " " + one.address + " " + (former == null ? "null" : former));
+  }
+  const values = new Values();
+  values.say("changes", changes.join(","));
+  values.say("part", event.part.toString());
+  values.say("parts", event.parts.toString());
   values.write();
 }
 

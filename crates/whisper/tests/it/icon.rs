@@ -139,7 +139,7 @@ fn a_service_makes_the_smaller_sizes() {
 
     let toml = with_icon(&sources, "library:photos/brand/icon.png");
     site.commit("main", &[("site.toml", toml.as_bytes())]);
-    let server = Serving::start(&site, &[]);
+    let server = Serving::pulled(&site, &[]);
     let usual = server.get("/favicon.ico");
     let address = format!("https://{HOST}/brand/icon.png");
     assert_eq!(usual.header("location"), Some(address.as_str()));

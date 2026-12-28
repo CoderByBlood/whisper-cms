@@ -435,6 +435,81 @@ pub const ENDPOINT_UNPROVEN: Counter = Counter::new(
     &["reason"],
 );
 
+/// Notices of the host of the site's repository that something was pushed; `outcome` is `taken`, `missing`,
+/// `malformed`, `repeated`, `time`, `wrong`, `too_large`, `too_slow`, `busy`, or `left`.
+pub const GIT_NOTICES: Counter = Counter::new(
+    "whisper.git.notices",
+    Unit::Count,
+    "Notices of new commits, taken or refused.",
+    &["outcome"],
+);
+
+/// Fetches after a notice; `outcome` is `fetched`, or why nothing came, as in `whisper.git.operations`.
+pub const GIT_FETCHES: Counter = Counter::new(
+    "whisper.git.fetches",
+    Unit::Count,
+    "Fetches from the remote after a notice of new commits.",
+    &["outcome"],
+);
+
+/// How long such a fetch took.
+pub const GIT_FETCH_DURATION: Histogram = Histogram::new(
+    "whisper.git.fetch.duration",
+    Unit::Seconds,
+    "Time that a fetch after a notice took.",
+    &["outcome"],
+);
+
+/// Whether the remote had commits, when the server started, that the site did not have.
+pub const GIT_REMOTE_AHEAD: Gauge = Gauge::new(
+    "whisper.git.remote.ahead",
+    Unit::Count,
+    "1 if the remote had commits at the start that were not here, otherwise 0.",
+    &[],
+);
+
+/// Commits that a running server took up, and what kept it from doing so, once for each; `outcome` is `taken_up`,
+/// `configuration`, `invalid`, `refused`, `behind`, `rewritten`, `missing`, or `failed`.
+pub const LIVE_UPDATES: Counter = Counter::new(
+    "whisper.live.updates",
+    Unit::Count,
+    "Commits taken up by a running server, and what kept it from doing so.",
+    &["outcome"],
+);
+
+/// How long the looks took that found this.
+pub const LIVE_UPDATE_DURATION: Histogram = Histogram::new(
+    "whisper.live.update.duration",
+    Unit::Seconds,
+    "Time that taking up a commit took, or finding out why not.",
+    &["outcome"],
+);
+
+/// Whether a commit waits; `reason` is that of `whisper.live.updates`, but for `taken_up` and `failed`.
+pub const LIVE_WAITING: Gauge = Gauge::new(
+    "whisper.live.waiting",
+    Unit::Count,
+    "1 for the reason that keeps the newest commit from being served, otherwise 0.",
+    &["reason"],
+);
+
+/// Since when, or 0 if nothing waits.
+pub const LIVE_WAITING_SINCE: Gauge = Gauge::new(
+    "whisper.live.waiting.since",
+    Unit::Seconds,
+    "When it began that a commit waits, since 1970, or 0.",
+    &[],
+);
+
+/// Changes of content that plugins were to be told of; `outcome` is `told`, or `failed` if what changed could not be found
+/// out.
+pub const LIVE_CHANGES_TOLD: Counter = Counter::new(
+    "whisper.live.changes.told",
+    Unit::Count,
+    "Changes of content that plugins were told of.",
+    &["outcome"],
+);
+
 /// The memory that messages to endpoints take now.
 pub const ENDPOINT_MESSAGES_HELD: Gauge = Gauge::new(
     "whisper.endpoint.messages.held",
@@ -494,6 +569,15 @@ pub const CATALOGUE: &[Metric] = &[
     ENDPOINT_DURATION.metric(),
     ENDPOINT_UNPROVEN.metric(),
     ENDPOINT_MESSAGES_HELD.metric(),
+    GIT_NOTICES.metric(),
+    GIT_FETCHES.metric(),
+    GIT_FETCH_DURATION.metric(),
+    GIT_REMOTE_AHEAD.metric(),
+    LIVE_UPDATES.metric(),
+    LIVE_UPDATE_DURATION.metric(),
+    LIVE_WAITING.metric(),
+    LIVE_WAITING_SINCE.metric(),
+    LIVE_CHANGES_TOLD.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

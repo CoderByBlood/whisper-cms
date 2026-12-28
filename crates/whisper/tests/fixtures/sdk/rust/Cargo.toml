@@ -20,6 +20,7 @@ members = [
     "subscriber",
     "endpoints",
     "content",
+    "follower",
     "seo",
     "services",
     "settings",

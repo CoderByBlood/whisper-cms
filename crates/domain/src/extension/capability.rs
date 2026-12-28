@@ -13,6 +13,8 @@ pub enum Capability {
     CallServices,
     /// To send events to other plugins (specs/081-plugin-events FR-020).
     EmitEvents,
+    /// To hear what is published, changed, and taken away, for plugins (specs/039-live-content-updates research R13).
+    FollowContent,
     /// To decide what the sitemap has, and to forbid crawlers what they may read
     /// (specs/038-sitemaps-discovery research R4, R10).
     GuideCrawlers,
@@ -42,6 +44,7 @@ impl Capability {
         Self::AddScripts,
         Self::CallServices,
         Self::EmitEvents,
+        Self::FollowContent,
         Self::GuideCrawlers,
         Self::Log,
         Self::ObserveRequests,
@@ -64,6 +67,7 @@ impl Capability {
             Self::ProposeResponses => "propose-responses",
             Self::AddScripts => "add-scripts",
             Self::EmitEvents => "emit-events",
+            Self::FollowContent => "follow-content",
             Self::GuideCrawlers => "guide-crawlers",
             Self::ServeEndpoints => "serve-endpoints",
             Self::ServeMedia => "serve-media",
@@ -86,13 +90,13 @@ impl Capability {
     }
 
     /// The module that an extension imports this part of the host interface from, if it is one.
-    /// `observe-requests` is none: it decides which events an extension receives. Neither is `serve-media`, for
-    /// which no code runs.
+    /// `observe-requests` and `follow-content` are none: they decide which events an extension receives. Neither is
+    /// `serve-media`, for which no code runs.
     #[must_use]
     pub const fn import_module(self) -> Option<&'static str> {
         match self {
             Self::Log => Some("whispercms:log"),
-            Self::ObserveRequests | Self::ServeMedia => None,
+            Self::FollowContent | Self::ObserveRequests | Self::ServeMedia => None,
             Self::ReadContent => Some("whispercms:content"),
             Self::ReadSettings => Some("whispercms:settings"),
             Self::ProposeResponses => Some("whispercms:response"),
@@ -116,6 +120,9 @@ impl Capability {
             }
             Self::EmitEvents => {
                 "send events to other plugins, which can tell them about visitors' requests"
+            }
+            Self::FollowContent => {
+                "hear which published content appears, changes, or is taken away"
             }
             Self::GuideCrawlers => {
                 "add addresses to the sitemap, leave addresses out of it, and tell crawlers what not to \

@@ -19,6 +19,8 @@ mod component_form;
 #[cfg(debug_assertions)]
 mod configuration;
 #[cfg(debug_assertions)]
+mod content_change;
+#[cfg(debug_assertions)]
 mod content_dates;
 #[cfg(debug_assertions)]
 mod content_properties;
@@ -88,6 +90,7 @@ mod media_reference;
 #[cfg(debug_assertions)]
 mod menu;
 #[cfg(debug_assertions)]
+mod notice;
 mod path_pattern;
 #[cfg(debug_assertions)]
 mod plain_text;

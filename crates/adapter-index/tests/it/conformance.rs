@@ -7,7 +7,7 @@ use adapter_index::SiteIndex;
 use domain::configuration::TimeZoneName;
 use proptest::prelude::{ProptestConfig, Strategy};
 use proptest::test_runner::TestCaseError;
-use testkit::conformance::{index_search, index_store};
+use testkit::conformance::{index_search, index_store, index_update};
 use testkit::content::{
     SAMPLE_ZONE, generated_indexed_items, indexed_terms, sample_custom_items, sample_indexed_items,
 };
@@ -28,6 +28,21 @@ fn the_index_conforms() {
         index_store::check_longest(fresh, &items, &terms, &zone),
         Ok(())
     );
+}
+
+#[test]
+fn updates_conform() {
+    let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
+    let items = [sample_indexed_items(), sample_custom_items()].concat();
+    let scratch = tempfile::tempdir().unwrap();
+    let whole = SiteIndex::new(scratch.path().join("whole"));
+    let pieces = NonZeroUsize::new(40).unwrap();
+    let pieces = SiteIndex::in_segments(scratch.path().join("pieces"), pieces);
+    for store in [whole, pieces] {
+        let said = format!("{store:?}");
+        let checked = index_update::check(|| store, &items, &zone);
+        assert_eq!(checked, Ok(()), "{said}");
+    }
 }
 
 /// What a rebuild leaves that is stopped between its commit and its merge.

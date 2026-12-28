@@ -21,6 +21,7 @@ pub mod front_matter;
 pub mod handler_place;
 pub mod index_search;
 pub mod index_store;
+pub mod index_update;
 pub mod insertion_markup;
 pub mod kept_snippets;
 pub mod key_source;
@@ -47,6 +48,7 @@ pub mod sitemap_store;
 pub mod surroundings;
 pub mod template_engine;
 pub mod theme_setting_file;
+pub mod told_store;
 pub mod toolchain;
 
 /// `Ok` when every check holds, else a message naming the port and each check that failed.

@@ -382,8 +382,8 @@ fn need(written: WrittenProof<'_>, reads: bool) -> Result<ProofNeed, EndpointPro
             ));
         }
         (Some(form), None) => ProofKind::Signature(Form::named(form).ok_or(says(
-            "must have as `signature` one of `github`, `stripe`, `shopify`, `slack`, and \
-             `standard-webhooks`",
+            "must have as `signature` one of `github`, `forgejo`, `stripe`, `shopify`, `slack`, \
+             and `standard-webhooks`",
         ))?),
         (None, Some(header)) => ProofKind::Token(HeaderName::new(header).map_err(wrong)?),
         _ => return Err(says("must have either `signature` or `token`")),

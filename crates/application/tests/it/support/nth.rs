@@ -59,6 +59,34 @@ impl<I> Nth<I> {
 type Ids = Result<Vec<ContentId>, IndexError>;
 
 impl<I: ContentIndex> ContentIndex for Nth<I> {
+    fn states(
+        &self,
+    ) -> Result<
+        std::collections::BTreeMap<application::index::RecordName, application::index::RecordState>,
+        application::index::IndexError,
+    > {
+        self.read()?.states()
+    }
+
+    fn asked_for(
+        &self,
+        asked: &application::index::Asked,
+    ) -> Result<
+        std::collections::BTreeSet<domain::content::ContentId>,
+        application::index::IndexError,
+    > {
+        self.read()?.asked_for(asked)
+    }
+
+    fn former(
+        &self,
+    ) -> Result<
+        std::collections::BTreeMap<domain::address::Target, Vec<application::index::FormerAddress>>,
+        application::index::IndexError,
+    > {
+        self.read()?.former()
+    }
+
     fn build(&self) -> &IndexBuild {
         self.index.build()
     }

@@ -1,5 +1,7 @@
 //! What a running server answers crawlers (specs/038-sitemaps-discovery data-model.md).
 
+use std::sync::Arc;
+
 use domain::configuration::{
     CrawlerRules, EnvironmentName, Fingerprint, KeptOut, SiteConfiguration,
 };
@@ -19,11 +21,11 @@ pub struct RobotsFile {
     pub text: String,
 }
 
-/// What a server answers crawlers: it is made once, when the server starts, but for the sitemap, which is
+/// What a server answers crawlers: it is made once for each state of the content, but for the sitemap, which is
 /// in `D`.
 #[derive(Debug)]
 pub struct ServedDiscovery<D> {
-    store: D,
+    store: Arc<D>,
     key: Fingerprint,
     robots: RobotsFile,
     kept_out: Option<KeptOut>,
@@ -45,7 +47,7 @@ impl<D: SitemapStore> ServedDiscovery<D> {
         let sitemap = listed.then(|| SitemapFile::Whole.written(site.base_address()));
         let text = robots(site.crawlers(), declared, sitemap.as_deref()).text;
         Self {
-            store,
+            store: Arc::new(store),
             key,
             robots: RobotsFile {
                 tag: Fingerprint::of(text.as_bytes()),
@@ -60,6 +62,24 @@ impl<D: SitemapStore> ServedDiscovery<D> {
     #[must_use]
     pub fn with_icon(self, icon: Option<SiteIcon>) -> Self {
         Self { icon, ..self }
+    }
+
+    /// The same server for other content, whose sitemap is made for `key` and whose icon is `icon`.
+    #[must_use]
+    pub fn at(&self, key: Fingerprint, icon: Option<SiteIcon>) -> Self {
+        Self {
+            store: Arc::clone(&self.store),
+            key,
+            robots: self.robots.clone(),
+            kept_out: self.kept_out,
+            icon,
+        }
+    }
+
+    /// What the sitemap is made for.
+    #[must_use]
+    pub const fn key(&self) -> &Fingerprint {
+        &self.key
     }
 
     /// The icon of the site, if it has one that visitors get.
@@ -80,8 +100,7 @@ impl<D: SitemapStore> ServedDiscovery<D> {
         self.kept_out
     }
 
-    /// The `file` of the sitemap at `now`. A site that is kept out has none, whatever is stored, and
-    /// without an index there is none yet.
+    /// The `file` of the sitemap at `now`. A site that is kept out has none, whatever is stored.
     ///
     /// # Errors
     ///
@@ -90,10 +109,7 @@ impl<D: SitemapStore> ServedDiscovery<D> {
         if self.kept_out.is_some() {
             return Ok(Stored::NoFile);
         }
-        match self.store.file(&self.key, now, file) {
-            Err(IndexError::Missing) => Ok(Stored::NoSitemap),
-            stored => stored,
-        }
+        self.store.file(&self.key, now, file)
     }
 
     /// The text of `file`, which [`Self::sitemap`] gave with this `tag`; `None` when there is another sitemap

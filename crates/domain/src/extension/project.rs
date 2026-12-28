@@ -716,7 +716,9 @@ fn host_interface(
     let entries = says_of(AcceptanceRule::Menus);
     let regions = !templates.regions.all().is_empty() || says_of(AcceptanceRule::Widgets);
     let reads = built.routes.is_none() && used.contains(&Capability::ReadContent);
-    if reads || used.contains(&Capability::GuideCrawlers) {
+    if used.contains(&Capability::FollowContent) {
+        host.with_changes()
+    } else if reads || used.contains(&Capability::GuideCrawlers) {
         host.with_discovery()
     } else if used.contains(&Capability::ServeMedia) {
         host.with_media()

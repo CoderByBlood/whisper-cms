@@ -1,6 +1,6 @@
 //! The content index's ports and the values they carry (contracts/library-api.md).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use domain::address::{Address, AddressKey, Addresses, Permalinks, Segment, Target};
@@ -18,6 +18,7 @@ use domain::repository::{CommitId, RepositoryPath};
 use domain::search::{ItemWords, Language};
 use jiff::Timestamp;
 
+use super::states::{Asked, RecordName, RecordState};
 use super::{FieldQuery, Matches, Search};
 
 /// The version of the index's layout and item encoding. An index of another version is rebuilt,
@@ -32,8 +33,9 @@ use super::{FieldQuery, Matches, Search};
 /// segment of feeds in its build record (specs/031-feeds research R3); version 12 sorts by a field by
 /// the tags of its values, without lists of their own (docs/arc42 AD-055); version 15 keeps the media of items, with
 /// what is known of the files among them (specs/037-media-references research R10); version 16 can have the
-/// sitemap beside the content (specs/038-sitemaps-discovery research R1).
-pub const INDEX_SCHEMA_VERSION: u32 = 16;
+/// sitemap beside the content (specs/038-sitemaps-discovery research R1); version 17 keeps the state of each record
+/// and the former addresses, and has no sitemap (specs/039-live-content-updates research R3, R4, R6).
+pub const INDEX_SCHEMA_VERSION: u32 = 17;
 
 /// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
 /// moment (specs/030-site-search research R17).
@@ -151,6 +153,17 @@ pub struct UsesNotShown {
     pub missing: u64,
 }
 
+/// An address that an item, a term, or a listing left (specs/039-live-content-updates research R4).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FormerAddress {
+    /// The address, from the top of the host.
+    pub address: Address,
+    /// The place in the branch's own line of the commit that it left it with.
+    pub place: u64,
+    /// That commit.
+    pub since: CommitId,
+}
+
 /// What an index was built from: its schema version, the commit, the site's time zone (which the
 /// items' addresses and archives show dates in), the taxonomies and content types, and how many items of each
 /// kind it holds.
@@ -199,6 +212,9 @@ pub struct IndexBuild {
     /// The words before the number of a page that earlier commits used, the last one first,
     /// without the present one (specs/015-redirects research R3).
     pub former_page_bases: Vec<Segment>,
+    /// How many commits the line of `commit` has, that included; 0 if its history was not read
+    /// (specs/039-live-content-updates research R4).
+    pub line: u64,
     /// The digest of every item, its content, term, address, and redirect stored, in the order they were put,
     /// and of `former_page_bases`: equal builds of one commit on any platform have the same
     /// (specs/018-server-runtime research R5).
@@ -234,9 +250,9 @@ pub enum IndexError {
         /// What is wrong.
         reason: String,
     },
-    /// Another rebuild of the index is running, in this process or another.
+    /// Something else is writing the index, or the sitemap beside it, in this process or another.
     #[error(
-        "the content index is being rebuilt by another WhisperCMS process; wait for it to finish"
+        "another WhisperCMS process is writing the content index or the sitemap; wait for it to finish"
     )]
     InUse,
     /// The index's folder or file cannot be created or written.
@@ -255,6 +271,8 @@ pub trait IndexStore {
     type Index: ContentIndex;
     /// One rebuild in progress.
     type Rebuild: IndexRebuild;
+    /// One update in progress.
+    type Update: IndexUpdate;
 
     /// Opens the index for reading: the last committed state, whole, also while another process has
     /// it open or rebuilds it. A reader keeps the state it opened, through any number of rebuilds; the
@@ -275,6 +293,24 @@ pub trait IndexStore {
     /// [`IndexError::InUse`] while another rebuild is running, in this process or another, and
     /// [`IndexError::Unwritable`] when its folder or file cannot be created.
     fn rebuild(&self, types: &ContentTypes) -> Result<Self::Rebuild, IndexError>;
+
+    /// Starts to change single records of the committed index, whose kinds are `types`. Until
+    /// [`IndexRebuild::commit`], the index is unchanged and readable; dropping the update leaves it unchanged
+    /// (specs/039-live-content-updates research R1, R5).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::open`], [`IndexError::InUse`] while something else writes, in this process or another,
+    /// and [`IndexError::Unwritable`].
+    fn update(&self, types: &ContentTypes) -> Result<Self::Update, IndexError>;
+
+    /// Puts what updates left in pieces together, and removes the files that nobody needs. What readers find
+    /// stays the same. Without an index there is nothing to do.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::InUse`] and [`IndexError::Unwritable`]; the index is then as it was.
+    fn tidy(&self) -> Result<(), IndexError>;
 }
 
 /// A rebuild in progress: everything put becomes the index at [`Self::commit`], and nothing else.
@@ -327,12 +363,48 @@ pub trait IndexRebuild {
     /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
     fn put_redirect(&mut self, redirect: &StoredRedirect) -> Result<(), IndexError>;
 
-    /// Makes the items put so far, with `build`, the whole index, atomically and durably.
+    /// Adds the `state` of the record `name`, replacing what was added for it. Order does not matter, before or
+    /// after the record (specs/039-live-content-updates research R3).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
+    fn put_state(&mut self, name: &RecordName, state: &RecordState) -> Result<(), IndexError>;
+
+    /// Adds what the text of the item `id` `asked` for, replacing what was added for it. Order does not matter
+    /// (specs/039-live-content-updates research R2).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
+    fn put_asked(&mut self, id: &ContentId, asked: &BTreeSet<Asked>) -> Result<(), IndexError>;
+
+    /// Adds the addresses that `target` had before, replacing what was added for it. Order does not matter
+    /// (specs/039-live-content-updates research R4).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
+    fn put_former(&mut self, target: &Target, former: &[FormerAddress]) -> Result<(), IndexError>;
+
+    /// Makes the records put so far, with `build`, the whole index, atomically and durably; for an update, with
+    /// all records that it neither put nor removed.
     ///
     /// # Errors
     ///
     /// [`IndexError::Unwritable`]; the previous index is then unchanged.
     fn commit(self, build: &IndexBuild) -> Result<(), IndexError>;
+}
+
+/// An update in progress: what is put replaces the record of the same name, and all other records stay.
+pub trait IndexUpdate: IndexRebuild {
+    /// Removes the record `name` with its state: an item with its final HTML, its words, and what it asked for. A record that is not
+    /// there is no error. What is put for it afterwards stays.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
+    fn remove(&mut self, name: &RecordName) -> Result<(), IndexError>;
 }
 
 /// The items just before and after one, in the order of their kind.
@@ -372,6 +444,27 @@ pub trait ContentIndex {
     ///
     /// [`IndexError::Damaged`].
     fn pattern(&self, name: &PatternName) -> Result<Option<String>, IndexError>;
+
+    /// The states of all records, as [`IndexRebuild::put_state`] stored them.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn states(&self) -> Result<BTreeMap<RecordName, RecordState>, IndexError>;
+
+    /// The items whose texts asked for `asked`, as [`IndexRebuild::put_asked`] stored it.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn asked_for(&self, asked: &Asked) -> Result<BTreeSet<ContentId>, IndexError>;
+
+    /// The former addresses of everything that has any, as [`IndexRebuild::put_former`] stored them.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn former(&self) -> Result<BTreeMap<Target, Vec<FormerAddress>>, IndexError>;
 
     /// The item of `kind` whose slug is `slug`: for a hierarchical kind, among the items under
     /// `parent` (`None`: the top ones); a dated kind's items have no parent, and `parent` must be

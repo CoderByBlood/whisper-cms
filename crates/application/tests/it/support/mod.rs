@@ -14,6 +14,12 @@ use std::path::{Component, Path, PathBuf};
 
 use application::configuration::{Key, Node, Position, SourceFile, Value};
 
+/// Whether something is still wanted: the first `times` times that it is asked.
+pub fn wanted(times: u32) -> impl Fn() -> bool {
+    let left = std::cell::Cell::new(times);
+    move || left.replace(left.get().saturating_sub(1)) > 0
+}
+
 /// `path`, which starts with `/`, made absolute on the host. On Windows an absolute path also
 /// needs a drive, which is taken from the temporary directory; elsewhere there is none.
 pub fn abs(path: &str) -> &'static str {

@@ -208,7 +208,7 @@ fn a_built_in_feed_has_what_plugins_add_until_they_may_not() {
     let ttl = insert("feed", r#""element":"ttl","text":"7""#);
     let plugin = plugin("fixtures/ttl", &[(RequestReceived, &ttl)]);
     let site = site("theme-small", &theme, &[("fixtures/ttl", &plugin)]);
-    let shown = || feed(&Serving::start(&site, &[]), "/feed/");
+    let shown = || feed(&Serving::pulled(&site, &[]), "/feed/");
     let (with, text, _) = shown();
     assert_ne!(with.entries.len(), 0);
     assert_eq!(text.matches("<ttl>7</ttl>").count(), 1, "{text}");

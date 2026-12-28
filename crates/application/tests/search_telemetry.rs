@@ -33,6 +33,7 @@ mod themed;
 
 use history::SITE;
 use served::{Served, ask};
+use std::sync::Arc;
 use themed::{now, post, site, site_with};
 
 /// What `served` records of a visitor who asks for `request`.
@@ -95,7 +96,7 @@ fn check(captured: &Captured, words: &str, results: Option<&str>, outcome: &str)
 #[test]
 fn a_search_for_which_there_is_no_place_is_busy() {
     let mut served = boats();
-    served.places = FakePlaces::one();
+    served.places = Arc::new(FakePlaces::one());
     served.index.gates = Some([Barrier::new(2), Barrier::new(2)]);
     let [entered, leave] = served.index.gates.as_ref().unwrap();
     thread::scope(|scope| {

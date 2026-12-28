@@ -66,7 +66,7 @@ fn robots_txt_has_what_a_plugin_says_until_it_may_not() {
     let grants =
         "schema = 1\nkind = \"grants\"\n[grants.\"acme/plain\"]\ncapabilities = [\"log\"]\n";
     site.commit("main", &[("policy/grants.toml", grants.as_bytes())]);
-    let server = Serving::start(&site, &[]);
+    let server = Serving::pulled(&site, &[]);
     assert_eq!(robots(&server), NOBODY, "{}", server.log());
     assert_status(&site.pull(&[]), 0);
     let checked = site.whisper(&["validate"], &[], None);

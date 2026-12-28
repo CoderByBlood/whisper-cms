@@ -41,12 +41,12 @@ granted `observe-requests` is marked `(not during requests)`.
 
 ### `whisper serve [--listen ADDRESS] [--environment NAME] [--development [--dry-run]] [--format human|json]`
 
-It does everything `whisper pull`, `whisper integrity`, `whisper validate`, and `whisper rebuild-index` do,
+It does what `whisper pull` does at the first start, and always everything that `whisper integrity`, `whisper validate`, and `whisper rebuild-index` do,
 in this order, and listens only when all of it has succeeded:
 
-1. It clones the repository, or pulls its branches, and accepts only commits whose signers the policy
-   allows. A remote that cannot be used, and a refused commit, are warnings: the site is served at its last
-   verified commit.
+1. It clones the repository if there is none yet, and accepts only commits whose signers the policy
+   allows. A refused commit is a warning: the site is served at its last verified commit. It does not pull: once it
+   serves, it asks the remote, and the log says whether `whisper pull` would bring something new.
 2. It checks the repository's integrity.
 3. It checks the configuration and policy of the commit.
 4. It checks every [extension](extensions.md) of the commit completely, its signature too, loads those
@@ -65,8 +65,8 @@ What to serve and where are settings ([Configuration](configuration.md#local-ins
   `127.0.0.1:8080`, which only the same machine can reach. For others, see [HTTPS](https.md).
 - `--environment` (`WHISPER_ENVIRONMENT`, `server.environment`) is needed when the site has several.
 
-The server answers from the commit it started on. To serve newer commits, and after a change of the
-settings, restart it. An environment that a new commit adds to `site.toml` can be served once
+New content is served [without a restart](live-content.md), within a minute after `whisper pull` or within seconds after a
+push. After a change of `site.toml`, the policy, an extension, or the settings, restart the server. An environment that a new commit adds to `site.toml` can be served once
 `whisper pull` has fetched its branch. While the server runs, `whisper pull`, commands that
 read the index, such as `whisper content list`, and `whisper rebuild-index` work. Another server on the
 same site directory is refused with 75: stop the first, or give each a site directory of its own.
@@ -365,7 +365,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":16,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":17,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -644,7 +644,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.15
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.16
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633

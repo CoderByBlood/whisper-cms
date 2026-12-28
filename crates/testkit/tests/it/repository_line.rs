@@ -9,8 +9,8 @@ use application::repository::{
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::repository::{
-    BlobId, CheckedOut, CommitId, FileChange, IntegrityReport, LineCommit, RepositoryPath,
-    TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
+    BlobId, CheckedOut, CommitId, FileChange, IntegrityReport, LineCommit, ObjectId,
+    RepositoryPath, TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 use testkit::conformance::repository::{Names, RepositoryFixture, TreeChange, check_line};
 use testkit::fakes::{FakeRepositories, FakeRepository};
@@ -26,6 +26,8 @@ enum Fault {
     LinksAsFiles,
     NoLimit,
     MissingIsEmpty,
+    WholeLine,
+    AbsentIsSomething,
 }
 
 /// Repositories that break one rule.
@@ -82,6 +84,20 @@ impl SiteRepository for BrokenRepository {
         credentials: &impl RemoteCredentials,
     ) -> Result<Vec<(BranchName, Option<CommitId>)>, GitError> {
         self.inner.fetch(source, branches, credentials)
+    }
+    fn remote_heads(
+        &self,
+        source: &RepositorySource,
+        branches: &[BranchName],
+        credentials: &impl RemoteCredentials,
+    ) -> Result<Vec<(BranchName, Option<CommitId>)>, GitError> {
+        self.inner.remote_heads(source, branches, credentials)
+    }
+    fn unfinished(&self) -> bool {
+        self.inner.unfinished()
+    }
+    fn finish(&self) -> Result<(), GitError> {
+        self.inner.finish()
     }
     fn contains(&self, descendant: &CommitId, ancestor: &CommitId) -> Result<bool, GitError> {
         self.inner.contains(descendant, ancestor)
@@ -147,8 +163,9 @@ impl SiteRepository for BrokenRepository {
         self.inner.beginning(commit, path, most)
     }
 
-    fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {
-        match (self.inner.line(tip), self.fault) {
+    fn line(&self, tip: &CommitId, known: Option<&CommitId>) -> Result<Vec<LineCommit>, GitError> {
+        let known = known.filter(|_| !matches!(self.fault, Fault::WholeLine));
+        match (self.inner.line(tip, known), self.fault) {
             (Ok(mut line), Fault::NewestFirst) => {
                 line.reverse();
                 Ok(line)
@@ -175,6 +192,23 @@ impl SiteRepository for BrokenRepository {
             _ => {}
         }
         Ok(changes)
+    }
+
+    fn objects(
+        &self,
+        commit: &CommitId,
+        paths: &[RepositoryPath],
+    ) -> Result<Vec<Option<ObjectId>>, GitError> {
+        let ids = self.inner.objects(commit, paths);
+        ids.map(|mut ids| {
+            if matches!(self.fault, Fault::AbsentIsSomething) {
+                let nothing = ObjectId::from_bytes([0; 20]);
+                for id in &mut ids {
+                    id.get_or_insert_with(|| nothing.clone());
+                }
+            }
+            ids
+        })
     }
 
     fn read_blob(&self, blob: &BlobId, limit: u64) -> Result<Vec<u8>, TreeReadError> {
@@ -235,6 +269,7 @@ fn each_broken_rule_of_a_line_is_named() {
     let names = Names::new().unwrap();
     for (fault, rule) in [
         (Fault::NewestFirst, "oldest first"),
+        (Fault::WholeLine, "from a known one on"),
         (Fault::Unsorted, "sorted by path"),
         (
             Fault::NothingWithoutEarlier,
@@ -243,6 +278,7 @@ fn each_broken_rule_of_a_line_is_named() {
         (Fault::LinksAsFiles, "count links as absent"),
         (Fault::NoLimit, "refuse one larger than the limit"),
         (Fault::MissingIsEmpty, "report a missing object as damage"),
+        (Fault::AbsentIsSomething, "none for what is absent"),
     ] {
         let fake = Fake::new();
         let broken = Broken {

@@ -24,7 +24,6 @@ use domain::content::ContentKind;
 use domain::extension::Access;
 use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
 use domain::media::MediaType;
-use domain::repository::CommitId;
 use domain::serving_way::LoopbackAddress;
 use jiff::Timestamp;
 use serde_json::json;
@@ -383,14 +382,12 @@ fn loaded(sandbox: &Recording, packages: &[(&str, Package)]) -> LoadedExtensions
 pub fn heard(packages: &[(&str, Package)], requests: u64) -> (Record, Record) {
     let sandbox = Recording::default();
     let extensions = loaded(&sandbox, packages);
-    let commit = CommitId::parse(&"ab".repeat(20)).unwrap();
     let metrics = FakeMetrics::default();
     let bus = Arc::new(EventBus::new(
         sandbox,
         MemoryStates::default(),
         metrics,
         extensions,
-        commit,
         proposing("http://localhost:8080/", None).unwrap(),
     ));
     let item = FoundItem {

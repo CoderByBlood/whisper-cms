@@ -38,6 +38,7 @@ pub fn build(schema_version: u32) -> IndexBuild {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     }
 }
@@ -143,12 +144,7 @@ fn damage_to_any_file_is_reported_and_replaced() {
     built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
     let whole = snapshot(&index.open().unwrap()).unwrap();
     // These are locks, and hold nothing.
-    let unread = [
-        ".tantivy-meta.lock",
-        ".tantivy-writer.lock",
-        "rebuild.lock",
-        "sitemap.lock",
-    ];
+    let unread = [".tantivy-meta.lock", ".tantivy-writer.lock", "rebuild.lock"];
     let files: Vec<String> = names(scratch.path())
         .into_iter()
         .filter(|name| !unread.contains(&name.as_str()))
@@ -245,6 +241,27 @@ fn rebuilds_leave_no_old_files() {
     }
     built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
     assert_eq!(names(scratch.path()).len(), after_one);
+}
+
+/// The content of a former commit is there only while it is compared (specs/039-live-content-updates research R14).
+#[test]
+fn an_index_is_removed_with_its_folder() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("told");
+    let index = SiteIndex::new(folder.clone());
+    assert_eq!(index.remove(), Ok(()));
+    built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
+    assert!(index.open().is_ok());
+    assert_eq!(index.remove(), Ok(()));
+    assert!(!folder.exists());
+    assert_eq!(index.remove(), Ok(()));
+    built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
+    assert!(index.open().is_ok());
+    // Something else is in its place.
+    fs::write(scratch.path().join("file"), "").unwrap();
+    let index = SiteIndex::new(scratch.path().join("file"));
+    let error = index.remove().unwrap_err();
+    assert!(matches!(error, IndexError::Unwritable { .. }), "{error}");
 }
 
 /// `tantivy` would keep a list of its files. Which there are is read from the folder instead.

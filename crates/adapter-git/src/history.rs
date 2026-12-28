@@ -39,15 +39,21 @@ pub fn first_parents(
     Ok(line)
 }
 
-/// The commits of `tip`'s own line with their committer times, oldest first.
-pub fn line(repository: &gix::Repository, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {
+/// The commits of `tip`'s own line with their committer times, oldest first: from `known` on, if that is one.
+pub fn line(
+    repository: &gix::Repository,
+    tip: &CommitId,
+    known: Option<&CommitId>,
+) -> Result<Vec<LineCommit>, GitError> {
+    let known = known.map(object_id);
     let mut line = Vec::new();
     let mut next = Some(object_id(tip));
     while let Some(id) = next {
         let commit = repository.find_commit(id).map_err(damaged)?;
         let time = commit.time().map_err(damaged)?;
         line.push(LineCommit::new(commit_id(&id), time.seconds));
-        next = commit.parent_ids().next().map(gix::Id::detach);
+        let parent = commit.parent_ids().next().map(gix::Id::detach);
+        next = parent.filter(|_| known != Some(id));
     }
     line.reverse();
     Ok(line)
@@ -214,6 +220,31 @@ fn changed_path(path: &BString) -> ChangedPath {
 /// The file that records the verified commits.
 fn verified_file(clone: &GixRepository) -> PathBuf {
     clone.repository.git_dir().join("whisper").join("verified")
+}
+
+/// The file that is there until the branches of the remote were brought into a new clone.
+fn unfinished_file(clone: &GixRepository) -> PathBuf {
+    clone.repository.git_dir().join("whisper").join("new")
+}
+
+/// Notes that `clone` is new.
+pub fn begin(clone: &GixRepository) -> Result<(), GitError> {
+    crate::working_copy::write_text(&unfinished_file(clone), "")
+}
+
+/// Whether it still is.
+pub fn unfinished(clone: &GixRepository) -> bool {
+    unfinished_file(clone).exists()
+}
+
+/// Notes that it is not any more.
+pub fn finish(clone: &GixRepository) -> Result<(), GitError> {
+    let path = unfinished_file(clone);
+    if unfinished(clone) {
+        fs::remove_file(&path).map_err(io_error(&path))
+    } else {
+        Ok(())
+    }
 }
 
 /// The record of verified commits: a line `<branch> <commit>` for each branch.

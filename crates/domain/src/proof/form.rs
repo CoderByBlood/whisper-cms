@@ -49,6 +49,8 @@ impl fmt::Display for SecretLabel {
 pub enum Form {
     /// GitHub: `X-Hub-Signature-256`.
     Github,
+    /// Forgejo: `X-Forgejo-Signature`.
+    Forgejo,
     /// Stripe: `Stripe-Signature`, with a time.
     Stripe,
     /// Shopify: `X-Shopify-Hmac-Sha256`, or `Shopify-Hmac-Sha256`.
@@ -62,8 +64,9 @@ pub enum Form {
 
 impl Form {
     /// Every form there is.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Github,
+        Self::Forgejo,
         Self::Stripe,
         Self::Shopify,
         Self::Slack,
@@ -75,6 +78,7 @@ impl Form {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Github => "github",
+            Self::Forgejo => "forgejo",
             Self::Stripe => "stripe",
             Self::Shopify => "shopify",
             Self::Slack => "slack",

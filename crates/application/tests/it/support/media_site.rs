@@ -3,18 +3,20 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use application::configuration::{Position, ReadError};
 use application::content::{
-    CheckedContent, ContentEntry, ContentFiles, Formats, SiteRules, check_content, split,
+    CheckedContent, ContentEntry, ContentFiles, Formats, FrontMatterFormat, SiteRules,
+    check_changed, split,
 };
 use application::markup::{
     ContentMarkup, Excess, FoundPicture, MarkupReport, MarkupRules, Rendered, Source,
 };
 use application::media::PictureReader;
 use application::repository::Beginning;
+use domain::content::{ContentId, ContentItem};
 use domain::media::{Library, PictureSize};
 use testkit::fakes::{FakeContentFiles, FakeFrontMatter, FakeMarkup, FakeMetrics};
 
@@ -113,6 +115,10 @@ impl Site {
                     let root = document(parts.front_matter).unwrap();
                     front_matter.register(parts.format, parts.front_matter, root);
                 }
+                if path.starts_with("content/taxonomies/") {
+                    let root = document(text).unwrap();
+                    front_matter.register(FrontMatterFormat::Toml, text, root);
+                }
                 all.with_file(&Path::new(abs("/site")).join(path), *text)
             });
         Self::of(all, front_matter)
@@ -170,15 +176,35 @@ impl Site {
 
     /// What the check finds.
     pub fn check(&self) -> CheckedContent {
-        self.checked(&FakeMarkup)
+        self.checked(&FakeMarkup, &BTreeMap::new())
+    }
+
+    /// What the check finds that does not read the files of the `known` items.
+    pub fn check_knowing(&self, known: &BTreeMap<ContentId, ContentItem>) -> CheckedContent {
+        self.checked(&FakeMarkup, known)
+    }
+
+    /// The files below `content/` that were read, in the order of their paths.
+    pub fn contents_read(&self) -> BTreeSet<String> {
+        let reads = self.files.files.reads();
+        let below = reads
+            .iter()
+            .filter_map(|one| one.strip_prefix(abs("/site/content")).ok());
+        below
+            .map(|one| one.display().to_string().replace('\\', "/"))
+            .collect()
     }
 
     /// The same, with a decorative picture alone in a link in each body.
     pub fn check_with_a_picture_alone(&self) -> CheckedContent {
-        self.checked(&Alone)
+        self.checked(&Alone, &BTreeMap::new())
     }
 
-    fn checked(&self, markup: &(impl ContentMarkup + PictureReader)) -> CheckedContent {
+    fn checked(
+        &self,
+        markup: &(impl ContentMarkup + PictureReader),
+        known: &BTreeMap<ContentId, ContentItem>,
+    ) -> CheckedContent {
         let fields =
             "[types.recipes]\nname = \"Recipes\"\n[fields.recipes.photo]\ntype = \"media\"\n";
         let sources = { self.sources.iter() }
@@ -190,13 +216,14 @@ impl Site {
             markup,
         };
         let top = Path::new(abs("/site"));
-        check_content(
+        check_changed(
             &self.files,
             formats,
             &FakeMetrics::default(),
             top,
             SiteRules::of(&site).with_library(&library),
             None,
+            known,
         )
     }
 }

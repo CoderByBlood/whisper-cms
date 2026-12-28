@@ -20,6 +20,7 @@ use gix::bstr::{BString, ByteSlice};
 use gix::index::entry::Mode;
 
 use crate::branches::{checked_out, object_id};
+use crate::references::open;
 use crate::{GixRepository, damaged, io_error};
 
 /// A tracked path's blob and mode.
@@ -195,20 +196,87 @@ pub fn update(clone: &GixRepository) -> Result<WorkingCopyUpdate, GitError> {
     })
 }
 
+/// Waits until no other program changes the working copy, such as `whisper pull` beside a running server, and keeps
+/// others from it until the file is closed.
+fn alone(clone: &GixRepository) -> Result<fs::File, GitError> {
+    let path = record(clone).with_extension("lock");
+    path.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| open(&path))
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(io_error(&path))
+}
+
 /// Moves the working copy to `target`.
 fn update_to(clone: &GixRepository, target: CommitId) -> Result<WorkingCopyUpdate, GitError> {
+    // Nobody waits or writes when there is nothing to do.
+    if planned(clone, &target)?.is_none() {
+        return Ok(WorkingCopyUpdate::Unchanged);
+    }
+    alone(clone).and_then(|_alone| {
+        // Whoever was first may have done it.
+        planned(clone, &target).and_then(|plan| {
+            plan.map_or(Ok(WorkingCopyUpdate::Unchanged), |plan| {
+                carry_out(clone, target, plan)
+            })
+        })
+    })
+}
+
+/// What an update has to do.
+struct Plan {
+    /// Whether an earlier one was interrupted.
+    interrupted: bool,
+    /// What the working copy has.
+    before: Entries,
+    /// What it is to have.
+    after: Entries,
+    /// The same, as the index is written.
+    index: gix::index::File,
+}
+
+/// Forgets which commit the working copy holds if that is `commit`, to which the checked-out branch is about to be
+/// moved. Until the next update nothing then says that the working copy is as it should be.
+pub fn forget(clone: &GixRepository, commit: &CommitId) -> Result<(), GitError> {
+    let path = held(clone);
+    let known = read_commit(&path).filter(|known| known == commit);
+    known.map_or(Ok(()), |_| fs::remove_file(&path).map_err(io_error(&path)))
+}
+
+/// What is to be done until the working copy has `target`; `None` if it was already brought to it. If it is different by
+/// now, somebody else is changing it: Git, for one, writes the files and its index before it moves the branch.
+fn planned(clone: &GixRepository, target: &CommitId) -> Result<Option<Plan>, GitError> {
     let repository = &clone.repository;
     let interrupted = unfinished(clone).is_some();
+    if !interrupted && read_commit(&held(clone)).as_ref() == Some(target) {
+        return Ok(None);
+    }
     let old = repository.index_or_empty().map_err(damaged)?;
-    let new = repository
-        .find_commit(object_id(&target))
+    let index = repository
+        .find_commit(object_id(target))
         .and_then(|commit| commit.tree_id())
         .map_err(damaged)
         .and_then(|tree| repository.index_from_tree(&tree).map_err(damaged))?;
-    let (before, after) = (entries(&old), entries(&new));
-    if !interrupted && before == after && read_commit(&held(clone)).as_ref() == Some(&target) {
-        return Ok(WorkingCopyUpdate::Unchanged);
-    }
+    Ok(Some(Plan {
+        interrupted,
+        before: entries(&old),
+        after: entries(&index),
+        index,
+    }))
+}
+
+/// Moves the working copy to `target`, as `plan` says.
+fn carry_out(
+    clone: &GixRepository,
+    target: CommitId,
+    plan: Plan,
+) -> Result<WorkingCopyUpdate, GitError> {
+    let Plan {
+        interrupted,
+        before,
+        after,
+        index,
+    } = plan;
     let (changed, missing) = differences(clone, &before);
     if !interrupted && (!changed.is_empty() || !missing.is_empty()) {
         let mut paths: Vec<String> = changed.into_iter().chain(missing).collect();
@@ -233,7 +301,7 @@ fn update_to(clone: &GixRepository, target: CommitId) -> Result<WorkingCopyUpdat
             written += 1;
         }
     }
-    write_index(repository, &new)
+    write_index(&clone.repository, &index)
         .and_then(|()| write_text(&held(clone), target.as_str()))
         .and_then(|()| fs::remove_file(record(clone)).map_err(io_error(&record(clone))))
         .map(|()| {

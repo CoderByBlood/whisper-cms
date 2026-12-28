@@ -17,8 +17,8 @@ use domain::configuration::{
     BranchName, EnvironmentName, Environments, InvalidValue, RepositorySource,
 };
 use domain::repository::{
-    CheckedOut, CommitId, EntryKind, FileChange, IntegrityProblem, RepositoryPath, TreeEntry,
-    UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
+    CheckedOut, CommitId, EntryKind, FileChange, IntegrityProblem, ObjectId, RepositoryPath,
+    TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 
 use super::verdict;
@@ -283,6 +283,32 @@ impl<F: RepositoryFixture> Session<'_, F> {
             .and_then(|clone| clone.fetch(&self.source, branches, &self.credentials).ok())
     }
 
+    fn remote_heads(&self, branches: &[BranchName]) -> Option<Vec<(BranchName, Option<CommitId>)>> {
+        let clone = self.clone.as_ref();
+        clone.and_then(|clone| {
+            { clone.remote_heads(&self.source, branches, &self.credentials) }.ok()
+        })
+    }
+
+    /// Whether the clone is unfinished, as it is and opened again.
+    fn unfinished(&self) -> [bool; 2] {
+        let opened = self.fixture.repositories().open(&self.destination);
+        let opened = opened.ok().flatten();
+        [self.clone.as_ref(), opened.as_ref()]
+            .map(|one| one.is_some_and(SiteRepository::unfinished))
+    }
+
+    /// Finishes the clone, twice, as nobody has to know whether it is.
+    fn finish(&self) -> bool {
+        let clone = self.clone.as_ref();
+        clone.is_some_and(|clone| clone.finish().is_ok() && clone.finish().is_ok())
+    }
+
+    fn holds(&self, commit: Option<&CommitId>) -> Option<bool> {
+        let clone = self.clone.as_ref().zip(commit);
+        clone.and_then(|(clone, commit)| clone.holds(commit).ok())
+    }
+
     fn contains(&self, descendant: Option<&CommitId>, ancestor: Option<&CommitId>) -> Option<bool> {
         self.clone
             .as_ref()
@@ -417,12 +443,17 @@ pub fn check_repository(fixture: &impl RepositoryFixture, names: &Names) -> Resu
     session.start(c1.as_ref());
     let c2 = fixture.commit(main, &[("content/b.md", b"b\n")]).ok();
     let s1 = fixture.commit(staging, &[("content/s.md", b"s\n")]).ok();
-    let fetched = session.fetch(&[main.clone(), staging.clone(), names.absent.clone()])
-        == Some(vec![
-            (main.clone(), c2.clone()),
-            (staging.clone(), s1.clone()),
-            (names.absent.clone(), None),
-        ]);
+    let new = session.unfinished() == [true, true];
+    let three = [main.clone(), staging.clone(), names.absent.clone()];
+    let heads = Some(vec![
+        (main.clone(), c2.clone()),
+        (staging.clone(), s1.clone()),
+        (names.absent.clone(), None),
+    ]);
+    let asked = session.remote_heads(&three) == heads
+        && session.holds(c2.as_ref()) == Some(false)
+        && session.holds(s1.as_ref()) == Some(false);
+    let fetched = session.fetch(&three) == heads && session.holds(c2.as_ref()) == Some(true);
     let fetch_moves_nothing = session.head(main) == c1 && session.head(staging).is_none();
     let ancestry = session.contains(c2.as_ref(), c1.as_ref()) == Some(true)
         && session.contains(c1.as_ref(), c2.as_ref()) == Some(false)
@@ -447,8 +478,16 @@ pub fn check_repository(fixture: &impl RepositoryFixture, names: &Names) -> Resu
         "SiteRepository",
         [
             (
+                new && session.finish() && session.unfinished() == [false, false],
+                "a clone must be unfinished, also when it is opened again, until it is finished",
+            ),
+            (
+                asked,
+                "asking for the remote's commits must return what a fetch does, and get none of them",
+            ),
+            (
                 fetched,
-                "fetch must return each branch's remote commit, and none for a branch the remote \
+                "fetch must get and return each branch's remote commit, and none for a branch the remote \
                  lacks",
             ),
             (fetch_moves_nothing, "fetch must not move local branches"),
@@ -839,14 +878,14 @@ pub fn check_line(fixture: &impl RepositoryFixture, names: &Names) -> Result<(),
         .clone
         .as_ref()
         .zip(all.as_deref().and_then(|all| all.as_array()))
-        .map_or([false; 6], line_checks);
+        .map_or([false; 7], line_checks);
     verdict(
         "SiteRepository",
         [
             (
                 checks[0],
                 "line must give the first parents of a commit, oldest first, with their \
-                 committer times",
+                 committer times, from a known one on",
             ),
             (
                 checks[1],
@@ -867,7 +906,12 @@ pub fn check_line(fixture: &impl RepositoryFixture, names: &Names) -> Result<(),
             ),
             (
                 checks[5],
-                "line, changed_files, and read_blob must report a missing object as damage",
+                "line, changed_files, objects, and read_blob must report a missing object as damage",
+            ),
+            (
+                checks[6],
+                "objects must give the same id for what is equal and another for what is not, and none for \
+                 what is absent",
             ),
         ],
     )
@@ -877,20 +921,25 @@ pub fn check_line(fixture: &impl RepositoryFixture, names: &Names) -> Result<(),
 /// merge.
 fn line_checks<R: SiteRepository>(
     (clone, [c1, c2, s1, c3, merge]): (&R, &[CommitId; 5]),
-) -> [bool; 6] {
-    let times = |tip: &CommitId| {
-        clone.line(tip).map_or_default(|line| {
+) -> [bool; 7] {
+    let since = |tip: &CommitId, known: Option<&CommitId>| {
+        clone.line(tip, known).map_or_default(|line| {
             line.into_iter()
                 .map(|commit| (commit.id, commit.time.as_second()))
                 .collect::<Vec<_>>()
         })
     };
+    let times = |tip: &CommitId| since(tip, None);
+    let known = since(merge, Some(c2)) == times(merge).get(1..).unwrap_or_default()
+        && since(merge, Some(merge)) == times(merge).get(3..).unwrap_or_default()
+        && since(merge, Some(s1)) == times(merge);
     let mut merged = times(merge);
     let last = merged.pop().map(|(id, _)| id);
     let line = merged == [(c1.clone(), 1_000), (c2.clone(), 500), (c3.clone(), 3_000)]
         && last.as_ref() == Some(merge)
         && times(s1) == [(c1.clone(), 1_000), (c2.clone(), 500), (s1.clone(), 2_000)]
-        && times(c1) == [(c1.clone(), 1_000)];
+        && times(c1) == [(c1.clone(), 1_000)]
+        && known;
     // Each change as its path, whether the file was there, and whether it is.
     let changed = |commit: &CommitId, before: Option<&CommitId>, under: &[&str]| {
         let under: Vec<RepositoryPath> = under.iter().filter_map(|text| path(text)).collect();
@@ -941,7 +990,7 @@ fn line_checks<R: SiteRepository>(
         && blobs.get(2).is_some_and(Option::is_some)
         && blobs.get(2) == blobs.get(5);
     let gone = CommitId::from_bytes([7; 20]);
-    let damage = matches!(clone.line(&gone), Err(GitError::Damaged { .. }))
+    let damage = matches!(clone.line(&gone, None), Err(GitError::Damaged { .. }))
         && matches!(
             clone.read_blob(&domain::repository::BlobId::from_bytes([7; 20]), 100),
             Err(TreeReadError::Git(GitError::Damaged { .. }))
@@ -954,7 +1003,53 @@ fn line_checks<R: SiteRepository>(
                     Err(GitError::Damaged { .. })
                 )
             });
-    [line, differing, every, links, bytes, damage]
+    let damage = damage
+        && matches!(
+            clone.objects(&gone, &paths(&["content"])),
+            Err(GitError::Damaged { .. })
+        );
+    [
+        line,
+        differing,
+        every,
+        links,
+        bytes,
+        damage,
+        identifies(clone, [c1, c2, c3]),
+    ]
+}
+
+/// The paths that `texts` write.
+fn paths(texts: &[&str]) -> Vec<RepositoryPath> {
+    texts.iter().filter_map(|text| path(text)).collect()
+}
+
+/// Whether the ids of files and folders are the same in two commits just when these have the same there.
+fn identifies(clone: &impl SiteRepository, [c1, c2, c3]: [&CommitId; 3]) -> bool {
+    let asked = [
+        "taxonomies",
+        "content",
+        "site.toml",
+        "content/deep",
+        "policy",
+        "content/a.md",
+    ];
+    let ids = |commit: &CommitId| {
+        let ids = clone.objects(commit, &paths(&asked));
+        ids.unwrap_or_default()
+    };
+    let (first, second, third) = (ids(c1), ids(c2), ids(c3));
+    let same = |one: &[Option<ObjectId>], other: &[Option<ObjectId>]| {
+        let both = one.iter().zip(other);
+        both.map(|(one, other)| one == other).collect::<Vec<_>>()
+    };
+    let there = |ids: &[Option<ObjectId>]| ids.iter().map(Option::is_some).collect::<Vec<_>>();
+    let known = [true, true, true, true, false, true];
+    [&first, &second, &third]
+        .iter()
+        .all(|ids| there(ids) == known)
+        && same(&first, &second) == [true, false, false, false, true, false]
+        && same(&second, &third) == [true, false, true, true, true, true]
 }
 
 /// Checks `uncommitted` on a clone of the fixture's source: a fresh clone has no changes; edited

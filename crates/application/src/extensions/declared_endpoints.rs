@@ -55,7 +55,7 @@ pub const ENDPOINTS_SCHEMA: &[Field] = &[
         kind: FieldKind::String,
         required: false,
         default: None,
-        summary: "How the service signs: `github`, `stripe`, `shopify`, `slack`, or `standard-webhooks`; `POST` only.",
+        summary: "How the service signs: `github`, `forgejo`, `stripe`, `shopify`, `slack`, or `standard-webhooks`; `POST` only.",
     },
     Field {
         name: "proof.token",

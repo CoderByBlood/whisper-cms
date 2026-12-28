@@ -796,6 +796,9 @@ fn server_table(text: &mut String, server: &ServerSettings) {
     optional(text, "server.http_listen", http, "\"0.0.0.0:80\"");
     let hosts = list(server.additional_hosts.iter().map(HostName::as_str));
     setting(text, SETTINGS_SCHEMA, "server.additional_hosts", &hosts);
+    heading(text, "server.notices", server.notices.is_some());
+    let from = server.notices.map(|from| quote(from.as_str()));
+    optional(text, "server.notices.from", from, "\"github\"");
     certificate_tables(text, server.certificate.as_ref());
 }
 

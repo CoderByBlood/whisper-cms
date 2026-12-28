@@ -295,7 +295,7 @@ A plugin knows the crawlers that collect texts for AI and keeps them out.
 **When the sitemap is written**
 
 - **FR-030**: The sitemap MUST be written when something changes that it depends on: content, configuration, extensions and their settings, or what visitors see at the moment. It MUST NOT be written, and no extension MUST be asked, because of a request or of a restart without a change. The former sitemap MUST NOT be sent once content, configuration, or extensions have changed.
-- **FR-031**: The finished files MUST be stored in the content index, and MUST NOT be kept in memory. They can be made again at any time, like the rest of the index. Writing them MUST NOT delay the start of the server or the pages of visitors.
+- **FR-031**: The finished files MUST be stored beside the content index, in one of their own (changed by feature 39), and MUST NOT be kept in memory. They can be made again at any time, like the rest of the index. Writing them MUST NOT delay the start of the server or the pages of visitors.
 
 **Published content for plugins**
 

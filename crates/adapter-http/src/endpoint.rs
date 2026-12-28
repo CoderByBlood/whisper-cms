@@ -1,9 +1,8 @@
 //! Answering a request to an endpoint of a plugin: its proof, its message, a place for its handler, and
 //! the answer (specs/027-plugin-endpoints contracts/http.md, research R5, R6, R8, and R11).
 
-use std::collections::HashMap;
 use std::num::NonZero;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::thread::available_parallelism;
 use std::time::{Duration, Instant};
 
@@ -11,7 +10,7 @@ use application::extensions::{
     Applied, EndpointAsked, EndpointOutcome, Need, RequestFacts, RequestPhases,
 };
 use application::proposals::Made;
-use application::serving::Answers;
+use application::serving::{Answers as _, Current};
 use application::telemetry::catalogue::{
     ENDPOINT_DURATION, ENDPOINT_MESSAGES_HELD, ENDPOINT_REQUESTS, ENDPOINT_UNPROVEN,
 };
@@ -21,7 +20,7 @@ use domain::extension::Digest;
 use domain::policy::ExtensionId;
 use domain::proof::{Proven, Unproven};
 use hyper::body::{Body, Bytes, Incoming};
-use hyper::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue};
+use hyper::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
 use jiff::Timestamp;
 use tokio::task::spawn_blocking;
@@ -34,18 +33,16 @@ use crate::message::{Messages, NotTaken};
 use crate::pages::{self, Page};
 use crate::places::{HandlerPlaces, TakenPlace};
 use crate::range::names;
-use crate::respond::{Answered, Asks, Outcome, PANICKED, Site, asked, facts, show};
+use crate::respond::{Answered, Asks, FileOf, Outcome, PANICKED, Site, asked, facts, named, show};
+use crate::said::Said;
 use crate::server::Limits;
 use crate::stream::Content;
 
-/// How long the same reason of a refusal is not said again.
-const QUIET: Duration = Duration::from_mins(1);
-
 /// How many handlers of endpoints run at the same moment, unless a server is told otherwise: half as
 /// many as the machine can do things at once, so that callers leave room for those who read pages.
-pub(crate) fn places() -> usize {
+pub(crate) fn places() -> u16 {
     let half = available_parallelism().map_or(1, NonZero::get) / 2;
-    half.clamp(1, 8)
+    u16::try_from(half).map_or(8, |half| half.clamp(1, 8))
 }
 
 /// What the endpoints of a server share.
@@ -54,9 +51,8 @@ pub(crate) struct Endpoints {
     message_time: Duration,
     places: HandlerPlaces,
     wait: Duration,
-    /// When a reason was last said of an endpoint. It cannot grow beyond the endpoints there are.
-    /// Interior mutability: requests on every thread are refused.
-    said: Mutex<HashMap<(ExtensionId, EndpointName, Unproven), Instant>>,
+    /// The reasons that were said of an endpoint.
+    said: Said<(ExtensionId, EndpointName, Unproven)>,
 }
 
 impl Endpoints {
@@ -64,24 +60,10 @@ impl Endpoints {
         Self {
             messages: Arc::new(Messages::new(limits.messages, limits.visitor_messages)),
             message_time: limits.message_time,
-            places: HandlerPlaces::new(limits.endpoint_places),
+            places: HandlerPlaces::new(usize::from(limits.endpoint_places)),
             wait: limits.endpoint_wait,
-            said: Mutex::default(),
+            said: Said::default(),
         }
-    }
-
-    /// Whether to say now that a request to the endpoint that was `found` was refused for `reason`.
-    fn says(&self, found: &Found<'_>, reason: Unproven) -> bool {
-        let key = (found.plugin.clone(), found.name.clone(), reason);
-        let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = Instant::now();
-        let quiet = said
-            .get(&key)
-            .is_some_and(|then| now.duration_since(*then) < QUIET);
-        if !quiet {
-            said.insert(key, now);
-        }
-        !quiet
     }
 }
 
@@ -222,9 +204,9 @@ pub(crate) async fn answer<A, P, C, M>(
     site: &Arc<Site<A, P, C, M>>,
     asks: Asks,
     call: Call<'_>,
-) -> Answered<A::File, P::State>
+) -> Answered<FileOf<A>, P::State>
 where
-    A: Answers,
+    A: Current,
     P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
@@ -275,7 +257,7 @@ async fn serve<A, P, C, M>(
     share: Option<&Share>,
 ) -> Served<P::State>
 where
-    A: Answers,
+    A: Current,
     P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
@@ -295,7 +277,7 @@ where
     }
     // What can be judged without the message is judged before any of it is read.
     let pending = key
-        .map(|key| key.begin(&pairs(&asks.headers), moment))
+        .map(|key| key.begin(&named(&asks.headers), moment))
         .transpose();
     let pending = match pending {
         Ok(pending) => pending,
@@ -363,14 +345,6 @@ where
     }
 }
 
-/// `headers` by their names.
-fn pairs(headers: &HeaderMap) -> Vec<(&str, &[u8])> {
-    let pairs = headers.iter();
-    pairs
-        .map(|(name, value)| (name.as_str(), value.as_bytes()))
-        .collect()
-}
-
 /// The answer to a request to what was `found` that has no right proof, for this `reason`. Its
 /// connection is always closed, so that all are the same.
 fn unproven<A, P, C, M: Metrics, S>(
@@ -380,7 +354,8 @@ fn unproven<A, P, C, M: Metrics, S>(
 ) -> Served<S> {
     let label = Label::new("reason", reason.as_str());
     site.metrics.add(&ENDPOINT_UNPROVEN, 1, &[label]);
-    if site.endpoints.says(found, reason) {
+    let what = (found.plugin.clone(), found.name.clone(), reason);
+    if site.endpoints.said.says(what) {
         tracing::warn!(
             plugin = %found.plugin,
             endpoint = %found.name,
@@ -402,7 +377,7 @@ struct Kind {
 }
 
 /// Runs the phases of `request`, which came at `moment`, in which the handler is `asked`. Blocks.
-fn run<A: Answers, P: RequestPhases, C, M>(
+fn run<A: Current, P: RequestPhases, C, M>(
     site: &Site<A, P, C, M>,
     wanted: &Admitted,
     (request, moment): (RequestFacts, Timestamp),
@@ -417,7 +392,8 @@ fn run<A: Answers, P: RequestPhases, C, M>(
     };
     let observed = phases.observe(None, || (told, None));
     // Only pages can be elsewhere.
-    let reading = site.answers.reading(None, moment);
+    let now = site.answers.now();
+    let reading = now.reading(None, moment);
     let (proposed, _) = phases.propose(observed, &reading);
     let make = |outcome| match outcome {
         EndpointOutcome::Answered(answer) => of_plugin(answer, wanted, kind),

@@ -386,3 +386,109 @@ fn a_damaged_index_or_missing_objects_stop_the_update() {
         );
     }
 }
+
+/// A server and `whisper pull` can do this at the same time (specs/039-live-content-updates).
+#[test]
+fn two_programs_do_not_update_it_at_the_same_time() {
+    let fixture = GitFixture::default();
+    let texts: Vec<(String, Vec<u8>)> = (0..200)
+        .map(|number| (format!("folder/{number}.md"), vec![b'a'; number]))
+        .collect();
+    let files: Vec<(&str, &[u8])> = { texts.iter() }
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    let _ = fixture.commit(&main(), &[("old.md", b"old\n")]).unwrap();
+    let (_, _, after) = advanced(&fixture, &files);
+    let path = fixture.destination("clone");
+    let updates = std::thread::scope(|scope| {
+        let update = || {
+            let clone = fixture.repositories.open(&path).unwrap().unwrap();
+            clone.update_working_copy().unwrap()
+        };
+        let all: Vec<_> = (0..4).map(|_| scope.spawn(update)).collect();
+        let all = all.into_iter().map(|one| one.join().unwrap());
+        all.collect::<Vec<_>>()
+    });
+    let did = |update: &WorkingCopyUpdate| matches!(update, WorkingCopyUpdate::Updated { to, .. } if *to == after);
+    assert_eq!(
+        updates.iter().filter(|update| did(update)).count(),
+        1,
+        "{updates:?}"
+    );
+    let rest = { updates.iter() }.filter(|update| **update == WorkingCopyUpdate::Unchanged);
+    assert_eq!(rest.count(), 3, "{updates:?}");
+    assert_eq!(status(&fixture, &path), "");
+}
+
+#[test]
+fn what_keeps_others_away_can_fail() {
+    let fixture = GitFixture::default();
+    let _ = fixture.commit(&main(), &[("old.md", b"old\n")]).unwrap();
+    let (clone, _, _) = advanced(&fixture, &[("new.md", b"new\n")]);
+    let lock = fixture
+        .destination("clone")
+        .join(".git/whisper/checkout.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    let error = clone.update_working_copy().unwrap_err();
+    assert!(
+        matches!(&error, GitError::Io { path, .. } if *path == lock),
+        "{error:?}"
+    );
+}
+
+/// Git writes the files and its index before it moves the branch, so a server that looks in between finds a branch that
+/// is behind them (specs/039-live-content-updates FR-001).
+#[test]
+fn a_pull_by_git_that_is_not_finished_is_left_alone() {
+    let fixture = GitFixture::default();
+    let _ = fixture.commit(&main(), &[("a.md", b"one\n")]).unwrap();
+    let (clone, _, _) = advanced(&fixture, &[("a.md", b"two\n")]);
+    let _ = clone.update_working_copy().unwrap();
+    let next = fixture.commit(&main(), &[("a.md", b"three\n")]).unwrap();
+    let _ = clone
+        .fetch(&fixture.source(), &[main()], &FakeCredentials::default())
+        .unwrap();
+    let path = fixture.destination("clone");
+    let git = |arguments: &[&str]| fixture.git.run(&path, arguments).unwrap();
+    git(&["update-index", "-q", "--refresh"]);
+    git(&["read-tree", "-m", "-u", "HEAD", next.as_str()]);
+    assert_eq!(
+        clone.update_working_copy(),
+        Ok(WorkingCopyUpdate::Unchanged)
+    );
+    assert_eq!(fs::read(path.join("a.md")).unwrap(), b"three\n");
+    git(&["update-ref", "refs/heads/main", next.as_str()]);
+    assert_eq!(status(&fixture, &path), "");
+    let clone = fixture.repositories.open(&path).unwrap().unwrap();
+    assert!(clone.update_working_copy().is_ok());
+    assert_eq!(status(&fixture, &path), "");
+}
+
+/// A branch that goes back to what the working copy had before somebody else changed it takes the working copy along.
+#[test]
+fn a_branch_that_is_moved_back_takes_the_working_copy_along() {
+    let fixture = GitFixture::default();
+    let _ = fixture.commit(&main(), &[("a.md", b"one\n")]).unwrap();
+    let (clone, _, good) = advanced(&fixture, &[("a.md", b"two\n")]);
+    let _ = clone.update_working_copy().unwrap();
+    let bad = fixture.commit(&main(), &[("a.md", b"bad\n")]).unwrap();
+    let _ = clone
+        .fetch(&fixture.source(), &[main()], &FakeCredentials::default())
+        .unwrap();
+    let path = fixture.destination("clone");
+    let _ = fixture
+        .git
+        .run(&path, &["reset", "--quiet", "--hard", bad.as_str()])
+        .unwrap();
+    clone
+        .move_branches(&[BranchMove {
+            branch: main(),
+            from: Some(bad),
+            to: good,
+        }])
+        .unwrap();
+    assert!(clone.update_working_copy().is_ok());
+    assert_eq!(fs::read(path.join("a.md")).unwrap(), b"two\n");
+    assert_eq!(status(&fixture, &path), "");
+}

@@ -1,7 +1,7 @@
 //! The `RenderedItems` conformance suite against its fake, and against implementations that break
 //! each rule, which the suite must reject (specs/018-server-runtime contracts/library-api.md).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use application::serving::{Kept, KeptPrepared, Prepared, RenderedItems, Validity};
@@ -32,12 +32,15 @@ enum Rule {
     PreparesAgain,
     KeepsBrokenMenus,
     PreparesTogether,
+    KeepsWhatChanged,
+    StartsEmpty,
+    SharesWithTheNext,
 }
 
 /// Breaks one rule on purpose.
 struct Broken {
     rule: Rule,
-    kept: Mutex<BTreeMap<ContentId, Kept>>,
+    kept: Arc<Mutex<BTreeMap<ContentId, Kept>>>,
     failed: Mutex<Vec<ContentId>>,
     counts: FakeRenderedItems,
 }
@@ -46,7 +49,7 @@ impl Broken {
     fn new(rule: Rule) -> Self {
         Self {
             rule,
-            kept: Mutex::default(),
+            kept: Arc::default(),
             failed: Mutex::default(),
             counts: FakeRenderedItems::new(LIMIT),
         }
@@ -152,6 +155,25 @@ impl RenderedItems for Broken {
             _ => self.counts.get_or_prepare(moment, make),
         }
     }
+
+    fn without(&self, changed: &BTreeSet<ContentId>) -> Self {
+        let mut next = Self::new(self.rule);
+        let mut stays = { self.kept.lock() }
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match self.rule {
+            Rule::KeepsWhatChanged => {}
+            Rule::StartsEmpty => stays.clear(),
+            _ => stays.retain(|id, _| !changed.contains(id)),
+        }
+        if self.rule == Rule::SharesWithTheNext {
+            *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = stays;
+            next.kept = Arc::clone(&self.kept);
+        } else {
+            next.kept = Arc::new(Mutex::new(stays));
+        }
+        next
+    }
 }
 
 #[test]
@@ -173,6 +195,9 @@ fn an_implementation_breaking_any_rule_fails_with_a_message() {
             "menus must be made by the next call",
         ),
         (Rule::PreparesTogether, "make the menus once"),
+        (Rule::KeepsWhatChanged, "with the content of the others"),
+        (Rule::StartsEmpty, "with the content of the others"),
+        (Rule::SharesWithTheNext, "put into the other afterwards"),
     ] {
         let found = check(&Broken::new(rule)).err().unwrap_or_default();
         assert!(found.contains(message), "{rule:?}: {found}");

@@ -87,7 +87,8 @@ type Failed = (ExtensionId, String);
 
 /// Asks `filters` about the sitemap of `site`, of what visitors see in `index` at `at`. When one fails, all
 /// others are asked again without it, so that the sitemap has all of its decisions or none. One for which a
-/// question about several entries is too much has not failed yet: it is asked about fewer.
+/// question about several entries is too much has not failed yet: it is asked about fewer. `None` as soon as this is not
+/// `wanted` any more, which is looked at before each question.
 ///
 /// # Errors
 ///
@@ -96,7 +97,8 @@ pub fn decide<I: ContentIndex, F: SitemapFilters>(
     (index, site): (&I, &SiteConfiguration),
     filters: &F,
     at: Timestamp,
-) -> Result<Decisions, IndexError> {
+    wanted: &impl Fn() -> bool,
+) -> Result<Option<Decisions>, IndexError> {
     let mut without: Vec<Failed> = Vec::new();
     loop {
         let asked = |event| {
@@ -114,26 +116,30 @@ pub fn decide<I: ContentIndex, F: SitemapFilters>(
             position: 0,
             decisions: Decisions::default(),
             failed: None,
+            wanted,
         };
         deciding.gather(&asked(EventName::SitemapAdditions))?;
         deciding.filter(Pass::new(Visitors::new(index, at), site))?;
         let Deciding {
             decisions, failed, ..
         } = deciding;
+        if !wanted() {
+            return Ok(None);
+        }
         match failed {
             Some(failed) => without.push(failed),
             None => {
-                return Ok(Decisions {
+                return Ok(Some(Decisions {
                     without,
                     ..decisions
-                });
+                }));
             }
         }
     }
 }
 
 /// Asking the extensions that have not failed yet.
-struct Deciding<'a, F> {
+struct Deciding<'a, F, G> {
     filters: &'a F,
     at: Timestamp,
     origin: String,
@@ -148,9 +154,11 @@ struct Deciding<'a, F> {
     decisions: Decisions,
     /// The first that fails. Nobody is asked any more then.
     failed: Option<Failed>,
+    /// Whether what is decided is still of use. Nobody is asked any more if not.
+    wanted: &'a G,
 }
 
-impl<F: SitemapFilters> Deciding<'_, F> {
+impl<F: SitemapFilters, G: Fn() -> bool> Deciding<'_, F, G> {
     /// The part of the entries that the next question is about, when one was too much: with 20 it is about 5 then,
     /// and about a single one after that, long before an extension is put in quarantine.
     const FEWER: usize = 4;
@@ -160,7 +168,7 @@ impl<F: SitemapFilters> Deciding<'_, F> {
         let mut known = BTreeSet::new();
         for extension in extensions {
             let mut decided = Decided::default();
-            for number in 0.. {
+            for number in (0..).take_while(|_| (self.wanted)()) {
                 let event = Event::additions(number);
                 let answer = self.filters.ask(extension, &event, &[], self.at);
                 let (additions, more) = match answer {
@@ -256,7 +264,7 @@ impl<F: SitemapFilters> Deciding<'_, F> {
         for extension in self.about_entries.clone() {
             let mut left = BTreeSet::new();
             let mut rest = waiting.as_slice();
-            while !rest.is_empty() && self.failed.is_none() {
+            while !rest.is_empty() && self.failed.is_none() && (self.wanted)() {
                 let entries = rest.iter().take(self.at_once);
                 let entries = entries.map(|(_, found)| &found.entry);
                 let (event, count) = Event::entries(entries, &self.origin);

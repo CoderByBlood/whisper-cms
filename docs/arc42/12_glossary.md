@@ -195,7 +195,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Template Hierarchy** | The names of templates that fit a page, from the most to the least specific, as WordPress has them. The host shows the page with the first that the theme has (AD-131). |
 | **Offered Template** | A template that a theme lets authors choose for an item, such as `landing`. |
 | **Manifest** | A metadata file describing an extension's type, version, required host interface, capabilities, event subscriptions, page or endpoint routes, and agents. |
-| **Event** | Something that happens in WhisperCMS and that plugins may handle: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, or `system.stopping`, and, for themes too, `sitemap.entries` or `sitemap.additions`. Its data is canonical JSON (AD-082). |
+| **Event** | Something that happens in WhisperCMS and that plugins may handle: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, `system.stopping`, or `content.changed`, and, for themes too, `sitemap.entries` or `sitemap.additions`. Its data is canonical JSON (AD-082). |
 | **Event Bus** | `EventBus` in `application`: takes each request through its phases and dispatches each event to its handlers, in order and within a budget; the extension host runs them. |
 | **Event Type** | One of the standardized event categories: Request, Content, Response, or System. |
 | **Subscription** | An event that an extension lists in `events` in its manifest. One to an event of requests is kept only with `observe-requests` (AD-083). `listens` has those to events of other plugins (AD-103). |
@@ -300,7 +300,9 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Coverage** | The share of lines, regions, and functions executed by tests. Must be 100 %, reached only through contract tests, with no exclusions. |
 | **Benchmark** | A program that does the work of one hot path a fixed number of times and checks its result, so that its cost can be compared between commits. |
 | **State Fingerprint** | What `whisper serve` reports of the state it serves: a hash of the environment, the commit, the configuration, the policy, the loaded extensions, and the content of the index. Servers with the same one give the same answers at the same moment (AD-064). |
-| **Served Commit** | The verified commit a server started on, which every answer comes from until it stops (AD-064). |
+| **Served Commit** | The verified commit that a server answers from at the moment: the one it started on, or a later one that it took up. Each request is answered from one (AD-064, AD-161). |
+| **Taking Up** | What a running server does with a new verified commit that changes only content: it brings the index to it and exchanges the state that it serves (AD-160, AD-161). |
+| **Notice** | A message by which the host of the repository says that something was pushed. It proves who sent it, and makes the server fetch; nothing else in it is read (AD-162). Not to be confused with the notices of `whisper validate`. |
 | **Validity** | The interval in which rendered content stays the same: between two changes of what visitors see of the item or of those it links to (AD-066). |
 | **Health Address** | `/_whisper/health`, which says whether the server accepts requests. |
 | **Cost** | The number of instructions a round of a benchmark takes in a release build, counted by Valgrind (AD-063). |

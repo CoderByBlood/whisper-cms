@@ -98,7 +98,7 @@ fn a_pattern_is_shown_wherever_it_is_used_and_nowhere_else() {
 
     let changed = letters("telegram");
     commit_texts(&site, &[(LETTERS.to_owned(), changed)]);
-    let server = Serving::start(&site, &[]);
+    let server = Serving::pulled(&site, &[]);
     assert_eq!(count(&server, "albatross"), [0; 4]);
     assert_eq!(count(&server, "telegram"), [1, 1, 2, 0]);
 }
@@ -123,7 +123,7 @@ fn a_change_of_a_pattern_changes_a_thousand_items() {
             &site,
             &[(LETTERS.to_owned(), text), ("x".to_owned(), way.to_owned())],
         );
-        let server = Serving::start(&site, &[]);
+        let server = Serving::pulled(&site, &[]);
         let expected = format!("<p>Write by {way}.</p>");
         for n in 0..1000 {
             let page = server.get(&format!("/2025/12/01/p{n}/")).text();

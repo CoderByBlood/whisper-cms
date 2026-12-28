@@ -61,8 +61,10 @@ fn it_is_written_only_when_something_changed() {
     let (_, second) = served(&site, 1);
     assert_eq!(addresses(&second).len(), addresses(&first).len() + 1);
 
-    // It is the same for a site whose index was removed.
+    // An index that is built again has the same content, so the sitemap stays; one that is gone took it along.
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
+    assert_eq!(served(&site, 0).1, second);
+    fs::remove_dir_all(site.work.join("site").join("index")).unwrap();
     assert_eq!(served(&site, 1).1, second);
 }
 

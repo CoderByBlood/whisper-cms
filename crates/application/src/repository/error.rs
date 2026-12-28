@@ -1,6 +1,7 @@
 //! Why a repository operation failed.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use domain::configuration::{BranchName, EnvironmentName, InvalidValue};
 use domain::repository::{CommitId, EntryKind};
@@ -68,6 +69,14 @@ pub enum GitError {
         address: String,
         /// Why.
         reason: String,
+    },
+    /// The remote took longer than it may to send what was asked for.
+    #[error("the remote {address} did not send everything within {} seconds", limit.as_secs_f32())]
+    TooSlow {
+        /// The remote's address.
+        address: String,
+        /// How long it may take.
+        limit: Duration,
     },
     /// The remote refused the credentials, or asked for some when none is stored.
     #[error("{}", refused(address, *token_stored))]
@@ -206,6 +215,7 @@ impl GitError {
             Self::TrustedCommitMissing { .. } => "trusted_commit_missing",
             Self::DestinationNotEmpty { .. } => "destination_not_empty",
             Self::Unreachable { .. } => "unreachable",
+            Self::TooSlow { .. } => "too_slow",
             Self::CredentialsRefused { .. } => "credentials_refused",
             Self::Credentials(_) => "credentials",
             Self::EnvironmentRequired { .. } => "environment_required",

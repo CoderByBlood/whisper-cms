@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 
 use super::outbound::OutboundSettings;
 use super::{
-    CACHE_DIRECTORY, EnvironmentName, INDEX_DIRECTORY, InvalidValue, REPOSITORY_DIRECTORY,
-    SITE_CONFIGURATION_FILE,
+    CACHE_DIRECTORY, EnvironmentName, INDEX_DIRECTORY, InvalidValue, OPERATIONS_DIRECTORY,
+    REPOSITORY_DIRECTORY, SITE_CONFIGURATION_FILE,
 };
 use crate::ingress::TrustedProxies;
+use crate::notice::NoticeSender;
 use crate::repository::CommitId;
 use crate::serving_way::{CertificateSource, HostName, HttpListen};
 
@@ -51,6 +52,19 @@ impl SiteDirectory {
     #[must_use]
     pub fn index(&self) -> PathBuf {
         self.0.join(INDEX_DIRECTORY)
+    }
+
+    /// The folder of the former state that a server that starts compares with the present one, for its plugins:
+    /// `<site directory>/index/told`. It is derived, and there only for so long.
+    #[must_use]
+    pub fn former_index(&self) -> PathBuf {
+        self.index().join("told")
+    }
+
+    /// The folder of what a server has to remember that is not in Git: `<site directory>/ops`. It is authoritative.
+    #[must_use]
+    pub fn operations(&self) -> PathBuf {
+        self.0.join(OPERATIONS_DIRECTORY)
     }
 
     /// The folder of the media files a server has delivered: `<site directory>/cache/media`. It
@@ -242,6 +256,8 @@ pub struct ServerSettings {
     pub behind_proxy: bool,
     /// The host names besides the base address's that lead to the site.
     pub additional_hosts: Vec<HostName>,
+    /// Who tells it that something was pushed to its repository. Nobody can when not given.
+    pub notices: Option<NoticeSender>,
 }
 
 impl Default for ServerSettings {
@@ -256,6 +272,7 @@ impl Default for ServerSettings {
             certificate: None,
             behind_proxy: false,
             additional_hosts: Vec::new(),
+            notices: None,
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Reading the items of a site for its sitemap keeps none of them (specs/038-sitemaps-discovery research R4).
 
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -28,6 +29,10 @@ fn what_is_read_in_passing_is_made_each_time_and_never_kept() {
         let found = passing.get_or_make(&item, now(), make);
         assert_eq!(found, Ok((Arc::clone(&content), true)));
     }
+    // Nor by whoever reads after a change.
+    let found = passing.without(&BTreeSet::new());
+    let found = found.get_or_make(&item, now(), make);
+    assert_eq!(found, Ok((Arc::clone(&content), true)));
     // Visitors find none of it.
     let first = kept.get_or_make(&item, now(), make);
     assert!(first.is_ok_and(|(_, made)| made));

@@ -40,7 +40,7 @@ const FORBIDDEN: [&str; 7] = [
 #[test]
 fn every_event_has_its_name_number_and_family() {
     let numbers: Vec<_> = EventName::ALL.iter().map(|one| one.number()).collect();
-    assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 8, 9]);
+    assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 8, 9, 10]);
     for one in EventName::ALL {
         assert_eq!(EventName::named(one.as_str()), Some(*one));
         assert_eq!(one.to_string(), one.as_str());
@@ -60,7 +60,8 @@ fn every_event_has_its_name_number_and_family() {
     assert_eq!(
         families,
         [
-            "request", "content", "response", "response", "system", "system", "sitemap", "sitemap"
+            "request", "content", "response", "response", "system", "system", "sitemap", "sitemap",
+            "content"
         ]
     );
     for none in ["", "request", "Request.Received", "init", "system.started "] {
@@ -81,7 +82,8 @@ fn each_event_is_handled_in_its_phase() {
             Phase::System,
             Phase::System,
             Phase::Sitemap,
-            Phase::Sitemap
+            Phase::Sitemap,
+            Phase::System
         ]
     );
 }
@@ -91,9 +93,12 @@ fn request_time_events_need_observe_requests_and_system_events_nothing() {
     let needs: Vec<_> = EventName::ALL.iter().map(|one| one.needs()).collect();
     let observe = Some(Capability::ObserveRequests);
     let guide = Some(Capability::GuideCrawlers);
+    let follow = Some(Capability::FollowContent);
     assert_eq!(
         needs,
-        [observe, observe, observe, observe, None, None, guide, guide]
+        [
+            observe, observe, observe, observe, None, None, guide, guide, follow
+        ]
     );
 }
 
@@ -372,6 +377,8 @@ fn documented() -> Vec<(&'static str, Vec<&'static str>)> {
                 "log.write",
                 "settings.read",
                 "events.read",
+                "content.find",
+                "content.read",
                 "plugin-events.emit",
                 "services.call",
             ],

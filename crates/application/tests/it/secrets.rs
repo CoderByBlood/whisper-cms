@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use application::secrets::{
     KeySource, NewSecret, SecretsError, SecretsStore, SiteEnvironments, TrustedReader,
-    list_secrets, read_secret, rekey, remove_secret, set_secret, site_environment,
+    list_secrets, notice_key, read_secret, rekey, remove_secret, set_secret, site_environment,
 };
 use domain::configuration::{EnvironmentName, InvalidValue};
+use domain::notice::NoticeSender;
 use domain::secrets::{ProtectionKey, SecretName, SecretValue, Secrets};
 use jiff::Timestamp;
 use testkit::conformance::secrets_store::{Change, apply};
@@ -157,6 +158,45 @@ fn a_stored_secret_is_read_back_by_a_trusted_reader() -> TestResult {
         )?;
         assert_eq!(value.expose(), b"t0ken");
     }
+    Ok(())
+}
+
+/// The secret of notices opens the server to whoever guesses it (specs/039-live-content-updates
+/// contracts/configuration.md).
+#[test]
+fn a_secret_of_notices_that_could_be_guessed_is_neither_stored_nor_used() -> TestResult {
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let production = env("production")?;
+    let key = |sender| notice_key(&store, &keys, &FakeMetrics::default(), &production, sender);
+    let notice = SecretName::notice();
+    assert_eq!(notice.as_str(), "repository.notice");
+    let missing = SecretsError::Missing {
+        environment: production.clone(),
+        name: notice.clone(),
+    };
+    assert_eq!(key(NoticeSender::Github).err(), Some(missing));
+    let short = SecretsError::Unfit {
+        name: notice.clone(),
+        reason: InvalidValue::Malformed {
+            reason: "must have at least 32 characters",
+        },
+    };
+    let set = |value| set(&store, &keys, "production", notice.as_str(), value, 1);
+    assert_eq!(set("my-secret-token"), Err(short.clone()));
+    assert_eq!(listed(&store, &keys)?, []);
+    set("0123456789abcdef0123456789abcdef")?;
+    let headers = key(NoticeSender::Forgejo)?.sign(b"", "", at(0));
+    let names: Vec<&str> = headers.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["x-forgejo-signature"]);
+    // One that came into the store in another way.
+    let sealed = keys.key()?;
+    let weak = SecretValue::new(b"weak".to_vec())?;
+    let changed = store.update(&sealed, &sealed, |secrets| {
+        let changed = secrets.set(production.clone(), notice.clone(), weak, at(2));
+        changed.map_err(|_| SecretsError::WrongKey)
+    });
+    changed?;
+    assert_eq!(key(NoticeSender::Github).err(), Some(short));
     Ok(())
 }
 
@@ -545,6 +585,7 @@ fn trusted_readers_have_telemetry_names() {
     assert_eq!(TrustedReader::EndpointProofs.as_str(), "endpoint_proofs");
     assert_eq!(TrustedReader::ServiceKeys.as_str(), "service_keys");
     assert_eq!(TrustedReader::OutboundProxy.as_str(), "outbound_proxy");
+    assert_eq!(TrustedReader::Notices.as_str(), "notices");
 }
 
 #[test]
@@ -592,6 +633,16 @@ fn every_error_has_a_kind_and_a_message_without_secrets() -> TestResult {
             },
             "missing",
             "no secret `a`",
+        ),
+        (
+            SecretsError::Unfit {
+                name: SecretName::notice(),
+                reason: InvalidValue::Malformed {
+                    reason: "must have at least 32 characters",
+                },
+            },
+            "unfit",
+            "the value of `repository.notice` must have at least 32 characters",
         ),
         (
             SecretsError::UnknownEnvironment {

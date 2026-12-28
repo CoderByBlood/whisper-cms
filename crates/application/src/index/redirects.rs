@@ -7,7 +7,8 @@ use domain::address::{Address, AddressKey, Segment, Target};
 use domain::redirect::{Declared, Holder, Redirects, StoredRedirect};
 use domain::repository::CommitId;
 
-use super::history::former_addresses;
+use super::history::{Before, Reader, walk};
+use super::ports::FormerAddress;
 use crate::configuration::ConfigurationFiles;
 use crate::content::{FrontMatter, SiteRules};
 use crate::repository::{GitError, SiteRepository};
@@ -19,6 +20,10 @@ pub(super) struct Kept {
     pub(super) redirects: Vec<StoredRedirect>,
     /// The page bases earlier commits had, the last one first.
     pub(super) page_bases: Vec<Segment>,
+    /// The former addresses that the redirects are made from.
+    pub(super) former: BTreeMap<Target, Vec<FormerAddress>>,
+    /// How many commits the line has; 0 if it was not read.
+    pub(super) line: u64,
 }
 
 impl Kept {
@@ -38,14 +43,14 @@ pub(super) type Present = BTreeMap<Target, Option<AddressKey>>;
 pub(super) fn declared_redirects(rules: SiteRules<'_>, present: &Present) -> Kept {
     Kept {
         redirects: merged(rules.redirects, Vec::new(), present),
-        page_bases: Vec::new(),
+        ..Kept::default()
     }
 }
 
 /// The redirects of the site with `rules` at `commit`, where each item, term, and listing of
 /// `present` has the address given, if any. The history of `repository` is read only when changed
 /// addresses redirect. Runs in the span `whisper.redirects.derive`, with the numbers of commits
-/// and of addresses that redirect by themselves.
+/// and of addresses that redirect by themselves. What an index knows of the line `before` is not read again.
 pub(super) fn kept_redirects(
     repository: &impl SiteRepository,
     files: &impl ConfigurationFiles,
@@ -53,6 +58,7 @@ pub(super) fn kept_redirects(
     commit: &CommitId,
     rules: SiteRules<'_>,
     present: &Present,
+    before: Option<Before<'_>>,
 ) -> Result<Kept, GitError> {
     if !rules.redirects.automatic() {
         return Ok(declared_redirects(rules, present));
@@ -63,12 +69,21 @@ pub(super) fn kept_redirects(
         automatic = tracing::field::Empty,
         outcome = tracing::field::Empty,
     );
-    let found = span.in_scope(|| former_addresses(repository, files, front_matter, commit));
+    let reader = Reader {
+        repository,
+        files,
+        front_matter,
+    };
+    let found = span.in_scope(|| walk(&reader, commit, before));
     span.record("outcome", if found.is_ok() { "derived" } else { "failed" });
-    found.map(|former| {
+    found.map(|walked| {
+        let records = walked.records();
+        let former = walked.found();
         let kept = Kept {
             redirects: merged(rules.redirects, former.addresses, present),
             page_bases: former.page_bases,
+            former: records,
+            line: former.commits,
         };
         span.record("commits", former.commits);
         span.record("automatic", kept.automatic());

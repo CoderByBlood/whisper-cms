@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use domain::address::{HEALTH_ADDRESS, OfPlugin, ServersOwn, servers_own};
+use domain::address::{HEALTH_ADDRESS, NOTICE_ADDRESS, OfPlugin, ServersOwn, servers_own};
 use domain::endpoint::{
     Endpoint, EndpointName, EndpointTable, Endpoints, Found, Lookup, WrittenEndpoint, WrittenProof,
 };
@@ -47,6 +47,7 @@ fn found(table: &EndpointTable, path: &str, method: &str) -> Option<(String, usi
 #[test]
 fn the_servers_own_addresses_are_told_from_all_others() {
     assert_eq!(servers_own(HEALTH_ADDRESS), Some(ServersOwn::Health));
+    assert_eq!(servers_own(NOTICE_ADDRESS), Some(ServersOwn::Notice));
     for path in [
         "",
         "/",
@@ -64,6 +65,9 @@ fn the_servers_own_addresses_are_told_from_all_others() {
         "/_whisper/",
         "/_whisper/health/",
         "/_Whisper/health",
+        "/_whisper/repository",
+        "/_whisper/repository/notice/",
+        "/_whisper/Repository/notice",
         "/_whisper/plugins/acme",
         "/_whisper/plugins/acme/shop",
         "/_whisper/plugins/acme/shop/",

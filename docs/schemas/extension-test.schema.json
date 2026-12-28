@@ -162,7 +162,8 @@
                 "response.answering",
                 "response.sent",
                 "system.started",
-                "system.stopping"
+                "system.stopping",
+                "content.changed"
               ]
             },
             {

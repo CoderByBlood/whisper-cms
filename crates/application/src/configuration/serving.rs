@@ -4,13 +4,14 @@
 use std::path::{Path, PathBuf};
 
 use domain::configuration::{InvalidValue, ServerSettings};
+use domain::notice::NoticeSender;
 use domain::serving_way::{
     AuthorityAddress, AutomaticCertificate, CertificateSource, ContactAddress, HostName,
     HttpListen, MAX_ADDITIONAL_HOSTS,
 };
 
 use super::ingress::{helped, refused, texts};
-use super::walk::{Leaf, Walk, take};
+use super::walk::{Leaf, Walk, suggestion, take};
 use super::{FieldKind, Position, Problem, ProblemCode};
 
 /// The table of a certificate of one's own.
@@ -18,6 +19,12 @@ const OWN: &str = "server.certificate";
 
 /// The table of a certificate that the server obtains.
 const AUTOMATIC: &str = "server.automatic_certificate";
+
+/// The table of notices.
+const NOTICES: &str = "server.notices";
+
+/// The help of a sender of notices that is none.
+const NOTICES_HELP: &str = "name the host of the repository; others sign as `github` does";
 
 /// The help of a plain port that is refused.
 const HTTP_HELP: &str = "write an IP address and a port, such as `0.0.0.0:80`, or `off`";
@@ -78,6 +85,41 @@ pub(super) fn additional_hosts(walk: &Walk<'_>, problems: &mut Vec<Problem>) -> 
         }
     };
     take(walk.leaf("server.additional_hosts").map(read), problems).unwrap_or_default()
+}
+
+/// Who tells the server of new commits, as `walk` says; problems go into `problems`. One whose repository has no
+/// `source` has nowhere to get them from.
+pub(super) fn notices(
+    walk: &Walk<'_>,
+    source: bool,
+    problems: &mut Vec<Problem>,
+) -> Option<NoticeSender> {
+    let read = |leaf: &Leaf<'_>| {
+        let text = leaf.string()?;
+        NoticeSender::named(text).ok_or_else(|| {
+            let names = NoticeSender::ALL.map(NoticeSender::as_str);
+            let help = suggestion(&text.to_lowercase(), names.into_iter()).map_or_else(
+                || NOTICES_HELP.to_owned(),
+                |near| format!("did you mean `{near}`?"),
+            );
+            let error = InvalidValue::Malformed {
+                reason: "must be `github`, `gitlab`, or `forgejo`",
+            };
+            helped(vec![leaf.problem(&error)], &help)
+        })
+    };
+    if let Some(at) = walk.table_at(NOTICES).filter(|_| !source) {
+        let message = format!("`{NOTICES}` needs a `repository` to get new commits from");
+        problems.push(
+            Problem::new(ProblemCode::InvalidValue, walk.file_path(), message)
+                .at(at)
+                .setting(NOTICES)
+                .help(Some(
+                    "name the repository in `repository`, or remove the table".to_owned(),
+                )),
+        );
+    }
+    take(walk.leaf("server.notices.from").map(read), problems)
 }
 
 /// The certificate that `walk` names, with paths relative to `directory`; problems go into

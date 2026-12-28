@@ -17,7 +17,6 @@ use domain::content::ContentKind;
 use domain::extension::{Capability, ModuleShape, Need, PluginOrder};
 use domain::policy::Grants;
 use domain::proposal::ScriptSources;
-use domain::repository::CommitId;
 use domain::service::{ServiceGrant, ServiceGrants, ServiceHost};
 use testkit::fakes::{
     FakeExtensionStates, FakeInsertionMarkup, FakeKeptSnippets, FakeMetrics, FakePackageFiles,
@@ -132,6 +131,11 @@ pub fn load(plugins: &[Plugin<'_>]) -> LoadedExtensions<Vec<u8>> {
             if plugin.tables.contains("[emits.") {
                 package = package.requesting(Capability::EmitEvents, Need::Optional);
             }
+            if plugin.events.contains(&"content.changed") {
+                package = package
+                    .manifest_with("\"^0.3\"", "\"^0.3.16\"")
+                    .requesting(Capability::FollowContent, Need::Optional);
+            }
             if plugin.tables.contains("[endpoints.") {
                 package = package.requesting(Capability::ServeEndpoints, Need::Optional);
             }
@@ -201,7 +205,6 @@ pub fn judging_bus<S: Sandbox<Module = Vec<u8>>>(
         FakeExtensionStates::default(),
         FakeMetrics::default(),
         load(plugins),
-        CommitId::parse(&"ab".repeat(20)).unwrap(),
         judging,
     )
 }

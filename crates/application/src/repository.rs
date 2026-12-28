@@ -25,7 +25,7 @@ pub use ports::{
     Beginning, BranchMove, ChangedPath, CommitRecord, RemoteCredentials, SignatureError,
     SignatureVerifier, SignedContent, SiteRepositories, SiteRepository,
 };
-pub use pull::{pull, verify_environments};
+pub use pull::{Adopted, Fetched, adopt, ahead, fetch, pull, verify_branches, verify_environments};
 pub use use_cases::{
     READ_LIMIT, check_integrity, environment_head, list_environment, open_or_clone,
     read_environment,

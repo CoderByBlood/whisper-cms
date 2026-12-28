@@ -76,7 +76,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-061 | Links between items are written as files and resolved when rendered | Links follow an item's address, work in editors, and never reveal hidden items |
 | AD-062 | Sites may permit more HTML above a fixed floor | A site can embed what it needs, and none can permit script |
 | AD-063 | Performance is gated on instructions, compared with the commit a change starts from | A slower hot path fails the pull request that causes it, on any machine |
-| AD-064 | The server answers from one verified commit | Nothing changes under a visitor, and two servers can prove they serve the same; changes need a restart until feature 39 |
+| AD-064 | The server answers from one verified commit | Nothing changes under a visitor, and two servers can prove they serve the same; since AD-161 each request does so, and new content needs no restart |
 | AD-065 | HTTP on `hyper`, without a framework | Few dependencies and exact limits; more of the protocol is ours to configure |
 | AD-066 | Content is kept in memory for an interval | What is popular is not read or made again for as long as it is right; kept content is lost at a restart |
 | AD-067 | The build refuses a way from a request to a model | The invariant is checked before code runs, for code not written yet |
@@ -172,6 +172,12 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-157 | Plugins read published content through the lookups of themes | One place decides what is hidden |
 | AD-158 | An extension is judged by processor time, and not by the clock | A busy computer puts no plugin in quarantine and takes nothing from a page; delays are warnings |
 | AD-159 | Adapters keep what threads share; the core says how it changes | The core has no hidden state, and a check keeps it so |
+| AD-160 | An update of the index reads only what changed, and gives what a rebuild gives | New content is there in a second, and no index can drift from Git |
+| AD-161 | A request keeps the state that it began with; states are exchanged as a whole | Nobody sees two commits in one page, and nobody waits |
+| AD-162 | A server never asks its remote by itself; a notice only says "fetch" | No traffic without a cause, and nothing that a stranger says is believed |
+| AD-163 | The sitemap has an index of its own | A slow filter holds up no new content |
+| AD-164 | Plugins are told of the difference between two states, not of commits | Nothing hidden is named, and nothing piles up |
+| AD-165 | Libraries are built without line tables for development and tests | The caches of CI fit |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1037,7 +1043,7 @@ Posts and pages must be read from a derived store, not from files, so that reque
 **Consequences:**  
 - One process writes the index at a time; a second rebuild gets exit status 75. Any number of readers, in any process, keep the state they opened.  
 - A rebuild reads and writes every item, so its time grows with the site; 10,000 posts of 10 KB are rebuilt well within 60 seconds (SC-001).  
-- Incremental updates of a running index arrive with live content updates (feature 39), and search with its own feature.
+- A running server updates its index without a rebuild (AD-160). Search has a feature of its own.
 
 ## 9.53 AD-052 — Visibility Is Stored as a Visible-From Moment and Compared With a Moment the Caller Supplies
 **Context:**  
@@ -1054,7 +1060,7 @@ Posts and pages are `draft`, `published`, `scheduled`, or `private`, and a publi
 
 **Consequences:**  
 - An index of schema version 1 is reported stale and rebuilt.  
-- Live updates (feature 39) must recompute the `visible_from` of a changed page's descendants (TD-24).  
+- An update of the index computes the `visible_from` of all pages again, and writes those that differ (AD-160).  
 - Feeds, sitemaps, archives, and search build on `Visitors` and inherit the rule.
 
 ## 9.54 AD-053 — Terms Are Identified by Path and Expanded to Their Ancestors in the Index
@@ -1073,7 +1079,7 @@ A term is identified by its taxonomy and its path, its slugs from the top, such 
 **Consequences:**  
 - An index of schema version 2 is reported stale and rebuilt.  
 - Moving or removing a term changes the identity of the terms below it, so every reference to them must change in the same commit; `whisper validate` reports each one left behind.  
-- Live updates (feature 39) must rewrite the expanded entries of the items under a moved or removed term, (TD-25).  
+- An update of the index writes the expanded entries of the items under a moved or removed term again (AD-160).  
 - Routing, themes, feeds, menus, and widgets build archives on `Visitors::archive` and `Visitors::filtered`.
 
 ## 9.55 AD-054 — Content Kinds Are Named by Slug, and Custom Items Share the Post and Page Shapes
@@ -1111,7 +1117,7 @@ A field declared `queryable = true`, at most 8 a kind and never `long_text`, `ad
 **Consequences:**  
 - Rebuilds write one tag per queryable value; the rebuild timing test holds them within SC-003.  
 - Several conditions read every match, however small the page (TD-57); at most 8 queryable fields a kind keep the lists bounded.  
-- Live updates (feature 39) must rewrite an item's entries when its values or visibility change, as for its archive entries (TD-25).  
+- An update of the index writes an item's entries again when its values or visibility change, as for its archive entries (AD-160).  
 - Search (feature 30) and themes build on `Visitors::query`.
 
 ## 9.57 AD-056 — Fixed Addresses Are Stored by Folded Key; Archives and Numbered Pages Are Recognized by Shape
@@ -1131,7 +1137,7 @@ Sites move from WordPress and must keep their addresses: posts under a structure
 **Consequences:**  
 - The index schema becomes 5; an index built with other permalinks is refused as built with another configuration until rebuilt.  
 - The reference model in `testkit::resolution` and the index conformance suite check every resolution and these queries on the fake and on the index; the equivalence gate's snapshot covers addresses and authors.  
-- Live updates (feature 39) must rewrite the addresses of an item, and of the pages below it, when its slug, date, category, or parent changes.  
+- An update of the index writes the addresses of an item, and of the pages below it, again when its slug, date, category, or parent changes (AD-160).  
 - An empty kind's listing is not found. The home address was not either until feature 32: now it always is something (AD-130).
 
 ## 9.58 AD-057 — Address Collisions and Reserved Shapes Are Content Problems
@@ -1148,7 +1154,7 @@ The content check computes every item's address with the same `Addresses` view t
 
 **Consequences:**  
 - Renaming a base or changing the structure can make a valid site invalid; `whisper validate` says which items to change.  
-- Live updates (feature 39) run the same check on the items a change touches before writing them.
+- An update of the index applies the same rules to all items before it writes anything (AD-160).
 
 ## 9.59 AD-058 — Automatic Redirects Are Derived from Git History at Each Rebuild
 **Context:**  
@@ -1168,7 +1174,7 @@ Each rebuild walks the first-parent line of the checked-out commit, oldest first
 - A file renamed and edited in one commit leaves no redirect; its author declares one or uses two commits.  
 - History rewritten before the trusted commit changes the redirects with it.  
 - The reference model in `testkit::resolution` derives former addresses from whole commits, and a property test compares it with the rebuild on generated histories.  
-- Live updates (feature 39) must add a new commit's former addresses without walking the whole line (TD-29).
+- The index keeps the former addresses as they were found, so an update adds those of the new commits and does not walk the whole line (AD-160).
 
 ## 9.60 AD-059 — Content Wins over Declared Redirects, Which Win over Automatic Ones
 **Context:**  
@@ -1273,7 +1279,7 @@ A server must serve only verified commits, always start in the same order, and n
 - Rejected: serving media from the working copy (it changes); reading them from Git for each request (a file cannot be read in pieces, so each visitor would cost its size in memory); following new commits now (feature 39).
 
 **Consequences:**  
-- A new commit is served after a restart.  
+- A new commit is served after a restart. Since feature 39, only one that changes configuration needs that: the state is exchanged as a whole, and each request keeps the one that it began with (AD-160, AD-161).  
 - The index has schema version 8, which holds the digest of its content.  
 - A media file is read whole once (TD-33), and integrity checks grow with the history (TD-34).  
 - `clone_from` clones beside the destination and renames, so a start that is interrupted leaves nothing half-made.
@@ -2755,6 +2761,7 @@ A thread of the server writes all files when something changed that they depend 
 
 **Consequences:**  
 - The index has schema version 16.  
+- By AD-163, the files are in an index of their own beside that of the content.  
 - An item whose moment comes is in the sitemap within a minute, not at once.  
 - Each change writes everything again (TD-68).
 
@@ -2866,3 +2873,100 @@ Constitution 6.0.0 says the same: XV.3 allows what is filled once, and its enfor
 **Consequences:**  
 - `SiteView`, `ServedSite`, and `Outbound` have one more type parameter each.  
 - New state that threads share needs an adapter, or one of these two ports.
+
+## 9.161 AD-160 — An Update of the Index Reads Only What Changed, and Gives What a Rebuild Gives
+**Context:**  
+A running server must take up new content without a restart (feature 39), within seconds for 10,000 posts, and the index must be the one that a rebuild makes (IV, XI). Checking all content for each commit takes 3.3 seconds there, nearly all of it for reading files that did not change.
+
+**Decision (2026-12-27):**  
+`application::index::update` reads and checks the files that a commit changes, and those that asked for something that is gone. It takes every other item from the index, applies the rules between all items with the code of a rebuild, and writes the records that differ, through the port `IndexUpdate`, in one commit or not at all. Each record has a *state* in the index: a digest of what it was made from and of what is stored. While the HTML of an item is made, everything that it asks of the site is written down, and says later what depends on what. The digest of the index is that of all states in the order of their keys. Former addresses are kept as they are found, so only new commits are walked. A problem ends the update, with the report that a whole check gives. Specification: `specs/039-live-content-updates/`, research R1 to R5.
+
+**Rationale:**  
+- An update and a rebuild share every function that makes a record, so they cannot drift apart; 10,000 random histories compare them after each commit.  
+- What an item asks for has one way through the code, so no kind of link can be forgotten.  
+- Rejected: a rebuild for each commit (seconds of work each time); a check of all content for each commit (the same); the parsed site in memory (more than an idle server may take).
+
+**Consequences:**  
+- The index has schema version 17. TD-24, TD-25, and TD-29 are paid.  
+- Each commit compares all items with each other (TD-69).  
+- If more than half of the items must be made again, an update is a rebuild.  
+- After changes the index has more pieces, which a server merges once it is quiet.
+
+## 9.162 AD-161 — A Request Keeps the State That It Began With
+**Context:**  
+While a commit is taken up, requests are answered. A page from two commits would be one that nobody published.
+
+**Decision (2026-12-27):**  
+`ServedSite` stays unchangeable. `application::live::Live` holds the present one behind the port `Shared` (AD-159). `adapter-http` takes it once, when a request begins, through the trait `Current`, and uses it for all that the request needs. Taking up a commit exchanges the pointer. The old state goes with its last request. What is configured — templates, extensions with their quarantine, services — is the same in both. Specification: `specs/039-live-content-updates/`, research R7.
+
+**Rationale:**  
+- That no request waits, and none sees two states, follows from how it is built.  
+- Rejected: changing the index under its readers; `arc-swap` (a new dependency, to save a lock that is held for nanoseconds); a second process (feature 40 needs it, for configuration).
+
+**Consequences:**  
+- For a moment two states are in memory, which share all but what differs.  
+- Menus, widgets, and the numbers of listings are made again by the first request after a change.
+
+## 9.163 AD-162 — A Server Never Asks Its Remote by Itself
+**Context:**  
+A server has to learn of new commits. Asking the remote on a schedule costs every host traffic for nothing, and a message from outside must not decide what is served (IX).
+
+**Decision (2026-12-27, by the owner of the project):**  
+A running server looks only at its own repository, once a minute. The host of the remote may tell it of a push: `POST /_whisper/repository/notice`, off until the operator sets it up, with a secret of at least 32 characters. The proofs are those of GitHub, GitLab, and Forgejo. A notice is digested while it is read, in constant time, kept nowhere, and never parsed. It makes the server fetch from its own remote, and nothing else. After a failure there are six more tries within about an hour. A start does not pull: it asks the remote once, on a thread of its own, and says in the log whether `whisper pull` would bring something. Specification: `specs/039-live-content-updates/`, research R9 to R12.
+
+**Rationale:**  
+- What a notice says cannot do harm, as nobody reads it; the commits are verified as always.  
+- A start does not depend on the remote, and serves what an operator has seen.  
+- Rejected: asking on a schedule; watching the folder for changes (differs on each platform, and misses some); an endpoint of a plugin (plugins get no Git).
+
+**Consequences:**  
+- A notice that does not arrive leaves the site old until the next one (R-49).  
+- What is pushed is public within seconds (R-50).  
+- To serve the newest state of the remote after a restart, somebody runs `whisper pull` first.
+
+## 9.164 AD-163 — The Sitemap Has an Index of Its Own
+**Context:**  
+The finished sitemap was stored in the content index (AD-153), in which only one writer can be open. A filter of an extension can take minutes (TD-68), and new content would wait for it.
+
+**Decision (2026-12-27):**  
+The files are in a second index in `index/sitemap/`, behind the same port. Writing that is under way when content changes is given up between two groups of entries, and begins again. This replaces that part of AD-153. Specification: `specs/039-live-content-updates/`, research R6.
+
+**Rationale:**  
+- Two writers do not wait for each other.  
+- Rejected: stopping a filter in the middle of its work; asking all filters before the writer is opened (memory would grow with the site).
+
+**Consequences:**  
+- Both are one derived store with one owner, and are removed together.
+
+## 9.165 AD-164 — Plugins Are Told of the Difference Between Two States, Not of Commits
+**Context:**  
+Plugins that report new pages, or empty a cache elsewhere, need to know what was published. A commit says which files changed, among them drafts, and not that a scheduled post has come or that a link began to lead somewhere.
+
+**Decision (2026-12-27):**  
+A thread compares what visitors found when plugins were told last with what they find now, only through `Visitors`, and sends `content.changed` in parts of at most 50 changes. The event needs the capability `follow-content`. What was told last is one note, the environment, the commit, and the moment, in `ops/told.toml`, written after plugins were told. After a start on another commit, the state of the noted one is built again in the background and compared. The note is authoritative, as it is not in Git, and the first part of the operational store, which `adapter-ops` owns. Specification: `specs/039-live-content-updates/`, research R13 and R14.
+
+**For feature 57:** its engine, most likely SQLite or something like it, takes over the note of `ops/told.toml` once, and then deletes the file. The port `ToldStore` names no engine and no file, and its conformance suite holds for any, so only `adapter-ops` changes for it. Nothing else may be put into the file until then.
+
+**Rationale:**  
+- A hidden item can be named only by becoming visible.  
+- While a slow plugin works, further commits add up to one difference, and no queue grows.  
+- Rejected: an event for each commit; the content in the event (every plugin would pay for it); keeping digests of all items (derivable from Git, and megabytes for each change); a database for one record.
+
+**Consequences:**  
+- A plugin can be told twice if a server ends at the wrong moment (R-51).  
+- A start after a change builds the former state again (TD-70).  
+- Each server of a site tells for itself, until feature 65 decides who does.
+
+## 9.166 AD-165 — Libraries Are Built Without Line Tables for Development and Tests
+**Context:**  
+The build caches of CI took nearly all of the 10 GB that GitHub allows. Above that it removes the oldest, and a run without them takes more than twice as long.
+
+**Decision (2026-12-27):**  
+In the `dev` profile, libraries are built with `debug = false`. Our own crates keep their line tables. Specification: `specs/039-live-content-updates/`, research R16.
+
+**Rationale:**  
+- The build files of a crate that uses the index take 942 MB instead of 1,564 MB, and no longer to build.  
+- Rejected: a new cache for each change of `Cargo.lock` (each would build everything); libraries without optimization (tests take longer).
+
+**Consequences:**  
+- In the backtrace of a panic, the lines of libraries have no line number.

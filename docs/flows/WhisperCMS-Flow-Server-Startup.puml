@@ -19,10 +19,10 @@ partition "1. Local instance settings" {
 
 partition "2. Repository initialization (adapter-git)" {
   if (Local Git repository initialized?) then (yes)
-    :Pull the latest commits;
+    :Use it as it is;
     note right
-      A remote that cannot be reached is a warning:
-      the site is served as it was last pulled.
+      A start does not pull.
+      whisper pull gets new commits.
     end note
   else (no)
     :Clone the repository that the settings name;
@@ -72,6 +72,9 @@ partition "4. Extension check and trial\n(adapter-signing, adapter-wasm, adapter
 partition "5. Content ingestion (adapter-index)" {
   if (The index is of this commit and configuration?) then (yes)
     :Reuse it;
+  elseif (It is of an earlier commit,\nwith the same configuration?) then (yes)
+    :Check what changed and what depends on it;
+    :Update the index in one transaction;
   else (no)
     :Check the content of the commit;
     :Rebuild the index in one transaction;
@@ -79,7 +82,7 @@ partition "5. Content ingestion (adapter-index)" {
   note right
     The content index is derived:
     a full rebuild from Git yields the
-    same result as incremental ingestion.
+    same result as an update.
   end note
 }
 
@@ -120,6 +123,12 @@ partition "8. Ready" {
     It writes one if none is stored that fits,
     and asks the filters of extensions.
     Requests only read it.
+  end note
+  :Start the threads that follow the repository,
+  contact the remote, and tell plugins what changed;
+  note right
+    The remote is asked once whether it has
+    something new. Nothing waits for that.
   end note
 }
 

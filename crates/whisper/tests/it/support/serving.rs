@@ -13,7 +13,7 @@ use domain::extension::Ending;
 use testkit::http::{Reply, get};
 
 use crate::process::command;
-use crate::site_repository::{KEY, Site};
+use crate::site_repository::{KEY, Site, assert_status};
 
 /// The command `whisper args`, as [`Site::whisper`] runs it, its output to be read.
 pub fn whisper(site: &Site, args: &[&str], env: &[(&str, &str)]) -> Command {
@@ -65,6 +65,12 @@ impl Serving {
         Self::at(site, "127.0.0.1:0", args)
     }
 
+    /// The same after `whisper pull`, as a start gets nothing from the remote once there is a repository.
+    pub fn pulled(site: &Site, args: &[&str]) -> Self {
+        assert_status(&site.pull(&[]), 0);
+        Self::start(site, args)
+    }
+
     /// Starts `whisper serve` at `listen`, and waits until it serves.
     pub fn at(site: &Site, listen: &str, args: &[&str]) -> Self {
         let mut all = vec!["serve", "--listen", listen, "--format", "json"];
@@ -72,12 +78,15 @@ impl Serving {
         Self::running(whisper(site, &all, &[]))
     }
 
-    /// The same, exporting spans to `endpoint` soon after they end. Usually they wait five seconds for others.
-    pub fn exporting(site: &Site, endpoint: &str) -> Self {
-        let to = ["--otlp-endpoint", endpoint, "--otlp-spans"];
+    /// The same, with `args`, exporting metrics and spans to `endpoint` soon. Usually they wait for others.
+    pub fn exporting(site: &Site, endpoint: &str, args: &[&str]) -> Self {
+        let to = [&["--otlp-endpoint", endpoint, "--otlp-spans"], args].concat();
         let all = ["serve", "--listen", "127.0.0.1:0", "--format", "json"];
-        let soon = [("OTEL_BSP_SCHEDULE_DELAY", "100")];
-        Self::running(whisper(site, &[&all[..], &to].concat(), &soon))
+        let soon = [
+            ("OTEL_BSP_SCHEDULE_DELAY", "100"),
+            ("OTEL_METRIC_EXPORT_INTERVAL", "100"),
+        ];
+        Self::running(whisper(site, &[&all[..], &to[..]].concat(), &soon))
     }
 
     /// Starts `command`, which is `whisper serve --format json`, and waits until it serves.
@@ -184,6 +193,16 @@ impl Serving {
     pub fn get_by_theme(&self, target: &str) -> Reply {
         // The theme's button for dark pages, which no built-in page has.
         self.get_in_time(target, |reply| reply.text().contains("id=\"mode\""))
+    }
+
+    /// Asks it to stop, as a machine does that shuts down, and waits until it has. On Windows it is killed.
+    pub fn stop(mut self) {
+        if cfg!(unix) {
+            let process = self.child.id().to_string();
+            let sent = Command::new("kill").args(["-TERM", &process]).status();
+            assert!(sent.unwrap().success());
+            assert_eq!(self.child.wait().unwrap().code(), Some(0));
+        }
     }
 
     /// Ends it at once, as a power failure would.

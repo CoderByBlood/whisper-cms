@@ -15,6 +15,7 @@ use testkit::fakes::FakePlaces;
 use crate::history::SITE;
 use crate::served::{Served, ask};
 use crate::themed::{asking, called, found, now, post, site_with};
+use std::sync::Arc;
 
 /// Three posts with the word "boat", a page of two at the address `base`.
 fn boats(base: &str) -> Served {
@@ -158,7 +159,7 @@ fn a_search_as_wordpress_writes_it_leads_to_the_search_page() {
 #[test]
 fn too_many_searches_are_asked_to_come_back() {
     let mut served = boats("https://example.com/");
-    served.places = FakePlaces::one();
+    served.places = Arc::new(FakePlaces::one());
     served.index.gates = Some([Barrier::new(2), Barrier::new(2)]);
     let [entered, leave] = served.index.gates.as_ref().unwrap();
     thread::scope(|scope| {

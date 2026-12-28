@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use application::configuration::{Key, Node, Position, SourceFile, Value, validate_site};
 use application::content::{FrontMatterFormat, SiteRules, split};
 use application::index::{
-    CommitContent, FormerAddresses, RebuildError, Rebuilt, former_addresses, index_commit,
-    rebuild_index,
+    CommitContent, ContentIndex, FormerAddresses, RebuildError, Rebuilt, Updated, former_addresses,
+    index_commit, rebuild_index, update,
 };
 use application::repository::{GitError, SiteRepositories, SiteRepository};
 use domain::address::Target;
@@ -343,6 +343,42 @@ impl History {
             None,
         )
         .unwrap()
+    }
+
+    /// Updates `store` from the `served` index of an earlier commit to the last one, whose `site.toml` is `site`.
+    pub fn update(
+        &self,
+        site: &str,
+        (store, served): (&FakeIndexStore, &impl ContentIndex),
+    ) -> Result<Updated, RebuildError> {
+        let clone = self.cloned();
+        let tip = self.commits().last().unwrap().clone();
+        self.repositories.forget_calls();
+        self.update_from(&clone, &tip, site, (store, served))
+    }
+
+    /// The same from the commit `tip` of `clone`.
+    pub fn update_from(
+        &self,
+        clone: &FakeRepository,
+        tip: &CommitId,
+        site: &str,
+        stores: (&FakeIndexStore, &impl ContentIndex),
+    ) -> Result<Updated, RebuildError> {
+        let settings = settings(site);
+        let library = Library::new(settings.library(), &BTreeMap::new());
+        update(
+            &CommitContent::new(clone, tip.clone()),
+            &self.configurations,
+            application::content::Formats {
+                front_matter: &self.front_matter,
+                markup: &testkit::fakes::FakeMarkup,
+            },
+            stores,
+            &FakeMetrics::default(),
+            SiteRules::of(&settings).with_library(&library),
+            None,
+        )
     }
 
     /// Rebuilds `store` from the last commit, whose `site.toml` is `site`.

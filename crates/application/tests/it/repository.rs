@@ -84,6 +84,11 @@ fn a_trusted_commit_is_needed_before_anything_is_opened_and_must_be_in_the_sourc
     };
     assert_eq!(open(None), Err(GitError::NoTrustedCommit));
     assert_eq!(GitError::NoTrustedCommit.kind(), "no_trusted_commit");
+    let late = GitError::TooSlow {
+        address: "https://git.example.com/site.git".to_owned(),
+        limit: std::time::Duration::from_mins(10),
+    };
+    assert_eq!(late.kind(), "too_slow");
     assert_eq!(site.fakes.calls().len(), 0);
     let other = CommitId::from_bytes([4; 20]);
     assert_eq!(

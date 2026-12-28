@@ -194,7 +194,7 @@ fn changes<E, I: ContentIndex, K, P>(
     let (index, configuration) = (site.index, site.site);
     let origin = configuration.base_address().origin();
     let path = |address: &str| address.strip_prefix(&origin).unwrap_or(address).to_owned();
-    let decisions = decide((index, configuration), filters, moment)?;
+    let decisions = decide((index, configuration), filters, moment, &|| true)?.unwrap_or_default();
     let mut leaves_out = BTreeSet::new();
     let mut left_out = decisions.left.of_each();
     Pass::new(Visitors::new(index, moment), configuration).run(&mut |_, found| {

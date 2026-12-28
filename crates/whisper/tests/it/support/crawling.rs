@@ -14,9 +14,9 @@ use crate::site_repository::Site;
 /// What the log says of a sitemap that was written.
 const STORED: &str = "the sitemap is stored";
 
-/// Starts a server that logs what it writes.
+/// Starts a server of the newest commit, which logs what it writes.
 pub fn start(site: &Site) -> Serving {
-    Serving::start(site, &["--log", "info"])
+    Serving::pulled(site, &["--log", "info"])
 }
 
 /// What `server` answers at `file`, once its sitemap is written.

@@ -11,6 +11,7 @@ use testkit::fakes::{FakeExtensionStates, FakeSandbox};
 use testkit::random_answers::answer;
 
 use crate::served::ask;
+use crate::served::themes;
 use crate::themed::{now, post, site, theme_module, themed};
 
 /// The headers that a theme may set (contracts/http.md).
@@ -52,11 +53,11 @@ pub fn nothing_gets_past_the_rules(seeds: Range<u64>) -> (usize, usize) {
             answer: Some(answer(seed)),
             ..result
         };
-        served.themes.sandbox = FakeSandbox::default()
+        themes(&mut served).sandbox = FakeSandbox::default()
             .asking(&theme_module(), &[r#"{"items":"post","bodies":true}"#])
             .running(&theme_module(), [result]);
         // So that no quarantine keeps the next answer away.
-        served.themes.states = FakeExtensionStates::default();
+        themes(&mut served).states = FakeExtensionStates::default();
         match ask(&served, "/2026/01/02/a/", now()).unwrap() {
             Answer::Page(page) => {
                 pages += 1;

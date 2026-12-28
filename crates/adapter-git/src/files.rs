@@ -5,30 +5,33 @@
 //! whole. The first visitor to ask for a file has it written out once, named after its blob; from
 //! then on it is read from there, a piece at a time.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use application::repository::TreeReadError;
 use application::serving::{MediaError, MediaFile, SiteFiles};
-use domain::media::{ServedPath, same_name};
-use domain::repository::CommitId;
+use domain::extension::EXTENSIONS_DIRECTORY;
+use domain::media::{MEDIA_DIRECTORY, ServedPath, same_name};
+use domain::repository::{CommitId, RepositoryPath};
 use gix::bstr::ByteSlice as _;
 use gix::objs::tree::EntryKind;
 
-use crate::changes::blob_id;
+use crate::changes::{blob_id, changed_files};
 use crate::{damaged, open_options, tree};
 
 /// The media files and assets of one commit.
 #[derive(Debug)]
 pub struct CommitFiles {
     repository: gix::ThreadSafeRepository,
+    path: PathBuf,
     commit: CommitId,
     cache: PathBuf,
     /// Interior mutability: files are asked for on many threads, and each is written by one, one
-    /// file at a time, so that memory holds no more than the largest.
-    writing: Mutex<()>,
+    /// file at a time, so that memory holds no more than the largest. The files of other commits have the same.
+    writing: Arc<Mutex<()>>,
 }
 
 impl CommitFiles {
@@ -48,16 +51,63 @@ impl CommitFiles {
         emptied
             .and_then(|()| fs::create_dir_all(cache))
             .map_err(unwritable(cache))
-            .and_then(|()| {
-                gix::ThreadSafeRepository::open_opts(repository, open_options())
-                    .map_err(|error| unreadable(&damaged(error)))
-            })
+            .and_then(|()| Self::of(repository, commit, (cache, Arc::default())))
+    }
+
+    /// The files of `commit` in the repository at `path`, as it is now: one that is open does not find all of what
+    /// comes later.
+    fn of(
+        path: &Path,
+        commit: &CommitId,
+        (cache, writing): (&Path, Arc<Mutex<()>>),
+    ) -> Result<Self, MediaError> {
+        gix::ThreadSafeRepository::open_opts(path, open_options())
+            .map_err(|error| unreadable(&damaged(error)))
             .map(|repository| Self {
                 repository,
+                path: path.to_path_buf(),
                 commit: commit.clone(),
                 cache: cache.to_path_buf(),
-                writing: Mutex::new(()),
+                writing,
             })
+    }
+
+    /// The files of another `commit` of the same repository, delivered from the same folder: what was written there
+    /// stays in use, as each file is named after what it holds.
+    ///
+    /// # Errors
+    ///
+    /// [`MediaError::Damaged`] when the repository cannot be opened.
+    pub fn at(&self, commit: &CommitId) -> Result<Self, MediaError> {
+        Self::of(&self.path, commit, (&self.cache, Arc::clone(&self.writing)))
+    }
+
+    /// Removes from the folder what the commit does not have, but for what somebody still reads where the system
+    /// does not remove that. Whoever asks for it at an earlier commit has it written again.
+    ///
+    /// # Errors
+    ///
+    /// [`MediaError::Damaged`] when the commit cannot be read, and [`MediaError::Unwritable`] when the folder
+    /// cannot.
+    pub fn tidy(&self) -> Result<(), MediaError> {
+        let folders = [MEDIA_DIRECTORY, EXTENSIONS_DIRECTORY].map(RepositoryPath::new);
+        let folders: Vec<RepositoryPath> = folders.into_iter().filter_map(Result::ok).collect();
+        let all = changed_files(
+            &self.repository.to_thread_local(),
+            &self.commit,
+            None,
+            &folders,
+        );
+        all.map_err(|error| unreadable(&error)).and_then(|all| {
+            let kept = all.into_iter().filter_map(|file| file.is);
+            let kept: BTreeSet<String> = kept.map(|blob| blob.to_string()).collect();
+            let _nobody_writes = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+            let there = fs::read_dir(&self.cache).map_err(unwritable(&self.cache))?;
+            { there.flatten() }
+                .filter(|file| !kept.contains(&*file.file_name().to_string_lossy()))
+                .for_each(|file| drop(fs::remove_file(file.path())));
+            Ok(())
+        })
     }
 
     /// The written file of `wanted`, if it is there in full.

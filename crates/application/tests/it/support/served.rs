@@ -2,25 +2,31 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use application::discovery::ServedDiscovery;
 use application::extensions::RequestFacts;
 use application::index::{IndexBuild, IndexStore, IndexedItem, IndexedTerm};
+use application::policy::default_roles;
 use application::proposals::BeforePage;
-use application::serving::{AboutSite, Answer, AnswerError, Answers as _, ServedSite};
+use application::serving::{
+    AboutSite, Answer, AnswerError, Answers as _, ServedSite, ServedState, Settled,
+};
 use application::themes::{BuiltInPages, Themes};
 use domain::address::Permalinks;
 use domain::configuration::{BaseAddress, EnvironmentName, Fingerprint, SiteConfiguration};
 use domain::content::{ContentId, ContentItem, ContentKind, ContentPath};
+use domain::policy::{AdminIdentity, DisplayName, IdentityName, PolicySet, RoleName};
 use domain::redirect::StoredRedirect;
 use jiff::Timestamp;
 use testkit::content::{GeneratedPost, sample_indexed_items};
-use testkit::fakes::FakePlaces;
 use testkit::fakes::{
     FakeExtensionStates, FakeIndex, FakeIndexStore, FakeMarkup, FakeMetrics, FakeRenderedItems,
     FakeSandbox, FakeSiteFiles, FakeTemplates,
 };
+use testkit::fakes::{FakePlaces, served_commit};
 use testkit::resolution::{Site, addressed_items, generated_redirects, generated_site};
 
 use crate::history::{SITE, settings};
@@ -42,6 +48,31 @@ pub type Served = ServedSite<
     FakePlaces,
 >;
 
+/// A policy with nothing but an administrator.
+fn administered() -> PolicySet {
+    let role = RoleName::new("administrator").unwrap();
+    let admin = AdminIdentity::new(
+        IdentityName::new("ana").unwrap(),
+        DisplayName::new("Ana").unwrap(),
+        [role].into(),
+        false,
+    );
+    let (systems, extensions) = (BTreeMap::new(), BTreeMap::new());
+    PolicySet::new(
+        default_roles(),
+        vec![admin],
+        systems,
+        extensions,
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+/// What shows `served`, which nobody else has yet, to be changed.
+pub fn themes(served: &mut Served) -> &mut Themes<FakeSandbox, FakeExtensionStates, FakeTemplates> {
+    Arc::get_mut(&mut served.themes).unwrap()
+}
+
 /// The built-in pages, which say what they are.
 pub const SOURCES: [(&str, &str); 6] = [
     ("item", "built-in item"),
@@ -62,6 +93,13 @@ pub fn sitemap_key() -> Fingerprint {
 pub fn serve(store: &FakeIndexStore, settings: SiteConfiguration) -> Served {
     let engine = FakeTemplates::default();
     let served = settings.clone();
+    let environment = EnvironmentName::new("production").unwrap();
+    let of = |bytes: &[u8]| Fingerprint::of(bytes);
+    let settled = Settled {
+        configuration: of(b"configuration"),
+        policy: administered().fingerprint(&[]),
+        extensions: of(b"extensions"),
+    };
     ServedSite {
         index: Nth::never(store.open().unwrap()),
         site: settings,
@@ -72,21 +110,18 @@ pub fn serve(store: &FakeIndexStore, settings: SiteConfiguration) -> Served {
         rendered: FakeRenderedItems::new(1 << 20),
         markup: FakeMarkup,
         metrics: Box::leak(Box::default()),
-        places: FakePlaces::one(),
-        themes: Themes {
+        places: Arc::new(FakePlaces::one()),
+        themes: Arc::new(Themes {
             sandbox: FakeSandbox::default(),
             states: FakeExtensionStates::default(),
             built_in: BuiltInPages::compile(&engine, &SOURCES),
             engine,
             active: None,
             began: Instant::now(),
-        },
-        discovery: ServedDiscovery::new(
-            store.clone(),
-            sitemap_key(),
-            (&served, &[]),
-            &EnvironmentName::new("production").unwrap(),
-        ),
+        }),
+        discovery: ServedDiscovery::new(store.clone(), sitemap_key(), (&served, &[]), &environment),
+        state: ServedState::new(environment, settled, (served_commit(), &of(b"content"))),
+        since: Timestamp::UNIX_EPOCH,
     }
 }
 

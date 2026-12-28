@@ -5,7 +5,7 @@
 //! CGI program, whose answer is returned with `Connection: close`.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::iter;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -13,6 +13,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -34,9 +35,27 @@ pub struct Requests {
     pub refused: usize,
 }
 
+/// How a server answers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pace {
+    /// At once.
+    #[default]
+    Whole,
+    /// Not at all, while the connection stays open.
+    Silent,
+    /// With half of what a fetch asked for, and then nothing.
+    Halting,
+    /// With what a fetch asked for, a byte at a time.
+    Slow,
+    /// With progress before what a fetch asked for, without end.
+    Endless,
+}
+
 /// What every connection's thread shares.
 #[derive(Debug)]
 struct Context {
+    pace: Mutex<Pace>,
+    stop: AtomicBool,
     git: Git,
     root: PathBuf,
     expected: Option<String>,
@@ -49,7 +68,6 @@ pub struct HttpsServer {
     address: SocketAddr,
     authority: String,
     context: Arc<Context>,
-    stop: Arc<AtomicBool>,
     accepting: Option<JoinHandle<()>>,
 }
 
@@ -66,21 +84,21 @@ impl HttpsServer {
             .and_then(|((authority, config), listener)| {
                 listener.local_addr().ok().map(|address| {
                     let context = Arc::new(Context {
+                        pace: Mutex::default(),
+                        stop: AtomicBool::new(false),
                         git: git.clone(),
                         root: root.to_path_buf(),
                         expected: token.map(|token| basic(&format!("{TOKEN_USER}:{token}"))),
                         requests: Mutex::new(Requests::default()),
                     });
-                    let stop = Arc::new(AtomicBool::new(false));
                     let accepting = {
-                        let (context, stop) = (Arc::clone(&context), Arc::clone(&stop));
-                        thread::spawn(move || accept(&listener, &config, &context, &stop))
+                        let context = Arc::clone(&context);
+                        thread::spawn(move || accept(&listener, &config, &context))
                     };
                     Self {
                         address,
                         authority,
                         context,
-                        stop,
                         accepting: Some(accepting),
                     }
                 })
@@ -100,6 +118,15 @@ impl HttpsServer {
         &self.authority
     }
 
+    /// Answers in this way from the next request on.
+    pub fn answer(&self, pace: Pace) {
+        *self
+            .context
+            .pace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = pace;
+    }
+
     /// How the requests so far were authenticated.
     #[must_use]
     pub fn requests(&self) -> Requests {
@@ -113,7 +140,7 @@ impl HttpsServer {
 
 impl Drop for HttpsServer {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
+        self.context.stop.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect(self.address);
         let _ = self.accepting.take().map(JoinHandle::join);
     }
@@ -172,14 +199,9 @@ fn certificates() -> Option<(String, Arc<ServerConfig>)> {
 }
 
 /// Accepts connections until `stop` is set, serving each on its own thread.
-fn accept(
-    listener: &TcpListener,
-    config: &Arc<ServerConfig>,
-    context: &Arc<Context>,
-    stop: &AtomicBool,
-) {
+fn accept(listener: &TcpListener, config: &Arc<ServerConfig>, context: &Arc<Context>) {
     for stream in listener.incoming().flatten() {
-        if stop.load(Ordering::SeqCst) {
+        if context.stop.load(Ordering::SeqCst) {
             break;
         }
         let (config, context) = (Arc::clone(config), Arc::clone(context));
@@ -193,10 +215,63 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, context: &Context) {
         let mut tls = StreamOwned::new(connection, stream);
         let request = read_request(&mut BufReader::new(&mut tls));
         let response = respond(context, &request);
-        let _ = tls.write_all(&response).and_then(|()| tls.flush());
+        let _ = send(&mut tls, context, &request, &response);
         tls.conn.send_close_notify();
         let _ = tls.flush();
     });
+}
+
+/// Sends the `response` to `request` at the pace of `context`.
+fn send(
+    to: &mut impl Write,
+    context: &Context,
+    request: &Request,
+    response: &[u8],
+) -> io::Result<()> {
+    const PACK: &[u8] = b"000dpackfile\n";
+    // Until the server is dropped.
+    let wait = |time| {
+        thread::sleep(time);
+        !context.stop.load(Ordering::SeqCst)
+    };
+    let short = Duration::from_millis(10);
+    let fetches = request
+        .body
+        .windows(13)
+        .any(|part| part == b"command=fetch");
+    let pace = *context.pace.lock().unwrap_or_else(PoisonError::into_inner);
+    match pace {
+        Pace::Silent => {
+            while wait(short) {}
+            Ok(())
+        }
+        Pace::Halting if fetches => {
+            let (half, _) = response.split_at(response.len() / 2);
+            let sent = to.write_all(half).and_then(|()| to.flush());
+            while sent.is_ok() && wait(short) {}
+            sent
+        }
+        Pace::Slow if fetches => response.chunks(1).try_for_each(|byte| {
+            let sent = to.write_all(byte).and_then(|()| to.flush());
+            sent.and(
+                wait(short)
+                    .then_some(())
+                    .ok_or(io::Error::from(io::ErrorKind::Interrupted)),
+            )
+        }),
+        Pace::Endless if fetches => {
+            let at = response.windows(PACK.len()).position(|part| part == PACK);
+            let (before, _) = response.split_at(at.unwrap_or_default());
+            // It says how long it is.
+            let before = String::from_utf8_lossy(before).replace("Content-Length", "X-Length");
+            let mut sent = to.write_all(&[before.as_bytes(), PACK].concat());
+            while sent.is_ok() && wait(short) {
+                sent = to.write_all(b"0009\x02abc\n").and_then(|()| to.flush());
+            }
+            sent
+        }
+        _ => to.write_all(response).and_then(|()| to.flush()),
+    }
 }
 
 /// One HTTP request.

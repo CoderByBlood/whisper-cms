@@ -1,4 +1,4 @@
-//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.15,
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.16,
 //! [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk), and [`theme`], with which
 //! a theme answers visitors' requests (specs/025-theme-runtime).
 //!
@@ -49,8 +49,8 @@ pub use dispatch::{EndpointHandlers, Handler, Handlers, PluginHandlers, SitemapH
 pub use element::{Anywhere, Belongs, Element, InEntry, InFeed, OfEntry, OfFeed};
 pub use endpoint::{Endpoint, EndpointRequest, Signature};
 pub use events::{
-    ContentResolved, Event, RequestHeaders, RequestReceived, ResponseAnswering, ResponseHeaders,
-    ResponseSent, SystemStarted, SystemStopping,
+    Change, ContentChange, ContentChanged, ContentResolved, Event, RequestHeaders, RequestReceived,
+    ResponseAnswering, ResponseHeaders, ResponseSent, SystemStarted, SystemStopping,
 };
 pub use host::{Host, Level, LogError, ReadError};
 pub use menu_item::{MenuInsert, MenuItem};
@@ -75,7 +75,7 @@ pub use widget::Widget;
 /// that of a theme with a route for feeds `^0.3.8`, and that of a theme that says something about its templates
 /// `^0.3.9`, and about menus `^0.3.11`, that of a plugin that offers widgets and of a theme with
 /// regions for them `^0.3.12`, and that of a plugin with components `^0.3.13`, of one that
-/// provides media `^0.3.14`, and of one that reads published content or decides about the sitemap `^0.3.15`, which
+/// provides media `^0.3.14`, and of one that reads published content or decides about the sitemap `^0.3.15`, and that of one that hears of changed content `^0.3.16`, which
 /// `whisper extension build` writes by itself.
 /// On a host of before feeds, menus, or widgets, nothing that a plugin adds to them is taken.
 ///

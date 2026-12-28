@@ -26,6 +26,7 @@ use hyper::header::{
 };
 use hyper::{Method, Request};
 
+use crate::notice::Receiving;
 use crate::pages::{self, Page};
 use crate::plain;
 use crate::respond::Outcome;
@@ -88,7 +89,7 @@ impl Way {
     }
 }
 
-/// What a request that passed every check asks for. Unless it is for an endpoint, its other headers
+/// What a request that passed every check asks for. Unless it is for the server's own addresses, its other headers
 /// have no effect, and its body is not read.
 pub(crate) struct Admitted {
     /// Whether only the head of the answer is wanted.
@@ -220,8 +221,17 @@ pub(crate) struct Decided<'a> {
     pub(crate) visitor: Option<VisitorAddress>,
     /// The request, or its answer when it is not admitted.
     pub(crate) admitted: Result<Admitted, (Outcome, Page)>,
-    /// The endpoint that it is for, if it is.
-    pub(crate) endpoint: Option<Found<'a>>,
+    /// Who answers it when it is admitted.
+    pub(crate) goal: Goal<'a>,
+}
+
+/// Who answers a request.
+pub(crate) enum Goal<'a> {
+    Site,
+    /// The handler of this endpoint.
+    Endpoint(Found<'a>),
+    /// What takes notices.
+    Notice(&'a Receiving),
 }
 
 /// What the answer to one request tells browsers besides itself.
@@ -311,12 +321,12 @@ impl Ingress {
     }
 
     /// Decides whether `request`, which came from the machine `peer` to `port`, is admitted, on a server
-    /// that has these `endpoints`.
+    /// that has these `endpoints`, and may be `receiving` notices.
     pub(crate) fn decide<'a, B: Body>(
         &self,
         peer: IpAddr,
         port: &Port,
-        endpoints: &'a EndpointTable,
+        (endpoints, receiving): (&'a EndpointTable, Option<&'a Receiving>),
         request: &Request<B>,
     ) -> Decided<'a> {
         let way = Way::of(request.method());
@@ -326,6 +336,7 @@ impl Ingress {
             body_bytes: self.body_bytes,
             port,
             endpoints,
+            receiving,
         };
         let checked = self
             .within_allowance(visitor)
@@ -338,13 +349,13 @@ impl Ingress {
             encrypted_only: !redirects && base.is_encrypted(),
             kept_out: self.rules.kept_out,
         };
-        let (checked, endpoint) = match checked {
-            Ok((role, endpoint)) => (Ok(role), endpoint),
-            Err(refusal) => (Err(refusal), None),
+        let (checked, goal) = match checked {
+            Ok((role, goal)) => (Ok(role), goal),
+            Err(refusal) => (Err(refusal), Goal::Site),
         };
         Decided {
             way,
-            endpoint,
+            goal,
             has_body: !request.body().is_end_stream(),
             telling,
             visitor,

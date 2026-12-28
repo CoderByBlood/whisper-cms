@@ -130,6 +130,15 @@ pub(crate) fn nothing() -> Page {
     page
 }
 
+/// The answer to a notice that was taken, which says nothing more.
+pub(crate) fn taken() -> Page {
+    answer(
+        StatusCode::ACCEPTED,
+        Bytes::new(),
+        &[(CACHE_CONTROL, NO_STORE)],
+    )
+}
+
 /// The answer to a method that nothing here has.
 pub(crate) fn bad_method() -> Page {
     let mut page = short(

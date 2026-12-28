@@ -253,7 +253,8 @@ fn the_events_of_a_plugin_are_read() {
     let names: Vec<&str> = EventName::ALL.iter().map(|event| event.as_str()).collect();
     let package = Package::plugin("acme/gallery", "1.2.0")
         .subscribing(&names)
-        .manifest_with("\"^0.3\"", "\"^0.3.15\"")
+        .manifest_with("\"^0.3\"", "\"^0.3.16\"")
+        .requesting(Capability::FollowContent, Need::Optional)
         .requesting(Capability::Log, Need::Required)
         .requesting(Capability::ObserveRequests, Need::Optional)
         .requesting(Capability::GuideCrawlers, Need::Optional);

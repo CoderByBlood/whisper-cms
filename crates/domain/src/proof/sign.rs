@@ -45,6 +45,7 @@ impl ProofKey {
             ProofKind::Signature(Form::Github) => {
                 vec![("x-hub-signature-256", format!("sha256={}", hex(&[])))]
             }
+            ProofKind::Signature(Form::Forgejo) => vec![("x-forgejo-signature", hex(&[]))],
             ProofKind::Signature(Form::Shopify) => vec![("x-shopify-hmac-sha256", base64(&[]))],
             ProofKind::Signature(Form::Stripe) => {
                 let signature = hex(&[&time, "."]);

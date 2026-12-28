@@ -317,7 +317,14 @@ fn a_field_that_does_not_fit_the_others_is_a_problem() {
 
 #[test]
 fn every_form_has_its_name() {
-    let names = ["github", "stripe", "shopify", "slack", "standard-webhooks"];
+    let names = [
+        "github",
+        "forgejo",
+        "stripe",
+        "shopify",
+        "slack",
+        "standard-webhooks",
+    ];
     assert_eq!(Form::ALL.map(|form| form.to_string()), names);
     for name in names {
         let proof = WrittenProof {

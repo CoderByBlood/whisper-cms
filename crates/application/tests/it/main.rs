@@ -31,6 +31,8 @@ mod add_theme;
 mod address_report;
 #[cfg(debug_assertions)]
 mod authorize;
+#[cfg(debug_assertions)]
+mod check_changed;
 mod child_theme;
 #[cfg(debug_assertions)]
 mod child_theme_load;
@@ -147,6 +149,10 @@ mod index_rebuild;
 #[cfg(debug_assertions)]
 mod index_snapshot;
 #[cfg(debug_assertions)]
+mod index_states;
+#[cfg(debug_assertions)]
+mod index_update;
+#[cfg(debug_assertions)]
 mod ingress_config;
 #[cfg(debug_assertions)]
 mod init;
@@ -158,6 +164,20 @@ mod library_config;
 mod library_site;
 #[cfg(debug_assertions)]
 mod link_check;
+#[cfg(debug_assertions)]
+mod live;
+#[cfg(debug_assertions)]
+mod live_changes;
+#[cfg(debug_assertions)]
+mod live_follow;
+#[cfg(debug_assertions)]
+mod live_look;
+#[cfg(debug_assertions)]
+mod live_reports;
+#[cfg(debug_assertions)]
+mod live_told;
+#[cfg(debug_assertions)]
+mod live_turns;
 #[cfg(debug_assertions)]
 mod load;
 #[cfg(debug_assertions)]
@@ -233,6 +253,10 @@ mod random_regions;
 mod random_regions_timing;
 mod random_sitemap;
 mod random_sitemap_timing;
+mod random_told;
+mod random_told_timing;
+mod random_updates;
+mod random_updates_timing;
 #[cfg(debug_assertions)]
 mod redirect_check;
 #[cfg(debug_assertions)]

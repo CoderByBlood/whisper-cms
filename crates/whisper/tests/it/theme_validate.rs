@@ -49,7 +49,7 @@ fn one_of_two_themes_is_active_and_the_other_only_installed() {
     drop(server);
     let toml = crate::themes::configuration(Some("acme/gallery"));
     site.commit("main", &[("site.toml", toml.as_bytes())]);
-    let server = Serving::start(&site, &[]);
+    let server = Serving::pulled(&site, &[]);
     assert_eq!(server.report["theme"]["id"], "acme/gallery");
     assert_eq!(server.report["extensions"]["installed"][0]["id"], THEME);
     let page = server.get("/about/").text();

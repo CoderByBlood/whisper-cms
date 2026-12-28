@@ -1,4 +1,4 @@
-//! The in-memory fake of the `SitemapStore` port: the sitemap in a [`FakeIndexStore`].
+//! The in-memory fake of the `SitemapStore` port: the sitemap beside a [`FakeIndexStore`].
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -10,11 +10,10 @@ use domain::discovery::SitemapFile;
 use jiff::Timestamp;
 
 use super::FakeIndexStore;
-use super::index_store::Shared;
 
 /// A sitemap: what it was made from, and its files.
 #[derive(Clone, Debug)]
-pub(super) struct StoredSitemap {
+struct StoredSitemap {
     made: Made,
     files: BTreeMap<SitemapFile, String>,
 }
@@ -28,10 +27,22 @@ pub fn stored_file(text: &str) -> StoredFile {
     }
 }
 
-impl Shared {
+/// What a [`FakeIndexStore`] has of its sitemap.
+#[derive(Debug, Default)]
+pub(super) struct SitemapState {
+    stored: Option<StoredSitemap>,
+    /// Whether one is being written.
+    writing: bool,
+    /// How many further steps of writing one succeed, if they are to fail at all.
+    steps: Option<usize>,
+    /// Whether it cannot be read.
+    damaged: bool,
+}
+
+impl SitemapState {
     /// One more step of writing a sitemap.
     fn step(&mut self) -> Result<(), IndexError> {
-        let Some(steps) = &mut self.sitemap_steps else {
+        let Some(steps) = &mut self.steps else {
             return Ok(());
         };
         *steps = steps.checked_sub(1).ok_or_else(|| IndexError::Unwritable {
@@ -52,48 +63,44 @@ impl FakeIndexStore {
     /// A store in which `steps` files or commits of a sitemap can be written, and nothing after them.
     #[must_use]
     pub fn failing_sitemap_after(self, steps: usize) -> Self {
-        self.lock().sitemap_steps = Some(steps);
+        self.lock().sitemap.steps = Some(steps);
         self
     }
 
     /// A store whose sitemap cannot be read, though its index can.
     #[must_use]
     pub fn damaged_sitemap(self) -> Self {
-        self.lock().sitemap_damaged = true;
+        self.lock().sitemap.damaged = true;
         self
     }
 
-    /// Removes the sitemap, as a rebuild of the index does.
+    /// Removes the sitemap, as somebody who removes its folder does.
     pub fn remove_sitemap(&self) {
-        let committed = &mut self.lock().committed;
-        *committed = { committed.take() }.map(|committed| committed.with_sitemap(None));
+        self.lock().sitemap.stored = None;
     }
 
     /// The name and the text of each file of the sitemap, in the order of their names; none without one.
     #[must_use]
     pub fn sitemap_files(&self) -> BTreeMap<String, String> {
         let shared = self.lock();
-        let committed = shared.committed.as_ref();
-        let sitemap = committed.and_then(|committed| committed.sitemap.as_ref());
-        let files = sitemap.into_iter().flat_map(|sitemap| &sitemap.files);
+        let files = { shared.sitemap.stored.iter() }.flat_map(|sitemap| &sitemap.files);
         files
             .map(|(file, stored)| (file.name(), stored.clone()))
             .collect()
     }
 
-    /// What `read` gives of the sitemap, if there is an index.
+    /// What `read` gives of the sitemap.
     fn with_sitemap<T>(
         &self,
         read: impl FnOnce(Option<&StoredSitemap>) -> T,
     ) -> Result<T, IndexError> {
         let shared = self.lock();
-        if shared.sitemap_damaged {
+        if shared.sitemap.damaged {
             return Err(IndexError::Damaged {
                 reason: "the fake was told its sitemap is damaged".to_owned(),
             });
         }
-        let committed = shared.committed.as_ref().ok_or(IndexError::Missing)?;
-        Ok(read(committed.sitemap.as_ref()))
+        Ok(read(shared.sitemap.stored.as_ref()))
     }
 }
 
@@ -136,13 +143,10 @@ impl SitemapStore for FakeIndexStore {
 
     fn write(&self) -> Result<FakeSitemapWriting, IndexError> {
         let mut shared = self.lock();
-        if shared.rebuilding {
+        if shared.sitemap.writing {
             return Err(IndexError::InUse);
         }
-        if shared.committed.is_none() {
-            return Err(IndexError::Missing);
-        }
-        shared.rebuilding = true;
+        shared.sitemap.writing = true;
         Ok(FakeSitemapWriting {
             store: self.clone(),
             files: BTreeMap::new(),
@@ -150,7 +154,7 @@ impl SitemapStore for FakeIndexStore {
     }
 }
 
-/// A sitemap that is written into a [`FakeIndexStore`].
+/// A sitemap that is written beside a [`FakeIndexStore`].
 #[derive(Debug)]
 pub struct FakeSitemapWriting {
     store: FakeIndexStore,
@@ -159,7 +163,7 @@ pub struct FakeSitemapWriting {
 
 impl SitemapWriting for FakeSitemapWriting {
     fn put(&mut self, file: &SitemapFile, text: &str) -> Result<(), IndexError> {
-        self.store.lock().step()?;
+        self.store.lock().sitemap.step()?;
         self.files.insert(file.clone(), text.to_owned());
         Ok(())
     }
@@ -167,16 +171,15 @@ impl SitemapWriting for FakeSitemapWriting {
     fn commit(mut self, made: &Made) -> Result<(), IndexError> {
         let files = std::mem::take(&mut self.files);
         let mut shared = self.store.lock();
-        shared.step()?;
+        shared.sitemap.step()?;
         let made = made.clone();
-        let sitemap = Some(StoredSitemap { made, files });
-        shared.committed = { shared.committed.take() }.map(|one| one.with_sitemap(sitemap));
+        shared.sitemap.stored = Some(StoredSitemap { made, files });
         Ok(())
     }
 }
 
 impl Drop for FakeSitemapWriting {
     fn drop(&mut self) {
-        self.store.lock().rebuilding = false;
+        self.store.lock().sitemap.writing = false;
     }
 }

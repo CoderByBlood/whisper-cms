@@ -1,6 +1,7 @@
 //! Posts, pages, and custom content types: their values, their dates, and the rules about the whole site
 //! (specs/009-posts-and-pages data-model.md `domain::content`).
 
+mod change;
 mod date;
 mod field;
 mod id;
@@ -18,6 +19,7 @@ mod value;
 mod visibility;
 mod written;
 
+pub use change::ContentChange;
 pub use date::{ContentDate, Dates, WrittenDate};
 pub use field::{FieldDeclaration, FieldName, FieldOptions, FieldProblem, FieldRules, FieldType};
 pub use id::{ContentId, ContentKind, ContentPath};

@@ -16,7 +16,6 @@ use application::proposals::Made;
 use application::serving::FoundItem;
 use domain::extension::{Capability, Ending, HostCall, InvocationLimits, Need, PluginOrder};
 use domain::policy::Grants;
-use domain::repository::CommitId;
 use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox, proposing};
 use testkit::packages::{Package, modules};
 use testkit::telemetry::{Captured, capture};
@@ -97,7 +96,6 @@ fn dispatching_as(ids: &[&str], results: &[(&str, Invocation)], requests: usize)
         FakeExtensionStates::default(),
         FakeMetrics::default(),
         loaded(ids),
-        CommitId::parse(&"ab".repeat(20)).unwrap(),
         proposing("https://example.com/", None).unwrap(),
     );
     let sent = SentFacts {

@@ -262,6 +262,7 @@ fn a_listing_runs_in_its_span_with_counts_and_no_content() {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
     let store = FakeIndexStore::default().with_index(build, &sample_indexed_items());
@@ -327,6 +328,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
     let store = FakeIndexStore::default().with_terms_index(
@@ -448,6 +450,7 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
     let store = FakeIndexStore::default().with_index(build, &[]);
@@ -597,6 +600,7 @@ fn a_resolution_records_its_outcome_and_target_and_never_the_address() {
         not_shown: application::index::UsesNotShown::default(),
         language: None,
         former_page_bases: Vec::new(),
+        line: 1,
         digest: domain::configuration::Fingerprint::of(b"index"),
     };
     let items = testkit::resolution::addressed_items(&build, &sample_indexed_items());

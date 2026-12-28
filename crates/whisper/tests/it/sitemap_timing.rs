@@ -98,11 +98,19 @@ fn the_sitemap_of_a_hundred_thousand_items_is_complete() {
     }
     rebuild.commit(&build).unwrap();
 
-    let store = SiteSitemap::new(index.clone());
+    let store = SiteSitemap::new(&index);
     let (reader, key) = (index.open().unwrap(), Fingerprint::of(b"a site"));
     let now: Timestamp = "2027-01-01T00:00:00Z".parse().unwrap();
     let began = Instant::now();
-    let written = write((&reader, &site), &FakeFilters::default(), &store, key, now).unwrap();
+    let written = write(
+        (&reader, &site),
+        &FakeFilters::default(),
+        &store,
+        key,
+        now,
+        &|| true,
+    );
+    let written = written.unwrap().unwrap();
     println!(
         "{} entries in {} files written in {:?}",
         written.made.entries,

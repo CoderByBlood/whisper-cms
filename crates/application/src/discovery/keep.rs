@@ -16,61 +16,58 @@ use crate::telemetry::catalogue::SITEMAP_WRITTEN;
 use crate::telemetry::{Label, Metrics};
 
 /// The longest time without a look at the clock and at what is stored: a clock can be set, a computer can
-/// sleep, and the index can be rebuilt, which removes the sitemap.
+/// sleep, and somebody can remove what is stored.
 const LOOK: Duration = Duration::from_secs(30);
 
-/// The sitemap of a site that is served. What it is made from does not change while the server runs, but
-/// for the time.
+/// The sitemap of a site that is served, which changes with its content and with the time.
 #[derive(Debug)]
-pub struct KeptSitemap<'a, I, F, D, M> {
-    /// The index of the content, and the configuration.
-    site: (&'a I, &'a SiteConfiguration),
-    /// The extensions that decide about it.
-    filters: F,
+pub struct KeptSitemap<D, M> {
     /// Where the sitemap is stored.
     store: D,
-    /// What it is made for.
-    key: Fingerprint,
     /// Where writings are counted.
     metrics: M,
+    /// What it was made for the last time.
+    key: Option<Fingerprint>,
     /// How many times in a row it could not be written.
     failed: usize,
     /// Whether the log says which extensions it is made without.
     told: bool,
 }
 
-impl<'a, I, F, D, M> KeptSitemap<'a, I, F, D, M>
-where
-    I: ContentIndex,
-    F: SitemapFilters,
-    D: SitemapStore,
-    M: Metrics,
-{
-    /// The sitemap of the `site` with this index and this configuration, about which `filters` decide. It is
-    /// kept in `store`, made for `key`, and its writings are counted in `metrics`.
-    pub fn new(
-        site: (&'a I, &'a SiteConfiguration),
-        filters: F,
-        (store, key): (D, Fingerprint),
-        metrics: M,
-    ) -> Self {
+impl<D: SitemapStore, M: Metrics> KeptSitemap<D, M> {
+    /// The sitemap that is kept in `store`. Its writings are counted in `metrics`.
+    pub const fn new(store: D, metrics: M) -> Self {
         Self {
-            site,
-            filters,
             store,
-            key,
             metrics,
+            key: None,
             failed: 0,
             told: false,
         }
     }
 
-    /// Writes the sitemap if that is due at `now`, and says how long to wait before the next call. When it
-    /// cannot be written, what is stored stays as it is, and the log says why, once until it can.
-    pub fn keep(&mut self, now: Timestamp) -> Duration {
+    /// Writes the sitemap of the `site` with this index and this configuration, made for `key`, if that is due at
+    /// `now`, with what `filters` decide, and says how long to wait before the next call. When it cannot be written,
+    /// what is stored stays as it is, and the log says why, once until it can. The same is so when it is not
+    /// `wanted` any more, as the content changed meanwhile.
+    pub fn keep<I: ContentIndex, F: SitemapFilters>(
+        &mut self,
+        site: (&I, &SiteConfiguration),
+        filters: &F,
+        key: Fingerprint,
+        now: Timestamp,
+        wanted: &impl Fn() -> bool,
+    ) -> Duration {
         // What cannot be read is written again.
         let made = self.store.made().ok().flatten();
-        let reason = match due(made.as_ref(), &self.key, now) {
+        let due = due(made.as_ref(), &key, now);
+        if self.key != Some(key) {
+            // Another content, about which nothing was tried or said.
+            self.failed = 0;
+            self.told = false;
+        }
+        self.key = Some(key);
+        let reason = match due {
             Due::Nothing(until) => {
                 self.failed = 0;
                 // A server that starts says it again, as nobody is asked again.
@@ -85,7 +82,7 @@ where
             Due::Refresh => "moment",
             Due::Make => "none",
         };
-        match self.write(reason, now) {
+        match self.write(reason, site, filters, (key, now), wanted) {
             Ok(()) => {
                 self.failed = 0;
                 self.told = true;
@@ -103,14 +100,25 @@ where
     }
 
     /// Writes it for `reason`.
-    fn write(&self, reason: &'static str, now: Timestamp) -> Result<(), IndexError> {
+    fn write<I: ContentIndex, F: SitemapFilters>(
+        &self,
+        reason: &'static str,
+        site: (&I, &SiteConfiguration),
+        filters: &F,
+        (key, now): (Fingerprint, Timestamp),
+        wanted: &impl Fn() -> bool,
+    ) -> Result<(), IndexError> {
         let span = write_span(reason);
-        let written = span.in_scope(|| write(self.site, &self.filters, &self.store, self.key, now));
-        let outcome = if written.is_ok() { "stored" } else { "failed" };
+        let written = span.in_scope(|| write(site, filters, &self.store, key, now, wanted));
+        let outcome = match &written {
+            Ok(Some(_)) => "stored",
+            Ok(None) => "given_up",
+            Err(_) => "failed",
+        };
         span.record("outcome", outcome);
         self.metrics
             .add(&SITEMAP_WRITTEN, 1, &[Label::new("outcome", outcome)]);
-        written.map(|written| tell(&span, &written))
+        written.map(|written| written.iter().for_each(|written| tell(&span, written)))
     }
 }
 

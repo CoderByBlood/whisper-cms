@@ -155,7 +155,7 @@ fn the_default_theme_shows_a_site_whose_theme_has_wrong_settings() {
     let mark = "<p>fallback, page</p>";
     for (columns, by_theme) in [(3, true), (5, false)] {
         crate::settings::write(&site, &[(path, &format!("columns = {columns}\n"))]);
-        let server = Serving::start(&site, &[]);
+        let server = Serving::pulled(&site, &[]);
         let page = server.get_in_time("/about/", |page| page.text().contains(mark) == by_theme);
         assert_eq!(page.status, 200);
         assert!(page.text().contains("Who we are"));

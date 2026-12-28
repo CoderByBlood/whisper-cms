@@ -10,7 +10,7 @@ use domain::configuration::{
 use domain::discovery::SiteIcon;
 use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::media::Library;
-use domain::policy::ExtensionId;
+use domain::policy::{ExtensionId, PolicyFingerprint};
 use domain::repository::{
     BranchUpdate, CommitId, EnvironmentHead, IntegrityReport, PullOutcome, UpdateStatus,
 };
@@ -27,7 +27,9 @@ use crate::extensions::{
 };
 use crate::index::{
     CommitContent, ContentIndex, IndexBuild, IndexStore, RebuildError, UsesNotShown, index_commit,
+    update,
 };
+use crate::live::changed_configuration;
 use crate::markup::ContentMarkup;
 use crate::media::{PictureReader, UnusableSource, site_library, unusable};
 use crate::menus::missing_targets;
@@ -69,7 +71,7 @@ pub struct StartPorts<'a, R, S, F, E, P, K, W, X, I, M, Y> {
     pub templates: &'a Y,
 }
 
-/// What a server serves, for as long as it runs.
+/// What a server serves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServedState {
     /// The environment.
@@ -78,6 +80,51 @@ pub struct ServedState {
     pub commit: CommitId,
     /// Identifies everything the answers come from.
     pub fingerprint: StateFingerprint,
+    /// What stays the same for as long as the server runs.
+    pub settled: Settled,
+}
+
+/// The fingerprints of what a server takes up only when it starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settled {
+    /// Of the configuration.
+    pub configuration: Fingerprint,
+    /// Of the policy.
+    pub policy: PolicyFingerprint,
+    /// Of the extensions.
+    pub extensions: Fingerprint,
+}
+
+impl ServedState {
+    /// The state of `environment` at `commit`, whose content has this `digest`.
+    #[must_use]
+    pub fn new(
+        environment: EnvironmentName,
+        settled: Settled,
+        (commit, digest): (CommitId, &Fingerprint),
+    ) -> Self {
+        let fingerprint = StateFingerprint::of(
+            &environment,
+            &commit,
+            &settled.configuration,
+            &settled.policy,
+            &settled.extensions,
+            digest,
+        );
+        Self {
+            environment,
+            commit,
+            fingerprint,
+            settled,
+        }
+    }
+
+    /// The same server at another `commit`, whose content has this `digest`.
+    #[must_use]
+    pub fn at(&self, commit: CommitId, digest: &Fingerprint) -> Self {
+        let (environment, settled) = (self.environment.clone(), self.settled.clone());
+        Self::new(environment, settled, (commit, digest))
+    }
 }
 
 /// Whether the index there was is used.
@@ -85,6 +132,8 @@ pub struct ServedState {
 pub enum IndexUse {
     /// It is of the served commit.
     Reused,
+    /// It was of another commit with the same configuration, and was brought to the served one.
+    Updated,
     /// There was none, or it could not be used.
     Built,
 }
@@ -92,8 +141,6 @@ pub enum IndexUse {
 /// Something that went wrong but does not stop the server from starting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartWarning {
-    /// The configured remote cannot be used, so the site is served as it was last pulled.
-    RemoteUnavailable(GitError),
     /// A branch was not moved, or was moved back, as a commit of it was refused.
     Refused(Box<BranchUpdate>),
     /// An installed extension is not loaded.
@@ -406,14 +453,13 @@ where
         for warning in warnings.into_iter().chain(unusable) {
             observer(StartStep::Warning(&warning));
         }
-        let fingerprint = StateFingerprint::of(
-            &served.environment,
-            &served.commit,
-            &configuration,
-            &policy.fingerprint,
-            &extensions.fingerprint(),
-            &index.build().digest,
-        );
+        let settled = Settled {
+            configuration,
+            policy: policy.fingerprint,
+            extensions: extensions.fingerprint(),
+        };
+        let of = (served.commit.clone(), &index.build().digest);
+        let state = ServedState::new(served.environment, settled, of);
         Ok(Started {
             icon: icon_of(
                 (&repository, &served.commit),
@@ -425,11 +471,7 @@ where
             policy,
             extensions,
             library,
-            state: ServedState {
-                environment: served.environment,
-                commit: served.commit,
-                fingerprint,
-            },
+            state,
         })
     });
     record(&span, result.as_ref().err());
@@ -437,7 +479,7 @@ where
 }
 
 /// What visitors get of the icon that `site` names, as it is in `commit`, with the sources of `library`.
-fn icon_of(
+pub fn icon_of(
     (repository, commit): (&impl SiteRepository, &CommitId),
     pictures: &impl PictureReader,
     (site, library): (&SiteConfiguration, &Library),
@@ -469,7 +511,7 @@ struct Served {
     commit: CommitId,
 }
 
-/// The repository, cloned or brought up to date, with every environment's commits verified; the
+/// The repository, cloned if there is none, and otherwise as it is, with every environment's commits verified; the
 /// site's environments; and what is to be served.
 fn get_repository<R, S, F, E, P, K, W, X, I, M, Y, C>(
     ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
@@ -506,25 +548,20 @@ where
         trusted,
         metrics: ports.metrics,
     };
-    let source = settings.repository();
-    let pulled = source.map(|_| {
+    // A new clone has only the branch that its remote names so far, also when it is from a start that was ended. Any other
+    // start leaves the remote alone.
+    let first = repository.unfinished() && settings.repository().is_some();
+    let outcome = if first {
         let credentials = credentials(Some(&environments));
         pull(
             &repository,
-            source,
+            settings.repository(),
             &environments,
             &credentials,
             &verification,
-        )
-    });
-    let outcome = match usable(pulled)? {
-        Ok(outcome) => outcome,
-        Err(unusable) => {
-            if let Some(warning) = &unusable {
-                observer(StartStep::Warning(warning));
-            }
-            verify_environments(&repository, &environments, &verification)?
-        }
+        )?
+    } else {
+        verify_environments(&repository, &environments, &verification)?
     };
     for warning in &refused(outcome) {
         observer(StartStep::Warning(warning));
@@ -547,23 +584,6 @@ fn chosen(
         })),
         (None, [only]) => Ok(only.clone()),
         (None, _) => Err(StartError::EnvironmentRequired { defined }),
-    }
-}
-
-/// What a pull did. When there is no remote to pull from, or it cannot be used, what to warn of
-/// instead: the site is then served as it is.
-fn usable(
-    pulled: Option<Result<PullOutcome, GitError>>,
-) -> Result<Result<PullOutcome, Option<StartWarning>>, GitError> {
-    match pulled {
-        None => Ok(Err(None)),
-        Some(Ok(outcome)) => Ok(Ok(outcome)),
-        Some(Err(
-            error @ (GitError::Unreachable { .. }
-            | GitError::CredentialsRefused { .. }
-            | GitError::Credentials(_)),
-        )) => Ok(Err(Some(StartWarning::RemoteUnavailable(error)))),
-        Some(Err(error)) => Err(error),
     }
 }
 
@@ -609,14 +629,14 @@ fn sound(report: IntegrityReport) -> Result<(), StartError> {
 }
 
 /// The configuration of `commit`, its fingerprint, and the policy.
-type Settled<C> = (SiteConfiguration, Fingerprint, LoadedPolicy<C>);
+type Loaded<C> = (SiteConfiguration, Fingerprint, LoadedPolicy<C>);
 
 /// The configuration and the policy of `commit`, whatever the working copy holds.
-fn load_settled<R, S, F, E, P, K, W, X, I, M, Y>(
+pub(super) fn load_settled<R, S, F, E, P, K, W, X, I, M, Y>(
     ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
     repository: &impl SiteRepository,
     commit: &CommitId,
-) -> Result<Settled<E::Compiled>, StartError>
+) -> Result<Loaded<E::Compiled>, StartError>
 where
     F: ConfigurationFiles,
     E: PolicyEngine,
@@ -683,6 +703,21 @@ where
     packages.failure().map_or(Ok((installed, library)), Err)
 }
 
+/// Whether `commit` has the configuration of the commit `former`, with which what does not differ in the content was
+/// checked then. One that the repository does not have any more is not like any.
+fn is_configured_alike(
+    repository: &impl SiteRepository,
+    former: &CommitId,
+    commit: &CommitId,
+) -> Result<bool, GitError> {
+    let changed = repository.holds(former).and_then(|holds| {
+        holds
+            .then(|| changed_configuration(repository, former, commit))
+            .transpose()
+    });
+    changed.map(|changed| changed.is_some_and(|changed| changed.is_empty()))
+}
+
 /// The index of `commit` made with `rules`: the one there is, or a new one.
 fn open_index<R, S, F, E, P, K, W, X, I, M, Y>(
     ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
@@ -701,22 +736,38 @@ where
 {
     // One that is missing, damaged, of another version, or of something else is replaced.
     let opened = ports.store.open().ok();
-    let current = opened.filter(|index| same_site(index.build(), commit, rules).is_ok());
-    if let Some(index) = current {
-        return Ok((index, IndexUse::Reused));
-    }
-    index_commit(
-        &CommitContent::new(repository, commit.clone()),
-        ports.files,
-        ports.formats,
-        ports.store,
-        ports.metrics,
-        rules,
-        Some(&policy.set),
-    )?;
-    ports
-        .store
-        .open()
-        .map(|index| (index, IndexUse::Built))
+    let is_current = |index: &I::Index| same_site(index.build(), commit, rules).is_ok();
+    let opened = match opened {
+        Some(index) if is_current(&index) => return Ok((index, IndexUse::Reused)),
+        opened => opened,
+    };
+    let (store, metrics) = (ports.store, ports.metrics);
+    let content = CommitContent::new(repository, commit.clone());
+    let former = opened
+        .map(|index| {
+            let alike = is_configured_alike(repository, &index.build().commit, commit);
+            alike.map(|alike| alike.then_some(index))
+        })
+        .transpose();
+    let (files, formats, policy) = (ports.files, ports.formats, Some(&policy.set));
+    let made = former
         .map_err(RebuildError::from)
+        .and_then(|former| match former.flatten() {
+            Some(former) => {
+                let served = (store, &former);
+                update(&content, files, formats, served, metrics, rules, policy).map(|updated| {
+                    if updated.rebuilt {
+                        IndexUse::Built
+                    } else {
+                        IndexUse::Updated
+                    }
+                })
+            }
+            None => index_commit(&content, files, formats, store, metrics, rules, policy)
+                .map(|_| IndexUse::Built),
+        });
+    made.and_then(|made| {
+        let index = store.open().map_err(RebuildError::from);
+        index.map(|index| (index, made))
+    })
 }

@@ -1,0 +1,10 @@
+# Known exceptions of `cargo audit`, the `audit` guardrail (docs/contributing/engineering-standards.md,
+# *Advisory ignores*). Each needs a reason that ends with its expiry date.
+
+[advisories]
+ignore = [
+    # `chrono` is unmaintained. It is only named in `Cargo.lock`, as an optional part of `serde_with`, which
+    # `cedar-policy` uses; it is compiled for no target, and no newer version of either leaves it out; expires
+    # 2027-06-30.
+    "RUSTSEC-2026-0543",
+]

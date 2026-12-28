@@ -22,6 +22,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use application::configuration::{InitializeError, RepositoryInitializer};
 use application::repository::{
@@ -30,8 +31,8 @@ use application::repository::{
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::repository::{
-    BlobId, CheckedOut, CommitId, FileChange, IntegrityReport, LineCommit, RepositoryPath,
-    TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
+    BlobId, CheckedOut, CommitId, FileChange, IntegrityReport, LineCommit, ObjectId,
+    RepositoryPath, TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 
 use beginning::Packs;
@@ -47,9 +48,39 @@ pub struct GixRepositories {
     /// Stops each working-copy update after its record and this many files, and each placing of a
     /// package after this many steps (crash tests).
     interrupt_after: Option<usize>,
+    /// How long a remote may take.
+    patience: Patience,
+}
+
+/// How long a remote may take (specs/039-live-content-updates research R10).
+#[derive(Clone, Copy, Debug)]
+struct Patience {
+    /// To send anything at all.
+    silent: Duration,
+    /// To send all that a fetch asked for.
+    whole: Duration,
+}
+
+impl Default for Patience {
+    fn default() -> Self {
+        Self {
+            silent: Duration::from_secs(30),
+            whole: Duration::from_mins(10),
+        }
+    }
 }
 
 impl GixRepositories {
+    /// These repositories, giving up a remote that sends nothing for as long as `silent`, and a fetch that takes
+    /// longer than `whole`. Without this, it is half a minute and ten minutes.
+    #[must_use]
+    pub fn with_patience(self, silent: Duration, whole: Duration) -> Self {
+        Self {
+            patience: Patience { silent, whole },
+            ..self
+        }
+    }
+
     /// The repository at `path`.
     fn opened(&self, path: &Path) -> Result<GixRepository, GitError> {
         gix::open_opts(path, open_options())
@@ -220,7 +251,10 @@ impl SiteRepositories for GixRepositories {
                 packs: RefCell::default(),
             })
             // Closes the clone: Windows does not move a directory with open files.
-            .and_then(|clone| remote::clone_into(&clone, source, start, credentials))
+            .and_then(|clone| {
+                remote::clone_into(&clone, source, start, credentials)
+                    .and_then(|()| history::begin(&clone))
+            })
             .and_then(|()| put_in_place(&unfinished, path).map_err(io_error(path)))
             .and_then(|()| self.opened(path));
         if cloned.is_err() {
@@ -265,6 +299,15 @@ impl SiteRepository for GixRepository {
         remote::fetch(self, source, branches, credentials)
     }
 
+    fn remote_heads(
+        &self,
+        source: &RepositorySource,
+        branches: &[BranchName],
+        credentials: &impl RemoteCredentials,
+    ) -> Result<Vec<(BranchName, Option<CommitId>)>, GitError> {
+        remote::heads(self, source, branches, credentials)
+    }
+
     fn contains(&self, descendant: &CommitId, ancestor: &CommitId) -> Result<bool, GitError> {
         branches::contains(&self.repository, descendant, ancestor)
     }
@@ -291,6 +334,14 @@ impl SiteRepository for GixRepository {
 
     fn record_verified(&self, record: &VerifiedRecord) -> Result<(), GitError> {
         history::record_verified(self, record)
+    }
+
+    fn unfinished(&self) -> bool {
+        history::unfinished(self)
+    }
+
+    fn finish(&self) -> Result<(), GitError> {
+        history::finish(self)
     }
 
     fn move_branches(&self, moves: &[BranchMove]) -> Result<(), GitError> {
@@ -344,8 +395,8 @@ impl SiteRepository for GixRepository {
         beginning::beginning(&self.repository, &self.packs, file, most)
     }
 
-    fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {
-        history::line(&self.repository, tip)
+    fn line(&self, tip: &CommitId, known: Option<&CommitId>) -> Result<Vec<LineCommit>, GitError> {
+        history::line(&self.repository, tip, known)
     }
 
     fn changed_files(
@@ -355,6 +406,16 @@ impl SiteRepository for GixRepository {
         under: &[RepositoryPath],
     ) -> Result<Vec<FileChange>, GitError> {
         changes::changed_files(&self.repository, commit, before, under)
+    }
+
+    fn objects(
+        &self,
+        commit: &CommitId,
+        paths: &[RepositoryPath],
+    ) -> Result<Vec<Option<ObjectId>>, GitError> {
+        let ids = paths.iter();
+        ids.map(|path| tree::object(&self.repository, commit, path))
+            .collect()
     }
 
     fn read_blob(&self, blob: &BlobId, limit: u64) -> Result<Vec<u8>, TreeReadError> {

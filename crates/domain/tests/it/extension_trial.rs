@@ -5,8 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use domain::address::Address;
 use domain::configuration::BaseAddress;
-use domain::content::{ContentKind, FieldRules, TypeSlug, Written};
+use domain::content::{ContentChange, ContentKind, FieldRules, TypeSlug, Written};
 use domain::extension::trial::{
     Answered, Difference, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get,
     GivenSettings, Inputs, Level, Line, MadeCall, MadeUpAnswer, MadeUpSecret, Outcome,
@@ -757,9 +758,34 @@ fn an_event_tells_the_path_and_whether_the_page_is_made() {
         EventName::ResponseSent,
         EventName::SystemStarted,
         EventName::SystemStopping,
+        EventName::ContentChanged,
     ] {
         assert_eq!(of(name), (String::new(), true));
     }
+}
+
+/// specs/039-live-content-updates contracts/sdk.md: a test tells as much as one event can, and what a server would.
+#[test]
+fn a_test_tells_changes_as_a_server_does() {
+    let page = |number: usize| {
+        let address = Address::new([format!("p{number}")]).unwrap_or_else(|_| Address::home());
+        ContentChange::published(ContentKind::Page, address)
+    };
+    let changes: Vec<_> = (0..60).map(page).collect();
+    let few: Vec<_> = changes.iter().take(3).cloned().collect();
+    let told = |changes: &[ContentChange]| {
+        let changes = changes.to_vec();
+        let inputs = Inputs::Changed { changes };
+        assert_eq!(inputs.name(), EventName::ContentChanged);
+        inputs.event()
+    };
+    assert_eq!([told(&few)], *Event::changed(&few));
+    assert_eq!(told(&changes).data().matches("\"page\"").count(), 50);
+    let none = "{\"changes\":[],\"part\":1,\"parts\":1}";
+    assert_eq!(told(&[]).data(), none);
+    let default = Inputs::defaults(EventName::ContentChanged).event();
+    let post = "{\"change\":\"published\",\"kind\":\"post\",\"address\":\"/\"}";
+    assert!(default.data().contains(post), "{}", default.data());
 }
 
 /// A step that was answered `status` with `content` of the type `of`.

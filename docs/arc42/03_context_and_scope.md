@@ -18,6 +18,7 @@ A server speaks to few others, and each can fail without taking the site away fr
 | **Proxy in front of the server** (optional) | The visitors' requests with their addresses, in plain text inside the operator's own network. | Visitors get no answer. |
 | **Git remote** | Content, configuration, and change proposals. | The server stays at its last verified commit. |
 | **Certificate authority** (optional) | By default Let's Encrypt, through the ACME protocol: the site's host names, proofs that they lead to this server, and certificates (AD-072). Every certificate is entered in public lists. | The certificate in use stays until it ends, after a third of its life with attempts; only a first start needs the authority. |
+| **Git host** (optional) | New commits, fetched by `whisper pull` or after a notice, and at a start the question whether there are any. The host may send notices of a push, each with a proof that the server checks; nothing else in them is read (AD-162). | The site is served as it is. After a notice the server tries again for about an hour. |
 | **Proxy on the way out** (optional) | The names of the hosts that the server asks for: services of plugins and the certificate authority, encrypted from the server to them (AD-113). | Calls and new certificates fail; nothing goes around it. |
 | **Telemetry collector** (optional) | Metrics and spans. | They are lost. |
 | **Model endpoint** (optional) | Requests of agent tasks, never of the request path. | Agent tasks wait or fail. |

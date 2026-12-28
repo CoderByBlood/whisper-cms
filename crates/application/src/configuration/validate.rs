@@ -558,24 +558,7 @@ pub fn validate_settings(
         &mut problems,
     );
     let repository = take(
-        match &overrides.repository {
-            Some(text) => Some(
-                RepositorySource::parse(text, &overrides.base)
-                    .map(Some)
-                    .map_err(|e| {
-                        override_problem("repository", "--repository or WHISPER_REPOSITORY", &e)
-                    }),
-            ),
-            None => Some(
-                walk.as_ref()
-                    .and_then(|w| w.leaf("repository"))
-                    .map(|l| {
-                        l.string()
-                            .and_then(|s| l.check(RepositorySource::parse(s, &directory)))
-                    })
-                    .transpose(),
-            ),
-        },
+        Some(source(walk.as_ref(), overrides, &directory)),
         &mut problems,
     );
     let certificate = optional(
@@ -595,7 +578,14 @@ pub fn validate_settings(
         )),
         &mut problems,
     );
-    let server = server_settings(walk.as_ref(), overrides, &directory, &mut problems);
+    // A source that is wrong is one.
+    let has_source = repository.as_ref().is_none_or(Option::is_some);
+    let server = server_settings(
+        walk.as_ref(),
+        overrides,
+        (&directory, has_source),
+        &mut problems,
+    );
     let outbound = outbound(walk.as_ref(), &mut problems);
     if walk.is_none() && site_directory.is_none() && problems.is_empty() {
         problems.push(
@@ -623,6 +613,25 @@ pub fn validate_settings(
     }
 }
 
+/// Where the site's repository comes from, if `overrides` or `walk` say it; paths are relative to `directory`.
+fn source(
+    walk: Option<&Walk<'_>>,
+    overrides: &Overrides,
+    directory: &Path,
+) -> Result<Option<RepositorySource>, Vec<Problem>> {
+    match &overrides.repository {
+        Some(text) => RepositorySource::parse(text, &overrides.base)
+            .map(Some)
+            .map_err(|e| override_problem("repository", "--repository or WHISPER_REPOSITORY", &e)),
+        None => { walk.and_then(|walk| walk.leaf("repository")) }
+            .map(|leaf| {
+                leaf.string()
+                    .and_then(|text| leaf.check(RepositorySource::parse(text, directory)))
+            })
+            .transpose(),
+    }
+}
+
 /// The settings that `overrides` gives.
 fn given(overrides: &Overrides) -> Vec<&'static str> {
     [
@@ -641,7 +650,7 @@ fn given(overrides: &Overrides) -> Vec<&'static str> {
 fn server_settings(
     walk: Option<&Walk<'_>>,
     overrides: &Overrides,
-    directory: &Path,
+    (directory, has_source): (&Path, bool),
     problems: &mut Vec<Problem>,
 ) -> ServerSettings {
     let default = ServerSettings::default();
@@ -667,6 +676,7 @@ fn server_settings(
             behind_proxy: serving::behind_proxy(walk, problems),
             additional_hosts: serving::additional_hosts(walk, problems),
             certificate: serving::certificate(walk, directory, problems),
+            notices: serving::notices(walk, has_source, problems),
             ..ServerSettings::default()
         })
     }

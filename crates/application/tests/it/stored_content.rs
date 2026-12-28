@@ -29,6 +29,7 @@ use testkit::fakes::{
 
 use crate::history::{History, SITE, settings};
 use crate::served::id;
+use std::sync::Arc;
 
 /// The components of the site.
 static SHOP: LazyLock<Components> = LazyLock::new(|| of_plugins(&["acme/shop"]));
@@ -106,7 +107,7 @@ fn shown(
 ) -> (Result<Option<RenderedContent>, AnswerError>, usize) {
     let markup = Counting::default();
     let site = settings(SITE);
-    let places = FakePlaces::one();
+    let places = Arc::new(FakePlaces::one());
     let view = SiteView {
         index,
         site: &site,

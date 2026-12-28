@@ -4,11 +4,14 @@
 
 use std::fmt::Display;
 
-use application::index::{IndexError, IndexedItem, Test, sort_bytes};
+use application::index::{
+    Asked, IndexError, IndexedItem, RecordName, Test, encode_target, sort_bytes,
+};
 use domain::address::{Address, AddressKey};
+use domain::configuration::Fingerprint;
 use domain::content::{
-    ContentId, ContentItem, ContentKind, ContentPath, FieldValue, Slug, TaxonomySlug, TermId,
-    VisibleFrom,
+    ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, FieldValue, Slug, TaxonomySlug,
+    TermId, VisibleFrom,
 };
 use domain::policy::IdentityName;
 use domain::search::{Stem, Word};
@@ -121,17 +124,16 @@ pub enum Record {
     Redirect = b'r',
     /// The body of a pattern, by its name.
     Pattern = b'p',
-    /// A file of the sitemap, by its name. This and [`Self::Made`] come after all that is content.
+    /// What the text of an item asked for, by [`item_key`]: only its entries say it.
+    Asked = b'k',
+    /// The state of a record, by the key of that.
+    State = b's',
+    /// The former addresses of an item, a term, or a listing, by what `encode_target` makes of it.
+    Former = b'f',
+    /// A file of the sitemap, by its name. This and [`Self::Made`] are in an index of their own.
     Sitemap = b'x',
     /// What the sitemap was made from, of which there is one.
     Made = b'y',
-}
-
-impl Record {
-    /// Whether `key` is that of a record of the sitemap.
-    pub fn is_of_sitemap(key: &[u8]) -> bool {
-        key.first().is_some_and(|sort| *sort >= Self::Sitemap as u8)
-    }
 }
 
 /// The lists of the items of one kind, each the byte after the kind in its entries.
@@ -193,6 +195,67 @@ pub fn term_key(id: &TermId) -> String {
     format!("{}\0{}", id.taxonomy(), id.path())
 }
 
+/// The keys of what is stored for `name`: its record first, and for an item also its final HTML and what it asked for.
+pub fn named_keys(name: &RecordName) -> Vec<Vec<u8>> {
+    match name {
+        RecordName::Item(id) => [Record::Item, Record::Content, Record::Asked]
+            .map(|record| record_key(record, &item_key(id)))
+            .to_vec(),
+        RecordName::Pattern(name) => vec![record_key(Record::Pattern, name.as_str().as_bytes())],
+        RecordName::Term(id) => vec![record_key(Record::Term, term_key(id).as_bytes())],
+        RecordName::Address(key) => vec![record_key(Record::Address, key.as_str().as_bytes())],
+        RecordName::Redirect(key) => vec![record_key(Record::Redirect, key.as_str().as_bytes())],
+        RecordName::Former(target) => vec![record_key(Record::Former, &encode_target(target))],
+    }
+}
+
+/// The key of the state of the record `name`.
+pub fn state_key(name: &RecordName) -> Vec<u8> {
+    let of = named_keys(name).into_iter().next().unwrap_or_default();
+    record_key(Record::State, &of)
+}
+
+/// The keys of every record of the sort `record`: no key goes on with 0xFF.
+pub fn every(record: Record) -> Range {
+    (record_key(record, &[]), record_key(record, &[0xFF]))
+}
+
+/// The first bytes of the entries of the items that asked for `asked`. It is there as its digest, so that no entry
+/// is long and none starts as that of another thing does. No kind's folder and no entry of the schedule starts so.
+fn asked_prefix(asked: &Asked) -> Vec<u8> {
+    let (sort, name) = match asked {
+        Asked::Item(id) => (b'i', item_key(id)),
+        Asked::Pattern(name) => (b'p', name.as_str().as_bytes().to_vec()),
+        Asked::Medium(path) => (b'm', path.as_str().as_bytes().to_vec()),
+    };
+    let digest = Fingerprint::of(&[&[sort], &name[..]].concat());
+    [&[2], &digest.as_bytes()[..]].concat()
+}
+
+/// The entry that says that the item `id` asked for `asked`.
+pub fn asked_entry(asked: &Asked, id: &ContentId) -> Vec<u8> {
+    [asked_prefix(asked), item_key(id)].concat()
+}
+
+/// The entries of the items that asked for `asked`.
+pub fn asked_range(asked: &Asked) -> Range {
+    whole(asked_prefix(asked))
+}
+
+/// The item of an entry that [`asked_entry`] wrote for `asked`, of a kind of `types`.
+pub fn asking_item(
+    entry: &[u8],
+    asked: &Asked,
+    types: &ContentTypes,
+) -> Result<ContentId, IndexError> {
+    { entry.strip_prefix(&asked_prefix(asked)[..]) }
+        .and_then(|key| std::str::from_utf8(key).ok())
+        .and_then(|key| key.split_once('\0'))
+        .and_then(|(folder, path)| types.kind_of(folder).zip(ContentPath::new(path).ok()))
+        .map(|(kind, path)| ContentId::new(kind, path))
+        .ok_or_else(|| damaged("an entry of an item that is none"))
+}
+
 /// The keys of the records of `taxonomy`'s terms.
 pub fn taxonomy_range(taxonomy: &TaxonomySlug) -> Range {
     let key = |end: &str| record_key(Record::Term, format!("{taxonomy}{end}").as_bytes());
@@ -205,11 +268,6 @@ pub fn redirects_after(after: Option<&str>) -> Range {
     let start = after.map_or_default(|after| format!("{after}\0"));
     let key = |key: &[u8]| record_key(Record::Redirect, key);
     (key(start.as_bytes()), key(&[0xFF]))
-}
-
-/// The keys of the records of the sitemap.
-pub fn sitemap_range() -> Range {
-    (vec![Record::Sitemap as u8], vec![Record::Made as u8, 0xFF])
 }
 
 /// What is stored of `record`: itself, then its length in four bytes. `tantivy` gives the bytes of a

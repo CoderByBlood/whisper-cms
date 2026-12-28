@@ -191,6 +191,8 @@ pub trait Endpoint {
 pub enum Signature {
     /// As GitHub does.
     Github(&'static str),
+    /// As Forgejo does.
+    Forgejo(&'static str),
     /// As Stripe does.
     Stripe(&'static str),
     /// As Shopify does.
@@ -207,6 +209,7 @@ impl Signature {
     pub const fn parts(self) -> (&'static str, &'static str) {
         match self {
             Self::Github(secret) => ("github", secret),
+            Self::Forgejo(secret) => ("forgejo", secret),
             Self::Stripe(secret) => ("stripe", secret),
             Self::Shopify(secret) => ("shopify", secret),
             Self::Slack(secret) => ("slack", secret),

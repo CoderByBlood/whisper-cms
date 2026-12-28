@@ -1,7 +1,7 @@
 //! The final HTML of a site's items (specs/030-site-search research R17), and where a link in an item
 //! leads, which a rebuild and a request decide alike.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crate::markup::Rendered;
@@ -14,6 +14,7 @@ use jiff::Timestamp;
 
 use super::media::Referenced;
 use super::ports::StoredContent;
+use super::states;
 use crate::configuration::redirects::site_path;
 use crate::content::{ContentFiles, SiteFile, SiteRules, site_file};
 use crate::markup::{ContentMarkup, LinkAnswer, Source};
@@ -26,6 +27,9 @@ pub(crate) trait Known {
 
     /// The body of the pattern `name`, if there is one.
     fn body_of(&mut self, name: &PatternName) -> Option<String>;
+
+    /// Notes that something leads to the file `path` in `media/`, whose address says nothing about it.
+    fn leads_to(&mut self, path: &RepositoryPath);
 
     /// The width and height of the picture in the file `path`, in `media/`, if they are known.
     fn pixels_of(&mut self, path: &RepositoryPath) -> Option<PictureSize>;
@@ -74,8 +78,8 @@ impl<K: Known> Source for Asked<'_, K> {
         *self.links += 1;
         let file = document.map(PatternName::file);
         let rules = self.rules;
-        let (item, suffix) = match target(file.as_ref().unwrap_or(&self.file), written, used, rules)
-        {
+        let file = file.as_ref().unwrap_or(&self.file);
+        let (item, suffix) = match target(file, written, used, rules, self.known) {
             Ok(target) => target,
             Err(answer) => return answer,
         };
@@ -127,11 +131,17 @@ fn target(
     written: &str,
     used: AddressUse,
     rules: SiteRules<'_>,
+    known: &mut impl Known,
 ) -> Result<(Option<ContentId>, String), LinkAnswer> {
     match LinkTarget::in_file(file, written, used) {
         Err(error) => Err(LinkAnswer::Refused(error.to_string())),
         Ok(LinkTarget::ContentFile { path, suffix }) => Ok((item_at(&path, rules), suffix)),
-        Ok(target) => Err(outside(target, rules).map_or(LinkAnswer::Nowhere, LinkAnswer::Leads)),
+        Ok(target) => {
+            if let LinkTarget::Media { path, .. } = &target {
+                known.leads_to(path);
+            }
+            Err(outside(target, rules).map_or(LinkAnswer::Nowhere, LinkAnswer::Leads))
+        }
     }
 }
 
@@ -172,10 +182,13 @@ struct Ever<'a, 'f, 'm, F, P> {
     patterns: &'a BTreeMap<PatternName, String>,
     media: &'a mut Referenced<'f, 'm, F, P>,
     from: Option<Timestamp>,
+    /// What was asked for, found or not.
+    asked: BTreeSet<states::Asked>,
 }
 
 impl<F: ContentFiles, P: PictureReader> Known for Ever<'_, '_, '_, F, P> {
     fn address_of(&mut self, id: &ContentId) -> Option<Address> {
+        self.asked.insert(states::Asked::Item(id.clone()));
         let linked = self.linked.get(id);
         let seen = linked.filter(|(visible_from, _)| *visible_from != VisibleFrom::Never);
         seen.and_then(|(visible_from, address)| {
@@ -185,16 +198,31 @@ impl<F: ContentFiles, P: PictureReader> Known for Ever<'_, '_, '_, F, P> {
     }
 
     fn body_of(&mut self, name: &PatternName) -> Option<String> {
+        self.asked.insert(states::Asked::Pattern(name.clone()));
         self.patterns.get(name).cloned()
     }
 
+    fn leads_to(&mut self, path: &RepositoryPath) {
+        self.asked.insert(states::Asked::Medium(path.clone()));
+    }
+
     fn pixels_of(&mut self, path: &RepositoryPath) -> Option<PictureSize> {
+        self.leads_to(path);
         self.media.facts(path)?.pixels
     }
 }
 
+/// What the body of an item becomes.
+pub(super) struct FinalContent {
+    pub(super) content: StoredContent,
+    /// How many mistakes it has in its components and patterns.
+    pub(super) mistakes: usize,
+    /// All that it asked of its site.
+    pub(super) asked: BTreeSet<states::Asked>,
+}
+
 /// The HTML of the item `id` with the body `body`, with links to all of `linked` that visitors see at
-/// some moment, and the moment from which that is what they see; and how many mistakes it has in its components and
+/// some moment, and the moment from which that is what they see; what it asked for; and how many mistakes it has in its components and
 /// `patterns`. The files that it shows are added to `media`. `None` for a body over a limit, which the content check
 /// refuses.
 pub(super) fn final_content(
@@ -204,17 +232,22 @@ pub(super) fn final_content(
     media: &mut Referenced<'_, '_, impl ContentFiles, impl PictureReader>,
     id: &ContentId,
     body: &str,
-) -> Option<(StoredContent, usize)> {
+) -> Option<FinalContent> {
     let mut ever = Ever {
         linked,
         patterns,
         media,
         from: None,
+        asked: BTreeSet::new(),
     };
     let (mut links, mut pictures) = (0, 0);
     let asked = Asked::new(id, rules, &mut ever, (&mut links, &mut pictures));
     let rendered = markup.render(body, rules.markup(), asked);
     let from = ever.from;
-    { rendered.ok() }
-        .map(|Rendered { content, problems }| (StoredContent { content, from }, problems.len()))
+    let asked = ever.asked;
+    { rendered.ok() }.map(|Rendered { content, problems }| FinalContent {
+        content: StoredContent { content, from },
+        mistakes: problems.len(),
+        asked,
+    })
 }

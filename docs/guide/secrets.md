@@ -144,6 +144,11 @@ also after they were deleted. An extension that needs a key declares a service o
 If the server reaches the internet through [a proxy that asks for a user](usage.md#a-proxy-on-the-way-out), its password is the secret `outbound.proxy.password`.
 `whisper serve` reads it once, at its start.
 
+## The secret of notices
+
+If the host of the repository [tells the server of new commits](live-content.md#tell-the-server-of-new-commits), it proves that with the secret `repository.notice`.
+It has at least 32 visible characters without spaces, 10 of them different, or it is a signing token of GitLab, and `whisper secret set` refuses any other. `whisper serve` reads it once, at its start.
+
 ## Backup and restore
 
 Back up `secrets/store` together with the key, kept apart from each other. A copy of the store
@@ -182,6 +187,7 @@ Only these parts of WhisperCMS can read a value, each for one purpose. No plugin
 | `endpoint_proofs` | Checking who sent a message to an [endpoint of a plugin](#secrets-of-plugins). |
 | `service_keys` | Adding the key of a service to a [plugin's calls](#secrets-of-plugins). |
 | `outbound_proxy` | [The password of a proxy](#the-password-of-a-proxy). |
+| `notices` | Checking who sent a [notice of new commits](#the-secret-of-notices). |
 | `commit_signer` | Signing commits. Nothing uses it yet. |
 | `model_gateway` | The keys of model providers. Nothing uses it yet. |
 

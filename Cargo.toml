@@ -155,8 +155,12 @@ debug = "line-tables-only"
 # quarter to a third of its work away. They are compiled once and kept, so it costs no build any time; the
 # workspace's own crates, which each change compiles again, would take four times as long. The
 # builds for phones, which nothing runs, leave it out (crates/xtask/src/mobile.rs).
+# They have no line tables: that takes two fifths off their files, which CI keeps in a cache of limited size. A
+# panic in one still says where it is; only the lines of a backtrace within a library have no number
+# (specs/039-live-content-updates research R16).
 [profile.dev.package."*"]
 opt-level = 1
+debug = false
 
 # Without these, an extension that uses its whole budget takes seconds in tests, and the first call of one
 # takes several times as long as later ones: the others read and translate its code for `wasmi`.

@@ -87,7 +87,7 @@ fn holds<S: SitemapStore>(
             .all(|(file, _)| store.file(&other, NOW, file) == Ok(Stored::NoSitemap))
 }
 
-/// Checks the store that `fresh` gives with the index that it is in, which does not exist yet and is
+/// Checks the store that `fresh` gives with the index that it is beside, which does not exist yet and is
 /// then built with `items`.
 ///
 /// # Errors
@@ -113,9 +113,10 @@ pub fn check<I: IndexStore, S: SitemapStore>(
         store.made() == Ok(None) && store.file(&made("one").key, NOW, file) == Ok(Stored::NoSitemap)
     };
 
-    let missing = store.made() == Err(IndexError::Missing)
-        && store.file(&made("one").key, NOW, &whole) == Err(IndexError::Missing)
-        && store.write().err() == Some(IndexError::Missing);
+    let missing = none(&whole)
+        && store
+            .text(&whole, &made("one").key)
+            .is_ok_and(|text| text.is_none());
     let ready = rebuild_all().is_ok();
     let empty = none(&whole);
     let content = index.open();
@@ -165,20 +166,25 @@ pub fn check<I: IndexStore, S: SitemapStore>(
     let beside = before.is_some() && before == after && before == still;
 
     let in_use = |found: Option<IndexError>| found == Some(IndexError::InUse);
-    let alone = store.write().is_ok_and(|_writing| {
-        in_use(store.write().err()) && in_use(index.rebuild(&record.types).err())
+    let alone = store
+        .write()
+        .is_ok_and(|_writing| in_use(store.write().err()));
+    let kept = rebuild_all().is_ok() && holds(&store, &simple, &second, &[]);
+    let both = store.write().is_ok_and(|mut writing| {
+        let put = first
+            .iter()
+            .all(|(file, text)| writing.put(file, text).is_ok());
+        put && rebuild_all().is_ok() && writing.commit(&made("one")).is_ok()
     });
-    let waits = index
+    let during = index
         .rebuild(&record.types)
-        .is_ok_and(|_rebuild| in_use(store.write().err()) && holds(&store, &simple, &second, &[]));
-    let removed = rebuild_all().is_ok() && none(&whole);
-    let again =
-        write(&store, &made("one"), &first).is_ok() && holds(&store, &made("one"), &first, &[]);
+        .is_ok_and(|_rebuild| write(&store, &simple, &second).is_ok());
+    let together = both && during && holds(&store, &simple, &second, &[]);
 
     verdict(
         "SitemapStore",
         [
-            (missing, "without an index, everything is `Missing`"),
+            (missing, "at first there is no sitemap, and no error"),
             (ready, "the index can be built"),
             (empty, "a new index has no sitemap"),
             (hidden, "a sitemap is not there before its commit"),
@@ -190,13 +196,9 @@ pub fn check<I: IndexStore, S: SitemapStore>(
                 beside,
                 "the content is the same, also for a reader from before",
             ),
-            (alone, "while one is written, nothing else is: `InUse`"),
-            (
-                waits,
-                "while the index is rebuilt, none is written: `InUse`",
-            ),
-            (removed, "a rebuild takes the sitemap away"),
-            (again, "it can be written again afterwards"),
+            (alone, "while one is written, no other is: `InUse`"),
+            (kept, "a rebuild of the index leaves the sitemap as it is"),
+            (together, "it is written while the index is rebuilt"),
         ],
     )
 }

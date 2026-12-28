@@ -1,0 +1,219 @@
+//! Servers that keep in step with their repository, for the process tests (specs/039-live-content-updates).
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::process::Output;
+
+use testkit::http::Reply;
+
+use crate::callers::call;
+use crate::crawling::crawled;
+use crate::serving::Serving;
+use crate::site_repository::{Site, assert_status, signer};
+
+/// How a commit comes to the repository of a server.
+#[derive(Clone, Copy, Debug)]
+pub enum Way {
+    WhisperPull,
+    GitPull,
+    GitCommit,
+}
+
+/// Starts a server that looks at its repository each fifth of a second, and logs what it takes up.
+pub fn living(site: &Site) -> Serving {
+    Serving::start(site, &["--log", "info", "--minute", "200"])
+}
+
+/// The same for one `environment` of several.
+pub fn living_as(site: &Site, environment: &str) -> Serving {
+    let all = [
+        "--environment",
+        environment,
+        "--log",
+        "info",
+        "--minute",
+        "200",
+    ];
+    Serving::start(site, &all)
+}
+
+/// A new server of what `site` has now at its origin, in a site directory `name` of its own.
+pub fn fresh(site: &Site, name: &str) -> Serving {
+    Serving::start(site, &["--site-dir", name, "--log", "info"])
+}
+
+/// Runs `git` in the repository of the server of `site`.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+pub fn git(site: &Site, arguments: &[&str]) -> String {
+    site.git.run(&site.repository(), arguments).unwrap()
+}
+
+/// Commits `files` and brings the commit to the repository of the server, by hand on its machine: the server itself is
+/// not told. The origin has it too.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+pub fn bring(site: &Site, way: Way, files: &[(&str, &[u8])]) -> String {
+    let origin = site.origin.display().to_string();
+    match way {
+        Way::WhisperPull => {
+            let commit = site.commit("main", files);
+            let pulled: Output = site.pull(&[]);
+            assert_status(&pulled, 0);
+            commit
+        }
+        Way::GitPull => {
+            let commit = site.commit("main", files);
+            git(site, &["pull", "--quiet", "--ff-only", &origin, "main"]);
+            commit
+        }
+        Way::GitCommit => {
+            let repository = site.repository();
+            let signer = signer("ana");
+            let commit = site
+                .git
+                .commit_signed(&repository, "main", files, "change", &signer);
+            let from = repository.display().to_string();
+            for arguments in [
+                &["fetch", "--quiet", &from, "main"][..],
+                &["reset", "--quiet", "--hard", "FETCH_HEAD"],
+            ] {
+                site.git.run(&site.origin, arguments).unwrap();
+            }
+            commit.unwrap().to_string()
+        }
+    }
+}
+
+/// The line in which `server` says that it took up `commit`, once it is there.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+pub fn taken_up(server: &Serving, commit: &str) -> String {
+    let said = format!("commit={commit}");
+    let log = server.log_with(&["a commit was taken up", &said]);
+    let mut lines = log.lines();
+    let line = lines.find(|line| line.contains(&said) && line.contains("was taken up"));
+    line.unwrap().to_owned()
+}
+
+/// The addresses on this site that `reply` leads to.
+fn leads_to(reply: &Reply) -> Vec<String> {
+    let markup = reply.header("content-type");
+    if !markup.is_some_and(|kind| kind.starts_with("text/html")) {
+        return Vec::new();
+    }
+    let text = reply.text();
+    let found = [" href=\"", " src=\""].into_iter().flat_map(|name| {
+        let after = text.split(name).skip(1);
+        after.filter_map(|rest| rest.split('"').next().map(str::to_owned))
+    });
+    let clean = found.map(|to| to.replace("&amp;", "&").replace("&#x2f;", "/"));
+    clean
+        .filter(|to| to.starts_with('/') && !to.starts_with("//"))
+        .map(|to| to.split('#').next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// What `server` answers at each of `addresses` and wherever its pages lead from there.
+pub fn everything(server: &Serving, addresses: &BTreeSet<String>) -> Vec<(String, Reply)> {
+    let mut known = addresses.clone();
+    let mut waiting: Vec<String> = known.iter().cloned().collect();
+    let mut all = Vec::new();
+    while let Some(address) = waiting.pop() {
+        let reply = if address.starts_with("/sitemap") {
+            crawled(server, &address)
+        } else {
+            server.get(&address)
+        };
+        let new = leads_to(&reply).into_iter();
+        waiting.extend(new.filter(|to| known.insert(to.clone())));
+        all.push((address, reply));
+    }
+    all.sort_by(|(one, _), (other, _)| one.cmp(other));
+    all
+}
+
+/// That `server`, which has gone along with the commits, gives the answers of a server that was started on the last
+/// one, at every address that either has now, and at all that were `known`; these are then all of them. Also that a
+/// browser that kept what `before` has is told what changed, and only that.
+pub fn same(
+    (server, other): (&Serving, &Serving),
+    known: &mut BTreeSet<String>,
+    before: &[(String, Reply)],
+) -> Vec<(String, Reply)> {
+    for one in [server, other] {
+        let all = everything(one, known).into_iter();
+        known.extend(all.map(|(address, _)| address));
+    }
+    let (ours, theirs) = (everything(server, known), everything(other, known));
+    assert_eq!(ours.len(), theirs.len());
+    for ((address, ours), (_, theirs)) in ours.iter().zip(&theirs) {
+        let of = |reply: &Reply| {
+            let mut headers = reply.headers.clone();
+            headers.retain(|(name, _)| name != "date");
+            (reply.status, headers)
+        };
+        assert_eq!(of(ours), of(theirs), "{address}");
+        assert_eq!(ours.text(), theirs.text(), "{address}");
+    }
+    for (address, former) in before {
+        // Only what is there can be unchanged.
+        let tag = former.header("etag").filter(|_| former.status == 200);
+        let Some(tag) = tag else {
+            continue;
+        };
+        let now = call(
+            server.address,
+            "GET",
+            address,
+            &[("If-None-Match", tag)],
+            b"",
+        );
+        let present = ours.iter().find(|(one, _)| one == address);
+        let changed = present
+            .is_none_or(|(_, reply)| (reply.status, &reply.body) != (former.status, &former.body));
+        assert_eq!(now.status == 304, !changed, "{address}: {}", now.status);
+    }
+    ours
+}
+
+/// Makes `count` commits, each of the files that `files` gives for its number, one after the other, and brings them to
+/// the repository of the server of `site` without moving any branch there. [`go_to`] does that. Gives all of them.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+pub fn prepared(
+    site: &Site,
+    count: usize,
+    files: impl Fn(usize) -> Vec<(String, String)>,
+) -> Vec<String> {
+    let first = site.head("main");
+    let mut stream = format!("reset refs/heads/plain\nfrom {first}\n\n");
+    for number in 0..count {
+        let time = 1_791_000_000 + number;
+        let _ = write!(
+            stream,
+            "commit refs/heads/plain\ncommitter F <f@example.com> {time} +0000\ndata 1\nc\n"
+        );
+        for (path, text) in files(number) {
+            let _ = write!(
+                stream,
+                "M 100644 inline {path}\ndata {}\n{text}\n",
+                text.len()
+            );
+        }
+    }
+    let at_origin = |arguments: &[&str]| site.git.run(&site.origin, arguments);
+    // One of an earlier import is not where this one begins.
+    let _ = at_origin(&["update-ref", "-d", "refs/heads/plain"]);
+    site.import(&stream);
+    let range = format!("{first}..main");
+    let log = at_origin(&["log", "--reverse", "--format=%H", &range]).unwrap();
+    let origin = site.origin.display().to_string();
+    git(site, &["fetch", "--quiet", &origin, "main"]);
+    at_origin(&["update-ref", "refs/heads/main", &first]).unwrap();
+    log.lines().map(str::to_owned).collect()
+}
+
+/// Moves the branch `main` of `site` to the [`prepared`] `commit`, in both repositories.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+pub fn go_to(site: &Site, commit: &str) {
+    let update = ["update-ref", "refs/heads/main", commit];
+    site.git.run(&site.origin, &update).unwrap();
+    git(site, &update);
+}

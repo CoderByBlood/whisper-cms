@@ -54,7 +54,7 @@ fn the_order_of_the_site_decides_which_plugin_wins() {
         if let Some(order) = order {
             ordered(&site, order);
         }
-        let server = Serving::start(&site, &[]);
+        let server = Serving::pulled(&site, &[]);
         let reply = server.get("/about/");
         assert_eq!(reply.header("x-robots-tag"), Some(winner));
         let page = reply.text();
@@ -80,6 +80,7 @@ fn a_start_says_in_which_order_handlers_run() {
     let line = "\nhandlers    request.received acme/a acme/b\n";
     assert!(output.contains(line), "{output}{errors}");
     ordered(&site, "\"acme/b\", \"acme/a\"");
+    assert_status(&site.pull(&[]), 0);
     let (output, errors) = told(&site);
     let line = "\nhandlers    request.received acme/b acme/a\n";
     assert!(output.contains(line), "{output}{errors}");

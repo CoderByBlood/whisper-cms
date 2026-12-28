@@ -18,6 +18,7 @@ use testkit::packages::{Package, modules};
 
 use crate::history::{History, SITE, published, settings};
 use crate::nth::Nth;
+use crate::served::themes;
 use crate::served::{Served, ask, serve};
 use crate::support::packages::{Shop, extension, granting, module, signed};
 
@@ -154,8 +155,8 @@ pub fn choosing(served: Served, routes: &[&str], templates: &[&str], more: &str)
     });
     let mut served = served;
     let base = served.site.base_address();
-    served.themes.active = Some(activated(package, &served.themes.engine, base));
-    served.themes.sandbox = sandbox;
+    themes(&mut served).active = Some(activated(package, &served.themes.engine, base));
+    themes(&mut served).sandbox = sandbox;
     served
 }
 
@@ -204,12 +205,12 @@ pub fn shown<const N: usize>(
 
 /// `served`, shown through the theme with `routes`, whose module `sandbox` runs.
 pub fn themed(mut served: Served, routes: &[&str], sandbox: FakeSandbox) -> Served {
-    served.themes.active = Some(theme(
+    themes(&mut served).active = Some(theme(
         routes,
         &served.themes.engine,
         served.site.base_address(),
     ));
-    served.themes.sandbox = sandbox;
+    themes(&mut served).sandbox = sandbox;
     served
 }
 

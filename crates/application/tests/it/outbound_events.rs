@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use application::extensions::outbound::{Origin, ServiceKeys, service_table};
-use application::extensions::{Call, Invocation, Occurrence};
+use application::extensions::{Call, Invocation, NoReading, Occurrence};
 use domain::extension::Ending;
 use domain::service::{CallFailure, ServiceCall};
 use testkit::fakes::{FakeOutbound, FakeSandbox, FakeServiceCaller};
@@ -14,6 +14,7 @@ use testkit::fakes::{FakeOutbound, FakeSandbox, FakeServiceCaller};
 use crate::endpoints::{call as ask, replied};
 use crate::support::packages::{extension, module};
 use crate::support::telling::{self, ALL, Plugin, bus, counted, counter, request, viewed};
+use testkit::fakes::served_commit;
 
 type Bus = telling::Bus<FakeSandbox, FakeServiceCaller>;
 
@@ -116,9 +117,9 @@ fn calls_come_from_every_handler_that_may_call() {
         let events = [event];
         let sandboxes = [calling(HEAD), FakeSandbox::default()];
         let bus = with_services(&[shop(&events)], sandboxes, &services);
-        bus.started();
+        bus.started(&served_commit(), &NoReading);
         request(&bus);
-        bus.stopping();
+        bus.stopping(&served_commit(), &NoReading);
         work(&bus, Instant::now());
         let expected = usize::from(event != "response.answering");
         assert_eq!(services.called().len(), expected, "{event}");
@@ -194,7 +195,7 @@ fn what_an_outcome_emits_is_of_a_request_if_the_first_call_was() {
         let services = FakeServiceCaller::default();
         let bus = with_services(&plugins, [calling(HEAD), outcomes], &services);
         if event == "system.started" {
-            bus.started();
+            bus.started(&served_commit(), &NoReading);
         } else {
             request(&bus);
         }

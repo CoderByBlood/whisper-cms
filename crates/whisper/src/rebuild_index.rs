@@ -52,7 +52,7 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
         Ok(policy) => policy,
         Err(invalid) => return refuse_invalid(args.format, &invalid, "policy"),
     };
-    let store = SiteIndex::new(directory.index()).waiting_for_sitemap();
+    let store = SiteIndex::new(directory.index());
     let offered = component::of_site((&path, &loaded.site), Some(&policy.set), metrics);
     let rebuilt = rebuild_index(
         &repository,

@@ -82,6 +82,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "follower"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
 name = "forever"
 version = "0.1.0"
 dependencies = [

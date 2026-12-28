@@ -5,8 +5,9 @@ use std::cell::RefCell;
 use std::io::Cursor;
 
 use application::discovery::{Made, SitemapStore, SitemapWriting, Stored, StoredFile};
-use application::index::IndexError;
+use application::index::{IndexError, IndexStore as _};
 use domain::configuration::{Fingerprint, TimeZoneName};
+use domain::content::ContentTypes;
 use domain::discovery::SitemapFile;
 use jiff::Timestamp;
 use testkit::conformance::sitemap_store;
@@ -32,8 +33,8 @@ fn the_fake_conforms() {
 /// The rule that a [`Broken`] store breaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
-    /// Without an index, there is just no sitemap.
-    NoMissing,
+    /// Without a sitemap, reading is an error.
+    Missing,
     /// A file is there as soon as it is put.
     Early,
     /// Dropping a writing commits it.
@@ -54,8 +55,10 @@ enum Fault {
     ForgetsReasons,
     /// Nobody is told to wait.
     NoInUse,
-    /// The sitemap outlives a rebuild.
-    OutlivesRebuild,
+    /// A rebuild of the index takes the sitemap away.
+    LostByRebuild,
+    /// None is written while the index is rebuilt.
+    WaitsForRebuild,
 }
 
 /// What a sitemap was made from, and its files.
@@ -95,16 +98,15 @@ impl<'a> SitemapStore for &'a Broken {
 
     fn made(&self) -> Result<Option<Made>, IndexError> {
         let made = self.inner.made();
-        let last = self.last.borrow().as_ref().map(|(made, _)| made.clone());
         match self.fault {
-            Fault::NoMissing => made.or(Ok(None)),
+            Fault::Missing => made.and_then(|made| made.ok_or(IndexError::Missing).map(Some)),
             Fault::ForgetsReasons => made.map(|made| {
                 made.map(|made| Made {
                     without: Vec::new(),
                     ..made
                 })
             }),
-            Fault::OutlivesRebuild => made.map(|made| made.or(last)),
+            Fault::LostByRebuild if self.inner.commits() > 1 => Ok(None),
             _ => made,
         }
     }
@@ -152,6 +154,9 @@ impl<'a> SitemapStore for &'a Broken {
     }
 
     fn write(&self) -> Result<BrokenWriting<'a>, IndexError> {
+        if self.fault == Fault::WaitsForRebuild {
+            self.inner.rebuild(&ContentTypes::default()).map(drop)?;
+        }
         let inner = match self.inner.write() {
             Err(IndexError::InUse) if self.fault == Fault::NoInUse => None,
             writing => Some(writing?),
@@ -212,7 +217,7 @@ const fn early() -> Made {
 #[test]
 fn each_broken_rule_is_found() {
     for (fault, rule) in [
-        (Fault::NoMissing, "`Missing`"),
+        (Fault::Missing, "no sitemap, and no error"),
         (Fault::Early, "before its commit"),
         (Fault::CommitsOnDrop, "dropped changes nothing"),
         (Fault::KeepsFiles, "takes away every file"),
@@ -222,8 +227,9 @@ fn each_broken_rule_is_found() {
         (Fault::WrongText, "stores every file"),
         (Fault::AnyTag, "stores every file"),
         (Fault::ForgetsReasons, "stores every file"),
-        (Fault::NoInUse, "nothing else is"),
-        (Fault::OutlivesRebuild, "takes the sitemap away"),
+        (Fault::NoInUse, "no other is"),
+        (Fault::LostByRebuild, "leaves the sitemap as it is"),
+        (Fault::WaitsForRebuild, "while the index is rebuilt"),
     ] {
         let index = FakeIndexStore::default();
         let broken = Broken {

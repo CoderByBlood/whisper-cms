@@ -20,7 +20,6 @@ use domain::content::{ContentId, ContentKind};
 use domain::discovery::{Addition, Answered, NotAdded};
 use domain::extension::{Capability, Ending, Event, EventName, Need, PluginOrder};
 use domain::policy::{ExtensionId, Grants};
-use domain::repository::CommitId;
 use testkit::fakes::{
     FakeExtensionStates, FakeFilter, FakeFilters, FakeInsertionMarkup, FakeKeptSnippets,
     FakeMetrics, FakePackageFiles, FakeSandbox, proposing,
@@ -376,7 +375,6 @@ fn bus(sandbox: FakeSandbox) -> Bus {
         FakeExtensionStates::default(),
         FakeMetrics::default(),
         extensions,
-        CommitId::parse(&"ab".repeat(20)).unwrap(),
         proposing("https://example.com/", None).unwrap(),
     )
     .with_endpoints(

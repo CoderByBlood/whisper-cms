@@ -11,6 +11,7 @@ use domain::extension::Ending;
 use testkit::fakes::{FakeSandbox, FakeTemplates};
 use testkit::packages::Package;
 
+use crate::served::themes;
 use crate::served::{Served, ask};
 use crate::themed::{PLAIN, activated, now, post, says, site, theme_module, themed};
 
@@ -52,7 +53,7 @@ fn failing(results: &[Invocation]) -> Served {
     let mut served = site(&[("content/posts/a.md", &post("A", 2, "", "Hi\n"))]);
     let broken = domain::template::TemplateName::new("broken").unwrap();
     let reason = domain::template::RenderReason::TooLarge;
-    served.themes.engine = FakeTemplates::default().failing(&broken, reason);
+    themes(&mut served).engine = FakeTemplates::default().failing(&broken, reason);
     let results = results.iter().cloned();
     let sandbox = FakeSandbox::default().running(&theme_module(), results);
     themed(served, &ROUTES, sandbox)
@@ -87,7 +88,7 @@ fn a_theme_without_templates_can_only_redirect() {
         .routing(&ROUTES, &theme_module())
         .without("templates/post.html");
     let theme = activated(package, &served.themes.engine, served.site.base_address());
-    served.themes.active = Some(theme);
+    themes(&mut served).active = Some(theme);
     let page = ask(&served, "/own/", now()).unwrap();
     let good = matches!(&page, Answer::ThemeFailed { reason } if reason.ends_with(": the theme has no templates"));
     assert!(good, "{page:?}");

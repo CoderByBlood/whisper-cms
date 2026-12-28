@@ -7,8 +7,9 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use application::index::{
-    IndexBuild, IndexError, IndexRebuild, IndexedItem, IndexedTerm, StoredContent, encode_build,
-    encode_content, encode_item, encode_redirect, encode_target, encode_term,
+    Asked, FormerAddress, IndexBuild, IndexError, IndexRebuild, IndexUpdate, IndexedItem,
+    IndexedTerm, RecordName, RecordState, StoredContent, encode_build, encode_content,
+    encode_former, encode_item, encode_redirect, encode_state, encode_target, encode_term,
 };
 use domain::address::{Address, Target};
 use domain::content::PatternName;
@@ -18,15 +19,14 @@ use domain::search::{ItemWords, Place};
 use tantivy::indexer::IndexWriterOptions;
 use tantivy::merge_policy::NoMergePolicy;
 use tantivy::schema::{Field, Term};
-use tantivy::{Index, IndexWriter, SegmentReader, TantivyDocument, TantivyError};
+use tantivy::{Index, IndexWriter, SegmentMeta, TantivyDocument, TantivyError};
 
 use crate::given::{self, GIVEN, GivenWords};
 use crate::layout::{
-    LONGEST_KEY, Layout, Record, address_entry, ascending, item_key, plain_entries, record_key,
-    schedule_entry, sitemap_range, stored_record, term_key, term_tag, value_tags, visible_entries,
-    visible_instant, written_as,
+    LONGEST_KEY, Layout, Record, address_entry, ascending, asked_entry, item_key, named_keys,
+    plain_entries, record_key, schedule_entry, state_key, stored_record, term_key, term_tag,
+    value_tags, visible_entries, visible_instant, written_as,
 };
-use crate::lists::{Lists, has_content};
 
 /// The memory in which a rebuild collects records and keys before it writes them.
 const MEMORY: usize = 32 * 1024 * 1024;
@@ -89,8 +89,8 @@ fn add_words(
     }
 }
 
-/// A rebuild of a [`crate::SiteIndex`]. Dropping it without committing leaves the index as it was.
-/// While it lives, no other rebuild of the index starts, in this process or another.
+/// A rebuild of a [`crate::SiteIndex`], or an update of single records. Dropping it without committing leaves the index as it was.
+/// While it lives, no other one of the index starts, in this process or another.
 pub struct SiteRebuild {
     writer: IndexWriter,
     layout: Layout,
@@ -100,6 +100,8 @@ pub struct SiteRebuild {
     keys: HashSet<Vec<u8>>,
     /// After how many records a segment ends, for an index that is left in several.
     each: Option<NonZeroUsize>,
+    /// Whether the records that are there stay, but for those that are put or removed.
+    update: bool,
     /// Held until the writer is gone.
     _lock: File,
 }
@@ -162,20 +164,27 @@ fn lookups(indexed: &IndexedItem, types: &ContentTypes) -> Lookups {
 }
 
 impl SiteRebuild {
-    /// Starts to replace every record of `index`, whose folder is `folder`, and holds `lock`.
+    /// Starts to replace every record of `index`, or with `update` single ones. Its folder is `folder`, and it holds
+    /// `lock`.
     pub(crate) fn new(
-        index: &Index,
-        lock: File,
+        (index, lock): (&Index, File),
         folder: PathBuf,
         types: ContentTypes,
         each: Option<NonZeroUsize>,
+        update: bool,
     ) -> Result<Self, IndexError> {
         index.tokenizers().register(GIVEN, GivenWords);
         writer(index, MEMORY)
             .and_then(|writer| {
                 // Its own merges would run beside ours, and take segments away from it.
                 writer.set_merge_policy(Box::new(NoMergePolicy));
-                writer.delete_all_documents().map(|_| writer)
+                if update {
+                    // One that was killed may have left a file with a name that this one needs.
+                    drop(writer.garbage_collect_files().wait());
+                    Ok(writer)
+                } else {
+                    writer.delete_all_documents().map(|_| writer)
+                }
             })
             .map_err(unwritable(&folder))
             .map(|writer| Self {
@@ -185,31 +194,9 @@ impl SiteRebuild {
                 folder,
                 keys: HashSet::new(),
                 each,
+                update,
                 _lock: lock,
             })
-    }
-
-    /// Takes over the records of `sitemap`, as a segment of their own.
-    pub(crate) fn keep(mut self, sitemap: &Lists) -> Result<Self, IndexError> {
-        let copied = sitemap.keys(&sitemap_range()).and_then(|keys| {
-            keys.iter().try_for_each(|key| {
-                sitemap.record(key).and_then(|record| {
-                    let mut document = TantivyDocument::default();
-                    document.add_bytes(self.layout.key, key);
-                    let record = record.as_deref().unwrap_or_default();
-                    document.add_bytes(self.layout.record, &stored_record(record));
-                    let added = self.writer.add_document(document);
-                    added.map(drop).map_err(unwritable(&self.folder))
-                })
-            })
-        });
-        copied
-            .and_then(|()| {
-                // What is prepared stays, and is committed with all that follows.
-                let prepared = self.writer.prepare_commit().map(drop);
-                prepared.map_err(unwritable(&self.folder))
-            })
-            .map(|()| self)
     }
 
     /// Writes `record` with its `key` and `lookups`, instead of an earlier record with this key.
@@ -240,9 +227,8 @@ impl SiteRebuild {
         if let Some((indexed, words)) = words {
             add_words(&mut document, &self.layout, indexed, words);
         }
-        if self.keys.contains(&key) {
-            self.writer
-                .delete_term(Term::from_field_bytes(self.layout.key, &key));
+        if self.update || self.keys.contains(&key) {
+            self.delete(&key);
         }
         self.keys.insert(key);
         let segment_ends = self
@@ -259,6 +245,12 @@ impl SiteRebuild {
                 }
             })
             .map_err(unwritable(&self.folder))
+    }
+
+    /// Deletes the record that has this `key` until now.
+    fn delete(&self, key: &[u8]) {
+        self.writer
+            .delete_term(Term::from_field_bytes(self.layout.key, key));
     }
 
     /// Writes a record without lookups.
@@ -316,6 +308,30 @@ impl IndexRebuild for SiteRebuild {
         )
     }
 
+    fn put_state(&mut self, name: &RecordName, state: &RecordState) -> Result<(), IndexError> {
+        let record = encode_state(name, state);
+        self.write(state_key(name), &record, &Lookups::default(), None)
+    }
+
+    fn put_asked(&mut self, id: &ContentId, asked: &BTreeSet<Asked>) -> Result<(), IndexError> {
+        let lookups = Lookups {
+            entries: { asked.iter() }
+                .map(|asked| asked_entry(asked, id))
+                .collect(),
+            ..Lookups::default()
+        };
+        let key = record_key(Record::Asked, &item_key(id));
+        self.write(key, &[], &lookups, None)
+    }
+
+    fn put_former(&mut self, target: &Target, former: &[FormerAddress]) -> Result<(), IndexError> {
+        self.write_plain(
+            Record::Former,
+            &encode_target(target),
+            &encode_former(target, former),
+        )
+    }
+
     fn commit(mut self, build: &IndexBuild) -> Result<(), IndexError> {
         let failed = unwritable(&self.folder);
         self.write_plain(Record::Build, &[], &encode_build(build))
@@ -324,32 +340,40 @@ impl IndexRebuild for SiteRebuild {
                 // The new index is whole from here on, so what follows only makes it quicker and
                 // smaller: a failure leaves several segments or old files, which the next rebuild
                 // replaces.
-                if self.each.is_none() {
-                    merge(&mut self.writer, self.layout.key);
+                if self.each.is_none() && !self.update {
+                    merge(&mut self.writer);
                 }
                 drop(self.writer.wait_merging_threads());
             })
     }
 }
 
-/// Makes one segment of all content, without deleted records, and removes the files that are not used.
-/// A sitemap stays in its own. A file that a reader holds open on Windows is removed by a later rebuild.
-fn merge(writer: &mut IndexWriter, key: Field) {
+impl IndexUpdate for SiteRebuild {
+    fn remove(&mut self, name: &RecordName) -> Result<(), IndexError> {
+        let keys = named_keys(name).into_iter().chain([state_key(name)]);
+        keys.for_each(|key| self.delete(&key));
+        Ok(())
+    }
+}
+
+/// Puts together what updates left in the folder of `index`, which nobody else writes into.
+pub fn tidy(index: &Index) -> Result<(), TantivyError> {
+    writer(index, MEMORY).map(|mut writer| {
+        writer.set_merge_policy(Box::new(NoMergePolicy));
+        merge(&mut writer);
+        drop(writer.wait_merging_threads());
+    })
+}
+
+/// Makes one segment of all records, without deleted ones, and removes the files that are not used. A file
+/// that a reader holds open on Windows is removed by a later rebuild.
+fn merge(writer: &mut IndexWriter) {
     let merged = writer
         .index()
-        .searchable_segments()
+        .searchable_segment_metas()
         .and_then(|segments| {
-            let mut content = Vec::new();
-            let read = segments.iter().try_for_each(|segment| {
-                SegmentReader::open(segment)
-                    .and_then(|reader| has_content(&reader, key))
-                    .map(|found| content.extend(found.then(|| segment.meta().clone())))
-            });
-            read.map(|()| content)
-        })
-        .and_then(|segments| {
-            if segments.len() > 1 || segments.iter().any(tantivy::SegmentMeta::has_deletes) {
-                let ids: Vec<_> = segments.iter().map(tantivy::SegmentMeta::id).collect();
+            if segments.len() > 1 || segments.iter().any(SegmentMeta::has_deletes) {
+                let ids: Vec<_> = segments.iter().map(SegmentMeta::id).collect();
                 writer.merge(&ids).wait().map(drop)
             } else {
                 Ok(())

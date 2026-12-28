@@ -22,6 +22,7 @@ use domain::policy::ExtensionId;
 use domain::proposal::{
     Detour, MenuProposal, Proposal, ProposalRefusal, ProposalRules, WidgetProposal,
 };
+use domain::repository::CommitId;
 use jiff::Timestamp;
 
 use super::site_files::file;
@@ -88,6 +89,23 @@ pub struct FakeAnswers {
     /// The files of the sitemap that cannot be opened.
     unreadable: Vec<SitemapFile>,
     asked: Mutex<Vec<(String, Option<String>, Timestamp)>>,
+    commit: ServedCommit,
+}
+
+/// The commit that all answers are of.
+#[derive(Debug)]
+struct ServedCommit(CommitId);
+
+impl Default for ServedCommit {
+    fn default() -> Self {
+        Self(served_commit())
+    }
+}
+
+/// The commit that fakes serve.
+#[must_use]
+pub fn served_commit() -> CommitId {
+    CommitId::from_bytes([0xab; 20])
 }
 
 impl FakeAnswers {
@@ -356,6 +374,10 @@ impl Answers for FakeAnswers {
                 Ok(page(""))
             }
         }
+    }
+
+    fn commit(&self) -> &CommitId {
+        &self.commit.0
     }
 
     fn reading(&self, _: Option<ContentId>, _: Timestamp) -> impl Reading {

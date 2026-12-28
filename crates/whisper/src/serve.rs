@@ -8,12 +8,14 @@ use std::net::SocketAddr;
 use std::num::NonZero;
 use std::sync::Arc;
 use std::thread::available_parallelism;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use adapter_cache::{MemoryItems, MemorySnippets};
 use adapter_config::{DocumentFrontMatter, TomlFiles};
-use adapter_git::CommitFiles;
-use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates, Stopped};
+use adapter_git::{CommitFiles, GixRepositories};
+use adapter_http::{
+    IngressRules, Limits, Listening, Notices, Server, ServingCertificates, Stopped,
+};
 use adapter_index::{SiteIndex, SiteSitemap};
 use adapter_markup::{Insertions, Markdown};
 use adapter_outbound::OutboundServices;
@@ -39,16 +41,16 @@ use application::places::CostlyPlaces;
 use application::proposals::{Mode, Proposing};
 use application::regions::WhyNotShown;
 use application::repository::SecretCredentials;
-use application::secrets::{TrustedReader, read_secret};
+use application::secrets::{TrustedReader, notice_key, read_secret};
 use application::serving::{
-    AboutSite, IndexUse, ServedSite, ServedState, StartError, StartPorts, StartStep, StartWarning,
-    Started, start,
+    AboutSite, Answers as _, IndexUse, ServedSite, ServedState, StartError, StartPorts, StartStep,
+    StartWarning, Started, start,
 };
 use application::themes::{ActiveTheme, BuiltInPages, NotShown, Themes};
+use domain::address::NOTICE_ADDRESS;
 use domain::certificate::CertificateFacts;
 use domain::configuration::{
-    EnvironmentName, Environments, Fingerprint, InstanceSettings, KeptOut, SiteConfiguration,
-    SiteDirectory,
+    EnvironmentName, Environments, InstanceSettings, KeptOut, SiteConfiguration, SiteDirectory,
 };
 use domain::discovery::SiteIcon;
 use domain::extension::{
@@ -56,9 +58,11 @@ use domain::extension::{
     Templates as Said,
 };
 use domain::ingress::TrustedProxies;
+use domain::notice::NoticeSender;
 use domain::plugin_event::PluginEventName;
-use domain::policy::ExtensionId;
-use domain::repository::{BranchUpdate, CommitId, IntegrityReport};
+use domain::policy::{ExtensionId, PolicySet};
+use domain::repository::{BranchUpdate, CommitId, IntegrityReport, UpdateStatus};
+use domain::secrets::SecretName;
 use domain::serving_way::{CertificateSource, ServingWay, WayProblem};
 use domain::theme::{Locations, Routes};
 use jiff::Timestamp;
@@ -69,6 +73,8 @@ use crate::cli::{ReportFormat, ServeArgs};
 use crate::component;
 use crate::extension::endpoints::{json, lines};
 use crate::extension::{places, services, settings};
+use crate::fetch::{Remote, Told};
+use crate::follow::{LiveSite, Source, follow};
 use crate::instance::{current_directory, overrides, settings_location, variable};
 use crate::library;
 use crate::outbound::{self, Calling};
@@ -76,8 +82,9 @@ use crate::proxy;
 use crate::rebuild_index::{items, rebuild_status, refuse_invalid};
 use crate::report::{ExitStatus, render};
 use crate::repository::{git_status, problem_lines, repositories, token_environment};
-use crate::secret::key_source;
+use crate::secret::{key_source, secrets_status};
 use crate::sitemap;
+use crate::tell::Teller;
 use crate::validate::detail;
 
 /// The most memory that rendered content is kept in, in bytes. More would take an idle server over its
@@ -100,7 +107,7 @@ pub const PAGES: [(&str, &str); 7] = [
 ];
 
 /// The index as a server reads it.
-type Index = <SiteIndex as IndexStore>::Index;
+pub type Index = <SiteIndex as IndexStore>::Index;
 
 /// The extensions of the site, ready to be invoked.
 type Extensions = LoadedExtensions<PreparedModule, Compiled>;
@@ -135,7 +142,8 @@ pub fn run(args: &ServeArgs, metrics: &OtelMetrics) -> ExitStatus {
     let (Ok(status) | Err(status)) = settings(args, metrics).and_then(|settings| {
         let alone = only_server(args.format, &settings)?;
         let ready = prepare((args.format, mode(args)), &settings, metrics)?;
-        let status = serve(args.format, ready, metrics);
+        let minute = Duration::from_millis(args.minute.get().into());
+        let status = serve(args.format, ready, minute, metrics);
         drop(alone);
         Ok(status)
     });
@@ -227,8 +235,12 @@ struct Ready {
     keeper: Option<(Keeper, Step)>,
     /// The loaded extensions, which stay loaded for as long as the server runs.
     events: Bus,
-    /// Where the sitemap is written, and what it is made for.
-    sitemap: (SiteSitemap, Fingerprint),
+    /// What keeps the content in step with the repository.
+    source: Source,
+    /// What gets something from the remote of the repository.
+    remote: Remote,
+    /// What says when to do so, if the server takes notices.
+    told: Option<Told>,
 }
 
 /// What is told once the site is served.
@@ -246,6 +258,8 @@ pub struct Announcement {
     theme: Value,
     proxy: Value,
     extensions: Value,
+    /// Whose notices are taken, and where, if any are.
+    notices: Value,
     /// Why search engines are asked not to list the site, and which environment they may list.
     kept_out: Option<KeptOut>,
     public: String,
@@ -327,6 +341,7 @@ impl Announcement {
             "theme": self.theme,
             "proxy": self.proxy,
             "extensions": self.extensions,
+            "notices": self.notices,
             "kept_out": self.kept_out.map(KeptOut::as_str),
         })
     }
@@ -352,7 +367,7 @@ fn prepare(
         mut extensions,
         library,
         icon,
-        ..
+        policy,
     } = start(
         &StartPorts {
             repositories: &repositories,
@@ -365,9 +380,7 @@ fn prepare(
             },
             modules: &WasmModules::default(),
             sandbox: &WasmSandbox::default(),
-            store: &SiteIndex::new(directory.index())
-                .keeping_sitemap()
-                .waiting_for_sitemap(),
+            store: &SiteIndex::new(directory.index()),
             metrics,
             templates: &Templates,
         },
@@ -400,9 +413,9 @@ fn prepare(
         print(&(proxy::line(proxy.as_ref()) + &endpoints_lines(&registered, &origin)));
         print(&(services_lines(&extensions, &service_keys) + &settings_lines(&extensions)));
     }
-    let extensions_told = extensions_json(&extensions, &registered, &origin, &service_keys);
-    let told = (theme_json(named.as_ref(), &extensions), extensions_told);
-    let (discovery, sitemap) = discovery(directory, (&site, icon), &state, (&index, &extensions));
+    let told = extensions_json(&extensions, &registered, &origin, &service_keys);
+    let told = (theme_json(named.as_ref(), &extensions), told);
+    let discovery = discovery(directory, (&site, icon), &state, (&index, &extensions));
     let themes = themes(named.as_ref(), &mut extensions, site.base_address());
     let proposing = proposing(mode, &site, themes.active.as_ref());
     let site = ServedSite {
@@ -415,29 +428,111 @@ fn prepare(
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: metrics.clone(),
-        places: places(),
-        themes,
+        places: Arc::new(places()),
+        themes: Arc::new(themes),
         discovery,
+        state: state.clone(),
+        since: Timestamp::now(),
     };
     let events = EventBus::new(
         WasmSandbox::default(),
         MemoryStates::default(),
         metrics.clone(),
         extensions,
-        state.commit.clone(),
         proposing,
     )
     .with_endpoints(WasmSandbox::default(), registered)
     .with_sitemap(WasmSandbox::default())
     .with_services(services);
+    let notices = notices(format, settings, (&site, &state), metrics)?;
+    let source = source(settings, (repositories, policy.set), &state.commit, metrics);
     open(
         (format, mode),
         settings,
-        site,
+        (site, source, notices),
         ((state, used, told), events),
         (store, keys, proxy),
-        sitemap,
     )
+}
+
+/// What keeps the content in step with the repository that `settings` name. The server started with this `commit`, whose
+/// policy this is.
+fn source(
+    settings: &InstanceSettings,
+    (repositories, policy): (GixRepositories, PolicySet),
+    commit: &CommitId,
+    metrics: &OtelMetrics,
+) -> Source {
+    let directory = settings.site_directory();
+    Source {
+        repositories,
+        directory: directory.clone(),
+        // Every start needs one: without, it was refused.
+        trusted: settings.trusted_commit().unwrap_or(commit).clone(),
+        store: SiteIndex::new(directory.index()),
+        policy,
+        metrics: metrics.clone(),
+    }
+}
+
+/// Whose notices are taken on the site at `origin`, if any are, as docs/schemas/serve.schema.json describes it.
+fn notices_json(from: Option<NoticeSender>, origin: &str) -> Value {
+    from.map_or(
+        Value::Null,
+        |from| json!({ "from": from.as_str(), "address": format!("{origin}{NOTICE_ADDRESS}") }),
+    )
+}
+
+/// What takes the notices that `settings` ask for, and where they arrive. The server has this `site`
+/// in this `state`.
+///
+/// # Errors
+///
+/// When there is no secret to prove them with, or one that could be guessed.
+fn notices(
+    format: ReportFormat,
+    settings: &InstanceSettings,
+    (site, state): (&Site, &ServedState),
+    metrics: &OtelMetrics,
+) -> Result<Option<(Notices, Told)>, ExitStatus> {
+    let Some(from) = settings.server().notices else {
+        return Ok(None);
+    };
+    let environment = &state.environment;
+    let store = FileSecretsStore::new(settings.site_directory().path());
+    let keys = key_source(settings);
+    let key = notice_key(&store, &keys, metrics, environment, from).map_err(|error| {
+        let help = format!(
+            "store the secret that {from} has for this with `whisper secret set {} --environment \
+             {environment}`, or remove `[server.notices]` from the settings",
+            SecretName::notice()
+        );
+        let text = format!("{}  = help: {help}\n", render(&error));
+        refuse(format, "notice_secret", &text, &error.to_string());
+        secrets_status(&error)
+    })?;
+    if format == ReportFormat::Human {
+        let origin = site.site.base_address().origin();
+        print(&format!(
+            "notices     from {from}, at {origin}{NOTICE_ADDRESS}\n"
+        ));
+    }
+    Ok(Some(Told::by(key)))
+}
+
+/// The remote that `settings` name, of a server that serves this `site` and keeps it in step with this `source`.
+fn remote(settings: &InstanceSettings, site: &Site, source: &Source) -> Remote {
+    let directory = &source.directory;
+    Remote {
+        repositories: source.repositories.clone(),
+        path: directory.repository(),
+        source: settings.repository().cloned(),
+        environments: site.site.environments().clone(),
+        environment: site.state.environment.clone(),
+        store: FileSecretsStore::new(directory.path()),
+        keys: key_source(settings),
+        metrics: source.metrics.clone(),
+    }
 }
 
 /// The media files and assets of `commit` in the site's `directory`.
@@ -454,14 +549,14 @@ fn media_files(
     })
 }
 
-/// What crawlers and browsers get of `site` with its `icon` in its environment, and what the sitemap in its `directory` is written with. The
+/// What crawlers and browsers get of `site` with its `icon` in its environment, whose sitemap is in its `directory`. The
 /// site has the content of this `index` and these `extensions`.
 fn discovery(
     directory: &SiteDirectory,
     (site, icon): (&SiteConfiguration, Option<SiteIcon>),
     ServedState { environment, .. }: &ServedState,
     (index, extensions): (&Index, &Extensions),
-) -> (ServedDiscovery<SiteSitemap>, (SiteSitemap, Fingerprint)) {
+) -> ServedDiscovery<SiteSitemap> {
     let sources = Sources {
         site,
         environment,
@@ -469,16 +564,13 @@ fn discovery(
         content: &index.build().digest,
         version: env!("CARGO_PKG_VERSION"),
     };
-    let (key, sitemap) = (sources.key(), || {
-        SiteSitemap::new(SiteIndex::new(directory.index()))
-    });
     let served = ServedDiscovery::new(
-        sitemap(),
-        key,
+        SiteSitemap::new(&SiteIndex::new(directory.index())),
+        sources.key(),
         (site, &extensions.crawler_rules()),
         environment,
     );
-    (served.with_icon(icon), (sitemap(), key))
+    served.with_icon(icon)
 }
 
 /// What shows the site at `base`: the theme that it `named`, taken from its `extensions`, or the
@@ -667,10 +759,9 @@ fn proposing(
 fn open(
     (format, mode): (ReportFormat, Mode),
     settings: &InstanceSettings,
-    site: Site,
+    (site, source, notices): (Site, Source, Option<(Notices, Told)>),
     ((state, index, (theme, extensions)), events): ((ServedState, IndexUse, (Value, Value)), Bus),
     (store, keys, proxy): (FileSecretsStore, AnyKeySource, Option<OutboundProxy>),
-    sitemap: (SiteSitemap, Fingerprint),
 ) -> Result<Ready, ExitStatus> {
     let base_address = site.site.base_address();
     let way = ServingWay::of(settings.server(), base_address)
@@ -714,15 +805,21 @@ fn open(
         refuse(format, "address_unavailable", &text, &error.to_string());
         ExitStatus::Unavailable
     })?;
+    let (server, told) = match notices {
+        Some((notices, told)) => (server.taking(notices), Some(told)),
+        None => (server, None),
+    };
     let address = server.address();
     let url = if keeper.is_some() {
         base_address.as_str().to_owned()
     } else {
         format!("http://{address}/")
     };
+    let origin = base_address.origin();
     let kept_out = site.discovery.kept_out();
     let public = site.site.public_environment();
     let public = public.map_or_default(ToString::to_string);
+    let remote = remote(settings, &site, &source);
     Ok(Ready {
         server,
         site,
@@ -739,12 +836,15 @@ fn open(
             theme,
             proxy: proxy::report(proxy.as_ref()),
             extensions,
+            notices: notices_json(settings.server().notices, &origin),
             kept_out,
             public,
         },
         keeper,
         events,
-        sitemap,
+        source,
+        remote,
+        told,
     })
 }
 
@@ -799,8 +899,13 @@ fn refuse_certificate(format: ReportFormat, error: &NoCertificate) -> ExitStatus
     error.status()
 }
 
-/// Answers visitors until the server is asked to stop.
-fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatus {
+/// Answers visitors until the server is asked to stop, and looks each `minute` whether the content changed.
+fn serve(
+    format: ReportFormat,
+    ready: Ready,
+    minute: Duration,
+    metrics: &OtelMetrics,
+) -> ExitStatus {
     let Ready {
         server,
         site,
@@ -808,12 +913,14 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
         announcement,
         keeper,
         events,
-        sitemap,
+        source,
+        remote,
+        told,
     } = ready;
     let events = Arc::new(events);
     let calling = Calling::start(&events);
     // Before the first request is answered (specs/022-event-bus-phases research R10).
-    events.started();
+    events.started(&site.state.commit, &site.reading(None, Timestamp::now()));
     match keeper {
         None => announcement.tell(None),
         Some((keeper, first)) => {
@@ -834,8 +941,24 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
         base_address: site.site.base_address().clone(),
         kept_out: site.discovery.kept_out().is_some(),
     };
-    let site = Arc::new(site);
-    sitemap::keep((&site, &events), sitemap, metrics.clone());
+    let site = LiveSite::new(Arc::new(site));
+    let sitemap = SiteSitemap::new(&source.store);
+    sitemap::keep((site.clone(), &events), sitemap, metrics.clone());
+    let teller = Teller {
+        site: site.clone(),
+        events: Arc::clone(&events),
+        directory: source.directory.clone(),
+        repositories: source.repositories.clone(),
+        minute,
+        metrics: metrics.clone(),
+    };
+    teller.start();
+    let brought = follow(site.clone(), source, minute);
+    let remote = Arc::new(remote);
+    remote.ask();
+    if let Some(told) = told {
+        remote.follow(told, minute, brought);
+    }
     let stopped = server.run(
         Limits::default(),
         rules,
@@ -862,6 +985,7 @@ fn stopped_line(stopped: Stopped) -> String {
 const fn index_word(index: IndexUse) -> &'static str {
     match index {
         IndexUse::Reused => "reused",
+        IndexUse::Updated => "updated",
         IndexUse::Built => "built",
     }
 }
@@ -910,10 +1034,6 @@ fn unshown_text(unshown: &[(String, WhyNotShown)]) -> String {
 /// What the operator is told of `warning`, and what they can do.
 fn warning_text(warning: &StartWarning) -> String {
     match warning {
-        StartWarning::RemoteUnavailable(error) => format!(
-            "warning: the remote cannot be used, so the site is served as it was last pulled: \
-             {error}\n"
-        ),
         StartWarning::Refused(update) => format!(
             "warning: {} ({}): {}; `whisper pull` tells more\n",
             update.environment,
@@ -1292,9 +1412,13 @@ fn extensions_json(
 }
 
 /// Why the branch of `update` was not moved to the remote's commit.
-fn refusal_text(update: &BranchUpdate) -> String {
+pub fn refusal_text(update: &BranchUpdate) -> String {
+    let otherwise = match update.status {
+        UpdateStatus::Missing { .. } => "the remote does not have the branch any more",
+        _ => "the remote's history was rewritten, so the branch was not moved",
+    };
     update.refusal.as_ref().map_or_else(
-        || "the remote's history was rewritten, so the branch was not moved".to_owned(),
+        || otherwise.to_owned(),
         |refusal| {
             format!(
                 "commit {} was refused, so the last verified commit before it is used: {refusal}",

@@ -766,14 +766,12 @@ fn too_early(
         "provides media, which came with host interface 0.3.14",
         HostRequirement::with_media,
     );
-    let reads = { manifest.into_iter() }.any(|manifest| {
-        let requested = manifest.capabilities.contains_key(&Capability::ReadContent);
-        manifest.kind == ExtensionKind::Plugin && requested
-    });
-    let guides = { manifest.into_iter() }.any(|manifest| {
-        let requested = &manifest.capabilities;
-        requested.contains_key(&Capability::GuideCrawlers)
-    });
+    let requests = |capability| {
+        { manifest.into_iter() }.any(|manifest| manifest.capabilities.contains_key(&capability))
+    };
+    let plugin = { manifest.into_iter() }.any(|manifest| manifest.kind == ExtensionKind::Plugin);
+    let reads = plugin && requests(Capability::ReadContent);
+    let guides = requests(Capability::GuideCrawlers);
     let content: (_, fn(&HostRequirement) -> HostRequirement) = (
         if guides {
             "guides crawlers, which came with host interface 0.3.15"
@@ -782,8 +780,14 @@ fn too_early(
         },
         HostRequirement::with_discovery,
     );
-    let needs = (reads || guides)
-        .then_some(content)
+    let follows = requests(Capability::FollowContent);
+    let changes: (_, fn(&HostRequirement) -> HostRequirement) = (
+        "follows changes of content, which came with host interface 0.3.16",
+        HostRequirement::with_changes,
+    );
+    let needs = follows
+        .then_some(changes)
+        .or((reads || guides).then_some(content))
         .or(provides.then_some(media))
         .or(has.then_some(components))
         .or((regions || offers).then_some(widgets))

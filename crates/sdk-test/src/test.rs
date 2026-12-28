@@ -275,6 +275,49 @@ impl Test {
     }
 }
 
+/// An item of published content that visitors find different, for [`Step::changed`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change(Vec<(String, String)>);
+
+impl Change {
+    fn of(change: &str, kind: &str, address: &str) -> Self {
+        let told = [("change", change), ("kind", kind), ("address", address)];
+        Self(
+            told.map(|(name, value)| (name.to_owned(), quoted(value)))
+                .into(),
+        )
+    }
+
+    /// An item of `kind`, such as `post`, that is new at `address`.
+    #[must_use]
+    pub fn published(kind: &str, address: &str) -> Self {
+        Self::of("published", kind, address)
+    }
+
+    /// An item of `kind` at `address` with something else in it than before.
+    #[must_use]
+    pub fn changed(kind: &str, address: &str) -> Self {
+        Self::of("changed", kind, address)
+    }
+
+    /// An item of `kind` that was at `address`.
+    #[must_use]
+    pub fn removed(kind: &str, address: &str) -> Self {
+        Self::of("removed", kind, address)
+    }
+
+    /// That a changed item was at the address `former` before.
+    #[must_use]
+    pub fn from(mut self, former: &str) -> Self {
+        self.0.push(("former".to_owned(), quoted(former)));
+        self
+    }
+
+    fn table(&self) -> String {
+        table(&self.0)
+    }
+}
+
 /// An event sent to a plugin, a request to its endpoint, or an address that a theme is asked for, with its
 /// inputs and what it must give.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -423,6 +466,21 @@ impl Step {
     #[must_use]
     pub fn stopping(commit: &str) -> Self {
         Self::of("system.stopping", vec![("commit", quoted(commit))])
+    }
+
+    /// `content.changed` that tells `changes`, of which there are 1 to 50.
+    ///
+    /// ```
+    /// use whispercms_test::{Change, Step};
+    ///
+    /// let moved = Change::changed("page", "/about/").from("/about-us/");
+    /// let step = Step::changed(&[Change::published("post", "/new/"), moved]);
+    /// ```
+    #[must_use]
+    pub fn changed(changes: &[Change]) -> Self {
+        let changes: Vec<String> = changes.iter().map(Change::table).collect();
+        let changes = format!("[{}]", changes.join(", "));
+        Self::of("content.changed", vec![("changes", changes)])
     }
 
     /// With the query `query`, without its `?`.

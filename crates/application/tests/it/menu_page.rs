@@ -28,6 +28,7 @@ use crate::menu_prepare::{BOATS, lines, menus, primary, with_menus};
 use crate::nth::Nth;
 use crate::proposal_events::{Bus, bus_of, making};
 use crate::proposal_trace::header;
+use crate::served::themes;
 use crate::served::{Served, ask};
 use crate::themed::{PLAIN, activated, called, now, post, rendered, says, site, theme_module};
 
@@ -46,9 +47,9 @@ fn through(mut served: Served, more: &str, answers: &[Invocation]) -> Served {
         .with("templates/news.xml", b"rss")
         .stating(more);
     let base = served.site.base_address();
-    served.themes.active = Some(activated(package, &served.themes.engine, base));
+    themes(&mut served).active = Some(activated(package, &served.themes.engine, base));
     let answers = answers.iter().cloned();
-    served.themes.sandbox = FakeSandbox::default().running(&theme_module(), answers);
+    themes(&mut served).sandbox = FakeSandbox::default().running(&theme_module(), answers);
     served
 }
 
@@ -139,7 +140,7 @@ fn told(more: &str, path: &str, lookups: &[&str]) -> (String, Vec<Result<String,
     let answers = says(&format!("{{\"template\":\"{answers}\"}}"));
     let mut served = through(with_menus(content(), primary(entries)), more, &[]);
     let sandbox = FakeSandbox::default().running(&theme_module(), [answers]);
-    served.themes.sandbox = sandbox.asking(&theme_module(), lookups);
+    themes(&mut served).sandbox = sandbox.asking(&theme_module(), lookups);
     ask(&served, path, now()).unwrap();
     let (_, request, _) = called(&served);
     (request, served.themes.sandbox.replies())

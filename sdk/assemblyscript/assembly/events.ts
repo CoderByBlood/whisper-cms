@@ -83,6 +83,31 @@ class Problems {
     return value.boolean;
   }
 
+  /** The changes of `object`. */
+  changes(object: Json): ContentChange[] {
+    const changes: ContentChange[] = [];
+    const value = object.get("changes");
+    if (value == null) {
+      this.note("changes", "is missing");
+      return changes;
+    }
+    if (value.kind != Kind.Array) this.note("changes", "is not a list");
+    for (let index = 0; index < value.items.length; index++) {
+      const told = value.items[index];
+      if (told.kind != Kind.Object) this.note("changes", "has what is not an object");
+      const change = new ContentChange();
+      change.change = this.text(told, "change");
+      if (change.change != "published" && change.change != "changed" && change.change != "removed") {
+        this.note("change", "is not what can become of an item");
+      }
+      change.kind = this.text(told, "kind");
+      change.address = this.text(told, "address");
+      if (told.get("former") != null) change.former = this.text(told, "former");
+      changes.push(change);
+    }
+    return changes;
+  }
+
   /** The headers of `object`, or an empty object when they cannot be read. */
   headers(object: Json): Json {
     const value = object.get("headers");
@@ -385,6 +410,44 @@ export class SystemStopping {
   /** Its name. */
   name(): string {
     return SystemStopping.NAME;
+  }
+}
+
+/** An item of `ContentChanged`. */
+export class ContentChange {
+  /** What became of it: `published`, `changed`, or `removed`. */
+  change: string = "";
+  /** `post`, `page`, or the name of a declared type. */
+  kind: string = "";
+  /** Where it is, or was if it was removed. */
+  address: string = "";
+  /** Where it was before, if a changed item is at another address now. */
+  former: string | null = null;
+}
+
+/** `content.changed`: visitors find published content different from before. It names nothing that they cannot see. */
+export class ContentChanged {
+  /** Its name, as a manifest's `events` has it. */
+  static readonly NAME: string = "content.changed";
+  /** Its number. */
+  static readonly NUMBER: i32 = 10;
+  /** The items that are different, by kind and then by address: at most 50, as there are more parts for more. */
+  changes: ContentChange[] = [];
+  /** Which part of what was found different at once this is, from 1. A handler gets them one after the other. */
+  part: u64 = 0;
+  /** How many parts there are. */
+  parts: u64 = 0;
+
+  /** Reads the event from `object`, noting what cannot be read. */
+  decode(object: Json, problems: Problems): void {
+    this.changes = problems.changes(object);
+    this.part = problems.number(object, "part");
+    this.parts = problems.number(object, "parts");
+  }
+
+  /** Its name. */
+  name(): string {
+    return ContentChanged.NAME;
   }
 }
 

@@ -211,6 +211,10 @@ impl ProofKey {
                     vec![given.and_then(hex).ok_or(Unproven::Malformed)?],
                 ))
             }
+            ProofKind::Signature(Form::Forgejo) => {
+                let given = hex(one("x-forgejo-signature")?).ok_or(Unproven::Malformed)?;
+                Ok(message(&[], vec![given]))
+            }
             ProofKind::Signature(Form::Shopify) => {
                 let names = ["x-shopify-hmac-sha256", "shopify-hmac-sha256"];
                 let given = base64(self::one(headers, &names)?).ok_or(Unproven::Malformed)?;
@@ -264,6 +268,22 @@ impl ProofKey {
 }
 
 impl Pending {
+    /// Takes the next `piece` of a message that nobody keeps. All pieces, one after the other, are the message.
+    pub fn read(&mut self, piece: &[u8]) {
+        if let Rest::Message(signing, _) = &mut self.0 {
+            signing.update(piece);
+        }
+    }
+
+    /// Checks the message whose last piece was [read](Self::read).
+    ///
+    /// # Errors
+    ///
+    /// [`Unproven::Wrong`].
+    pub fn end(self) -> Result<(), Unproven> {
+        self.finish([]).map(|_| ())
+    }
+
     /// Checks the `message`, whose sender is proven afterwards.
     ///
     /// # Errors

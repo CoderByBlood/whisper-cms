@@ -4,7 +4,7 @@
 
 mod snippets;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use application::serving::{Kept, KeptPrepared, Prepared, RenderedItems, Validity};
@@ -205,5 +205,18 @@ impl RenderedItems for MemoryItems {
             return Ok(Arc::clone(&found.prepared));
         }
         make().map(|fresh| Arc::clone(&kept.insert(fresh).prepared))
+    }
+
+    fn without(&self, changed: &BTreeSet<ContentId>) -> Self {
+        let there = self.shelf();
+        let ids = there.order.values().filter(|id| !changed.contains(id));
+        let stays =
+            ids.filter_map(|id| there.entries.get(id).map(|entry| (id, entry.kept.clone())));
+        let mut fresh = Shelf::default();
+        stays.for_each(|(id, kept)| fresh.put(id, kept, self.limit));
+        Self {
+            shelf: Mutex::new(fresh),
+            ..Self::new(self.limit)
+        }
     }
 }

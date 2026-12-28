@@ -1,5 +1,6 @@
 //! Reading rendered content without keeping it (specs/038-sitemaps-discovery research R4).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use domain::address::Target;
@@ -40,5 +41,10 @@ impl<K: RenderedItems> RenderedItems for InPassing<'_, K> {
         make: impl FnOnce() -> Result<KeptPrepared, E>,
     ) -> Result<Arc<Prepared>, E> {
         self.0.get_or_prepare(moment, make)
+    }
+
+    /// Whoever reads in passing keeps nothing to begin with.
+    fn without(&self, _: &BTreeSet<ContentId>) -> Self {
+        Self(self.0)
     }
 }

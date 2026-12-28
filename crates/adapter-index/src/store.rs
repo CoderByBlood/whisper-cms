@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 
 use application::index::{IndexError, IndexStore};
 use domain::content::ContentTypes;
-use tantivy::{Index, IndexReader, IndexSettings, ReloadPolicy, Searcher, TantivyError};
+use tantivy::{Index, IndexReader, IndexSettings, ReloadPolicy, TantivyError};
 
 use crate::folder::{IndexFolder, read};
 use crate::layout::{Layout, damaged};
 use crate::lists::Lists;
 use crate::reader::SiteReader;
-use crate::rebuild::{SiteRebuild, unwritable};
+use crate::rebuild::{SiteRebuild, tidy, unwritable};
 
 /// The file that names the committed segments. `tantivy` replaces it whole.
 const COMMITTED: &str = "meta.json";
@@ -22,52 +22,19 @@ const COMMITTED: &str = "meta.json";
 /// The file whose lock a rebuild holds. The system gives it back when the process ends.
 const LOCK: &str = "rebuild.lock";
 
-/// The file whose lock the writing of a sitemap holds besides, so that a rebuild can wait for its end.
-const SITEMAP_LOCK: &str = "sitemap.lock";
-
 /// The content index of one site, in a folder. Any number of processes may read it, also while it is
 /// rebuilt, and one at a time may rebuild it. Every file is checked each time it is opened.
 #[derive(Clone, Debug)]
 pub struct SiteIndex {
     folder: PathBuf,
     each: Option<NonZeroUsize>,
-    /// Whether a rebuild keeps the sitemap.
-    keeps: bool,
-    /// Whether a rebuild waits while a sitemap is written.
-    waits: bool,
 }
 
 impl SiteIndex {
     /// The index in `folder`. Does no I/O.
     #[must_use]
     pub const fn new(folder: PathBuf) -> Self {
-        Self {
-            folder,
-            each: None,
-            keeps: false,
-            waits: false,
-        }
-    }
-
-    /// The same index, whose rebuilds wait while another process writes a sitemap, which takes seconds,
-    /// instead of failing. A thread that writes one itself would wait without end.
-    #[must_use]
-    pub fn waiting_for_sitemap(self) -> Self {
-        Self {
-            waits: true,
-            ..self
-        }
-    }
-
-    /// The same index, whose rebuilds keep the sitemap that is there, if it is whole. It says itself what
-    /// it was made for, so a server that starts can go on with it after a commit that changes nothing of
-    /// it (specs/038-sitemaps-discovery research R2).
-    #[must_use]
-    pub fn keeping_sitemap(self) -> Self {
-        Self {
-            keeps: true,
-            ..self
-        }
+        Self { folder, each: None }
     }
 
     /// The index in `folder`, whose rebuilds leave a segment for every `each` records, as one that is
@@ -77,8 +44,6 @@ impl SiteIndex {
         Self {
             folder,
             each: Some(each),
-            keeps: false,
-            waits: false,
         }
     }
 
@@ -98,6 +63,17 @@ impl SiteIndex {
             .and_then(Index::open)
     }
 
+    /// Removes the index with its folder. Nobody may use it.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unwritable`].
+    pub fn remove(&self) -> Result<(), IndexError> {
+        fs::remove_dir_all(&self.folder)
+            .or_else(|error| if absent(&error) { Ok(()) } else { Err(error) })
+            .map_err(unwritable(&self.folder))
+    }
+
     /// The folder that it is in.
     pub(crate) fn folder(&self) -> &Path {
         &self.folder
@@ -105,38 +81,16 @@ impl SiteIndex {
 
     /// The content of the committed state.
     fn content(&self) -> Result<SiteReader, IndexError> {
-        self.checked(Lists::new).and_then(SiteReader::new)
+        self.lists().and_then(SiteReader::new)
     }
 
-    /// The sitemap of the committed state.
-    pub(crate) fn sitemap(&self) -> Result<Lists, IndexError> {
-        self.checked(Lists::of_sitemap)
-    }
-
-    /// The index as it is, to write a sitemap into, and what it has of the former one. The caller holds
-    /// the lock.
-    pub(crate) fn for_sitemap(&self) -> Result<(Index, Lists), IndexError> {
-        self.opened().map_err(damaged).and_then(|index| {
-            if index.schema() != Layout::new().0 {
-                return Err(IndexError::Missing);
-            }
-            reader(&index)
-                .and_then(|reader| Lists::of_sitemap(&reader.searcher()))
-                .map_err(damaged)
-                .map(|lists| (index, lists))
-        })
-    }
-
-    /// What `lists` gives of the committed state, once every file of it is as it was written.
-    fn checked(
-        &self,
-        lists: fn(&Searcher) -> Result<Lists, TantivyError>,
-    ) -> Result<Lists, IndexError> {
+    /// The records of the committed state, once every file of it is as it was written.
+    pub(crate) fn lists(&self) -> Result<Lists, IndexError> {
         self.opened()
             .and_then(|index| {
                 index.validate_checksum().and_then(|wrong| {
                     if wrong.is_empty() {
-                        reader(&index).and_then(|reader| lists(&reader.searcher()))
+                        reader(&index).and_then(|reader| Lists::new(&reader.searcher()))
                     } else {
                         let wrong: Vec<_> =
                             wrong.iter().map(|file| file.to_string_lossy()).collect();
@@ -169,37 +123,22 @@ impl SiteIndex {
         .unwrap_or(Err(IndexError::Missing))
     }
 
+    /// The index to write into, in a folder that is made if it is not there, and the lock that whoever writes
+    /// holds.
+    pub(crate) fn to_write(&self) -> Result<(Index, File), IndexError> {
+        private_folder(&self.folder)
+            .map_err(unwritable(&self.folder))
+            .and_then(|()| self.locked())
+            .and_then(|lock| self.writable().map(|index| (index, lock)))
+    }
+
     /// The lock that one who writes holds, in a folder that is there.
     fn locked(&self) -> Result<File, IndexError> {
-        self.lock(LOCK, |lock| lock.try_lock().map_err(io::Error::from))
-    }
-
-    /// The locks of one who writes a sitemap.
-    pub(crate) fn locked_for_sitemap(&self) -> Result<[File; 2], IndexError> {
-        let own = self.lock(SITEMAP_LOCK, |lock| {
-            lock.try_lock().map_err(io::Error::from)
-        })?;
-        Ok([self.locked()?, own])
-    }
-
-    /// The lock of a rebuild. The other one is only held until this one is there: no sitemap can be begun
-    /// in between.
-    fn locked_for_rebuild(&self) -> Result<File, IndexError> {
-        let _own = if self.waits {
-            Some(self.lock(SITEMAP_LOCK, File::lock)?)
-        } else {
-            None
-        };
-        self.locked()
-    }
-
-    /// The file `name`, locked as `take` does it.
-    fn lock(&self, name: &str, take: fn(&File) -> io::Result<()>) -> Result<File, IndexError> {
         let mut options = File::options();
         options.create(true).truncate(false).write(true);
         options
-            .open(self.folder.join(name))
-            .and_then(|lock| take(&lock).map(|()| lock))
+            .open(self.folder.join(LOCK))
+            .and_then(|lock| lock.try_lock().map_err(io::Error::from).map(|()| lock))
             .map_err(|error| match error.kind() {
                 io::ErrorKind::WouldBlock => IndexError::InUse,
                 _ => unwritable(&self.folder)(error),
@@ -235,7 +174,7 @@ impl SiteIndex {
             .map(|files| {
                 files
                     .flatten()
-                    .filter(|file| file.file_name() != LOCK && file.file_name() != SITEMAP_LOCK)
+                    .filter(|file| file.file_name() != LOCK)
                     .for_each(|file| drop(fs::remove_file(file.path())));
             })
     }
@@ -273,27 +212,41 @@ fn private_folder(folder: &Path) -> io::Result<()> {
 impl IndexStore for SiteIndex {
     type Index = SiteReader;
     type Rebuild = SiteRebuild;
+    type Update = SiteRebuild;
 
     fn open(&self) -> Result<SiteReader, IndexError> {
         self.settled(Self::content).map(|(_, reader)| reader)
     }
 
     fn rebuild(&self, types: &ContentTypes) -> Result<SiteRebuild, IndexError> {
-        private_folder(&self.folder)
-            .map_err(unwritable(&self.folder))
-            .and_then(|()| self.locked_for_rebuild())
-            .and_then(|lock| {
-                // Its files are read as they were checked, so that no damage is taken over.
-                let kept = self.keeps.then(|| self.sitemap().ok()).flatten();
-                self.writable()
-                    .and_then(|index| {
-                        let folder = self.folder.clone();
-                        SiteRebuild::new(&index, lock, folder, types.clone(), self.each)
-                    })
-                    .and_then(|rebuild| match kept {
-                        Some(sitemap) => rebuild.keep(&sitemap),
-                        None => Ok(rebuild),
-                    })
+        self.to_write().and_then(|(index, lock)| {
+            let folder = self.folder.clone();
+            SiteRebuild::new((&index, lock), folder, types.clone(), self.each, false)
+        })
+    }
+
+    fn update(&self, types: &ContentTypes) -> Result<SiteRebuild, IndexError> {
+        let committed = { self.committed() }.and_then(|state| state.ok_or(IndexError::Missing));
+        // Under the lock, what is found to be right stays so.
+        let locked = committed.and_then(|_| self.locked());
+        let whole = locked.and_then(|lock| self.content().map(|_| lock));
+        whole.and_then(|lock| {
+            let index = self.opened().map_err(unwritable(&self.folder));
+            index.and_then(|index| {
+                let folder = self.folder.clone();
+                SiteRebuild::new((&index, lock), folder, types.clone(), self.each, true)
             })
+        })
+    }
+
+    fn tidy(&self) -> Result<(), IndexError> {
+        self.committed().and_then(|state| {
+            state.map_or(Ok(()), |_| {
+                self.locked().and_then(|_lock| {
+                    let tidied = self.opened().and_then(|index| tidy(&index));
+                    tidied.map_err(unwritable(&self.folder))
+                })
+            })
+        })
     }
 }

@@ -9,7 +9,7 @@ use crate::setting::DeclaredSetting;
 
 /// The name of each event as `plugin!` takes it and as a manifest has it, in the order of their
 /// numbers.
-const EVENTS: [(&str, &str); 8] = [
+const EVENTS: [(&str, &str); 9] = [
     ("request_received", "request.received"),
     ("content_resolved", "content.resolved"),
     ("response_answering", "response.answering"),
@@ -18,6 +18,7 @@ const EVENTS: [(&str, &str); 8] = [
     ("system_stopping", "system.stopping"),
     ("sitemap", "sitemap.entries"),
     ("sitemap_additions", "sitemap.additions"),
+    ("content_changed", "content.changed"),
 ];
 
 /// How the first line begins.

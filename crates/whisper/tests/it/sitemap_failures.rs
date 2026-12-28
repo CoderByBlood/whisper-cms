@@ -3,9 +3,8 @@
 use std::thread;
 use std::time::Duration;
 
-use adapter_index::SiteIndex;
-use application::index::IndexStore as _;
-use domain::content::ContentTypes;
+use adapter_index::{SiteIndex, SiteSitemap};
+use application::discovery::SitemapStore as _;
 
 use crate::crawling::{crawled, start, writings};
 use crate::serve_stop::{CTRL_C, serving, terminal};
@@ -14,21 +13,25 @@ use crate::site_repository::{ONE, Site, assert_status};
 const MAP: &str = "/sitemap.xml";
 
 #[test]
-fn while_the_index_is_rebuilt_the_site_is_served_and_the_sitemap_later() {
+fn while_another_process_writes_the_sitemap_the_site_is_served_and_the_sitemap_later() {
     let site = Site::new(ONE);
     assert_status(&site.pull(&[]), 0);
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
     let index = SiteIndex::new(site.work.join("site").join("index"));
-    let rebuild = index.rebuild(&ContentTypes::default()).unwrap();
+    let other = SiteSitemap::new(&index);
+    let writing = other.write().unwrap();
     let server = start(&site);
     let log = server.log_with(&["the sitemap cannot be written"]);
-    assert!(log.contains("being rebuilt"), "{log}");
+    assert!(
+        log.contains("another WhisperCMS process is writing the content index"),
+        "{log}"
+    );
     for path in ["/", "/robots.txt"] {
         assert_eq!(server.get(path).status, 200, "{path}");
     }
     assert_eq!(server.get(MAP).status, 503);
-    drop(rebuild);
-    // Another process replaces the index before the next try.
+    drop(writing);
+    // Another process replaces the content index before the next try.
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
     assert_eq!(crawled(&server, MAP).status, 200);
     let log = server.log_when(|_| writings(&server) > 0);

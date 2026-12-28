@@ -4,8 +4,8 @@
 use crate::host::{read_all, read_data, read_event, read_outcome};
 use crate::plugin_event::{Values, told};
 use crate::{
-    Answer, ContentResolved, EndpointRequest, Event, Host, Outcome, ReadError, RequestReceived,
-    ResponseAnswering, ResponseSent, SystemStarted, SystemStopping,
+    Answer, ContentChanged, ContentResolved, EndpointRequest, Event, Host, Outcome, ReadError,
+    RequestReceived, ResponseAnswering, ResponseSent, SystemStarted, SystemStopping,
 };
 
 /// A handler of the event `E`, given the host `H`.
@@ -56,6 +56,8 @@ pub struct Handlers<H> {
     pub system_started: Option<Handler<SystemStarted, H>>,
     /// `system.stopping`.
     pub system_stopping: Option<Handler<SystemStopping, H>>,
+    /// `content.changed`.
+    pub content_changed: Option<Handler<ContentChanged, H>>,
     /// The events of other plugins that [`plugin!`](crate::plugin) lists in `events`: handles the one with this name, or
     /// does nothing.
     pub plugin_events: Option<PluginHandlers<H>>,
@@ -80,6 +82,7 @@ impl<H> Handlers<H> {
         response_sent: None,
         system_started: None,
         system_stopping: None,
+        content_changed: None,
         plugin_events: None,
         endpoints: None,
         services: None,
@@ -115,6 +118,7 @@ pub fn dispatch<H: Host>(
         ResponseSent::NUMBER => run(host, capacity, handlers.response_sent),
         SystemStarted::NUMBER => run(host, capacity, handlers.system_started),
         SystemStopping::NUMBER => run(host, capacity, handlers.system_stopping),
+        ContentChanged::NUMBER => run(host, capacity, handlers.content_changed),
         OF_A_PLUGIN => run_plugin_event(host, capacity, handlers.plugin_events),
         ENTRIES => run_sitemap(host, capacity, ("sitemap.entries", handlers.sitemap)),
         ADDITIONS => {

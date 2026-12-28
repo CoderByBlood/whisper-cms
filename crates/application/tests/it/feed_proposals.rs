@@ -29,6 +29,7 @@ use testkit::telemetry::capture;
 use crate::feed_theme::{FEED, ROUTES, feeding, of_post, rss};
 use crate::proposal_events::{answer_facts, bus_of, making};
 use crate::proposal_trace::header;
+use crate::served::themes;
 use crate::served::{SOURCES, Served};
 use crate::themed::{now, post, says};
 
@@ -321,8 +322,8 @@ fn built_in(routes: &[&str], ending: Ending) -> Served {
     let mut served = feeding(routes, &rss(&[]), &[], runs);
     let name = TemplateName::new("feed.rss.xml").unwrap();
     let entry = rss(&[&of_post("a")]);
-    served.themes.engine = served.themes.engine.rendering(&name, &entry);
-    served.themes.built_in = BuiltInPages::compile(&served.themes.engine, &SOURCES);
+    themes(&mut served).engine = served.themes.engine.clone().rendering(&name, &entry);
+    themes(&mut served).built_in = BuiltInPages::compile(&served.themes.engine, &SOURCES);
     served
 }
 
@@ -351,7 +352,7 @@ fn the_built_in_feed_gets_them_only_where_the_theme_works_and_has_no_route() {
     // Its feeds fail.
     assert!(!added(&built_in(&ROUTES, fault())));
     let mut none = built_in(&ROUTES, fault());
-    none.themes.active = None;
+    themes(&mut none).active = None;
     assert!(!added(&none));
 }
 

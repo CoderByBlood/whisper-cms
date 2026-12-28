@@ -12,6 +12,7 @@ pub mod discovery;
 pub mod extensions;
 pub mod feeds;
 pub mod index;
+pub mod live;
 pub mod markup;
 pub mod media;
 pub mod menus;

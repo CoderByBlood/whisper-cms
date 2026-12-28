@@ -85,6 +85,7 @@ export function requestReceived(request: RequestReceived): void {
 | `response.sent` | `ResponseSent` | `response_sent` | `ResponseSent` | `responseSent` |
 | `system.started` | `SystemStarted` | `system_started` | `SystemStarted` | `systemStarted` |
 | `system.stopping` | `SystemStopping` | `system_stopping` | `SystemStopping` | `systemStopping` |
+| `content.changed` | `ContentChanged` | `content_changed` | `ContentChanged` | `contentChanged` |
 
 `start` runs once when a server starts, before it listens, and gets no event. The data has the values
 of [the data of an event](#the-data-of-an-event), with their names in each language's style
@@ -147,12 +148,12 @@ A theme's [routes](themes.md#routes) come from `theme!` in Rust. In AssemblyScri
 `whispercms.routes` binds the routes that the name of a function cannot say.
 
 The manifest subscribes to the events that the module handles, and requests what the module uses: `log`
-for the log, `propose-responses` when it makes [proposals](#proposals), `add-scripts` when it adds scripts, `read-content` when it reads [published content](#published-content), `guide-crawlers` when it says something to crawlers or about the sitemap, `observe-requests` when it handles the events of requests, `emit-events` when it emits
+for the log, `propose-responses` when it makes [proposals](#proposals), `add-scripts` when it adds scripts, `read-content` when it reads [published content](#published-content), `guide-crawlers` when it says something to crawlers or about the sitemap, `follow-content` when it handles [`content.changed`](#hear-what-changed), `observe-requests` when it handles the events of requests, `emit-events` when it emits
 [events of its own](#events-of-plugins), `serve-endpoints` when it has [endpoints](#endpoints), `read-settings` when it has [settings](#settings), `serve-media` when it [provides media](#media-with-a-service), and `call-services` and `wait-for-services` when it
 [calls services](#calling-services). Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. A plugin that only listens to other plugins requests
 `observe-requests` as optional. `optional` may also name an event of another plugin. `host_interface` is
-the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, `^0.3.6` for one with settings, `^0.3.7` for a theme with the route `search`, `^0.3.8` for a theme with a route for feeds, `^0.3.9` for a theme that says something about its templates, `^0.3.11` for a theme with locations for menus, `^0.3.12` for a theme with regions and a plugin with widgets, `^0.3.13` for a plugin with components, `^0.3.14` for one that provides media, and `^0.3.15` for a plugin that reads published content, and for an extension that says something to crawlers or about the sitemap. What a theme says in `accepts` about menus, widgets, or feeds needs the version of these too. `optional` naming something that the module does not use is
+the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, `^0.3.6` for one with settings, `^0.3.7` for a theme with the route `search`, `^0.3.8` for a theme with a route for feeds, `^0.3.9` for a theme that says something about its templates, `^0.3.11` for a theme with locations for menus, `^0.3.12` for a theme with regions and a plugin with widgets, `^0.3.13` for a plugin with components, `^0.3.14` for one that provides media, `^0.3.15` for a plugin that reads published content, and for an extension that says something to crawlers or about the sitemap, and `^0.3.16` for a plugin that hears what changed. What a theme says in `accepts` about menus, widgets, or feeds needs the version of these too. `optional` naming something that the module does not use is
 refused. `scripts` are the addresses that a plugin that adds scripts wants them from, `templates` is what a theme says about its templates, and `accepts` is what a theme
 [accepts of plugins](themes.md#what-plugins-propose).
 
@@ -232,6 +233,7 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `shows` | path | none | The address of the item of `site` that the page shows, for `content.resolved`, `response.answering`, and an event of another plugin during these. |
 | `status`, `bytes`, `complete`, `milliseconds` | integer, integer, boolean, integer | `200`, `0`, `true`, `0` | What was sent, for `response.sent`. |
 | `commit` | text | 40 zeroes | The commit, for `system.started` and `system.stopping`. |
+| `changes` | array of tables | required | What [changed](#hear-what-changed), for `content.changed`: 1 to 50, each with `change` (`published`, `changed`, or `removed`), `kind`, `address`, and perhaps `former`. |
 | `sitemap` | `true` | — | In the place of `send`: ask what the extension [decides about the sitemap](#deciding-about-the-sitemap) of `site`. |
 | `robots` | `true` | — | In the place of `send`: look at what the extension [declares for crawlers](#tell-crawlers-what-not-to-read). |
 | `values` | table | none | The values, for an [event of another plugin](#events-of-plugins), whose full name `send` has. They must be those that the manifest names. |
@@ -354,6 +356,7 @@ a capability only if both say so, and there is no grant for every extension.
 | `add-scripts` | add scripts to pages; it, and whoever controls the scripts' addresses, can change what visitors see and read what they enter on the page |
 | `call-services` | send what it knows to the services named in the grant, and get their answers |
 | `emit-events` | send events to other plugins, which can tell them about visitors' requests |
+| `follow-content` | hear which published content appears, changes, or is taken away |
 | `guide-crawlers` | add addresses to the sitemap, leave addresses out of it, and tell crawlers what not to read, which decides what search engines find |
 | `log` | write lines to the site's log |
 | `observe-requests` | receive the method, path, query, and some headers of each visitor request, and what other plugins tell about requests |
@@ -785,8 +788,8 @@ the **text**: the words of the body, one space apart, as plain text without mark
 wherever you put it into HTML or XML.
 
 - What visitors do not see, such as a draft, is not found, as if it did not exist. A plugin cannot find out that it is there.
-- Handlers of `request.received`, `content.resolved`, and `response.answering`, and of endpoints can look content up while they run. Before
-  `content.resolved` nobody knows what the page shows, so `shown` gives nothing. Other handlers get `LookupError::NotHere`, or `null` with the reason in
+- Handlers of `request.received`, `content.resolved`, and `response.answering`, of endpoints, and of `system.started`, `system.stopping`, and `content.changed`
+  can look content up while they run. Before `content.resolved` nobody knows what the page shows, and the last three have no page, so `shown` gives nothing. Other handlers get `LookupError::NotHere`, or `null` with the reason in
   `site.lastError`.
 - A handler may ask 20 times, and gets at most 8 MiB. The time for a lookup is part of the handler's own time.
 - A site that does not grant `read-content` says so: `LookupError::Denied`. Do without it, if your settings name it in `optional`.
@@ -806,6 +809,145 @@ send = "content.resolved"
 shows = "/2026/12/first/"
 expect.proposals = [{ insert = "head-end", meta = { name = "description", content = "First words" } }]
 ```
+
+### Hear what changed
+
+A plugin can be told when visitors find other content than before: something was published, changed, or taken away. A plugin that reports new
+pages to a search engine, or keeps a list of its own at a service, needs this. It handles `content.changed`, for which it requests `follow-content`, which the build writes
+into the manifest, and asks for host interface `^0.3.16`.
+
+This plugin tells a search engine which pages are new or different, so that it reads them again soon. In a [new project](#start-a-project), put it in the place
+of the starter's plugin, and delete the starter's tests, `tests/hello.toml` and, in Rust, `tests/hello.rs`.
+
+In Rust, `src/lib.rs`:
+
+<!-- follows: rust src/lib.rs -->
+```rust
+//! Tells a search engine which pages are new or different.
+
+use whispercms::{Change, ContentChanged, Host, Outcome, ServiceRequest};
+
+whispercms::service! {
+    /// Is told which pages are new or different, to read them again soon.
+    Engine = "report.search.example" { bearer: "engine" }
+}
+
+fn on_changed(event: &ContentChanged, host: &impl Host) {
+    let here = event.changes.iter().filter(|one| one.change != Change::Removed);
+    // An address has no character that JSON writes in another way.
+    let addresses: Vec<String> = here.map(|one| format!("\"{}\"", one.address)).collect();
+    if addresses.is_empty() {
+        return;
+    }
+    let report = format!("{{\"addresses\":[{}]}}", addresses.join(","));
+    let call = ServiceRequest::post("/v1/changed").json(report).repeat();
+    if let Err(refused) = host.call(&Engine, call) {
+        let _ = host.warning(&format!("not reported: {refused}"));
+    }
+}
+
+fn answered(outcome: &Outcome, host: &impl Host) {
+    if let Err(failure) = outcome.result() {
+        let _ = host.warning(&format!("not reported: {failure}"));
+    }
+}
+
+whispercms::plugin! {
+    content_changed: on_changed,
+    services: [Engine] => answered,
+}
+```
+
+In AssemblyScript, `package.json` declares the service, beside the other settings in `whispercms`:
+
+<!-- follows: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "services": {
+      "report.search.example": {
+        "description": "Is told which pages are new or different, to read them again soon.",
+        "key": { "bearer": "engine" }
+      }
+    }
+  }
+}
+```
+
+And `assembly/index.ts`:
+
+<!-- follows: assemblyscript assembly/index.ts -->
+```ts
+// Tells a search engine which pages are new or different.
+import { ContentChanged, log } from "@whispercms/sdk";
+import { CallRefusal, Outcome, ServiceRequest, call, failureName } from "@whispercms/sdk/service";
+
+export function contentChanged(event: ContentChanged): void {
+  const addresses: string[] = [];
+  for (let index = 0; index < event.changes.length; index++) {
+    const one = event.changes[index];
+    // An address has no character that JSON writes in another way.
+    if (one.change != "removed") addresses.push('"' + one.address + '"');
+  }
+  if (addresses.length == 0) return;
+  const report = '{"addresses":[' + addresses.join(",") + "]}";
+  const refused = call("report.search.example", ServiceRequest.post("/v1/changed").json(report).repeat());
+  if (refused != CallRefusal.None) log.warning("not reported");
+}
+
+export function onOutcome(outcome: Outcome): void {
+  if (outcome.answer == null) log.warning("not reported: " + failureName(outcome.failure));
+}
+```
+
+A [test file](#test), `tests/changes.toml`, says what changed:
+
+<!-- follows: both tests/changes.toml -->
+```toml
+format = 1
+
+[[test]]
+name = "reports what is new or different"
+moment = 2026-12-24T10:00:00Z
+secrets = { engine = "made up for this test" }
+
+[[test.step]]
+send = "content.changed"
+changes = [
+  { change = "changed", kind = "page", address = "/about/", former = "/about-us/" },
+  { change = "published", kind = "post", address = "/2026/12/24/first/" },
+  { change = "removed", kind = "post", address = "/2026/12/01/old/" },
+]
+[[test.step.services]]
+host = "report.search.example"
+method = "POST"
+path = "/v1/changed"
+message = '{"addresses":["/about/","/2026/12/24/first/"]}'
+status = 202
+
+[[test]]
+name = "says nothing of what is taken away"
+
+[[test.step]]
+send = "content.changed"
+changes = [{ change = "removed", kind = "post", address = "/2026/12/01/old/" }]
+expect.lines = []
+```
+
+What you can rely on:
+
+- A plugin is told when visitors can already see the change: after a [commit](usage.md) was taken up, at most a minute after the moment of something scheduled has come, and
+  after a start for what became different since it last ran, also when that is due to the settings of the site.
+- An item is *changed* when anything of it is different: its text, title, dates, author, terms, fields, media, or address. The names of its terms and authors, and what a pattern in it says, count too.
+  `former` is the address before, if that is different.
+- It never hears of what visitors do not see. A draft is not named, and something that is hidden again is *removed*, whatever the reason.
+- Each change is told once. If the server ends just then, it can be told twice, so do nothing that does harm when it is done again. Commits that come quickly one after the other can be told
+  as one, and what came and went in between is not told.
+- A plugin that fails or is in [quarantine](#quarantine) then is not told again. A new plugin is not told what is there already: [look it up](#published-content) in
+  `system.started`.
+- Each server of a site tells its own plugins. If you run three, a service hears of each change three times.
+- More than 50 changes, or addresses that are too long for one event, come in parts, one after the other: `part` is the number of the part, of `parts`.
+- No visitor waits for this, and it can look content up, with `read-content`.
 
 ## Proposals
 
@@ -1800,7 +1942,7 @@ never runs inside another.
   can propose a redirect, and one that is told in `response.answering` cannot.
 - If the handler that emitted fails afterwards, none of its events is sent.
 - What is emitted while a visitor's request is handled, `response.sent` included, can tell about that visitor. So only plugins that are granted
-  `observe-requests` hear of it. What is emitted in `system.started` and `system.stopping` needs no grant to hear.
+  `observe-requests` hear of it. What is emitted in `system.started`, `system.stopping`, and `content.changed` needs no grant to hear.
 - An emitter does not learn whether anyone listens.
 
 ### Leave work for those who listen
@@ -2128,13 +2270,14 @@ sees the secret or the proof. An endpoint names one form of proof, and what it c
 | Proof | Services | What the service sends |
 | ----- | -------- | ---------------------- |
 | `signature = "github"` | GitHub, and others that sign as it does | `X-Hub-Signature-256` |
+| `signature = "forgejo"` | Forgejo | `X-Forgejo-Signature` |
 | `signature = "stripe"` | Stripe | `Stripe-Signature`, with the time |
 | `signature = "shopify"` | Shopify | `X-Shopify-Hmac-Sha256` or `Shopify-Hmac-Sha256` |
 | `signature = "slack"` | Slack | `X-Slack-Signature`, and the time in `X-Slack-Request-Timestamp` |
 | `signature = "standard-webhooks"` | every service that follows [Standard Webhooks](https://www.standardwebhooks.com) | `webhook-signature`, `webhook-id`, and the time in `webhook-timestamp` |
 | `token = "X-Gitlab-Token"` | GitLab, and services that send the secret itself in a header, whichever `token` names | the header; in `Authorization`, the secret comes after `Bearer ` |
 
-In Rust, they are `signature: Github("…")`, `Stripe`, `Shopify`, `Slack`, and `StandardWebhooks`, and `token: ("X-Gitlab-Token", "…")`.
+In Rust, they are `signature: Github("…")`, `Forgejo`, `Stripe`, `Shopify`, `Slack`, and `StandardWebhooks`, and `token: ("X-Gitlab-Token", "…")`.
 
 Prefer a signature. It proves the message too, and one with a time is refused when it is more than 5 minutes from now, so an old message cannot be sent
 again later; within that time it can. A token proves only who sent it. A signature is possible only for `POST`.
@@ -2862,7 +3005,7 @@ support it.
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.15` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.16` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -2875,7 +3018,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.15. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.16. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -3054,6 +3197,7 @@ event, and `length` the length of its data, which `read` gives.
 | 6 | `system.stopping` | The server was told to stop, before it closes. | — |
 | 8 | `sitemap.entries` | The sitemap is about to be written, and some of its entries can be left out. | `guide-crawlers` |
 | 9 | `sitemap.additions` | The sitemap is about to be written, and addresses can be added. | `guide-crawlers` |
+| 10 | `content.changed` | Visitors find [other content](#hear-what-changed) than before. | `follow-content` |
 
 A theme can list the two events of the sitemap, and no others. The number 7 is an [event of another plugin](#events-of-plugins), one that `listens` names. Its data has its name.
 
@@ -3075,6 +3219,7 @@ The data is JSON in UTF-8, without spaces, with the keys in the order below:
 | `response.sent` | `status`, `feed`, `bytes` (of the body that was sent), `complete` (whether it was sent to its end), `milliseconds` (from the request to the end), `cut` |
 | `system.started`, `system.stopping` | `commit` (the commit that the site is served from) |
 | `sitemap.entries` | `entries`, at most 20 and as many as fit: of each its `kind` (`front`, `item`, `listing`, `term`, `author`, or `added`), `type` (the type of the items, or the taxonomy), `address`, `changed`, and `items` (how many a list has), but only what there is |
+| `content.changed` | `changes`, 1 to 50: of each its `change` (`published`, `changed`, or `removed`), `kind`, `address`, and `former` (the address before, if it is another); `part` and `parts` (from 1) |
 | `sitemap.additions` | `number` (0, and then one more each time that the last answer said that there are more) |
 
 For example:
@@ -3119,7 +3264,7 @@ only what that phase allows:
 | outcome | outside any request, `whispercms_outcome`, and then handlers of what it emitted, which may only call `log.write`, `settings.read`, `events.read`, and `services.call` | `log.write`, `settings.read`, `plugin-events.emit`, `services.call`, `services.outcome`, `services.content` |
 | apply | WhisperCMS applies to the page what plugins proposed and the theme accepts | — |
 | finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `settings.read`, `events.read`, `plugin-events.emit`, `services.call` |
-| system | handlers of `system.started` and `system.stopping` | `log.write`, `settings.read`, `events.read`, `plugin-events.emit`, `services.call` |
+| system | outside any request, handlers of `system.started`, `system.stopping`, and `content.changed` | `log.write`, `settings.read`, `events.read`, `content.find`, `content.read`, `plugin-events.emit`, `services.call` |
 | sitemap | outside any request, handlers of `sitemap.entries` and `sitemap.additions` | `log.write`, `settings.read`, `events.read`, `content.find`, `content.read`, `sitemap.answer` |
 
 The handlers of one event run one after another, in the [order of the plugins](#the-order-of-plugins). Then, before the next event, come the [events of plugins](#events-of-plugins) that they emitted. Their handlers

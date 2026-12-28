@@ -125,6 +125,27 @@ fn with_descendants(pages: &Pages<'_>, changed: Vec<ContentId>) -> Vec<ContentId
 }
 
 impl Past {
+    /// The site with the `files` that a commit has, and its `settings`. Those of the `known` items need not be read.
+    pub(super) fn of(
+        files: &[FileChange],
+        settings: Option<SiteConfiguration>,
+        known: &BTreeMap<ContentId, ContentItem>,
+    ) -> Self {
+        let mut past = Self::default();
+        past.apply(files, settings);
+        for (id, held) in &mut past.items {
+            if let Some(item) = known.get(id) {
+                *held = Held::Item(Box::new(item.clone()));
+            }
+        }
+        past
+    }
+
+    /// The site configuration of the last commit.
+    pub(super) fn into_settings(self) -> Option<SiteConfiguration> {
+        self.settings
+    }
+
     /// The site configuration: the commit's, or the last one before it that can be read.
     pub(super) const fn settings(&self) -> Option<&SiteConfiguration> {
         self.settings.as_ref()

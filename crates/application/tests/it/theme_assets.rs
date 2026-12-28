@@ -8,6 +8,7 @@ use domain::repository::EntryKind;
 use domain::template::TemplateName;
 use testkit::fakes::{FakeSandbox, FakeSiteFiles, FakeTemplates};
 
+use crate::served::themes;
 use crate::served::{Served, ask};
 use crate::themed::{now, site, theme_module, themed, with_context};
 
@@ -24,7 +25,7 @@ fn styled() -> Served {
     let sandbox = FakeSandbox::default().running(&theme_module(), [with_context("{}")]);
     let mut served = site(&[]);
     let post = TemplateName::new("post").unwrap();
-    served.themes.engine =
+    themes(&mut served).engine =
         FakeTemplates::default().rendering(&post, "{{ asset(\"css/site.css\") }}");
     let mut served = themed(served, &["GET fallback"], sandbox);
     served.files = FakeSiteFiles::default()
@@ -111,7 +112,7 @@ fn an_address_with_no_asset_is_answered_by_the_theme() {
     }
     // A site without a theme has none.
     let mut bare = styled();
-    bare.themes.active = None;
+    themes(&mut bare).active = None;
     let answer = ask(&bare, "/assets/css/site.css", now()).unwrap();
     assert!(matches!(answer, Answer::BuiltIn(_)), "{answer:?}");
 }

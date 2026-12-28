@@ -263,7 +263,7 @@ fn starts_and_runs(language: &str) {
     let page = "---\ntitle: Tin\nauthor: ana\nstatus: published\n---\n";
     let page = format!("{page}<{tag} kind=\"warning\">\n\nDo not shake.\n\n</{tag}>\n");
     site.commit("main", &[("content/pages/tin.md", page.as_bytes())]);
-    let page = Serving::start(&site, &[]).get("/tin/").text();
+    let page = Serving::pulled(&site, &[]).get("/tin/").text();
     let shown = "<div>\n<p><strong>Warning</strong></p>\n\n<p>Do not shake.</p>\n\n</div>";
     assert!(page.contains(shown), "{language}: {page}");
 }

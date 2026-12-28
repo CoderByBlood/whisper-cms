@@ -62,7 +62,7 @@ fn a_key_goes_to_its_service_and_nowhere_else() {
         store(&site, NAME, "production", KEY);
         let collector = TestCollector::start().unwrap();
         let endpoint = collector.endpoint();
-        let server = Serving::exporting(&site, &endpoint);
+        let server = Serving::exporting(&site, &endpoint, &[]);
         assert_eq!(server.get("/about/").status, 200);
         let call = received(&keyed, 1);
         assert_eq!(

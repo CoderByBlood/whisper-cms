@@ -13,7 +13,7 @@ use adapter_index::SiteIndex;
 use adapter_markup::Markdown;
 use application::configuration::load_site;
 use application::content::{Formats, SiteRules};
-use application::index::{Rebuilt, rebuild_index};
+use application::index::{CommitContent, IndexStore, Rebuilt, Updated, rebuild_index, update};
 use application::repository::{SiteRepositories, SiteRepository};
 use domain::configuration::{BranchName, SiteConfiguration};
 use domain::policy::PolicySet;
@@ -33,6 +33,9 @@ pub const DECLARED: usize = 50;
 
 /// The moment visitors look at the sites, after every item's date.
 pub const MOMENT: &str = "2026-12-31T00:00:00Z";
+
+/// The branch of the plain site with one commit more than `main`, which changes one post.
+pub const NEXT: &str = "next";
 
 /// The posts of the plain site that are rendered.
 pub const SPECIAL: [&str; 3] = ["ordinary", "links", "html"];
@@ -130,6 +133,36 @@ impl Site {
             &Discarded,
             rules,
             policy,
+        )
+        .map_err(text)
+    }
+
+    /// Updates `index` from what it has to the last commit of `branch`, as a server does that sees one.
+    pub fn update(
+        &self,
+        configuration: &SiteConfiguration,
+        policy: &PolicySet,
+        (index, branch): (&SiteIndex, &str),
+    ) -> Result<Updated, String> {
+        let repository = GixRepositories::default()
+            .open(&self.repository())
+            .map_err(text)?
+            .ok_or("the site has no repository")?;
+        let branch = BranchName::new(branch).map_err(text)?;
+        let commit =
+            { repository.head(&branch).map_err(text)? }.ok_or("there is no such branch")?;
+        let formats = Formats {
+            front_matter: &DocumentFrontMatter,
+            markup: &Markdown,
+        };
+        update(
+            &CommitContent::new(&repository, commit),
+            &TomlFiles,
+            formats,
+            (index, &index.open().map_err(text)?),
+            &Discarded,
+            SiteRules::of(configuration),
+            Some(policy),
         )
         .map_err(text)
     }
@@ -280,7 +313,11 @@ fn plain(settings: &str) -> String {
         let path = format!("content/posts/special/{name}.md");
         stream += &file(&path, &(dated(0, "") + &body));
     }
-    stream
+    // What an update is measured with: one other post, on a branch that nothing else looks at.
+    stream += &commit(1).replace("heads/main", &format!("heads/{NEXT}"));
+    stream += "from refs/heads/main\n";
+    let changed = dated(1, "") + &sections(12, 4, 2);
+    stream + &file("content/posts/1/p1.md", &changed)
 }
 
 /// What the full site declares besides its redirects.

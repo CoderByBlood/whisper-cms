@@ -3,6 +3,7 @@
 //! research R10).
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
@@ -22,13 +23,16 @@ use application::extensions::{
     AnswerFacts, EndpointAsked, EndpointOutcome, Reading, Registered, RequestFacts, RequestPhases,
     SentFacts, TraceHeaders,
 };
-use application::index::IndexStore;
+use application::index::{ContentIndex as _, IndexStore};
 use application::menus::{Here, for_page};
 use application::places::CostlyPlaces;
+use application::policy::default_roles;
 use application::proposals::{BeforePage, Made};
 use application::regions::for_page as on_page;
 use application::repository::{SiteRepositories, SiteRepository};
-use application::serving::{AboutSite, Answer, Answers, FoundItem, ServedSite};
+use application::serving::{
+    AboutSite, Answer, Answers, FoundItem, ServedSite, ServedState, Settled,
+};
 use application::themes::{BuiltInPages, Themes};
 use domain::address::RequestPath;
 use domain::configuration::{EnvironmentName, Fingerprint};
@@ -36,6 +40,7 @@ use domain::content::{ContentId, ContentKind, ContentPath, TaxonomySlug};
 use domain::feed::FeedFormat;
 use domain::ingress::{RateLimit, TrustedProxies};
 use domain::menu::{Entry, LocationName, Menu, MenuName, MenuTarget, Menus};
+use domain::policy::{AdminIdentity, DisplayName, IdentityName, PolicySet, RoleName};
 use domain::serving_way::LoopbackAddress;
 use domain::template::Value;
 use domain::widget::{Count, Heading, Kind, Periods, Regions, Widget};
@@ -194,6 +199,26 @@ const PAGES: [(&str, &str); 7] = [
     ("feed.atom.xml", include_str!("../../pages/feed.atom.xml")),
 ];
 
+/// A policy with nothing but an administrator.
+fn administered() -> Result<PolicySet, String> {
+    let role = RoleName::new("administrator").map_err(text)?;
+    let admin = AdminIdentity::new(
+        IdentityName::new("ana").map_err(text)?,
+        DisplayName::new("Ana").map_err(text)?,
+        [role].into(),
+        false,
+    );
+    let (systems, extensions) = (BTreeMap::new(), BTreeMap::new());
+    PolicySet::new(
+        default_roles(),
+        vec![admin],
+        systems,
+        extensions,
+        Vec::new(),
+    )
+    .map_err(|error| format!("{error:?}"))
+}
+
 /// The site as `whisper serve` serves it.
 pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
     let path = site.repository();
@@ -209,8 +234,15 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
     let configuration = site.configuration()?;
     let index = site.index().open().map_err(text)?;
     let environment = EnvironmentName::new("production").map_err(text)?;
+    let of = Fingerprint::of(b"a site");
+    let settled = Settled {
+        configuration: of,
+        policy: administered()?.fingerprint(&[]),
+        extensions: of,
+    };
+    let content = index.build().digest;
     let discovery = ServedDiscovery::new(
-        SiteSitemap::new(site.index()),
+        SiteSitemap::new(&site.index()),
         Fingerprint::of(b"a site"),
         (&configuration, &[]),
         &environment,
@@ -226,15 +258,17 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: &Discarded,
-        places: FairPlaces::new(ONE),
-        themes: Themes {
+        places: Arc::new(FairPlaces::new(ONE)),
+        themes: Arc::new(Themes {
             sandbox: WasmSandbox::default(),
             states: MemoryStates::default(),
             engine: Templates,
             active: None,
             built_in: BuiltInPages::compile(&Templates, &PAGES),
             began: Instant::now(),
-        },
+        }),
+        state: ServedState::new(environment, settled, (commit, &content)),
+        since: Timestamp::UNIX_EPOCH,
     })
 }
 
@@ -333,9 +367,9 @@ fn sitemap(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let moment = MOMENT.parse().map_err(text)?;
     // Other benchmarks read the index of the site meanwhile.
     let index = site.copied_index("sitemap")?;
-    let (store, key) = (SiteSitemap::new(index.clone()), Fingerprint::of(b"a site"));
+    let (store, key) = (SiteSitemap::new(&index), Fingerprint::of(b"a site"));
     let environment = EnvironmentName::new("production").map_err(text)?;
-    let sent = SiteSitemap::new(index);
+    let sent = SiteSitemap::new(&index);
     served.discovery = ServedDiscovery::new(sent, key, (&served.site, &[]), &environment);
     timed(rounds, |_| {
         let written = write(
@@ -344,9 +378,11 @@ fn sitemap(folder: &Path, rounds: u32) -> Result<Duration, String> {
             &store,
             key,
             moment,
+            &|| true,
         )
         .map_err(text)?;
-        let enough = u64::try_from(ITEMS).is_ok_and(|items| written.made.entries > items);
+        let enough = u64::try_from(ITEMS)
+            .is_ok_and(|items| { written.iter() }.any(|written| written.made.entries > items));
         expect(enough, &written)?;
         (0..100).try_for_each(|_| {
             let finding = served.find("/sitemap.xml", None, moment).map_err(text)?;

@@ -8,7 +8,7 @@ use domain::repository::{CheckedOut, CommitId};
 use gix::refs::Target;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 
-use crate::{GixRepository, damaged, io_error, references};
+use crate::{GixRepository, damaged, io_error, references, working_copy};
 
 /// The `gix` id of `commit`.
 pub fn object_id(commit: &CommitId) -> gix::ObjectId {
@@ -102,11 +102,19 @@ pub fn move_branches(clone: &GixRepository, moves: &[BranchMove]) -> Result<(), 
     });
     let names = moves.iter().map(|moved| local_name(&moved.branch));
     references::changing(clone, names, || {
-        clone
-            .repository
-            .edit_references(edits)
-            .map(drop)
-            .map_err(io_error(&clone.path))
+        let checked_out = checked_out(&clone.repository).map(|checked| {
+            let branch = checked.map(|checked| checked.branch);
+            { moves.iter() }.find(|moved| Some(&moved.branch) == branch.as_ref())
+        });
+        let forgotten = checked_out
+            .and_then(|moved| moved.map_or(Ok(()), |moved| working_copy::forget(clone, &moved.to)));
+        forgotten.and_then(|()| {
+            clone
+                .repository
+                .edit_references(edits)
+                .map(drop)
+                .map_err(io_error(&clone.path))
+        })
     })
 }
 

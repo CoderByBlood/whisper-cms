@@ -7,7 +7,7 @@ use adapter_config::{ContentDirectory, DocumentFrontMatter};
 use adapter_markup::Markdown;
 use application::content::{Formats, SiteRules, check_content};
 
-use crate::sites::{DECLARED, ITEMS, MOVED, SPECIAL, Site, Which};
+use crate::sites::{DECLARED, ITEMS, MOVED, NEXT, SPECIAL, Site, Which};
 use crate::{Benchmark, Discarded, expect, policy, timed};
 
 pub const BENCHMARKS: &[Benchmark] = &[
@@ -29,6 +29,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
             let posts = ITEMS + SPECIAL.len();
             rebuild(&Site::plain(folder), rounds, [posts, 0, 0, 0])
         },
+    },
+    Benchmark {
+        name: "ingestion/update",
+        rounds: 2,
+        tolerance: None,
+        at_most: None,
+        site: Some(Which::Plain),
+        work: update,
     },
     Benchmark {
         name: "ingestion/rebuild-index-full",
@@ -68,6 +76,19 @@ fn check(folder: &Path, rounds: u32) -> Result<Duration, String> {
             checked.invalid.is_none() && items == ITEMS + SPECIAL.len(),
             (items, checked.invalid),
         )
+    })
+}
+
+/// Updates an index to the commit after the present one, which changes one post, and back again.
+fn update(folder: &Path, rounds: u32) -> Result<Duration, String> {
+    let site = Site::plain(folder);
+    let (configuration, policy) = (site.configuration()?, policy::policy()?);
+    let index = site.copied_index("updated")?;
+    timed(rounds, |round| {
+        let branch = if round % 2 == 0 { NEXT } else { "main" };
+        let updated = site.update(&configuration, &policy, (&index, branch))?;
+        let changed = updated.changed.len();
+        expect(changed == 1 && !updated.rebuilt, (changed, updated.rebuilt))
     })
 }
 

@@ -1,5 +1,5 @@
-//! The sitemap in the folder of the content index: beside its content, with several processes, and
-//! after damage (specs/038-sitemaps-discovery research R1).
+//! The sitemap in an index of its own beside the content index: written while that is, with several processes,
+//! and after damage (specs/039-live-content-updates research R6).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -16,7 +16,7 @@ use application::index::{
     snapshot,
 };
 use domain::configuration::{Fingerprint, TimeZoneName};
-use domain::content::{ContentKind, ContentTypes};
+use domain::content::ContentKind;
 use domain::discovery::{Section, SitemapFile};
 use domain::search::Vocabulary;
 use jiff::Timestamp;
@@ -82,14 +82,19 @@ fn whole(store: &SiteSitemap, files: u32) -> Option<u64> {
     Some(made.entries)
 }
 
+/// The folder of the sitemap beside the index in `folder`.
+fn own(folder: &Path) -> PathBuf {
+    folder.join("sitemap")
+}
+
 fn indexed(folder: &Path) -> (SiteIndex, SiteSitemap) {
     let index = SiteIndex::new(folder.to_path_buf());
-    let store = SiteSitemap::new(index.clone());
+    let store = SiteSitemap::new(&index);
     (index, store)
 }
 
 #[test]
-fn the_sitemap_in_an_index_conforms() {
+fn the_sitemap_beside_an_index_conforms() {
     let scratch = tempfile::tempdir().unwrap();
     let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
     let items = [sample_indexed_items(), sample_custom_items()].concat();
@@ -98,7 +103,7 @@ fn the_sitemap_in_an_index_conforms() {
     // Beside the segments of a rebuild that was stopped before its merge.
     let each = NonZeroUsize::new(5).unwrap();
     let index = SiteIndex::in_segments(scratch.path().join("many"), each);
-    let store = SiteSitemap::new(index.clone());
+    let store = SiteSitemap::new(&index);
     assert_eq!(
         sitemap_store::check(|| (index, store), &items, &zone),
         Ok(())
@@ -164,7 +169,8 @@ fn twenty_writings_leave_as_many_files_as_one() {
     let (index, store) = indexed(scratch.path());
     built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
     let content = index.open().unwrap();
-    let count = || fs::read_dir(scratch.path()).unwrap().count();
+    let count = || fs::read_dir(own(scratch.path())).unwrap().count();
+    let beside = files_in(scratch.path()).len();
     write(&store, 1, 3);
     assert_eq!(whole(&store, 3), Some(1));
     let after_one = count();
@@ -176,10 +182,12 @@ fn twenty_writings_leave_as_many_files_as_one() {
     let kept = if cfg!(windows) { 12 } else { 0 };
     let after = count();
     assert!(after <= after_one + kept, "{after_one} files, then {after}");
-    let segments = tantivy::Index::open_in_dir(scratch.path())
+    let segments = tantivy::Index::open_in_dir(own(scratch.path()))
         .unwrap()
         .searchable_segment_ids();
-    assert_eq!(segments.unwrap().len(), 2);
+    assert_eq!(segments.unwrap().len(), 1);
+    // Only the folder is new beside the content.
+    assert_eq!(files_in(scratch.path()).len(), beside + 1);
     drop(content);
 }
 
@@ -195,7 +203,12 @@ fn two_servers_share_one_sitemap() {
     write(&other, 2, 2);
     assert_eq!((whole(&one, 2), whole(&other, 2)), (Some(2), Some(2)));
     built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
-    assert_eq!((one.made(), other.made()), (Ok(None), Ok(None)));
+    assert_eq!((whole(&one, 2), whole(&other, 2)), (Some(2), Some(2)));
+    // Windows removes no file that somebody has open.
+    drop((one, other));
+    fs::remove_dir_all(own(scratch.path())).unwrap();
+    let (_, store) = indexed(scratch.path());
+    assert_eq!(store.made(), Ok(None));
 }
 
 #[expect(
@@ -207,85 +220,45 @@ fn files_in(folder: &Path) -> BTreeSet<PathBuf> {
     files.map(|file| file.unwrap().path()).collect()
 }
 
-/// Changes a byte of each file with records in `folder` whose name is not in `others`, and gives their number.
-#[expect(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a test helper: a failure fails the test"
-)]
-fn damage(folder: &Path, others: &BTreeSet<PathBuf>) -> usize {
-    let files = files_in(folder);
-    let stores = files.difference(others);
-    let stores = stores.filter(|file| file.extension().is_some_and(|kind| kind == "store"));
-    let damaged = stores.map(|file| {
-        let mut bytes = fs::read(file).unwrap();
-        let middle = bytes.len() / 2;
-        bytes[middle] ^= 1;
-        fs::write(file, bytes).unwrap();
-    });
-    damaged.count()
-}
-
 #[test]
 fn a_damaged_file_is_an_error_and_the_next_sitemap_is_whole() {
     let scratch = tempfile::tempdir().unwrap();
     let (index, store) = indexed(scratch.path());
     built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
-    let content = files_in(scratch.path());
+    let content = snapshot(&index.open().unwrap()).unwrap();
     assert!(format!("{store:?} {:?}", store.write().unwrap()).contains("SiteSitemapWriting"));
     write(&store, 1, 2);
-    assert_eq!(damage(scratch.path(), &content), 1);
+    let files = files_in(&own(scratch.path())).into_iter();
+    let mut records = files.filter(|file| file.extension().is_some_and(|kind| kind == "store"));
+    let (file, None) = (records.next().unwrap(), records.next()) else {
+        panic!("more than one file has records");
+    };
+    let mut bytes = fs::read(&file).unwrap();
+    let middle = bytes.len() / 2;
+    *bytes.get_mut(middle).unwrap() ^= 1;
+    fs::write(file, bytes).unwrap();
     assert!(matches!(store.made(), Err(IndexError::Damaged { .. })));
+    // The content is not touched by it.
+    assert_eq!(snapshot(&index.open().unwrap()).unwrap(), content);
     write(&store, 2, 2);
     assert_eq!(whole(&store, 2), Some(2));
+    // Something else is where it says which state is committed.
+    let committed = own(scratch.path()).join("meta.json");
+    fs::remove_file(&committed).unwrap();
+    fs::create_dir(&committed).unwrap();
+    assert!(matches!(store.made(), Err(IndexError::Damaged { .. })));
 }
 
 #[test]
-fn a_rebuild_keeps_the_sitemap_only_if_it_is_told_to_and_it_is_whole() {
-    let folder = tempfile::tempdir().unwrap();
-    let (index, store) = indexed(folder.path());
-    let record = build(INDEX_SCHEMA_VERSION);
-    built(&index, &record).unwrap();
-    let content = snapshot(&index.open().unwrap()).unwrap();
-    let keeping = index.clone().keeping_sitemap();
-    // There is none yet.
-    built(&keeping, &record).unwrap();
-    assert_eq!(store.made(), Ok(None));
-    write(&store, 7, 3);
-    let count = || fs::read_dir(folder.path()).unwrap().count();
-    built(&keeping, &record).unwrap();
-    let files = count();
-    for _ in 0..3 {
-        built(&keeping, &record).unwrap();
-        assert_eq!(whole(&store, 3), Some(7));
-        assert_eq!(snapshot(&index.open().unwrap()).unwrap(), content);
-        assert_eq!(count(), files);
-    }
-    // One that is damaged is not kept, and the next one is.
-    // Windows lets nobody write to a file that someone has open, as the store has.
-    drop(store);
-    assert_eq!(damage(folder.path(), &BTreeSet::new()), 2);
-    let (_, store) = indexed(folder.path());
-    built(&keeping, &record).unwrap();
-    assert_eq!(store.made(), Ok(None));
-    write(&store, 8, 2);
-    built(&keeping, &record).unwrap();
-    assert_eq!(whole(&store, 2), Some(8));
-    built(&index, &record).unwrap();
-    assert_eq!(store.made(), Ok(None));
-}
-
-#[test]
-fn an_index_of_another_kind_takes_no_sitemap() {
+fn an_index_of_another_kind_is_replaced() {
     let scratch = tempfile::tempdir().unwrap();
     let (_, store) = indexed(scratch.path());
     let mut schema = tantivy::schema::Schema::builder();
     schema.add_u64_field("other", tantivy::schema::INDEXED);
-    tantivy::Index::create_in_dir(scratch.path(), schema.build()).unwrap();
-    assert_eq!(store.write().unwrap_err(), IndexError::Missing);
-    // A folder that is not there is the same.
-    let (_, store) = indexed(&scratch.path().join("none"));
-    assert_eq!(store.write().unwrap_err(), IndexError::Missing);
+    fs::create_dir(own(scratch.path())).unwrap();
+    tantivy::Index::create_in_dir(own(scratch.path()), schema.build()).unwrap();
+    write(&store, 1, 2);
+    assert_eq!(whole(&store, 2), Some(1));
 }
 
 /// The child of the next test: run alone, it does nothing.
@@ -333,46 +306,14 @@ fn a_writing_that_is_killed_leaves_a_whole_sitemap_and_no_lock() {
 }
 
 #[test]
-fn a_rebuild_that_waits_begins_once_the_sitemap_of_another_is_written() {
+fn a_folder_that_cannot_be_made_or_locked_is_told() {
     let scratch = tempfile::tempdir().unwrap();
-    let index = SiteIndex::new(scratch.path().to_path_buf());
-    let build = build(INDEX_SCHEMA_VERSION);
-    built(&index, &build).unwrap();
-    let store = SiteSitemap::new(index.clone());
-    let mut writing = store.write().unwrap();
-    assert_eq!(index.rebuild(&build.types).unwrap_err(), IndexError::InUse);
-    let patient = index.clone().waiting_for_sitemap();
-    let types = build.types.clone();
-    let rebuilt = std::thread::spawn(move || patient.rebuild(&types).map(drop));
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(!rebuilt.is_finished());
-    writing.put(&part(1), "1 one").unwrap();
-    writing.commit(&made(1)).unwrap();
-    assert_eq!(rebuilt.join().unwrap(), Ok(()));
-    // The sitemap was committed before, and the rebuild was given up.
-    assert_eq!(whole(&store, 1), Some(1));
-
-    // It does not wait for another rebuild.
-    let running = index.rebuild(&build.types).unwrap();
-    let patient = index.waiting_for_sitemap();
-    assert_eq!(
-        patient.rebuild(&build.types).unwrap_err(),
-        IndexError::InUse
-    );
-    assert_eq!(store.write().unwrap_err(), IndexError::InUse);
-    drop(running);
-    assert!(patient.rebuild(&build.types).is_ok());
-}
-
-#[test]
-fn a_lock_that_cannot_be_opened_is_told() {
-    let scratch = tempfile::tempdir().unwrap();
-    let index = SiteIndex::new(scratch.path().to_path_buf());
-    built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
-    fs::create_dir(scratch.path().join("sitemap.lock")).unwrap();
-    let error = SiteSitemap::new(index.clone()).write().unwrap_err();
+    let (_, store) = indexed(scratch.path());
+    fs::write(own(scratch.path()), "a file").unwrap();
+    let error = store.write().unwrap_err();
     assert!(matches!(error, IndexError::Unwritable { .. }), "{error}");
-    let types = ContentTypes::default();
-    let error = index.waiting_for_sitemap().rebuild(&types).unwrap_err();
+    fs::remove_file(own(scratch.path())).unwrap();
+    fs::create_dir_all(own(scratch.path()).join("rebuild.lock")).unwrap();
+    let error = store.write().unwrap_err();
     assert!(matches!(error, IndexError::Unwritable { .. }), "{error}");
 }

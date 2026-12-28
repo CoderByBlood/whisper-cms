@@ -3,8 +3,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use application::repository::TreeReadError;
-use domain::repository::{BlobId, CommitId, EntryKind, RepositoryPath, TreeEntry};
+use application::repository::{GitError, TreeReadError};
+use domain::repository::{BlobId, CommitId, EntryKind, ObjectId, RepositoryPath, TreeEntry};
 use gix::bstr::BStr;
 use gix::objs::tree::EntryKind as GixKind;
 
@@ -71,6 +71,23 @@ fn locate_in(
                 .ok_or(TreeReadError::NotFound)
         },
     )
+}
+
+/// The id of what is at `path` in `commit`, if there is something.
+pub fn object(
+    repository: &gix::Repository,
+    commit: &CommitId,
+    path: &RepositoryPath,
+) -> Result<Option<ObjectId>, GitError> {
+    match locate(repository, commit, path, exactly) {
+        Ok((id, _)) => {
+            let mut bytes = [0; 20];
+            bytes.copy_from_slice(id.as_slice());
+            Ok(Some(ObjectId::from_bytes(bytes)))
+        }
+        Err(TreeReadError::NotFound) => Ok(None),
+        Err(error) => Err(damaged(error)),
+    }
 }
 
 /// The entries of the directory `path` in `commit`, sorted by name.

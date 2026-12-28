@@ -4,6 +4,7 @@
  */
 
 import {
+  ContentChanged,
   ContentResolved,
   RequestReceived,
   ResponseAnswering,
@@ -43,6 +44,8 @@ export class Handlers {
   systemStarted: ((event: SystemStarted) => void) | null = null;
   /** `system.stopping`. */
   systemStopping: ((event: SystemStopping) => void) | null = null;
+  /** `content.changed`. */
+  contentChanged: ((event: ContentChanged) => void) | null = null;
 }
 
 /** Writes why `name` could not be handled at the error level, and traps. */
@@ -93,6 +96,12 @@ export function dispatch(event: i32, length: i32, handlers: Handlers): void {
     if (handler == null) return;
     const data = events.readWith<SystemStopping>(length);
     if (data == null) return fail(SystemStopping.NAME);
+    handler(data);
+  } else if (event == ContentChanged.NUMBER) {
+    const handler = handlers.contentChanged;
+    if (handler == null) return;
+    const data = events.readWith<ContentChanged>(length);
+    if (data == null) return fail(ContentChanged.NAME);
     handler(data);
   }
 }

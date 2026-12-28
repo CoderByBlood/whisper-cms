@@ -33,6 +33,8 @@ mod http2;
 #[cfg(debug_assertions)]
 mod index_conformance;
 #[cfg(debug_assertions)]
+mod index_update_conformance;
+#[cfg(debug_assertions)]
 mod insertion_conformance;
 #[cfg(debug_assertions)]
 mod markup_conformance;
@@ -90,5 +92,7 @@ mod site_files_conformance;
 mod sitemap_conformance;
 #[cfg(debug_assertions)]
 mod templates_conformance;
+#[cfg(debug_assertions)]
+mod told_conformance;
 #[cfg(debug_assertions)]
 mod toolchain;

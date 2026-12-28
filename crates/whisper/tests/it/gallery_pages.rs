@@ -190,7 +190,7 @@ fn a_theme_gets_all_that_is_known_and_may_leave_it_out() {
     drop(server);
 
     commit(&site, "acme/own", &theme("<p>{{ found.item.title }}</p>"));
-    let server = Serving::start(&site, &[]);
+    let server = Serving::pulled(&site, &[]);
     assert_eq!(server.get(ITEMS[0]).text(), "<p>Regatta</p>");
     drop(server);
     let told = site.whisper(&["validate"], &[], None);

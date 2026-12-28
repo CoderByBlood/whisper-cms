@@ -27,7 +27,9 @@ mod write;
 pub(crate) use addresses::{Pages, item_context, named_addresses, pages_of, reserved_words};
 pub use asking::Asked;
 pub(crate) use asking::{Asker, Asking, ShownItems, look_up_for_plugin};
-pub use check::{CONTENT_DIRECTORY, CheckedContent, Document, FromLibrary, check_content};
+pub use check::{
+    CONTENT_DIRECTORY, CheckedContent, Document, FromLibrary, check_changed, check_content,
+};
 pub(crate) use check::{SiteFile, body_of, site_file};
 pub use front_page::review_front_page;
 pub use icon::site_icon;
