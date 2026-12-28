@@ -38,7 +38,7 @@ use crate::proposals::InsertionMarkup;
 use crate::regions::{self, WhyNotShown};
 use crate::repository::{
     GitError, RemoteCredentials, SignatureVerifier, SiteRepositories, SiteRepository, Verification,
-    check_integrity, environment_head, open_or_clone, pull, verify_environments,
+    WorkingFiles, check_integrity, environment_head, open_or_clone, pull, verify_environments,
 };
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
@@ -449,6 +449,17 @@ pub enum Branches {
     Followed,
 }
 
+impl Branches {
+    /// How closely the files of the working copy are looked at. A running server read each at its start, and its updates
+    /// keep a record of them.
+    const fn files(self) -> WorkingFiles {
+        match self {
+            Self::Settled => WorkingFiles::Read,
+            Self::Followed => WorkingFiles::AsRecorded,
+        }
+    }
+}
+
 /// Does what [`start`] does once it is known which commit is `served`, which was verified: every step from the integrity of
 /// the `repository` with the branches of these `environments` on, of which the `observer` is told. For a second instance
 /// beside one that is served (specs/040-blue-green-swaps research R5). The store of `ports` must not be that one's.
@@ -481,7 +492,8 @@ where
         commit: &served.commit,
     });
     step_span("integrity").in_scope(|| {
-        check_integrity(repository, environments, trusted, ports.metrics)
+        let files = branches.files();
+        check_integrity(repository, environments, trusted, files, ports.metrics)
             .map_err(StartError::from)
             .and_then(|report| sound(report, branches))
     })?;

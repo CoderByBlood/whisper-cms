@@ -397,7 +397,7 @@ These guarantees ensure no untrusted code can alter system behavior outside its 
 7. Update the working copy to the checked-out branch, if that is at a verified commit: refuse if a tracked file was changed by hand; otherwise record the target in `.git/whisper/checkout`, delete removed files, write changed ones through temporary files and renames, write the index, and remove the record. An interrupted update leaves the record, which the next pull finishes and `whisper integrity` reports.
 8. Record the `whisper.git.operation` span, the `whisper.git.operations` counter, the `whisper.git.duration` histogram, and the `whisper.git.commits` counter, with a warning for each refused commit; never a token or a file's content.
 
-`whisper integrity` runs only the checks: each environment branch exists, every object in their histories is present and hashes to its id, each branch is at a verified commit, and the working copy matches the checked-out commit. It writes nothing and never contacts the remote.
+`whisper integrity` runs only the checks: each environment branch exists, every object in their histories is present and hashes to its id, each branch is at a verified commit, and the working copy matches the checked-out commit. It writes nothing and never contacts the remote. A start does the same. A second instance beside a running one does too, but reads only those files of the working copy that may have changed since an update last read them, by their size and times.
 
 ### **Secrets Store Operations**
 The `whisper secret` commands find the instance and load its configuration as `whisper validate` does, so environment names come from `site.toml`. The rules and exit statuses are in [docs/guide/secrets.md](../guide/secrets.md).

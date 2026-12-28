@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use application::repository::GitError;
+use application::repository::{GitError, WorkingFiles};
 use domain::repository::{
     CommitId, IntegrityProblem, RepositoryPath, UncommittedChange, WorkingCopyUpdate,
 };
@@ -219,16 +219,22 @@ pub fn uncommitted(
 
 /// The working copy's problems: changed and missing tracked files, and an interrupted update
 /// (FR-008).
-pub fn problems(clone: &GixRepository) -> Result<Vec<IntegrityProblem>, GitError> {
+pub fn problems(
+    clone: &GixRepository,
+    files: WorkingFiles,
+) -> Result<Vec<IntegrityProblem>, GitError> {
     clone
         .repository
         .index_or_empty()
         .map_err(damaged)
         .map(|index| {
-            // Whoever asks for problems does not want to trust what is written about the files.
+            let known = match files {
+                WorkingFiles::Read => Stats::new(),
+                WorkingFiles::AsRecorded => stats(&index),
+            };
             let Found {
                 changed, missing, ..
-            } = differences(clone, &entries(&index), &Stats::new());
+            } = differences(clone, &entries(&index), &known);
             changed
                 .into_iter()
                 .map(|path| IntegrityProblem::ChangedFile { path })

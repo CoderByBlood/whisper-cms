@@ -14,8 +14,8 @@ mod signed;
 mod support;
 
 use application::repository::{
-    GitError, SecretCredentials, check_integrity, list_environment, open_or_clone, pull,
-    read_environment, verify_environments,
+    GitError, SecretCredentials, WorkingFiles, check_integrity, list_environment, open_or_clone,
+    pull, read_environment, verify_environments,
 };
 use application::secrets::{NewSecret, SiteEnvironments, set_secret};
 use domain::configuration::{
@@ -96,7 +96,14 @@ fn each_use_case_records_its_operation_outcome_and_duration_and_no_secret() {
         let reason = "line 1".to_owned();
         site.fakes.fail("verified", GitError::Damaged { reason });
         verify_environments(&repository, &names.environments, &verification).unwrap();
-        check_integrity(&repository, &names.environments, Some(&trusted), metrics).unwrap();
+        check_integrity(
+            &repository,
+            &names.environments,
+            Some(&trusted),
+            WorkingFiles::Read,
+            metrics,
+        )
+        .unwrap();
         list_environment(&repository, &names.environments, "production", "", metrics).unwrap();
         read_environment(
             &repository,

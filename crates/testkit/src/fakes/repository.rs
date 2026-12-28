@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use application::repository::{
     Beginning, BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials,
-    SiteRepositories, SiteRepository, TreeReadError,
+    SiteRepositories, SiteRepository, TreeReadError, WorkingFiles,
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::policy::SigningKey;
@@ -1006,6 +1006,7 @@ impl SiteRepository for FakeRepository {
         &self,
         environments: &Environments,
         trusted: Option<&CommitId>,
+        _: WorkingFiles,
     ) -> Result<IntegrityReport, GitError> {
         self.shared.enter("verify").and_then(|world| {
             let local = world

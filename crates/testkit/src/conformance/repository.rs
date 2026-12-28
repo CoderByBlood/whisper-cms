@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use application::repository::{
     Beginning, BranchMove, ChangedPath, CommitRecord, GitError, SiteRepositories, SiteRepository,
-    TreeReadError,
+    TreeReadError, WorkingFiles,
 };
 use domain::configuration::{
     BranchName, EnvironmentName, Environments, InvalidValue, RepositorySource,
@@ -342,9 +342,17 @@ impl<F: RepositoryFixture> Session<'_, F> {
     }
 
     fn problems_trusting(&self, trusted: Option<&CommitId>) -> Option<Vec<IntegrityProblem>> {
+        self.problems_of(trusted, WorkingFiles::Read)
+    }
+
+    fn problems_of(
+        &self,
+        trusted: Option<&CommitId>,
+        files: WorkingFiles,
+    ) -> Option<Vec<IntegrityProblem>> {
         self.clone
             .as_ref()
-            .and_then(|clone| clone.verify(&self.names.environments, trusted).ok())
+            .and_then(|clone| clone.verify(&self.names.environments, trusted, files).ok())
             .map(|report| report.problems)
     }
 
@@ -545,11 +553,13 @@ fn working_copy_checks<F: RepositoryFixture>(
         Some(Ok(WorkingCopyUpdate::Updated { from, to })) if &from == c1 && Some(&to) == c2.as_ref()
     );
     let sound = session.problems() == Some(Vec::new());
+    let edited = Some(vec![IntegrityProblem::ChangedFile {
+        path: "content/a.md".to_owned(),
+    }]);
     let changed = session.edit("content/a.md", b"edited\n")
-        && session.problems()
-            == Some(vec![IntegrityProblem::ChangedFile {
-                path: "content/a.md".to_owned(),
-            }]);
+        && [WorkingFiles::Read, WorkingFiles::AsRecorded]
+            .into_iter()
+            .all(|files| session.problems_of(None, files) == edited);
     let nothing_to_do = matches!(session.update(), Some(Ok(WorkingCopyUpdate::Unchanged)));
     let _ = session.shift(&[(main, c2, c3)]);
     let protected = matches!(

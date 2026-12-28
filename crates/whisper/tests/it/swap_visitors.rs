@@ -249,7 +249,8 @@ fn a_form_is_answered_and_no_more_than_two_instances_wait() {
     );
     let shop = plugin("acme/shop", &endpoint("buy", "POST", "buy", ""), &[says]);
     let site = site(&[("acme/shop", &shop)]);
-    let server = living(&site);
+    // An instance waits for ten of these minutes, here 20 seconds.
+    let server = Serving::start(&site, &["--log", "info", "--minute", "2000"]);
     let mut commits = vec![server.report["commit"].as_str().unwrap().to_owned()];
     let mut forms = Vec::new();
     for number in 0..3 {
@@ -258,9 +259,11 @@ fn a_form_is_answered_and_no_more_than_two_instances_wait() {
         swapped(&server, &commit);
         commits.push(commit);
     }
-    // The first of three had to end.
+    // The first of three had to end, before its time was over.
     let line = ended(&server, &commits[0]);
     assert_eq!(field(&line, "unfinished"), "true", "{line}");
+    let waited: u32 = field(&line, "milliseconds").parse().unwrap();
+    assert!(waited < 20_000, "{line}");
     assert_eq!(server.log().matches(ENDED).count(), 1);
     for (mut form, commit) in forms.into_iter().zip(&commits) {
         form.send_bytes(&FORM[3..]).unwrap();

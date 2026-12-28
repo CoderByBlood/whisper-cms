@@ -8,7 +8,7 @@ use std::io::Write as _;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use application::repository::{SiteRepositories, SiteRepository};
+use application::repository::{SiteRepositories, SiteRepository, WorkingFiles};
 use domain::repository::RepositoryPath;
 use support::GitFixture;
 use testkit::conformance::repository::{Names, RepositoryFixture};
@@ -98,7 +98,11 @@ fn a_large_repository_verifies_and_reads_within_sc_004() {
 
     let started = Instant::now();
     let report = clone
-        .verify(&names.environments, Some(&fixture.start()))
+        .verify(
+            &names.environments,
+            Some(&fixture.start()),
+            WorkingFiles::Read,
+        )
         .unwrap();
     let verifying = started.elapsed();
     // Only `staging`, which the fixture lacks, is a problem.
