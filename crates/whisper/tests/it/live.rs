@@ -10,7 +10,7 @@ use testkit::http::Reply;
 
 use crate::crawling::{crawled, writings};
 use crate::default_theme::test_site;
-use crate::living::{Way, bring, everything, fresh, git, living, same, taken_up};
+use crate::living::{Way, bring, everything, fresh, git, living, moved, same, taken_up};
 use crate::menu_pages::site_with;
 use crate::plugin_content::{at, serving};
 use crate::process::text;
@@ -301,10 +301,10 @@ fn what_could_not_be_read_is_taken_up_later() {
     let server = living(&site);
     let git = site.repository().join(".git");
     let away = site.work.join("away");
-    fs::rename(&git, &away).unwrap();
+    moved(&git, &away);
     server.log_with(&["a change could not be taken up, and is tried again"]);
     assert_eq!(server.get("/").status, 200);
-    fs::rename(&away, &git).unwrap();
+    moved(&away, &git);
     let text = page("title: One\ndate: 2026-01-01T00:00:00Z", "One.");
     let commit = bring(
         &site,
@@ -313,4 +313,5 @@ fn what_could_not_be_read_is_taken_up_later() {
     );
     taken_up(&server, &commit);
     assert_eq!(server.get("/2026/01/01/one/").status, 200);
+    server.stop();
 }

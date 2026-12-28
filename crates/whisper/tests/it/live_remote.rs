@@ -8,7 +8,7 @@ use domain::notice::NoticeSender;
 use testkit::git::Pace;
 
 use crate::live_notice::{SECRET, notify, pushed, set_up, store};
-use crate::living::{Way, bring, git, living, living_as, taken_up};
+use crate::living::{Way, bring, git, living, living_as, moved, taken_up};
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site, TOKEN, TWO, assert_status};
 
@@ -79,6 +79,7 @@ fn a_start_does_not_wait_for_the_remote() {
     let log = server.log_with(&["WARN", UNASKED, "reason="]);
     assert_eq!(log.matches(UNASKED).count(), 1, "{log}");
     assert_eq!(server.get("/").status, 200);
+    server.stop();
 }
 
 /// Acceptance scenarios 1 to 4: it tries again six times, with longer and longer pauses, and then waits for a notice.
@@ -210,8 +211,6 @@ fn a_branch_that_is_gone_or_rewritten_at_the_remote_stays_here_and_is_told() {
 }
 
 /// Visitors are served while the repository of the server is away, and once it is back so is all that was new.
-/// Windows does not rename a folder in which files are open.
-#[cfg(unix)]
 #[test]
 fn a_repository_that_is_away_is_told_and_nothing_is_lost() {
     let site = cloned();
@@ -219,8 +218,8 @@ fn a_repository_that_is_away_is_told_and_nothing_is_lost() {
     assert_status(&store(&site, SECRET), 0);
     let server = Serving::start(&site, &["--log", "info", "--minute", "200"]);
     server.log_with(&[NOTHING]);
-    let aside = site.work.join("aside");
-    fs::rename(site.repository(), &aside).unwrap();
+    let (repository, aside) = (site.repository().join(".git"), site.work.join("aside"));
+    moved(&repository, &aside);
     server.log_with(&[
         "ERROR",
         "a change could not be taken up, and is tried again",
@@ -230,9 +229,9 @@ fn a_repository_that_is_away_is_told_and_nothing_is_lost() {
         notify(&server, NoticeSender::Github, SECRET, b"{}").status,
         202
     );
-    server.log_with(&[AGAIN]);
+    server.log_with(&[AGAIN, "no repository"]);
     assert_eq!(server.get("/").status, 200);
-    fs::rename(&aside, site.repository()).unwrap();
+    moved(&aside, &repository);
     taken_up(&server, &commit);
     server.stop();
 }

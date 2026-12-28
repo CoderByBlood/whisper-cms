@@ -2,7 +2,11 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
 use std::process::Output;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use testkit::http::Reply;
 
@@ -40,6 +44,19 @@ pub fn living_as(site: &Site, environment: &str) -> Serving {
 /// A new server of what `site` has now at its origin, in a site directory `name` of its own.
 pub fn fresh(site: &Site, name: &str) -> Serving {
     Serving::start(site, &["--site-dir", name, "--log", "info"])
+}
+
+/// Gives what is at `from` the name `to`. Windows denies that for a folder while a file in it is open, so it is
+/// tried again for some seconds.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+pub fn moved(from: &Path, to: &Path) {
+    let began = Instant::now();
+    let mut result = fs::rename(from, to);
+    while result.is_err() && began.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(5));
+        result = fs::rename(from, to);
+    }
+    result.unwrap();
 }
 
 /// Runs `git` in the repository of the server of `site`.
