@@ -135,6 +135,10 @@ fn a_site_is_shown_whole_without_its_grants_and_without_the_theme() {
 
     let broken = "extensions/whispercms/default/templates/home.html";
     site.commit("main", &[(broken, b"changed")]);
+    // Where the theme was served before, it stays.
+    let [stays, _] = pages(&site);
+    assert_eq!(stays, without);
+    site.forget_served();
     for page in pages(&site) {
         assert!(!page.contains("id=\"mode\""), "{page}");
         assert!(page.contains("Sea &amp; Salt"), "{page}");

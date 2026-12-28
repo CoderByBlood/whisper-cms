@@ -136,7 +136,7 @@ A load balancer, container platform, or monitoring tool asks one fixed address w
 An operator stops the server with Ctrl+C or the platform's way to end a service. Requests being answered are
 finished, new ones are refused, and the process ends.
 
-**Why this priority**: Restarts are how configuration changes are applied until feature 40.
+**Why this priority**: Restarts were how configuration changes are applied until feature 40. (Changed by feature 40: they still are for settings of the machine, secrets, and a new version.)
 
 **Independent Test**: Start a slow download, stop the server, and see the download complete, a new connection
 refused, and exit status 0.

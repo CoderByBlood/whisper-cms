@@ -5,6 +5,7 @@ use std::fs;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::crawling::{addresses, crawled, start, writings};
+use crate::indexed::present_folder;
 use crate::settings::{SHARED, shop, site as with_plugin, write};
 use crate::site_repository::{ONE, Site, assert_status, site_toml};
 
@@ -123,6 +124,6 @@ fn the_server_does_not_wait_for_it() {
     assert_eq!(server.get("/").status, 200);
     assert_eq!(server.get("/robots.txt").status, 200);
     crawled(&server, MAP);
-    let folder = site.work.join("site").join("index");
+    let folder = present_folder(&site);
     assert!(fs::exists(folder.join("meta.json")).is_ok_and(|there| there));
 }

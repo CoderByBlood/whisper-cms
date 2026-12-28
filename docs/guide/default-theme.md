@@ -61,7 +61,7 @@ You need `whisper`, `git`, and an SSH key, which signs what you change (`ssh-key
    whisper serve
    ```
 
-After each change, commit and start the server again.
+Commit after each change. The running server takes it up within a minute.
 
 ## A site that you have already
 

@@ -6,9 +6,9 @@ use std::net::{TcpListener, UdpSocket};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use adapter_http::{IngressRules, Limits, Listening, Server};
+use adapter_http::{IngressRules, Instance, Limits, Listening, Server};
 use domain::configuration::BaseAddress;
-use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
+use domain::ingress::{CorsRules, RateLimit};
 use domain::media::MediaType;
 use jiff::Timestamp;
 use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases};
@@ -35,10 +35,10 @@ fn pretending(socket: UdpSocket) -> TcpListener {
 )]
 fn rules() -> IngressRules {
     IngressRules {
-        trusted_proxies: TrustedProxies::default(),
         rate_limit: Some(RateLimit::default()),
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("https://example.com/").unwrap(),
+        additional_hosts: Vec::new(),
         kept_out: false,
     }
 }
@@ -80,9 +80,11 @@ fn a_file_cut_short_and_a_connection_that_cannot_be_accepted_are_reported() {
         std::thread::spawn(move || {
             server.run(
                 Limits::default(),
-                rules(),
-                answers,
-                Arc::new(FakeRequestPhases::default()),
+                Arc::new(Instance::new(
+                    answers,
+                    Arc::new(FakeRequestPhases::default()),
+                    rules(),
+                )),
                 Timestamp::now,
                 metrics,
             )
@@ -106,9 +108,11 @@ fn a_file_cut_short_and_a_connection_that_cannot_be_accepted_are_reported() {
     let running = std::thread::spawn(move || {
         server.run(
             Limits::default(),
-            rules(),
-            answers,
-            Arc::new(FakeRequestPhases::default()),
+            Arc::new(Instance::new(
+                answers,
+                Arc::new(FakeRequestPhases::default()),
+                rules(),
+            )),
             Timestamp::now,
             metrics,
         )

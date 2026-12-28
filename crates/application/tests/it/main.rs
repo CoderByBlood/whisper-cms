@@ -85,6 +85,8 @@ mod extension_commit;
 #[cfg(debug_assertions)]
 mod extension_docs;
 #[cfg(debug_assertions)]
+mod extension_dropped;
+#[cfg(debug_assertions)]
 mod extension_events;
 #[cfg(debug_assertions)]
 mod extension_install;
@@ -94,7 +96,6 @@ mod extension_installed;
 mod extension_invoke;
 #[cfg(debug_assertions)]
 mod extension_lent;
-#[cfg(debug_assertions)]
 mod extension_load;
 #[cfg(debug_assertions)]
 mod extension_manifest;
@@ -174,6 +175,8 @@ mod live_follow;
 mod live_look;
 #[cfg(debug_assertions)]
 mod live_reports;
+#[cfg(debug_assertions)]
+mod live_swaps;
 #[cfg(debug_assertions)]
 mod live_told;
 #[cfg(debug_assertions)]
@@ -310,6 +313,8 @@ mod server_settings;
 mod serving_answer;
 #[cfg(debug_assertions)]
 mod serving_rendered;
+#[cfg(debug_assertions)]
+mod serving_sample;
 #[cfg(debug_assertions)]
 mod serving_start;
 #[cfg(debug_assertions)]

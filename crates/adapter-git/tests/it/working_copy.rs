@@ -7,7 +7,9 @@ use std::fs;
 use std::path::Path;
 
 use adapter_git::GixRepositories;
-use application::repository::{BranchMove, GitError, SiteRepositories, SiteRepository};
+use application::repository::{
+    BranchMove, GitError, SiteRepositories, SiteRepository, WorkingFiles,
+};
 use domain::configuration::BranchName;
 use domain::repository::{CommitId, IntegrityProblem, WorkingCopyUpdate};
 use objects::{id, loose, unpack};
@@ -261,7 +263,9 @@ fn an_interrupted_update_is_reported_and_finished_by_the_next() {
         Err(GitError::Io { reason, .. }) if reason.contains("interrupted")
     ));
     let names = Names::new().unwrap();
-    let problems = clone.verify(&names.environments, None).unwrap().problems;
+    let read = WorkingFiles::Read;
+    let problems = clone.verify(&names.environments, None, read).unwrap();
+    let problems = problems.problems;
     assert!(problems.contains(&IntegrityProblem::UnfinishedUpdate {
         target: after.clone()
     }));
@@ -587,12 +591,16 @@ fn an_update_reads_the_files_that_may_have_changed() {
     assert_eq!(clone.update_working_copy(), refused);
     record_now(&folder, &path, 2);
     assert!(clone.update_working_copy().is_ok());
-    let problems = clone
-        .verify(&Names::new().unwrap().environments, None)
-        .expect("no answer")
-        .problems;
-    assert!(
-        problems.contains(&IntegrityProblem::ChangedFile { path }),
-        "{problems:?}"
-    );
+    let has_changed = |files| {
+        let environments = Names::new().unwrap().environments;
+        let report = clone.verify(&environments, None, files);
+        let problems = report.expect("no answer").problems;
+        problems.contains(&IntegrityProblem::ChangedFile { path: path.clone() })
+    };
+    assert!(has_changed(WorkingFiles::Read));
+    // This one believes the record as an update does, but no longer than the file looks the same.
+    record_now(&folder, &path, 2);
+    assert!(!has_changed(WorkingFiles::AsRecorded));
+    fs::write(folder.join("one.md"), "xy").expect("not written");
+    assert!(has_changed(WorkingFiles::AsRecorded));
 }

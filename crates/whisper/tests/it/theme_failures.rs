@@ -45,6 +45,8 @@ fn a_theme_in_quarantine_is_not_called_and_everything_is_still_shown() {
     let theme = logging(theme(&["GET fallback"], &handling("unreachable")));
     let theme = theme.signed(&acme()).unwrap();
     let site = shown(Some(THEME), &[(THEME, &theme)]);
+    // The first start tries sample pages, which is told but does not count. The next one has seen this commit.
+    Serving::start(&site, &[]).stop();
     let (mut terminal, address) = serving(&site);
     for _ in 0..5 {
         assert_eq!(get(address, "/about/").unwrap().status, 200);

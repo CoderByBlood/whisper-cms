@@ -3,8 +3,10 @@
 //! docs/contributing/observability.md).
 
 mod address_resolve;
+mod announce;
 mod certificate;
 mod children;
+mod choose;
 mod cli;
 mod component;
 mod component_list;
@@ -16,7 +18,9 @@ mod fetch;
 mod follow;
 mod init;
 mod instance;
+mod instances;
 mod library;
+mod make;
 mod memory;
 mod menu_show;
 mod outbound;
@@ -32,6 +36,7 @@ mod secret;
 mod self_test;
 mod serve;
 mod sitemap;
+mod swap;
 mod taxonomy_list;
 mod tell;
 mod theme_add;

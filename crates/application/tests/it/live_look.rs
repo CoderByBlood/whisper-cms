@@ -7,7 +7,7 @@ use application::content::{Formats, SiteRules, split};
 use application::index::{
     CommitContent, IndexStore, RebuildError, Updated, index_commit, snapshot,
 };
-use application::live::{Looks, Report, Waiting, Watched, Why};
+use application::live::{Failure, Looks, News, Report, Step, Waiting, Watched, Why};
 use application::policy::load_policy_at;
 use application::repository::{BranchMove, Fetched, GitError, SiteRepository, fetch};
 use domain::configuration::{EnvironmentName, SiteConfiguration};
@@ -95,8 +95,19 @@ impl Server {
         written(&self.front_matter, FakeCommit::default(), name, text).signed_by(&key("ana"))
     }
 
-    /// One look a minute after the last; what it took up is served from then on.
+    /// One look a minute after the last; what it took up is served from then on. It finds no other configuration.
     fn look(&mut self, fetched: Option<&Fetched>) -> Result<Option<Updated>, RebuildError> {
+        self.news(fetched).map(|news| {
+            let content = |news| match news {
+                News::Content(updated) => Some(*updated),
+                News::Configuration(..) => None,
+            };
+            news.map(|news| content(news).unwrap())
+        })
+    }
+
+    /// The same, whatever it finds.
+    fn news(&mut self, fetched: Option<&Fetched>) -> Result<Option<News>, RebuildError> {
         self.minute += 1;
         let now = Timestamp::from_second(self.minute * 60).unwrap();
         let watched = Watched {
@@ -117,7 +128,7 @@ impl Server {
         let look = self
             .looks
             .look(&self.clone, &watched, &self.served, (fetched, now))?;
-        if let Some(updated) = &look {
+        if let Some(News::Content(updated)) = &look {
             self.served = self.store.open().unwrap();
             assert_eq!(
                 &updated.build,
@@ -255,8 +266,12 @@ fn a_fetch_that_brought_nothing_changes_nothing() {
     assert_eq!(server.waiting(), None);
 }
 
+fn failure(passing: bool) -> Failure {
+    Failure::new(Step::Pages, "the front page is empty".to_owned(), passing)
+}
+
 #[test]
-fn another_configuration_waits_until_it_is_taken_back() {
+fn another_configuration_is_given_with_all_that_is_new_until_it_is_taken_back() {
     for (path, text, former, part) in [
         ("site.toml", "roles", Some("title = 1\n"), "site.toml"),
         (IDENTITIES, "with cy", Some("people"), "policy"),
@@ -273,22 +288,31 @@ fn another_configuration_waits_until_it_is_taken_back() {
         let commit = server.post("two", &post("two", "2\n")).file(path, text);
         let commit = server.site.main(commit);
         server.by_hand(&commit);
-        assert_eq!(server.look(None).unwrap(), None);
+        let news = server.news(None).unwrap();
         assert_eq!(
-            server.waiting(),
-            Some(("configuration", commit, 2)),
+            news,
+            Some(News::Configuration(commit.clone(), vec![part])),
             "{path}"
         );
-        let why = server.looks.waiting().map(|waiting| &waiting.why);
-        assert_eq!(why, Some(&Why::Configuration(vec![part])));
-        assert_eq!(server.commit(), before);
+        assert_eq!((server.commit(), server.waiting()), (before, None));
+        assert_eq!(server.looks.problems(), []);
+        // It is not given again, and waits if no instance can be made of it.
+        assert_eq!(server.news(None).unwrap(), None);
+        server
+            .looks
+            .failed(commit.clone(), failure(false), minute(3));
+        assert_eq!(server.waiting(), Some(("swap", commit.clone(), 3)));
+        let why = Why::Swap(failure(false));
+        assert_eq!(server.looks.problems(), [Report::Waiting(commit, why)]);
         // Content alone does not help, and it waits with the newest commit.
         let more = server
             .site
             .main(server.post("three", &post("three", "3\n")));
         server.by_hand(&more);
-        assert_eq!(changed_after(&mut server), None);
-        assert_eq!(server.waiting(), Some(("configuration", more, 3)));
+        let news = Some(News::Configuration(more.clone(), vec![part]));
+        assert_eq!(server.news(None).unwrap(), news);
+        server.looks.failed(more.clone(), failure(false), minute(4));
+        assert_eq!(server.waiting(), Some(("swap", more, 4)));
         let back = FakeCommit::default().signed_by(&key("ana"));
         let back = match former {
             Some(former) => back.file(path, former),
@@ -299,6 +323,59 @@ fn another_configuration_waits_until_it_is_taken_back() {
         assert_eq!(changed_after(&mut server), Some(2));
         assert_eq!((server.commit(), server.waiting()), (back, None));
     }
+}
+
+/// The moment that is so many minutes after the first.
+fn minute(minute: i64) -> Timestamp {
+    Timestamp::from_second(minute * 60).unwrap()
+}
+
+/// A failure that passes is tried again, and what waits does so since the first one. A refused commit after it is told
+/// all the same.
+#[test]
+fn what_failed_waits_since_the_first_try_and_until_it_is_served() {
+    let mut server = Server::new();
+    let main = server.site.main(server.post("two", &post("two", "2\n")));
+    let commit = by("ana", "site.toml", "roles");
+    let commit = server.site.main(commit);
+    server.by_hand(&main);
+    server.by_hand(&commit);
+    let news = Some(News::Configuration(commit.clone(), vec!["site.toml"]));
+    assert_eq!(server.news(None).unwrap(), news);
+    server
+        .looks
+        .failed(commit.clone(), failure(true), minute(2));
+    server.looks.again();
+    assert_eq!(server.news(None).unwrap(), news);
+    // While it is tried, it still waits.
+    assert_eq!(server.waiting(), Some(("swap", commit.clone(), 2)));
+    server
+        .looks
+        .failed(commit.clone(), failure(true), minute(3));
+    assert_eq!(server.waiting(), Some(("swap", commit.clone(), 2)));
+    assert_eq!(server.looks.problems().len(), 1);
+    // It works at last.
+    server.looks.swapped();
+    assert_eq!(server.waiting(), None);
+    assert_eq!(server.looks.problems(), []);
+    // One that nobody signed comes after another change of the configuration.
+    let next = server.site.main(by("ana", "site.toml", "title = 1\n"));
+    let more = server.site.main(by("ana", "site.toml", "roles"));
+    let unsigned = written(
+        &server.front_matter,
+        FakeCommit::default(),
+        "three",
+        &post("three", "3\n"),
+    );
+    let refused = server.site.main(unsigned);
+    server.by_hand(&refused);
+    let news = Some(News::Configuration(more.clone(), vec!["site.toml"]));
+    assert_ne!(next, more);
+    assert_eq!(server.news(None).unwrap(), news);
+    assert_eq!(server.waiting().unwrap().0, "refused");
+    server.looks.swapped();
+    assert_eq!(server.waiting(), Some(("refused", refused, 4)));
+    assert!(matches!(server.looks.problems(), [Report::Held(_)]));
 }
 
 /// What a look without a fetch changed.
@@ -356,6 +433,45 @@ fn a_refused_commit_goes_back_and_the_verified_ones_before_it_count() {
         (server.head(), server.waiting().unwrap().0),
         (two, "refused")
     );
+}
+
+/// Somebody moves the branch when its commits are verified already: the next look verifies the new ones, and none is
+/// served before that (constitution IX).
+#[test]
+fn a_commit_that_comes_while_others_are_verified_is_verified_by_the_next_look() {
+    for signed in [false, true] {
+        let mut server = Server::new();
+        let main = server.site.names.main.clone();
+        let two = server.site.main(server.post("two", &post("two", "2\n")));
+        server.by_hand(&two);
+        let three = &post("three", "3\n");
+        let late = if signed {
+            server.post("three", three)
+        } else {
+            written(&server.front_matter, FakeCommit::default(), "three", three)
+        };
+        let late = server.site.main(late);
+        let _ = server.fetch();
+        // Nothing asks for what is checked out before all branches are verified and moved.
+        server.clone.move_before("checked_out", &main, &late);
+        assert_eq!(changed_after(&mut server), Some(1), "{signed}");
+        assert_eq!(
+            (server.commit(), server.head()),
+            (two.clone(), late.clone())
+        );
+        assert_eq!(server.waiting(), None);
+        let next = changed_after(&mut server);
+        if signed {
+            assert_eq!((next, server.commit()), (Some(1), late));
+            assert_eq!(server.waiting(), None);
+        } else {
+            assert_eq!(
+                (next, server.commit(), server.head()),
+                (None, two.clone(), two)
+            );
+            assert_eq!(server.waiting(), Some(("refused", late, 3)));
+        }
+    }
 }
 
 #[test]

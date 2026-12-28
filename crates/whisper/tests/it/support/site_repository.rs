@@ -94,6 +94,11 @@ pub const PEOPLE: &[(&str, &str)] = &[
 
 #[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 impl Site {
+    /// Has the next server know of no commit that was served before, so that it has only the newest one to start on.
+    pub fn forget_served(&self) {
+        fs::remove_file(self.work.join("site/ops/served.toml")).unwrap();
+    }
+
     /// An origin whose `main` holds `site.toml` with `environments`, and a `staging` branch from
     /// it; the settings clone from the origin's path.
     pub fn new(environments: &str) -> Self {

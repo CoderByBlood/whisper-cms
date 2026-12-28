@@ -10,7 +10,7 @@ use testkit::collector::{ReceivedPoint, TestCollector};
 
 use crate::callers::call;
 use crate::live_notice::{SECRET, notify, set_up, store};
-use crate::living::taken_up;
+use crate::living::{swapped, taken_up};
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site, assert_status, site_toml};
 
@@ -104,23 +104,40 @@ fn everything_is_seen_in_the_metrics_and_nothing_that_nobody_may_know() {
         one,
     );
 
-    // A configuration waits, for as long as it is there.
+    // Another configuration is served from a new instance, unless that cannot be made: then it waits for as long as it is
+    // there.
+    let swaps = |outcome| ("whisper.instance.swaps", Some(("outcome", outcome)));
+    let took = (
+        "whisper.instance.swap.duration",
+        Some(("outcome", "swapped")),
+    );
+    becomes(&collector, ("whisper.instance.present", None), one);
     let waiting = |reason| ("whisper.live.waiting", Some(("reason", reason)));
     let before = site_toml(ONE);
     let configured = before.replace("title = ", "title = \"Another\" # ");
     assert_ne!(configured, before);
-    site.commit("main", &[("site.toml", configured.as_bytes())]);
+    let commit = site.commit("main", &[("site.toml", configured.as_bytes())]);
     notice();
-    becomes(&collector, waiting("configuration"), one);
+    let line = swapped(&server, &commit);
+    for field in ["INFO", "former=", "milliseconds=", "fingerprint=sha256:"] {
+        assert!(line.contains(field), "{line}");
+    }
+    becomes(&collector, swaps("swapped"), one);
+    becomes(&collector, took, |took| took > 0.0);
+    becomes(&collector, waiting("swap"), none);
+    site.commit("main", &[("site.toml", b"nothing")]);
+    notice();
+    becomes(&collector, swaps("configuration"), one);
+    becomes(&collector, waiting("swap"), one);
     becomes(&collector, waiting("invalid"), none);
     becomes(&collector, ("whisper.live.waiting.since", None), |since| {
         since > 1.7e9
     });
     healthy();
-    let back = site.commit("main", &[("site.toml", before.as_bytes())]);
+    let back = site.commit("main", &[("site.toml", configured.as_bytes())]);
     notice();
     taken_up(&server, &back);
-    becomes(&collector, waiting("configuration"), none);
+    becomes(&collector, waiting("swap"), none);
     becomes(&collector, ("whisper.live.waiting.since", None), none);
 
     // The remote is away.
@@ -135,10 +152,16 @@ fn everything_is_seen_in_the_metrics_and_nothing_that_nobody_may_know() {
     healthy();
     assert_eq!(server.get("/2026/01/01/one/").status, 200);
 
+    hides_what_nobody_may_know(&server, &collector);
+}
+
+/// The log of `server` and what it sent to `collector` have the spans, and none of the words of the site.
+fn hides_what_nobody_may_know(server: &Serving, collector: &TestCollector) {
     let received = collector.received();
     for name in [
         "whisper.live.look",
         "whisper.live.update",
+        "whisper.instance.swap",
         "whisper.git.fetch",
     ] {
         assert!(

@@ -51,7 +51,7 @@ whisper validate
 git commit -S -m "Add a sidebar" site.toml
 ```
 
-`whisper validate` names each widget that cannot be shown, with what to do. Start the server again with `whisper serve`, and the widgets are on every page. A link to the page that a
+`whisper validate` names each widget that cannot be shown, with what to do. Commit the change, and soon after `whisper pull` or a push the widgets are on every page; a server that does not run yet is started with `whisper serve`. A link to the page that a
 visitor is on is marked. In another terminal, `whisper region show` lists what visitors see at this moment:
 
 <!-- widget: shown -->

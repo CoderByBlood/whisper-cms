@@ -203,7 +203,7 @@ workspace {
             }
 
             ProdServer = deploymentNode "WhisperCMS Server Node" "Bare metal, VM, or container on macOS, Windows, or Linux" {
-                deploymentNode "Content Delivery Server" "Standalone binary containing the core and the server adapters; configuration changes start a new instance and switch traffic to it (blue-green)" "Rust binary" {
+                deploymentNode "Content Delivery Server" "Standalone binary containing the core and the server adapters; configuration changes make a second instance in the process, which takes the place of the first (blue-green)" "Rust binary" {
                     containerInstance Server
                 }
                 deploymentNode "Local Storage" "Git clone, content index, and operational store" "Filesystem" {

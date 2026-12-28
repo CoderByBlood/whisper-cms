@@ -13,6 +13,7 @@ mod http2;
 mod http2_limits;
 mod https;
 mod ingress;
+mod instances;
 mod kept_out;
 mod limits;
 mod media;

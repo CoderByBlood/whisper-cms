@@ -8,8 +8,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use application::extensions::RequestPhases;
-use application::serving::Current;
 use application::telemetry::Metrics;
 use hyper::Request;
 use hyper::body::{Body as _, Incoming};
@@ -22,6 +20,7 @@ use tokio::net::TcpStream;
 use tokio::time::{Sleep, sleep, timeout};
 
 use crate::budget::{Budget, Quiet};
+use crate::instance::Instances;
 use crate::respond::{Visit, connection_refused, handle, handshake_ended, unreadable};
 use crate::server::{Asked, Limits, Port};
 use crate::tls::{Handshake, Secured, shake};
@@ -40,14 +39,13 @@ const LINGERING: Duration = Duration::from_secs(2);
 
 /// Answers the requests of the connection `stream` until it is closed, or those in progress when the
 /// server is `asked` to stop.
-pub(crate) async fn serve<A, P, C, M>(
+pub(crate) async fn serve<I, C, M>(
     stream: TcpStream,
-    visit: Visit<A, P, C, M>,
+    visit: Visit<I, C, M>,
     limits: Limits,
     asked: Asked,
 ) where
-    A: Current,
-    P: RequestPhases,
+    I: Instances,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
@@ -60,13 +58,11 @@ pub(crate) async fn serve<A, P, C, M>(
         stalled: None,
         budget: Arc::clone(&budget),
     };
-    let Port::Encrypted {
-        hosts,
-        certificates,
-    } = &*visit.port
-    else {
+    let Port::Encrypted { certificates } = &*visit.port else {
         return http1(stream, visit, &limits, asked).await;
     };
+    // A greeting is no request: each that comes over the connection has an instance of its own.
+    let hosts = || visit.site.instances.present().hosts.clone();
     let shaken = timeout(limits.handshake, shake(stream, hosts, certificates))
         .await
         .unwrap_or(Err(Handshake::TimedOut));
@@ -82,15 +78,10 @@ pub(crate) async fn serve<A, P, C, M>(
 }
 
 /// Speaks HTTP/1.1 over `stream`.
-async fn http1<S, A, P, C, M>(
-    stream: S,
-    visit: Visit<A, P, C, M>,
-    limits: &Limits,
-    mut asked: Asked,
-) where
+async fn http1<S, I, C, M>(stream: S, visit: Visit<I, C, M>, limits: &Limits, mut asked: Asked)
+where
     S: AsyncRead + AsyncWrite + Unpin + Send,
-    A: Current,
-    P: RequestPhases,
+    I: Instances,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
@@ -148,16 +139,15 @@ fn closed_early(error: &hyper::Error, metrics: &impl Metrics) {
 }
 
 /// Speaks HTTP/2 over `stream`, within `budget`.
-async fn http2<S, A, P, C, M>(
+async fn http2<S, I, C, M>(
     stream: S,
-    visit: Visit<A, P, C, M>,
+    visit: Visit<I, C, M>,
     limits: &Limits,
     mut asked: Asked,
     budget: Arc<Budget>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-    A: Current,
-    P: RequestPhases,
+    I: Instances,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {

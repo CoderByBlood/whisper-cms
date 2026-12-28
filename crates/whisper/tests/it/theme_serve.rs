@@ -118,7 +118,13 @@ fn a_page_causes_each_event_once_around_the_handler_and_other_answers_call_none(
     }
     terminal.type_keys(CTRL_C);
     let (_, shown) = terminal.finish();
-    let said: Vec<_> = by_whom(&shown)
+    // What it said before the server listened was for the sample pages, of which no plugin hears.
+    let (before, shown) = shown.split_once("http://127.0.0.1:").unwrap();
+    assert!(
+        by_whom(before).iter().all(|(id, _)| id == THEME),
+        "{before}"
+    );
+    let said: Vec<_> = by_whom(shown)
         .into_iter()
         .map(|(_, text)| {
             let starts = [

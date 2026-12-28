@@ -7,7 +7,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use adapter_http::{IngressRules, Limits, Listening, Server};
+use adapter_http::{IngressRules, Instance, Limits, Listening, Server};
 use application::telemetry::MetricKind;
 use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRule, CorsRules, Origin, RateLimit, TrustedProxies};
@@ -23,21 +23,26 @@ const VISITOR: &str = "X-Forwarded-For: 203.0.113.9";
 const HEALTH: &str = "/_whisper/health";
 
 /// The rules of a site that sets `rate_limit` and permits one website, behind `trusted_proxies`.
-fn rules(trusted_proxies: TrustedProxies, rate_limit: RateLimit) -> IngressRules {
+fn rules(rate_limit: RateLimit) -> IngressRules {
     let origins = vec![Origin::parse("https://secret.example").unwrap()];
     let base_address = BaseAddress::parse("https://secret.example/").unwrap();
     let home = CorsRule::parse_path("/", &base_address).unwrap();
     IngressRules {
-        trusted_proxies,
         rate_limit: Some(rate_limit),
         cors: CorsRules::new(vec![CorsRule::named(home, origins).unwrap()]).unwrap(),
         base_address,
+        additional_hosts: Vec::new(),
         kept_out: false,
     }
 }
 
 /// Runs a server by `rules` while `visits` happen.
-fn served(rules: IngressRules, metrics: &'static FakeMetrics, visits: impl FnOnce(SocketAddr)) {
+fn served(
+    proxies: TrustedProxies,
+    rules: IngressRules,
+    metrics: &'static FakeMetrics,
+    visits: impl FnOnce(SocketAddr),
+) {
     let server = Server::bind(Listening::BehindProxy("127.0.0.1:0".parse().unwrap())).unwrap();
     let (address, stopper) = (server.address(), server.stopper());
     let limits = Limits {
@@ -46,11 +51,13 @@ fn served(rules: IngressRules, metrics: &'static FakeMetrics, visits: impl FnOnc
     };
     let answers = Arc::new(FakeAnswers::default());
     let running = std::thread::spawn(move || {
-        server.run(
+        server.trusting(proxies).run(
             limits,
-            rules,
-            answers,
-            Arc::new(FakeRequestPhases::default()),
+            Arc::new(Instance::new(
+                answers,
+                Arc::new(FakeRequestPhases::default()),
+                rules,
+            )),
             Timestamp::now,
             metrics,
         )
@@ -83,7 +90,8 @@ fn each_refusal_is_recorded_under_its_own_reason_and_names_nobody() {
     ];
     let seven = RateLimit::new(1, Some(7)).unwrap();
     served(
-        rules(TrustedProxies::default(), seven),
+        TrustedProxies::default(),
+        rules(seven),
         metrics,
         |address| {
             for (method, target, headers, status, outcome) in cases {
@@ -116,7 +124,7 @@ fn each_refusal_is_recorded_under_its_own_reason_and_names_nobody() {
     );
     // Nobody is trusted, so this machine is one visitor, who may have one connection.
     let nobody = TrustedProxies::new(Vec::new()).unwrap();
-    served(rules(nobody, seven), metrics, |address| {
+    served(nobody, rules(seven), metrics, |address| {
         let mut first = Connection::open(address).unwrap();
         first
             .send("GET /_whisper/health HTTP/1.1\r\nHost: a\r\n\r\n")

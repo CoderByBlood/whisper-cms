@@ -9,12 +9,13 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use adapter_http::{
-    IngressRules, Limits, Listening, Notices, Server, ServingCertificates, Stopped, Stopper,
+    IngressRules, Instance, Instances, Limits, Listening, Notices, Server, ServingCertificates,
+    Stopped, Stopper,
 };
 use application::certificates::CertificateUse;
 use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
-use domain::serving_way::{HostName, LoopbackAddress, SiteHosts};
+use domain::serving_way::{HostName, LoopbackAddress};
 use jiff::Timestamp;
 use rustls::ClientConfig;
 use testkit::certificates::TestAuthority;
@@ -49,7 +50,7 @@ impl Encrypted {
         Self::by(rules(), limits(), answers)
     }
 
-    pub fn by(rules: IngressRules, limits: Limits, answers: FakeAnswers) -> Self {
+    pub fn by(rules: Rules, limits: Limits, answers: FakeAnswers) -> Self {
         let authority = TestAuthority::new().unwrap();
         let certificates = ServingCertificates::default();
         let pair = authority.valid(&[HOST, OTHER_HOST]).unwrap();
@@ -60,7 +61,7 @@ impl Encrypted {
     pub fn with(
         certificates: ServingCertificates,
         authority: TestAuthority,
-        rules: IngressRules,
+        rules: Rules,
         limits: Limits,
         answers: FakeAnswers,
     ) -> Self {
@@ -69,7 +70,7 @@ impl Encrypted {
     }
 
     /// One whose requests are driven through `phases`.
-    pub fn serving(rules: IngressRules, limits: Limits, phases: FakeRequestPhases) -> Self {
+    pub fn serving(rules: Rules, limits: Limits, phases: FakeRequestPhases) -> Self {
         let authority = TestAuthority::new().unwrap();
         let certificates = ServingCertificates::default();
         let pair = authority.valid(&[HOST, OTHER_HOST]).unwrap();
@@ -84,7 +85,7 @@ impl Encrypted {
         let certificates = ServingCertificates::default();
         let pair = authority.valid(&[HOST, OTHER_HOST]).unwrap();
         certificates.put_in_use(&pair).unwrap();
-        let listening = Self::listening(&rules(), &certificates);
+        let listening = Self::listening(&certificates);
         let server = Server::bind(listening).unwrap().taking(notices);
         Self {
             plain: server.plain_address().unwrap(),
@@ -94,12 +95,10 @@ impl Encrypted {
         }
     }
 
-    fn listening(rules: &IngressRules, certificates: &ServingCertificates) -> Listening {
-        let additional = vec![HostName::parse(OTHER_HOST).unwrap()];
+    fn listening(certificates: &ServingCertificates) -> Listening {
         Listening::Encrypted {
             listen: ANY.parse().unwrap(),
             http: Some(ANY.parse().unwrap()),
-            hosts: SiteHosts::new(&rules.base_address, additional),
             certificates: certificates.clone(),
         }
     }
@@ -107,12 +106,12 @@ impl Encrypted {
     fn phased(
         certificates: ServingCertificates,
         authority: TestAuthority,
-        rules: IngressRules,
+        rules: Rules,
         limits: Limits,
         answers: FakeAnswers,
         phases: FakeRequestPhases,
     ) -> Self {
-        let server = Server::bind(Self::listening(&rules, &certificates)).unwrap();
+        let server = Server::bind(Self::listening(&certificates)).unwrap();
         let plain = server.plain_address().unwrap();
         Self {
             site: Running::phased(server, limits, rules, answers, phases),
@@ -165,9 +164,32 @@ pub fn limits() -> Limits {
     }
 }
 
+/// What a server goes by: whom it trusts, and the rules of its site.
+#[derive(Clone)]
+pub struct Rules {
+    pub trusted_proxies: TrustedProxies,
+    pub rate_limit: Option<RateLimit>,
+    pub cors: CorsRules,
+    pub base_address: BaseAddress,
+    pub kept_out: bool,
+}
+
+impl Rules {
+    /// Those of the site, which also has [`OTHER_HOST`].
+    pub fn of_site(&self) -> IngressRules {
+        IngressRules {
+            rate_limit: self.rate_limit,
+            cors: self.cors.clone(),
+            base_address: self.base_address.clone(),
+            additional_hosts: vec![HostName::parse(OTHER_HOST).unwrap()],
+            kept_out: self.kept_out,
+        }
+    }
+}
+
 /// The rules of a site that sets none.
-pub fn rules() -> IngressRules {
-    IngressRules {
+pub fn rules() -> Rules {
+    Rules {
         trusted_proxies: TrustedProxies::default(),
         rate_limit: Some(RateLimit::default()),
         cors: CorsRules::default(),
@@ -201,23 +223,18 @@ impl Running {
         Self::ruled(server, limits, rules(), answers)
     }
 
-    pub fn by(rules: IngressRules, limits: Limits, answers: FakeAnswers) -> Self {
+    pub fn by(rules: Rules, limits: Limits, answers: FakeAnswers) -> Self {
         let server = Server::bind(same_machine()).unwrap();
         Self::ruled(server, limits, rules, answers)
     }
 
-    pub fn ruled(
-        server: Server,
-        limits: Limits,
-        rules: IngressRules,
-        answers: FakeAnswers,
-    ) -> Self {
+    pub fn ruled(server: Server, limits: Limits, rules: Rules, answers: FakeAnswers) -> Self {
         let phases = FakeRequestPhases::default();
         Self::phased(server, limits, rules, answers, phases)
     }
 
     /// One whose requests are driven through `phases`.
-    pub fn serving(rules: IngressRules, limits: Limits, phases: FakeRequestPhases) -> Self {
+    pub fn serving(rules: Rules, limits: Limits, phases: FakeRequestPhases) -> Self {
         let server = Server::bind(same_machine()).unwrap();
         Self::phased(server, limits, rules, FakeAnswers::default(), phases)
     }
@@ -225,27 +242,22 @@ impl Running {
     fn phased(
         server: Server,
         limits: Limits,
-        rules: IngressRules,
+        rules: Rules,
         answers: FakeAnswers,
         phases: FakeRequestPhases,
     ) -> Self {
         let answers = Arc::new(answers);
-        let metrics: &'static FakeMetrics = Box::leak(Box::default());
-        let readings = Arc::new(AtomicI64::new(0));
-        let (address, stopper) = (server.address(), server.stopper());
-        let (asked, read) = (Arc::clone(&answers), Arc::clone(&readings));
         let phases = Arc::new(phases);
-        let driven = Arc::clone(&phases);
-        let clock = move || Timestamp::from_second(read.fetch_add(1, Ordering::Relaxed)).unwrap();
-        let running =
-            std::thread::spawn(move || server.run(limits, rules, asked, driven, clock, metrics));
+        let instance = Instance::new(Arc::clone(&answers), Arc::clone(&phases), rules.of_site());
+        let server = server.trusting(rules.trusted_proxies);
+        let (readings, address, stopper, server) = started(server, limits, Arc::new(instance));
         Self {
             address,
             stopper,
             answers,
             phases,
             readings,
-            server: Some(running),
+            server: Some(server),
         }
     }
 
@@ -285,4 +297,18 @@ impl Drop for Running {
             let _ = server.join();
         }
     }
+}
+
+/// How often the clock of a server was read, its address, what stops it, and what it runs in.
+type Started = (Arc<AtomicI64>, SocketAddr, Stopper, JoinHandle<Stopped>);
+
+/// Runs `server` with `instances`.
+pub fn started(server: Server, limits: Limits, instances: impl Instances) -> Started {
+    let metrics: &'static FakeMetrics = Box::leak(Box::default());
+    let readings = Arc::new(AtomicI64::new(0));
+    let (address, stopper) = (server.address(), server.stopper());
+    let read = Arc::clone(&readings);
+    let clock = move || Timestamp::from_second(read.fetch_add(1, Ordering::Relaxed)).unwrap();
+    let running = std::thread::spawn(move || server.run(limits, instances, clock, metrics));
+    (readings, address, stopper, running)
 }

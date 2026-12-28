@@ -17,18 +17,20 @@ use application::extensions::outbound::{
 use application::secrets::{TrustedReader, read_secret};
 use domain::configuration::EnvironmentName;
 
-use crate::serve::{Bus, warn};
+use crate::announce::Voice;
+use crate::make::Bus;
 
 /// What the event bus needs so that plugins can call services.
 type Needed = (WasmSandbox, OutboundServices, Outbound<Locked<Calls>>);
 
 /// The keys of `environment` for the services of `table`, and what the event bus needs so that plugins
-/// can call them, through `proxy` if there is one; nothing if there are none. Warns of what is not there: such calls fail.
+/// can call them, through `proxy` if there is one; nothing if there are none. Warns with `voice` of what is not there: such
+/// calls fail.
 pub fn services(
     table: &ServiceTable,
     (environment, store, keys): (&EnvironmentName, &FileSecretsStore, &AnyKeySource),
     proxy: Option<&OutboundProxy>,
-    metrics: &OtelMetrics,
+    (metrics, voice): (&OtelMetrics, &Voice),
 ) -> (ServiceKeys, Option<Needed>) {
     if table.is_empty() {
         return (ServiceKeys::default(), None);
@@ -37,11 +39,11 @@ pub fn services(
     let (taken, warnings) = take_keys(table, |name| {
         read_secret(store, keys, metrics, reader, environment, name)
     });
-    for warning in &warnings {
-        warn(&key_text(warning, environment));
-    }
     let caller = OutboundServices::new(proxy, Vec::new());
-    caller.problem().into_iter().for_each(warn);
+    let warnings = warnings.iter().map(|one| key_text(one, environment));
+    for text in warnings.chain(caller.problem().map(str::to_owned)) {
+        voice.warn(&text);
+    }
     let outbound = Outbound::new(table, &taken);
     (taken, Some((WasmSandbox::default(), caller, outbound)))
 }
@@ -65,7 +67,7 @@ fn key_text(warning: &KeyWarning, environment: &EnvironmentName) -> String {
     )
 }
 
-/// The thread that makes the calls, and tells plugins what came of them.
+/// The thread that makes the calls of an instance, and tells plugins what came of them.
 pub struct Calling {
     bus: Arc<Bus>,
     thread: Option<JoinHandle<()>>,
@@ -89,7 +91,7 @@ impl Calling {
         }
     }
 
-    /// Ends it. What is left to be done is lost, which the log says.
+    /// Ends it, with the instance. What is left to be done is lost, which the log says.
     pub fn stop(self) {
         self.bus.stop_services();
         // Whatever ended the thread before was in the log.

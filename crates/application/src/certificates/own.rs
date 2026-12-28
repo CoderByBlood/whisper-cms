@@ -47,6 +47,11 @@ impl<F: CertificateFiles, U: CertificateUse, M: Metrics> KeepOwn<F, U, M> {
         }
     }
 
+    /// Every certificate that is put in use from now on must be for these `hosts`. The one in use stays.
+    pub fn serve(&mut self, hosts: SiteHosts) {
+        self.hosts = hosts;
+    }
+
     /// Reads the files at `now`, and puts the certificate in use when it is another one than before.
     ///
     /// Files that cannot be used change nothing. They are told of once, at the second look that finds the

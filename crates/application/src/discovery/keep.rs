@@ -99,6 +99,12 @@ impl<D: SitemapStore, M: Metrics> KeptSitemap<D, M> {
         }
     }
 
+    /// Whether it could not be written the last time that it was due.
+    #[must_use]
+    pub const fn has_failed(&self) -> bool {
+        self.failed > 0
+    }
+
     /// Writes it for `reason`.
     fn write<I: ContentIndex, F: SitemapFilters>(
         &self,

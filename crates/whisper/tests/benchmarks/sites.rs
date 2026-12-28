@@ -82,7 +82,14 @@ impl Site {
 
     /// Its index, built when it was prepared.
     pub fn index(&self) -> SiteIndex {
-        SiteIndex::new(self.folder.join("index"))
+        SiteIndex::new(self.index_folder())
+    }
+
+    /// The folder of that. No process removes it while benchmarks run.
+    fn index_folder(&self) -> PathBuf {
+        let folder = self.folder.join("index");
+        let number = fs::read_to_string(folder.join("present"));
+        folder.join(number.unwrap_or_default())
     }
 
     /// A folder for an index that is built to be measured, empty.
@@ -101,7 +108,7 @@ impl Site {
             fs::remove_dir_all(&folder).map_err(text)?;
         }
         fs::create_dir_all(&folder).map_err(text)?;
-        for file in fs::read_dir(self.folder.join("index")).map_err(text)? {
+        for file in fs::read_dir(self.index_folder()).map_err(text)? {
             let file = file.map_err(text)?;
             fs::copy(file.path(), folder.join(file.file_name())).map_err(text)?;
         }

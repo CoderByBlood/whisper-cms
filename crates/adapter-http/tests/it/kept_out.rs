@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use adapter_http::{IngressRules, Limits};
+use adapter_http::Limits;
 use application::discovery::RobotsFile;
 use application::serving::{Answer, TextFile};
 use domain::configuration::Fingerprint;
@@ -15,7 +15,7 @@ use domain::theme::PageHeader;
 use testkit::fakes::{FakeAnswers, page, site_page};
 use testkit::http::{Connection, Reply};
 
-use crate::support::{Encrypted, Running, limits, rules};
+use crate::support::{Encrypted, Rules, Running, limits, rules};
 
 const TAG: &str = "noindex, nofollow";
 
@@ -26,8 +26,8 @@ fn told(reply: &Reply) -> Vec<&str> {
     headers.map(|(_, value)| value.as_str()).collect()
 }
 
-fn kept_out() -> IngressRules {
-    IngressRules {
+fn kept_out() -> Rules {
+    Rules {
         kept_out: true,
         ..rules()
     }
@@ -111,7 +111,7 @@ fn every_answer_says_it_whatever_its_status() {
 
 #[test]
 fn who_asks_too_often_or_for_too_much_is_told_it_as_well() {
-    let once = IngressRules {
+    let once = Rules {
         rate_limit: RateLimit::new(1, Some(1)).ok(),
         trusted_proxies: TrustedProxies::new(Vec::new()).unwrap(),
         ..kept_out()

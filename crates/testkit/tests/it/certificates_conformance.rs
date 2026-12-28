@@ -69,6 +69,10 @@ impl CertificateUse for Careless {
         Ok(())
     }
 
+    fn lacks(&self, _: &SiteHosts) -> Option<String> {
+        None
+    }
+
     fn prove(&self, _: Proof) -> Result<(), CertificateError> {
         Err(CertificateError::KeyDoesNotFit)
     }

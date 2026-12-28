@@ -10,7 +10,7 @@ Start with [Using WhisperCMS](guide/usage.md).
 | [Configuration](guide/configuration.md) | The site configuration and the settings of each machine. |
 | [Content](guide/content.md) | Posts, pages, custom content types, fields, and taxonomies. |
 | [Components](guide/components.md) | Components and patterns in the text of posts: using them, offering them in a plugin, and showing them in a theme. |
-| [Live content](guide/live-content.md) | What a running server serves without a restart, and how the host of your repository tells it of new commits. |
+| [Live content](guide/live-content.md) | What a running server takes up without a restart, what it does with a change that fails, and how the host of your repository tells it of new commits. |
 | [HTTPS](guide/https.md) | Certificates, and how the server encrypts. |
 | [Secrets](guide/secrets.md) | The encrypted store for tokens and keys. |
 | [Policy](guide/policy.md) | Identities, roles, and what each may do. |

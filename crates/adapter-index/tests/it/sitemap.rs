@@ -53,7 +53,7 @@ fn part(number: u32) -> SitemapFile {
     clippy::unwrap_used,
     reason = "a test helper: a failure fails the test"
 )]
-fn write(store: &SiteSitemap, number: u32, files: u32) {
+pub fn write(store: &SiteSitemap, number: u32, files: u32) {
     let mut writing = store.write().unwrap();
     for file in 1..=files {
         let text = format!("{number} {}", "x".repeat(50_000));
@@ -67,7 +67,7 @@ fn write(store: &SiteSitemap, number: u32, files: u32) {
     clippy::unwrap_used,
     reason = "a test helper: a failure fails the test"
 )]
-fn whole(store: &SiteSitemap, files: u32) -> Option<u64> {
+pub fn whole(store: &SiteSitemap, files: u32) -> Option<u64> {
     let made = store.made().unwrap()?;
     let number = |file| match store.file(&made.key, Timestamp::MAX, &part(file)).unwrap() {
         Stored::File(found) => {

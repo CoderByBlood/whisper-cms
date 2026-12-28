@@ -3,6 +3,7 @@
 //! It holds nothing that cannot be rebuilt from Git, and a rebuild replaces it in one commit.
 
 mod folder;
+mod folders;
 mod given;
 mod layout;
 mod lists;
@@ -13,6 +14,7 @@ mod sitemap;
 mod store;
 
 pub use folder::IndexFolder;
+pub use folders::SiteIndexes;
 pub use reader::SiteReader;
 pub use rebuild::SiteRebuild;
 pub use sitemap::{SiteSitemap, SiteSitemapWriting};

@@ -3,7 +3,6 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use adapter_http::IngressRules;
 use application::serving::Answer;
 use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRule, CorsRules, Origin, RateLimit, TrustedProxies};
@@ -11,7 +10,7 @@ use domain::media::MediaType;
 use testkit::fakes::{FakeAnswers, page};
 use testkit::http::Reply;
 
-use crate::support::{Encrypted, HOST, Running, limits, rules};
+use crate::support::{Encrypted, HOST, Rules, Running, limits, rules};
 
 const APP: &str = "https://app.example.com";
 const FROM_APP: &str = "Origin: https://app.example.com";
@@ -19,11 +18,11 @@ const FROM_OTHER: &str = "Origin: https://other.example";
 const ASKS: &str = "Access-Control-Request-Method: GET";
 
 /// The rules of a site at `base`: everyone at `everyone`, and one other website at `named`.
-fn sharing(base: &str, everyone: &str, named: &str) -> IngressRules {
+fn sharing(base: &str, everyone: &str, named: &str) -> Rules {
     let base_address = BaseAddress::parse(base).unwrap();
     let path = |text| CorsRule::parse_path(text, &base_address).unwrap();
     let named = CorsRule::named(path(named), vec![Origin::parse(APP).unwrap()]).unwrap();
-    IngressRules {
+    Rules {
         cors: CorsRules::new(vec![CorsRule::everyone(path(everyone)), named]).unwrap(),
         base_address,
         ..rules()
@@ -38,7 +37,7 @@ fn answers() -> FakeAnswers {
         .with_file("/named/a.jpg", b"0123456789", MediaType::UNKNOWN)
 }
 
-fn site(rules: IngressRules) -> Running {
+fn site(rules: Rules) -> Running {
     Running::by(rules, limits(), answers())
 }
 
@@ -197,7 +196,7 @@ fn a_question_in_advance_is_answered_without_the_site() {
 
 #[test]
 fn a_question_in_advance_uses_the_allowance_and_a_refusal_can_be_read() {
-    let site = site(IngressRules {
+    let site = site(Rules {
         rate_limit: Some(RateLimit::new(1, Some(1)).unwrap()),
         trusted_proxies: TrustedProxies::new(Vec::new()).unwrap(),
         ..sharing("https://example.com/", "/open/", "/named/")

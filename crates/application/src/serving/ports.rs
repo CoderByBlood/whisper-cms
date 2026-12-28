@@ -467,6 +467,19 @@ pub trait Answers: Send + Sync + 'static {
         moment: Timestamp,
     ) -> Result<Answer, AnswerError>;
 
+    /// What [`Self::answer`] gives when no plugin proposed anything, only to see whether it is a page: a failure of the
+    /// theme does not count against it, as no visitor asked.
+    ///
+    /// # Errors
+    ///
+    /// [`AnswerError`].
+    fn sample(
+        &self,
+        finding: Finding,
+        asked: impl FnOnce() -> RequestFacts,
+        moment: Timestamp,
+    ) -> Result<Answer, AnswerError>;
+
     /// The commit that all of it is of.
     fn commit(&self) -> &CommitId;
 

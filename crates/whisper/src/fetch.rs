@@ -16,8 +16,10 @@ use application::repository::{
     Fetched, GitError, SecretCredentials, SiteRepositories as _, ahead, fetch,
 };
 use application::telemetry::{Label, Metrics as _, catalogue};
-use domain::configuration::{EnvironmentName, Environments, RepositorySource};
+use domain::configuration::{Environments, RepositorySource};
 use domain::proof::ProofKey;
+
+use crate::instances::Instances;
 
 /// The remote of a site, and what is needed to get something from it.
 pub struct Remote {
@@ -27,10 +29,8 @@ pub struct Remote {
     pub path: PathBuf,
     /// Where the remote is.
     pub source: Option<RepositorySource>,
-    /// Whose branches are fetched.
-    pub environments: Environments,
-    /// Whose token is given to the remote.
-    pub environment: EnvironmentName,
+    /// The present one says whose branches are fetched, and whose token is given to the remote.
+    pub instances: Arc<Instances>,
     /// Where the token is.
     pub store: FileSecretsStore,
     /// What opens that.
@@ -71,13 +71,8 @@ impl Remote {
     }
 
     fn compare(&self) -> Result<(), GitError> {
-        let ahead = self.with(|repository, credentials| {
-            ahead(
-                repository,
-                self.source.as_ref(),
-                &self.environments,
-                credentials,
-            )
+        let ahead = self.with(|repository, environments, credentials| {
+            ahead(repository, self.source.as_ref(), environments, credentials)
         })?;
         for (environment, commit) in &ahead {
             tracing::info!(
@@ -153,29 +148,25 @@ impl Remote {
 
     /// Gets the commits of the remote's branches. No branch of the site moves.
     fn get(&self) -> Result<Fetched, GitError> {
-        self.with(|repository, credentials| {
-            fetch(
-                repository,
-                self.source.as_ref(),
-                &self.environments,
-                credentials,
-            )
+        self.with(|repository, environments, credentials| {
+            fetch(repository, self.source.as_ref(), environments, credentials)
         })
     }
 
     /// Does `work` with the site's repository and what the remote may want to know.
     fn with<T>(
         &self,
-        work: impl FnOnce(&GixRepository, &Credentials<'_>) -> Result<T, GitError>,
+        work: impl FnOnce(&GixRepository, &Environments, &Credentials<'_>) -> Result<T, GitError>,
     ) -> Result<T, GitError> {
         let absent = || GitError::NoRepository {
             path: self.path.clone(),
         };
-        let environment = Ok(self.environment.clone());
+        let site = self.instances.site();
+        let environment = Ok(site.state.environment.clone());
         let credentials =
             SecretCredentials::new(&self.store, &self.keys, &self.metrics, environment);
         { self.repositories.open(&self.path) }
             .and_then(|repository| repository.ok_or_else(absent))
-            .and_then(|repository| work(&repository, &credentials))
+            .and_then(|repository| work(&repository, site.site.environments(), &credentials))
     }
 }

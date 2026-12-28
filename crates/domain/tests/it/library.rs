@@ -572,9 +572,12 @@ fn the_digest_changes_when_an_address_would() {
         "other.photos.example",
         "fetch.photos.example",
     ];
-    let with = |source, variants, plugin| {
-        library([source], variants, [("acme/photocloud", plugin)]).digest()
+    let base = |address| BaseAddress::parse(address).unwrap();
+    let here = base("https://example.com/blog/");
+    let at = |source, variants, plugin, base| {
+        library([source], variants, [("acme/photocloud", plugin)]).digest(base)
     };
+    let with = |source, variants, plugin| at(source, variants, plugin, &here);
     let photos_of = || sound(photos(), &hosts);
     let usual = with(account("regatta"), None, photos_of());
     // Another grant alone changes no address, and neither does another plugin with the same addresses.
@@ -585,7 +588,7 @@ fn the_digest_changes_when_an_address_would() {
     let other = source("photos", "acme/other", &[("account", "regatta")]);
     assert_eq!(
         usual,
-        library([other], None, [("acme/other", photos_of())]).digest()
+        library([other], None, [("acme/other", photos_of())]).digest(&here)
     );
     let fewer = plain(ADDRESS, &["account"]);
     let all = [
@@ -594,10 +597,15 @@ fn the_digest_changes_when_an_address_would() {
         with(account("other"), None, photos_of()),
         with(account("regatta"), None, sound(fewer, &hosts)),
         with(account("regatta"), None, sound(photos(), &HOSTS[..1])),
-        Library::NONE.digest(),
+        Library::NONE.digest(&here),
     ];
     let different: std::collections::BTreeSet<_> = all.iter().collect();
     assert_eq!(different.len(), all.len());
+    // A service that makes variants of the site's own pictures is told where they are; no other source is.
+    let there = base("https://example.org/blog/");
+    let moved = |variants| at(account("regatta"), variants, photos_of(), &there);
+    assert_eq!(moved(None), all[0]);
+    assert_ne!(moved(Some("photos")), all[1]);
     // Why a source cannot be used changes nothing.
     let refused = with(account("regatta"), None, MediaPlugin::Refused);
     assert_eq!(

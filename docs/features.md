@@ -472,7 +472,7 @@ that change only content into the running index incrementally, without a restart
 
 ### 40. Blue-green configuration swaps
 
-**Status:** Planned
+**Status:** Implemented — specs/040-blue-green-swaps/
 
 Apply a pulled commit that changes configuration, extensions, or policies by starting a new
 instance on that commit and switching traffic to it once it is ready. If the new instance fails to

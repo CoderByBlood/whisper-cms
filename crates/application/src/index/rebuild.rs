@@ -319,7 +319,7 @@ fn build(
         rebuild.put_item(&item, made)?;
     }
     let stored = put_beside_items(&mut rebuild, &site, &checked.patterns, &kept)?;
-    let build = build_record(commit.clone(), rules, &checked.set, &kept);
+    let build = build_record(commit.clone(), (rules, policy), &checked.set, &kept);
     let (build, _) = rebuild.commit(sum.of_site(&site, formats.markup, build))?;
     Ok(Rebuilt {
         build,
@@ -361,10 +361,20 @@ pub(super) fn number(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
 }
 
-/// The record of an index of `set` and `kept`, at `commit` with `rules`.
+/// The digest of the names that may be authors by `policy`; without one, any may.
+pub(super) fn authors(policy: Option<&PolicySet>) -> Fingerprint {
+    // No name has a star or a line in it.
+    let names = policy.map_or_else(
+        || vec!["*"],
+        |set| set.admins().map(|admin| admin.name().as_str()).collect(),
+    );
+    Fingerprint::of(names.join("\n").as_bytes())
+}
+
+/// The record of an index of `set` and `kept`, at `commit` with `rules` and the authors of `policy`.
 pub(super) fn build_record(
     commit: CommitId,
-    rules: SiteRules<'_>,
+    (rules, policy): (SiteRules<'_>, Option<&PolicySet>),
     set: &ContentSet,
     kept: &Kept,
 ) -> IndexBuild {
@@ -393,7 +403,8 @@ pub(super) fn build_record(
         redirects: rules.redirects.digest(rules.base),
         html: rules.html.digest(),
         components: rules.components.digest(),
-        library: rules.library.digest(),
+        library: rules.library.digest(rules.base),
+        authors: authors(policy),
         from_library: BTreeMap::new(),
         not_shown: UsesNotShown::default(),
         former_page_bases: kept.page_bases.clone(),

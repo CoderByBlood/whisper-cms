@@ -97,7 +97,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Commit Signer Verification** | The server check, before serving a commit, that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. |
 | **Trusted Commit** | The commit the operator names in an instance's settings. It and its history are trusted; every later commit is verified. |
 | **Verified Record** | The instance's own note, inside `.git`, of the last verified commit of each environment branch. |
-| **Blue-Green Swap** | Applying a commit that changes configuration, extensions, or policies by starting a new server instance on it and switching traffic once it is ready. Content-only commits are re-ingested by the running instance instead. |
+| **Blue-Green Swap** | Applying a commit that changes configuration, extensions, or policies by making a second instance of the site in the running server and exchanging it for the present one once it is ready (AD-167). Content-only commits are taken up by the present instance instead. |
 | **Configuration Files** | Human-readable files defining instance behavior and extension state: local instance settings and the site configuration. |
 | **Site Configuration** | `site.toml` at the root of the site repository: the site's title, description, base address, time zone, and environments. Versioned in Git and shared by every instance of the site. |
 | **Site Time Zone** | `site.time_zone`, an IANA name such as `Europe/Paris`: the rules by which dates, which are stored in UTC, are shown as local time (AD-114). |

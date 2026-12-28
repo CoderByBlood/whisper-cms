@@ -9,8 +9,8 @@ use crate::support;
 use std::path::{Path, PathBuf};
 
 use application::repository::{
-    GitError, RemoteCredentials, SecretCredentials, SiteRepository, check_integrity, open_or_clone,
-    pull,
+    GitError, RemoteCredentials, SecretCredentials, SiteRepository, WorkingFiles, check_integrity,
+    open_or_clone, pull,
 };
 use application::secrets::{NewSecret, SecretsError, SiteEnvironments, set_secret};
 use domain::configuration::{
@@ -349,7 +349,15 @@ fn the_integrity_report_is_the_repository_s_for_the_site_s_environments() {
     let site = Site::new();
     let repository = site.cloned();
     let names = &site.names;
-    let check = |trusted| check_integrity(&repository, &names.environments, trusted, &site.metrics);
+    let check = |trusted| {
+        check_integrity(
+            &repository,
+            &names.environments,
+            trusted,
+            WorkingFiles::Read,
+            &site.metrics,
+        )
+    };
     let sound = check(Some(&site.trusted)).unwrap();
     assert_eq!(
         sound.checked_out,

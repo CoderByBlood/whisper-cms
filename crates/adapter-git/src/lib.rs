@@ -27,7 +27,7 @@ use std::time::Duration;
 use application::configuration::{InitializeError, RepositoryInitializer};
 use application::repository::{
     Beginning, BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials,
-    SiteRepositories, SiteRepository, TreeReadError,
+    SiteRepositories, SiteRepository, TreeReadError, WorkingFiles,
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::repository::{
@@ -85,8 +85,7 @@ impl GixRepositories {
     fn opened(&self, path: &Path) -> Result<GixRepository, GitError> {
         gix::open_opts(path, open_options())
             .map(|mut repository| {
-                let objects = &mut repository.objects;
-                objects.set_pack_cache(|| Box::new(Unpacked::default()));
+                keep_unpacked(&mut repository);
                 GixRepository {
                     repository,
                     path: path.to_path_buf(),
@@ -136,6 +135,12 @@ impl GixRepositories {
             ..self
         }
     }
+}
+
+/// Has `repository` keep the objects of packs that it read last.
+fn keep_unpacked(repository: &mut gix::Repository) {
+    let objects = &mut repository.objects;
+    objects.set_pack_cache(|| Box::new(Unpacked::default()));
 }
 
 /// The options every repository is opened with: no system, user, or environment configuration,
@@ -364,8 +369,9 @@ impl SiteRepository for GixRepository {
         &self,
         environments: &Environments,
         trusted: Option<&CommitId>,
+        files: WorkingFiles,
     ) -> Result<IntegrityReport, GitError> {
-        verify::verify(self, environments, trusted)
+        verify::verify(self, environments, trusted, files)
     }
 
     fn list(

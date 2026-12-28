@@ -6,7 +6,7 @@
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
 
-use adapter_http::{IngressRules, Limits, Notices, Server};
+use adapter_http::{Limits, Notices, Server};
 use domain::address::NOTICE_ADDRESS;
 use domain::ingress::RateLimit;
 use domain::notice::{NoticeSecret, NoticeSender};
@@ -17,7 +17,7 @@ use testkit::http::{Connection, Reply};
 
 use crate::ingress::request;
 use crate::rate_limit::direct;
-use crate::support::{Encrypted, OTHER_HOST, Running, limits, rules, same_machine};
+use crate::support::{Encrypted, OTHER_HOST, Rules, Running, limits, rules, same_machine};
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
 const HOST: &str = "Host: example.com";
@@ -30,7 +30,7 @@ fn secret() -> NoticeSecret {
 }
 
 /// A server that takes notices of `sender`, and what it tells of them.
-fn taking(sender: NoticeSender, limits: Limits, rules: IngressRules) -> (Running, Receiver<()>) {
+fn taking(sender: NoticeSender, limits: Limits, rules: Rules) -> (Running, Receiver<()>) {
     let (tell, told) = sync_channel(1);
     let notices = Notices::new(secret().key(sender).unwrap(), tell);
     let server = Server::bind(same_machine());
@@ -246,7 +246,7 @@ fn a_server_that_takes_none_has_nothing_there() {
 
 #[test]
 fn a_notice_is_no_way_around_the_checks() {
-    let one = IngressRules {
+    let one = Rules {
         rate_limit: Some(RateLimit::new(1, Some(1)).unwrap()),
         ..rules()
     };

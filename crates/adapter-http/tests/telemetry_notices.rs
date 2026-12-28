@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
-use adapter_http::{IngressRules, Limits, Listening, Notices, Server};
+use adapter_http::{IngressRules, Instance, Limits, Listening, Notices, Server};
 use domain::address::NOTICE_ADDRESS;
 use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRules, TrustedProxies};
@@ -64,16 +64,23 @@ fn each_notice_is_counted_and_each_reason_of_a_refusal_is_said_once() {
         ..Limits::default()
     };
     let rules = IngressRules {
-        trusted_proxies: TrustedProxies::new(Vec::new()).unwrap(),
         rate_limit: None,
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("https://secret.example/").unwrap(),
+        additional_hosts: Vec::new(),
         kept_out: false,
     };
     let running = std::thread::spawn(move || {
         let phases = Arc::new(FakeRequestPhases::default());
         let answers = Arc::new(FakeAnswers::default());
-        server.run(limits, rules, answers, phases, Timestamp::now, metrics)
+        server
+            .trusting(TrustedProxies::new(Vec::new()).unwrap())
+            .run(
+                limits,
+                Arc::new(Instance::new(answers, phases, rules)),
+                Timestamp::now,
+                metrics,
+            )
     });
     let right = format!("X-Gitlab-Token: {SECRET}\r\nContent-Length: 6\r\n");
     let status =

@@ -111,6 +111,10 @@ key = "tls/privkey.pem"
   Windows this is not checked; give the file to the account that runs the server, and to nobody else.
 - The certificate must cover the host of `site.base_address` and every one of `additional_hosts`, and be
   valid now. It may be signed by an authority of your own.
+- To move the site to another host, first replace the certificate by one for both names, and then change
+  `site.base_address`. While the certificate in use lacks the new host, the change
+  [is not in force](live-content.md#why-is-my-post-not-there). With an automatic certificate, start the server
+  again once DNS leads the new host to it: the start obtains a certificate for it.
 
 Replace the files when the certificate is renewed. The server looks at them every 30 seconds and uses the new
 ones without a restart; nobody's connection is cut. Files that it cannot use change nothing, and the log says

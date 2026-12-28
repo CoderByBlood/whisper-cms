@@ -12,6 +12,15 @@ use domain::secrets::SecretValue;
 
 use super::{GitError, TreeReadError};
 
+/// How closely [`SiteRepository::verify`] looks at the files of the working copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkingFiles {
+    /// It reads each of them.
+    Read,
+    /// As an update does: it reads those that may have changed since an update last read them, by their size and times.
+    AsRecorded,
+}
+
 /// Opens and clones site repositories. Implementations never read the user's or the system's
 /// Git configuration and never run a program the repository configures (FR-016).
 pub trait SiteRepositories {
@@ -255,7 +264,8 @@ pub trait SiteRepository {
 
     /// Checks the branches of `environments`, every object in their histories, and the working
     /// copy, without writing anything (FR-008, FR-009). A branch whose commit is neither in the
-    /// history of `trusted` nor in that of the branch's recorded verified commit is a problem.
+    /// history of `trusted` nor in that of the branch's recorded verified commit is a problem. An
+    /// implementation that has no record of the `files` reads each of them.
     ///
     /// # Errors
     ///
@@ -264,6 +274,7 @@ pub trait SiteRepository {
         &self,
         environments: &Environments,
         trusted: Option<&CommitId>,
+        files: WorkingFiles,
     ) -> Result<IntegrityReport, GitError>;
 
     /// The entries of the directory at `path` in `commit`'s tree, sorted by name.

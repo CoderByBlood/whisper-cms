@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use application::certificates::{
-    AuthorityError, CertificateError, Event, KeepAutomatic, KeepOwn, OpenError, Places, ProofWay,
-    Step,
+    AuthorityError, CertificateError, CertificateUse, Event, KeepAutomatic, KeepOwn, OpenError,
+    Places, ProofWay, Step,
 };
 use application::secrets::{
     NewSecret, SecretsError, SiteEnvironments, TrustedReader, keep_certificate, read_secret,
@@ -94,6 +94,24 @@ fn ones_own_certificate_is_used_and_followed_when_its_files_change() {
     assert_eq!(words(&second), ["in use"]);
     assert_eq!(second.in_use.unwrap().not_after(), day(92));
     assert_eq!(own.shown.in_use().len(), 2);
+}
+
+#[test]
+fn ones_own_certificate_is_followed_for_the_hosts_that_the_site_has_now() {
+    let own = Own::new(&lasting(0, 90, "one"));
+    let mut keep = own.keep();
+    keep.step(day(1));
+    let base = BaseAddress::parse("https://b.test/").unwrap();
+    keep.serve(SiteHosts::new(&base, Vec::new()));
+    // The one in use stays, whatever it is for.
+    assert_eq!(words(&keep.step(day(2))), [""; 0]);
+    // The next must be for the new host, and need not be for the former ones.
+    own.files.replace(&lasting(2, 92, "two"));
+    keep.step(day(3));
+    assert_eq!(words(&keep.step(day(3))), ["not_covered"]);
+    let next = fake_pair(&["b.test"], (day(2), day(92)), "Fake", "three");
+    own.files.replace(&next.unwrap());
+    assert_eq!(words(&keep.step(day(4))), ["in use"]);
 }
 
 #[test]
@@ -616,4 +634,14 @@ fn every_reason_has_its_own_name_and_says_what_is_wrong() {
     kinds.sort_unstable();
     kinds.dedup();
     assert_eq!(kinds.len(), count);
+}
+
+/// Whoever has a reference to what shows certificates learns the same from it.
+#[test]
+fn a_reference_knows_what_a_certificate_lacks() {
+    fn lacking(shown: impl CertificateUse) -> Option<String> {
+        shown.lacks(&hosts())
+    }
+    let shown = FakeCertificateUse::default();
+    assert_eq!(lacking(&shown).as_deref(), Some("a.test"));
 }

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use adapter_http::{IngressRules, Limits, Listening, Server};
+use adapter_http::{IngressRules, Instance, Limits, Listening, Server};
 use application::discovery::RobotsFile;
 use application::serving::{Answer, TextFile};
 use application::telemetry::MetricKind;
@@ -12,7 +12,7 @@ use application::themes::SitePage;
 use domain::configuration::{BaseAddress, Fingerprint};
 use domain::discovery::SitemapFile;
 use domain::feed::FeedFormat;
-use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
+use domain::ingress::{CorsRules, RateLimit};
 use domain::media::MediaType;
 use domain::theme::PageKind;
 use jiff::Timestamp;
@@ -122,10 +122,10 @@ fn answers() -> FakeAnswers {
 )]
 fn rules() -> IngressRules {
     IngressRules {
-        trusted_proxies: TrustedProxies::default(),
         rate_limit: Some(RateLimit::default()),
         cors: CorsRules::default(),
         base_address: BaseAddress::parse("https://example.com/").unwrap(),
+        additional_hosts: Vec::new(),
         kept_out: false,
     }
 }
@@ -180,9 +180,11 @@ fn each_request_is_recorded_without_what_the_visitor_sent() {
     let running = std::thread::spawn(move || {
         server.run(
             Limits::default(),
-            rules(),
-            Arc::new(answers()),
-            Arc::new(FakeRequestPhases::default()),
+            Arc::new(Instance::new(
+                Arc::new(answers()),
+                Arc::new(FakeRequestPhases::default()),
+                rules(),
+            )),
             Timestamp::now,
             metrics,
         )

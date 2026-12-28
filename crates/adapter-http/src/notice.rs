@@ -145,8 +145,8 @@ async fn digest(
 }
 
 /// Answers `asks` with this `body`, a notice that `receiving` takes. The sender does not learn what is fetched, or when.
-pub(crate) async fn answer<A, P, C, M, F, S>(
-    site: &Site<A, P, C, M>,
+pub(crate) async fn answer<I, C, M, F, S>(
+    site: &Site<I, C, M>,
     receiving: &Receiving,
     (asks, body): (Asks, Incoming),
     asking: Option<&Asking>,

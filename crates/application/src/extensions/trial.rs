@@ -738,6 +738,7 @@ where
         instead,
         entries: &before.entries,
         widgets: &before.widgets,
+        uncounted: false,
     };
     let watched = answer_watched(&themes, &view, &wanted, &facts(get), suggested)?;
     let route = watched.route.map_or_default(ToString::to_string);

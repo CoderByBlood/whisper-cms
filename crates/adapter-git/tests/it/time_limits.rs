@@ -53,8 +53,10 @@ fn a_fetch_ends_whatever_the_remote_does() {
         let tracked = std::fs::read_to_string(tracking).unwrap_or_default();
         assert!(!tracked.contains(next.as_str()), "{pace:?}: {tracked}");
 
+        // With the usual patience, as this is to succeed on a slow computer too.
         server.answer(Pace::Whole);
-        let fetched = clone.fetch(&source, &[main()], &credentials);
+        let again = repositories.open(&path).unwrap().unwrap();
+        let fetched = again.fetch(&source, &[main()], &credentials);
         assert_eq!(fetched, Ok(vec![(main(), Some(next.clone()))]));
         let again = repositories.open(&path).unwrap().unwrap();
         assert!(again.holds(&next).unwrap());
@@ -67,7 +69,8 @@ fn asking_a_remote_ends_and_gets_nothing() {
     let (fixture, server, source) = served(None);
     let credentials = FakeCredentials::default();
     let path = fixture.destination("clone");
-    let repositories = trusting(&server).with_patience(SOON, LATER);
+    // With the usual patience, except where the remote is silent: the others are to succeed on a slow computer too.
+    let repositories = trusting(&server);
     let clone = repositories.clone_from(&source, &path, &fixture.start(), &credentials);
     let clone = clone.unwrap();
     let next = fixture.commit(&main(), &[("a.md", b"a")]).unwrap();
@@ -77,6 +80,8 @@ fn asking_a_remote_ends_and_gets_nothing() {
         assert_eq!(heads, Ok(vec![(main(), Some(next.clone()))]));
         assert!(!clone.holds(&next).unwrap());
     }
+    let impatient = repositories.with_patience(SOON, LATER);
+    let clone = impatient.open(&path).unwrap().unwrap();
     server.answer(Pace::Silent);
     let began = Instant::now();
     let error = clone.remote_heads(&source, &[main()], &credentials);

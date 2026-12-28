@@ -858,7 +858,6 @@ fn the_index_lives_beside_the_repository_never_inside_it() -> TestResult {
     assert_eq!(directory.index(), absolute("site").join(INDEX_DIRECTORY));
     assert!(!directory.index().starts_with(directory.repository()));
     assert_eq!(directory.index().parent(), Some(directory.path()));
-    assert_eq!(directory.former_index(), directory.index().join("told"));
     assert_eq!(directory.operations(), absolute("site").join("ops"));
     Ok(())
 }

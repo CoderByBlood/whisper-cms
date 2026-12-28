@@ -518,6 +518,10 @@ pub struct SelfTestArgs {
     /// Fail with this kind of error instead of passing.
     #[arg(long, value_name = "KIND")]
     pub fail: Option<FailKind>,
+
+    /// Also say what a server tells when making a new instance ends by a fault.
+    #[arg(long)]
+    pub swap: bool,
 }
 
 /// The kinds of failure `self-test` can simulate, one per exit status.
@@ -945,6 +949,15 @@ pub struct ServeArgs {
         default_value = "60000"
     )]
     pub minute: NonZero<u32>,
+
+    /// How long making a new instance of the site may take, in milliseconds. For a site it is always 30 minutes.
+    #[arg(
+        long,
+        hide = true,
+        value_name = "MILLISECONDS",
+        default_value = "1800000"
+    )]
+    pub making: NonZero<u32>,
 
     /// How to write the report.
     #[arg(long, value_name = "FORMAT", default_value = "human")]

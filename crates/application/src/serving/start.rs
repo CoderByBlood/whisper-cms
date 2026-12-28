@@ -12,7 +12,8 @@ use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::media::Library;
 use domain::policy::{ExtensionId, PolicyFingerprint};
 use domain::repository::{
-    BranchUpdate, CommitId, EnvironmentHead, IntegrityReport, PullOutcome, UpdateStatus,
+    BranchUpdate, CommitId, EnvironmentHead, IntegrityProblem, IntegrityReport, PullOutcome,
+    UpdateStatus,
 };
 use domain::setting::SETTINGS_DIRECTORY;
 use domain::theme::Route;
@@ -29,7 +30,6 @@ use crate::index::{
     CommitContent, ContentIndex, IndexBuild, IndexStore, RebuildError, UsesNotShown, index_commit,
     update,
 };
-use crate::live::changed_configuration;
 use crate::markup::ContentMarkup;
 use crate::media::{PictureReader, UnusableSource, site_library, unusable};
 use crate::menus::missing_targets;
@@ -38,7 +38,7 @@ use crate::proposals::InsertionMarkup;
 use crate::regions::{self, WhyNotShown};
 use crate::repository::{
     GitError, RemoteCredentials, SignatureVerifier, SiteRepositories, SiteRepository, Verification,
-    check_integrity, environment_head, open_or_clone, pull, verify_environments,
+    WorkingFiles, check_integrity, environment_head, open_or_clone, pull, verify_environments,
 };
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
@@ -80,11 +80,11 @@ pub struct ServedState {
     pub commit: CommitId,
     /// Identifies everything the answers come from.
     pub fingerprint: StateFingerprint,
-    /// What stays the same for as long as the server runs.
+    /// What stays the same for as long as the instance exists.
     pub settled: Settled,
 }
 
-/// The fingerprints of what a server takes up only when it starts.
+/// The fingerprints of what an instance has for as long as it exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settled {
     /// Of the configuration.
@@ -236,6 +236,19 @@ pub enum StartError {
         /// The site's environments, in name order.
         defined: Vec<EnvironmentName>,
     },
+    /// The branch that a new configuration gives the environment has a configuration that gives it another one.
+    #[error(
+        "`site.toml` gives the environment `{environment}` the branch `{branch}`, and the `site.toml` of that branch \
+         gives it the branch `{other}`; let both say the same"
+    )]
+    BranchesDisagree {
+        /// The environment.
+        environment: EnvironmentName,
+        /// The branch that it is to have.
+        branch: BranchName,
+        /// The one that it has by the configuration there.
+        other: BranchName,
+    },
     /// The repository has problems.
     #[error("the repository is not sound")]
     Damaged(IntegrityReport),
@@ -257,9 +270,42 @@ impl StartError {
         match self {
             Self::Git(error) => error.kind(),
             Self::EnvironmentRequired { .. } => "environment_required",
+            Self::BranchesDisagree { .. } => "branches_disagree",
             Self::Damaged(_) => "not_sound",
             Self::Configuration(_) | Self::Policy(_) => "invalid",
             Self::Index(error) => error.kind(),
+        }
+    }
+
+    /// Whether it can work later without another commit: the reason is not in what the commit holds
+    /// (specs/040-blue-green-swaps research R9).
+    #[must_use]
+    pub fn is_passing(&self) -> bool {
+        match self {
+            Self::EnvironmentRequired { .. } | Self::BranchesDisagree { .. } => false,
+            Self::Git(error) | Self::Index(RebuildError::Git(error)) => error.is_passing(),
+            Self::Configuration(invalid)
+            | Self::Policy(invalid)
+            | Self::Index(RebuildError::Invalid(invalid)) => invalid.is_unread(),
+            Self::Damaged(_) | Self::Index(_) => true,
+        }
+    }
+
+    /// Whether a server that starts serves an earlier commit instead: the reason lies in the commit, or it names a branch
+    /// that is not there (specs/040-blue-green-swaps research R13).
+    #[must_use]
+    pub fn leaves_the_earlier(&self) -> bool {
+        !self.is_passing() || matches!(self, Self::Git(GitError::MissingBranch { .. }))
+    }
+
+    /// The problems of files, if they are the reason.
+    #[must_use]
+    pub fn into_problems(self) -> Option<Invalid> {
+        match self {
+            Self::Configuration(invalid)
+            | Self::Policy(invalid)
+            | Self::Index(RebuildError::Invalid(invalid)) => Some(invalid),
+            _ => None,
         }
     }
 }
@@ -385,97 +431,147 @@ where
     let result = span.in_scope(|| {
         let (repository, environments, served) = step_span("repository")
             .in_scope(|| get_repository(ports, settings, credentials, &mut observer))?;
-        observer(StartStep::Repository {
-            environment: &served.environment,
-            branch: &served.branch,
-            commit: &served.commit,
-        });
         let trusted = settings.trusted_commit();
-        step_span("integrity").in_scope(|| {
-            check_integrity(&repository, &environments, trusted, ports.metrics)
-                .map_err(StartError::from)
-                .and_then(sound)
-        })?;
-        observer(StartStep::Integrity);
-        let (site, configuration, policy) = step_span("configuration")
-            .in_scope(|| load_settled(ports, &repository, &served.commit))?;
-        observer(StartStep::Configuration);
-        let of = (&served.environment, &served.commit);
-        let (extensions, library) = step_span("extensions")
-            .in_scope(|| load_extensions(ports, &repository, of, &policy, &site))?;
-        observer(StartStep::Extensions(&extensions));
-        for warning in warnings_of(&extensions) {
-            observer(StartStep::Warning(&warning));
-        }
-        let theme = site.theme();
-        observer(StartStep::Theme {
-            named: theme,
-            extensions: &extensions,
-        });
-        if let Some(warning) = theme.and_then(|theme| warning_of_theme(theme, &extensions)) {
-            observer(StartStep::Warning(&warning));
-        }
-        let active = site.theme().and_then(|theme| extensions.showing(theme));
-        let routes = active.and_then(|one| one.package.manifest().routes.as_ref());
-        let ((index, index_use), hidden, missing, unshown) =
-            step_span("content").in_scope(|| {
-                {
-                    let rules = SiteRules::of(&site)
-                        .with_components(&extensions.components)
-                        .with_library(&library);
-                    open_index(ports, &repository, &served.commit, rules, &policy)
-                }
-                .and_then(|opened| {
-                    let hidden = routes.map_or(Ok(Vec::new()), |routes| {
-                        hidden_routes(routes, &opened.0, &site)
-                    });
-                    let missing = missing_targets(&opened.0, &site);
-                    let offers = |widget: &PluginWidget| extensions.offers(widget);
-                    let unshown =
-                        regions::not_shown(&opened.0, &site, ports.formats.markup, offers);
-                    hidden
-                        .and_then(|hidden| missing.map(|missing| (hidden, missing)))
-                        .and_then(|(hidden, missing)| {
-                            unshown.map(|unshown| (opened, hidden, missing, unshown))
-                        })
-                        .map_err(RebuildError::from)
-                })
-                .map_err(StartError::Index)
-            })?;
-        observer(StartStep::Content {
-            build: index.build(),
-            index: index_use,
-        });
-        let theme = theme.map(|theme| (theme, hidden));
-        let unusable = unusable(&library, &index.build().from_library);
-        let unusable = unusable.into_iter().map(StartWarning::LibraryNotUsable);
-        let warnings = warnings_of_content(missing, unshown, index.build().not_shown, theme);
-        for warning in warnings.into_iter().chain(unusable) {
-            observer(StartStep::Warning(&warning));
-        }
-        let settled = Settled {
-            configuration,
-            policy: policy.fingerprint,
-            extensions: extensions.fingerprint(),
-        };
-        let of = (served.commit.clone(), &index.build().digest);
-        let state = ServedState::new(served.environment, settled, of);
-        Ok(Started {
-            icon: icon_of(
-                (&repository, &served.commit),
-                ports.formats.markup,
-                (&site, &library),
-            ),
-            index,
-            site,
-            policy,
-            extensions,
-            library,
-            state,
-        })
+        let of = (&repository, &environments, trusted, Branches::Settled);
+        start_at(ports, of, served, &mut observer)
     });
     record(&span, result.as_ref().err());
     result
+}
+
+/// Whether the branches of a repository may move while an instance is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Branches {
+    /// Each is at a commit that was verified, or the start fails.
+    Settled,
+    /// A running server follows them. A commit that came after the one that is made is verified by its next look, and until
+    /// then nothing is wrong.
+    Followed,
+}
+
+impl Branches {
+    /// How closely the files of the working copy are looked at. A running server read each at its start, and its updates
+    /// keep a record of them.
+    const fn files(self) -> WorkingFiles {
+        match self {
+            Self::Settled => WorkingFiles::Read,
+            Self::Followed => WorkingFiles::AsRecorded,
+        }
+    }
+}
+
+/// Does what [`start`] does once it is known which commit is `served`, which was verified: every step from the integrity of
+/// the `repository` with the branches of these `environments` on, of which the `observer` is told. For a second instance
+/// beside one that is served (specs/040-blue-green-swaps research R5). The store of `ports` must not be that one's.
+///
+/// # Errors
+///
+/// [`StartError`], of the first step that fails.
+pub fn start_at<Q, R, S, F, E, P, K, W, X, I, M, Y>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
+    (repository, environments, trusted, branches): (&Q, &Environments, Option<&CommitId>, Branches),
+    served: ToServe,
+    mut observer: impl FnMut(StartStep<'_, X::Module, Y::Templates>),
+) -> Result<Ready<I, E, X, Y>, StartError>
+where
+    Q: SiteRepository,
+    S: SignatureVerifier,
+    F: ConfigurationFiles,
+    E: PolicyEngine,
+    P: FrontMatter,
+    K: ContentMarkup + InsertionMarkup + PictureReader,
+    W: ModuleReader,
+    X: Sandbox,
+    I: IndexStore,
+    M: Metrics,
+    Y: TemplateEngine,
+{
+    observer(StartStep::Repository {
+        environment: &served.environment,
+        branch: &served.branch,
+        commit: &served.commit,
+    });
+    step_span("integrity").in_scope(|| {
+        let files = branches.files();
+        check_integrity(repository, environments, trusted, files, ports.metrics)
+            .map_err(StartError::from)
+            .and_then(|report| sound(report, branches))
+    })?;
+    observer(StartStep::Integrity);
+    let (site, configuration, policy) =
+        step_span("configuration").in_scope(|| load_settled(ports, repository, &served.commit))?;
+    observer(StartStep::Configuration);
+    let of = (&served.environment, &served.commit);
+    let (extensions, library) = step_span("extensions")
+        .in_scope(|| load_extensions(ports, repository, of, &policy, &site))?;
+    observer(StartStep::Extensions(&extensions));
+    for warning in warnings_of(&extensions) {
+        observer(StartStep::Warning(&warning));
+    }
+    let theme = site.theme();
+    observer(StartStep::Theme {
+        named: theme,
+        extensions: &extensions,
+    });
+    if let Some(warning) = theme.and_then(|theme| warning_of_theme(theme, &extensions)) {
+        observer(StartStep::Warning(&warning));
+    }
+    let active = site.theme().and_then(|theme| extensions.showing(theme));
+    let routes = active.and_then(|one| one.package.manifest().routes.as_ref());
+    let ((index, index_use), hidden, missing, unshown) = step_span("content").in_scope(|| {
+        {
+            let rules = SiteRules::of(&site)
+                .with_components(&extensions.components)
+                .with_library(&library);
+            open_index(ports, repository, &served.commit, rules, &policy)
+        }
+        .and_then(|opened| {
+            let hidden = routes.map_or(Ok(Vec::new()), |routes| {
+                hidden_routes(routes, &opened.0, &site)
+            });
+            let missing = missing_targets(&opened.0, &site);
+            let offers = |widget: &PluginWidget| extensions.offers(widget);
+            let unshown = regions::not_shown(&opened.0, &site, ports.formats.markup, offers);
+            hidden
+                .and_then(|hidden| missing.map(|missing| (hidden, missing)))
+                .and_then(|(hidden, missing)| {
+                    unshown.map(|unshown| (opened, hidden, missing, unshown))
+                })
+                .map_err(RebuildError::from)
+        })
+        .map_err(StartError::Index)
+    })?;
+    observer(StartStep::Content {
+        build: index.build(),
+        index: index_use,
+    });
+    let theme = theme.map(|theme| (theme, hidden));
+    let unusable = unusable(&library, &index.build().from_library);
+    let unusable = unusable.into_iter().map(StartWarning::LibraryNotUsable);
+    let warnings = warnings_of_content(missing, unshown, index.build().not_shown, theme);
+    for warning in warnings.into_iter().chain(unusable) {
+        observer(StartStep::Warning(&warning));
+    }
+    let settled = Settled {
+        configuration,
+        policy: policy.fingerprint,
+        extensions: extensions.fingerprint(),
+    };
+    let of = (served.commit.clone(), &index.build().digest);
+    let state = ServedState::new(served.environment, settled, of);
+    Ok(Started {
+        icon: icon_of(
+            (repository, &served.commit),
+            ports.formats.markup,
+            (&site, &library),
+        ),
+        index,
+        site,
+        policy,
+        extensions,
+        library,
+        state,
+    })
 }
 
 /// What visitors get of the icon that `site` names, as it is in `commit`, with the sources of `library`.
@@ -504,11 +600,15 @@ fn record(span: &Span, error: Option<&StartError>) {
     span.record("outcome", error.map_or("ready", StartError::kind));
 }
 
-/// The environment to be served, its branch, and that branch's commit.
-struct Served {
-    environment: EnvironmentName,
-    branch: BranchName,
-    commit: CommitId,
+/// What is to be served.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToServe {
+    /// The environment.
+    pub environment: EnvironmentName,
+    /// Its branch.
+    pub branch: BranchName,
+    /// The verified commit.
+    pub commit: CommitId,
 }
 
 /// The repository, cloned if there is none, and otherwise as it is, with every environment's commits verified; the
@@ -518,7 +618,7 @@ fn get_repository<R, S, F, E, P, K, W, X, I, M, Y, C>(
     settings: &InstanceSettings,
     credentials: impl Fn(Option<&Environments>) -> C,
     observer: &mut impl FnMut(StartStep<'_, X::Module, Y::Templates>),
-) -> Result<(R::Repository, Environments, Served), StartError>
+) -> Result<(R::Repository, Environments, ToServe), StartError>
 where
     R: SiteRepositories,
     S: SignatureVerifier,
@@ -600,14 +700,14 @@ fn refused(outcome: PullOutcome) -> Vec<StartWarning> {
 }
 
 /// What `head` serves, if its branch exists.
-fn head_commit(head: EnvironmentHead) -> Result<Served, GitError> {
+fn head_commit(head: EnvironmentHead) -> Result<ToServe, GitError> {
     let EnvironmentHead {
         environment,
         branch,
         commit,
     } = head;
     match commit {
-        Some(commit) => Ok(Served {
+        Some(commit) => Ok(ToServe {
             environment,
             branch,
             commit,
@@ -619,8 +719,14 @@ fn head_commit(head: EnvironmentHead) -> Result<Served, GitError> {
     }
 }
 
-/// Refuses a repository with problems.
-fn sound(report: IntegrityReport) -> Result<(), StartError> {
+/// Refuses a repository with problems, but not because of a commit that a server which follows the `branches` has yet to
+/// verify.
+fn sound(mut report: IntegrityReport, branches: Branches) -> Result<(), StartError> {
+    if branches == Branches::Followed {
+        let is_new =
+            |one: &IntegrityProblem| matches!(one, IntegrityProblem::UnverifiedBranch { .. });
+        report.problems.retain(|problem| !is_new(problem));
+    }
     if report.is_sound() {
         Ok(())
     } else {
@@ -703,21 +809,6 @@ where
     packages.failure().map_or(Ok((installed, library)), Err)
 }
 
-/// Whether `commit` has the configuration of the commit `former`, with which what does not differ in the content was
-/// checked then. One that the repository does not have any more is not like any.
-fn is_configured_alike(
-    repository: &impl SiteRepository,
-    former: &CommitId,
-    commit: &CommitId,
-) -> Result<bool, GitError> {
-    let changed = repository.holds(former).and_then(|holds| {
-        holds
-            .then(|| changed_configuration(repository, former, commit))
-            .transpose()
-    });
-    changed.map(|changed| changed.is_some_and(|changed| changed.is_empty()))
-}
-
 /// The index of `commit` made with `rules`: the one there is, or a new one.
 fn open_index<R, S, F, E, P, K, W, X, I, M, Y>(
     ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
@@ -743,29 +834,21 @@ where
     };
     let (store, metrics) = (ports.store, ports.metrics);
     let content = CommitContent::new(repository, commit.clone());
-    let former = opened
-        .map(|index| {
-            let alike = is_configured_alike(repository, &index.build().commit, commit);
-            alike.map(|alike| alike.then_some(index))
-        })
-        .transpose();
     let (files, formats, policy) = (ports.files, ports.formats, Some(&policy.set));
-    let made = former
-        .map_err(RebuildError::from)
-        .and_then(|former| match former.flatten() {
-            Some(former) => {
-                let served = (store, &former);
-                update(&content, files, formats, served, metrics, rules, policy).map(|updated| {
-                    if updated.rebuilt {
-                        IndexUse::Built
-                    } else {
-                        IndexUse::Updated
-                    }
-                })
-            }
-            None => index_commit(&content, files, formats, store, metrics, rules, policy)
-                .map(|_| IndexUse::Built),
-        });
+    let made = match opened {
+        Some(former) => {
+            let served = (store, &former);
+            update(&content, files, formats, served, metrics, rules, policy).map(|updated| {
+                if updated.rebuilt {
+                    IndexUse::Built
+                } else {
+                    IndexUse::Updated
+                }
+            })
+        }
+        None => index_commit(&content, files, formats, store, metrics, rules, policy)
+            .map(|_| IndexUse::Built),
+    };
     made.and_then(|made| {
         let index = store.open().map_err(RebuildError::from);
         index.map(|index| (index, made))

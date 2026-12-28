@@ -10,6 +10,7 @@ use testkit::http::Reply;
 
 use crate::crawling::{crawled, writings};
 use crate::default_theme::test_site;
+use crate::indexed::present_folder;
 use crate::living::{Way, bring, everything, fresh, git, living, moved, same, taken_up};
 use crate::menu_pages::site_with;
 use crate::plugin_content::{at, serving};
@@ -234,8 +235,7 @@ fn what_is_not_new_costs_nothing() {
     let server = living(&site);
     assert_eq!(server.get("/2026/01/01/one/").status, 200);
     let index = || {
-        let folder = site.work.join("site").join("index");
-        let files = fs::read_dir(folder).unwrap().map(|file| {
+        let files = fs::read_dir(present_folder(&site)).unwrap().map(|file| {
             let file = file.unwrap();
             let changed = file.metadata().unwrap().modified().unwrap();
             (file.file_name(), changed)

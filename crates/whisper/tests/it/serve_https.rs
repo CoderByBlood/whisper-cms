@@ -28,7 +28,7 @@ use crate::terminal::Terminal;
 pub const BASE: &str = "https://example.com/";
 
 /// The settings of a certificate in `site.pem` and `site.key`.
-const OWN: &str = "[server.certificate]\nchain = \"site.pem\"\nkey = \"site.key\"\n";
+pub const OWN: &str = "[server.certificate]\nchain = \"site.pem\"\nkey = \"site.key\"\n";
 
 /// A site at `base`.
 pub fn site_at(base: &str) -> Site {

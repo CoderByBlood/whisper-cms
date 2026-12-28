@@ -159,7 +159,7 @@ fn fifty_visitors_are_answered_in_fifty_milliseconds_while_commits_are_taken_up(
 }
 
 /// The versions that `text` names, as `v` and a number at a time, each once.
-fn versions(text: &str) -> Vec<&str> {
+pub fn versions(text: &str) -> Vec<&str> {
     let mut found: Vec<&str> = text
         .split(|sign: char| !sign.is_ascii_alphanumeric())
         .filter(|word| {
@@ -263,7 +263,7 @@ fn no_answer_of_a_hundred_thousand_mixes_two_commits() {
 }
 
 /// All bytes of the files in `folder`.
-fn size(folder: &Path) -> u64 {
+pub fn size(folder: &Path) -> u64 {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let sizes = entries.map(|entry| {
         let path = entry.path();

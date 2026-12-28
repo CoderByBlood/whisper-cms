@@ -4,6 +4,7 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use crate::indexed::{present, present_folder};
 use crate::site_repository;
 
 use std::fs;
@@ -13,12 +14,14 @@ use adapter_config::{DocumentFrontMatter, TomlFiles};
 use adapter_git::GixRepositories;
 use adapter_index::SiteIndex;
 use adapter_markup::Markdown;
+use adapter_policy::CedarEngine;
 use application::configuration::load_site;
 use application::content::{Formats, SiteRules};
 use application::index::{
     CommitContent, ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexSnapshot, IndexStore,
     IndexedItem, IndexedTerm, StoredContent, index_commit, snapshot, update,
 };
+use application::policy::load_policy;
 use application::repository::{SiteRepositories, SiteRepository};
 use domain::configuration::BranchName;
 use domain::redirect::StoredRedirect;
@@ -177,17 +180,13 @@ fn commit(site: &Site, files: &[(String, Vec<u8>)]) {
     assert_status(&site.pull(&[]), 0);
 }
 
-fn folder(site: &Site) -> PathBuf {
-    site.work.join("site").join("index")
-}
-
 fn rebuild(site: &Site) {
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
 }
 
 /// The snapshot of the site's index, with the file closed again afterwards.
 fn snapshot_of(site: &Site) -> IndexSnapshot {
-    let index = SiteIndex::new(folder(site)).open().unwrap();
+    let index = present(site).open().unwrap();
     snapshot(&index).unwrap()
 }
 
@@ -199,7 +198,7 @@ fn items(
     Vec<(IndexedItem, StoredContent)>,
     Vec<IndexedTerm>,
 ) {
-    let index = SiteIndex::new(folder(site)).open().unwrap();
+    let index = present(site).open().unwrap();
     let taken = snapshot(&index).unwrap();
     let items = taken
         .items
@@ -322,13 +321,14 @@ fn every_starting_state_rebuilds_to_the_same_index() {
     assert_eq!(older.redirects, []);
     let mut redirects = redirects(&expected);
     // From nothing: the folder deleted.
-    fs::remove_dir_all(folder(&site)).unwrap();
+    fs::remove_dir_all(site.work.join("site").join("index")).unwrap();
     rebuild(&site);
     assert_eq!(snapshot_of(&site), expected);
     // Over a damaged file.
-    fs::write(folder(&site).join("meta.json"), b"damaged beyond repair").unwrap();
+    let file = present_folder(&site).join("meta.json");
+    fs::write(file, b"damaged beyond repair").unwrap();
     assert!(matches!(
-        SiteIndex::new(folder(&site)).open(),
+        present(&site).open(),
         Err(IndexError::Damaged { .. })
     ));
     rebuild(&site);
@@ -340,7 +340,7 @@ fn every_starting_state_rebuilds_to_the_same_index() {
         ..build.clone()
     };
     {
-        let index = SiteIndex::new(folder(&site));
+        let index = present(&site);
         let mut rebuild = index.rebuild(&other.types).unwrap();
         for (item, _) in &items {
             rebuild.put(item, None).unwrap();
@@ -401,13 +401,21 @@ fn updated(site: &Site, name: &str) -> (u64, bool) {
         markup: &Markdown,
     };
     let rules = SiteRules::of(&configuration);
-    let index = SiteIndex::new(folder(site));
+    let policy = load_policy(&TomlFiles, &CedarEngine, &metrics, &top).unwrap();
+    let policy = Some(&policy.set);
+    let index = present(site);
     let served = index.open().unwrap();
     let stores = (&index, &served);
-    let updated = update(&content, &TomlFiles, formats, stores, &metrics, rules, None).unwrap();
+    let updated = update(
+        &content, &TomlFiles, formats, stores, &metrics, rules, policy,
+    )
+    .unwrap();
     index.tidy().unwrap();
     let whole = SiteIndex::new(site.work.join(name));
-    index_commit(&content, &TomlFiles, formats, &whole, &metrics, rules, None).unwrap();
+    index_commit(
+        &content, &TomlFiles, formats, &whole, &metrics, rules, policy,
+    )
+    .unwrap();
     let (there, whole) = (index.open().unwrap(), whole.open().unwrap());
     assert_eq!(snapshot(&there).unwrap(), snapshot(&whole).unwrap());
     assert_eq!(there.states().unwrap(), whole.states().unwrap());

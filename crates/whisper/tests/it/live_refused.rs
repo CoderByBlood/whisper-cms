@@ -103,8 +103,12 @@ fn each_sort_of_refusal_is_named_and_undone_and_never_served() {
 
     // The same again is not told again, and what is repaired is served.
     git(&site, &["reset", "--quiet", "--hard", &refusals[0].0]);
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    assert_eq!(head(&site), site.trusted);
+    // The branch is back first, then the files, and last the record of the update is gone.
+    let left =
+        ["content/posts/bad.md", ".git/whisper/checkout"].map(|at| site.repository().join(at));
+    let is_undone = || head(&site) == site.trusted && !left.iter().any(|path| path.exists());
+    let log = server.log_when(|_| is_undone());
+    assert!(is_undone(), "{log}");
     site.git
         .run(&site.origin, &["reset", "--quiet", "--hard", &site.trusted])
         .unwrap();

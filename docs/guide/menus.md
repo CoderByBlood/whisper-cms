@@ -55,7 +55,7 @@ whisper validate
 git commit -S -m "Add a menu" site.toml
 ```
 
-`whisper validate` names each entry that leads to nothing, with its line. Start the server again with `whisper serve`, and the menu is on every page. The entry of the page that a
+`whisper validate` names each entry that leads to nothing, with its line. Commit the change, and soon after `whisper pull` or a push the menu is on every page; a server that does not run yet is started with `whisper serve`. The entry of the page that a
 visitor is on is marked. In another terminal, `whisper menu show` lists what visitors see at this moment:
 
 <!-- menu: shown -->

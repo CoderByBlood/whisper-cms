@@ -234,6 +234,23 @@ impl GitError {
     }
 }
 
+impl GitError {
+    /// Whether it can work later without another commit: the reason is not in what the commit holds.
+    #[must_use]
+    pub const fn is_passing(&self) -> bool {
+        !matches!(
+            self,
+            Self::EnvironmentRequired { .. }
+                | Self::UnknownEnvironment { .. }
+                | Self::NotFound { .. }
+                | Self::NotAFile { .. }
+                | Self::NotADirectory { .. }
+                | Self::TooLarge { .. }
+                | Self::RefusedPath { .. }
+        )
+    }
+}
+
 /// Why reading a commit's tree failed, before the environment is known: the read use cases turn
 /// it into a [`GitError`] that names the environment and the path.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

@@ -25,7 +25,7 @@ pub struct Samples<'a> {
 }
 
 /// Checks that `shown` tells each reason against a certificate, the first that holds, and that nothing is
-/// put in use that cannot be.
+/// put in use that cannot be, and which host the one in use lacks. Nothing may be in use before.
 ///
 /// # Errors
 ///
@@ -43,6 +43,7 @@ pub fn check(shown: &impl CertificateUse, samples: &Samples<'_>) -> Result<(), S
     let covers = facts.is_ok();
     let (begin, end) = facts.map_or((now, now), |f| (f.not_before(), f.not_after()));
     let before = begin.checked_sub(std::time::Duration::from_secs(1));
+    let none = shown.lacks(hosts);
     let early = before.map(|before| shown.check(good, hosts, before));
     verdict(
         "CertificateUse",
@@ -90,6 +91,18 @@ pub fn check(shown: &impl CertificateUse, samples: &Samples<'_>) -> Result<(), S
                     Err(CertificateError::Unreadable { .. })
                 ),
                 "one that cannot be used must not be put in use",
+            ),
+            (
+                none.as_deref() == hosts.names().next(),
+                "while none is in use, the first host must lack one",
+            ),
+            (
+                shown.lacks(hosts).is_none(),
+                "the hosts of the one in use must lack nothing",
+            ),
+            (
+                shown.lacks(others).as_deref() == others.names().next(),
+                "a host that the one in use is not for must be named",
             ),
         ],
     )

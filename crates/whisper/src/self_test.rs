@@ -5,6 +5,7 @@ use domain::Sensitive;
 
 use crate::cli::{FailKind, SelfTestArgs};
 use crate::report::ExitStatus;
+use crate::swap::told_of_a_fault;
 
 /// The outermost error of a simulated failure.
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +78,12 @@ pub fn run(args: &SelfTestArgs) -> Result<(), SelfTestError> {
     tracing::info!(%secret, "self-test info");
     tracing::warn!(%secret, "self-test warn");
     tracing::error!(%secret, "self-test error");
+    if args.swap
+        && let Some(failure) = told_of_a_fault()
+    {
+        let step = failure.step.as_str();
+        tracing::warn!(step, reason = failure.reason, "self-test swap");
+    }
     args.fail.map_or(Ok(()), |kind| {
         let kind = Kind(kind);
         Err(SelfTestError {

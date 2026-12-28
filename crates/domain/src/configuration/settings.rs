@@ -54,13 +54,6 @@ impl SiteDirectory {
         self.0.join(INDEX_DIRECTORY)
     }
 
-    /// The folder of the former state that a server that starts compares with the present one, for its plugins:
-    /// `<site directory>/index/told`. It is derived, and there only for so long.
-    #[must_use]
-    pub fn former_index(&self) -> PathBuf {
-        self.index().join("told")
-    }
-
     /// The folder of what a server has to remember that is not in Git: `<site directory>/ops`. It is authoritative.
     #[must_use]
     pub fn operations(&self) -> PathBuf {

@@ -235,7 +235,7 @@ fn run_file<M: Metrics>(
         library: &offered.library,
         rendered: &MemoryItems::new(RENDERED_BYTES),
         markup: &Markdown,
-        built_in: &crate::serve::PAGES,
+        built_in: &crate::make::PAGES,
         media: &media(&place),
         icon: icon.as_ref(),
         kept_out: false,

@@ -59,7 +59,7 @@ fn identities(admins: Vec<AdminIdentity>) -> application::configuration::Node {
 }
 
 /// Parses the files the tests commit, by their text: `roles`, `signers`, and, for the admins,
-/// `people`, `with cy` (an editor), `without bo`, `bo disabled`, and `cy alone` (cy is the only
+/// `people`, `with cy` (an editor), `without bo`, `bo disabled`, `bo rests` (the same people as in `people`), and `cy alone` (cy is the only
 /// administrator). Anything else is a syntax error.
 pub fn files() -> FakeConfigurationFiles {
     let rule = |index, path: &str, role: &str| {
@@ -89,6 +89,7 @@ pub fn files() -> FakeConfigurationFiles {
         .with_document("with cy", identities(vec![ana(), bo(false), cy("editor")]))
         .with_document("without bo", identities(vec![ana(), old()]))
         .with_document("bo disabled", identities(vec![ana(), bo(true)]))
+        .with_document("bo rests", identities(vec![ana(), bo(true), old()]))
         .with_document("cy alone", identities(vec![cy("administrator")]))
 }
 

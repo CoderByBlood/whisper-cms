@@ -390,6 +390,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 | Ordinary tests, and their time limit | `cargo xtask check` (`tests`), running `cargo-nextest` | XVI |
 | Time bounds | `cargo xtask check` (`timing`): the timing tests in a release build | VII, VIII |
 | Sandbox fuzzing and penetration | The `tests` guardrail: random modules and modules made to break out (`testkit::random_modules`, `testkit::attackers`), run by `adapter-sandbox` on every platform; a million random ones in the `timing` guardrail | IX |
+| A change of configuration never reaches a running instance | The `tests` guardrail: `whisper` (`swap`, `swap_failures`, `random_swaps_timing`) holds every answer of a server against one that is started on the same commit, and against its own answers before a change that fails; `adapter-http` (`instances`) shows that a request has one instance | XI.2 |
 | Performance regressions | `cargo xtask check` (`benchmarks`): instructions counted by Valgrind, against the merge base | VII, VIII |
 | Coverage | `cargo-llvm-cov`: lines, regions, and functions at 100 %, merged across the platform matrix | XVII |
 | No coverage exclusions | `cargo xtask check` (`source-rules`): exclusion attributes and `ignore-filename-regex` | XVII.3 |

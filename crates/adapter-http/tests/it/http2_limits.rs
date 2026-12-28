@@ -10,7 +10,7 @@ use domain::media::MediaType;
 use testkit::fakes::{FakeAnswers, Gate, page};
 use testkit::http2::{Frame, Frames, frame, head, kind};
 
-use crate::support::{Encrypted, HOST, limits, rules};
+use crate::support::{Encrypted, HOST, Rules, limits, rules};
 
 const CANCEL: [u8; 4] = [0, 0, 0, 8];
 
@@ -25,7 +25,7 @@ fn site_with(limits: Limits, answers: FakeAnswers) -> Encrypted {
             .with("/", page("hello"))
             .with_file("/large", &vec![7; 400_000], MediaType::UNKNOWN);
     Encrypted::by(
-        adapter_http::IngressRules {
+        Rules {
             rate_limit: None,
             ..rules()
         },

@@ -6,13 +6,13 @@
 use crate::objects;
 use crate::support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use adapter_git::GixRepository;
-use application::repository::{BranchMove, SiteRepositories, SiteRepository};
+use application::repository::{BranchMove, SiteRepositories, SiteRepository, WorkingFiles};
 use domain::repository::{CommitId, IntegrityProblem, IntegrityReport, ObjectKind, VerifiedRecord};
 use objects::{id, loose, packs, unpack, writable};
 use support::GitFixture;
@@ -35,19 +35,19 @@ fn noise(length: usize) -> Vec<u8> {
 /// A clone of a source with `main` (three files, one in a directory, one large) and `staging`,
 /// both present in the clone. Returns the fixture, the clone's path, and both branches' commits.
 fn cloned() -> (GitFixture, PathBuf, CommitId, CommitId) {
+    let large = noise(256 * 1024);
+    cloned_with(&[
+        ("site.toml", b"title = 1\n"),
+        ("docs/a.md", b"a\n"),
+        ("large.bin", &large),
+    ])
+}
+
+/// The same with these `files` in `main`.
+fn cloned_with(files: &[(&str, &[u8])]) -> (GitFixture, PathBuf, CommitId, CommitId) {
     let fixture = GitFixture::default();
     let names = Names::new().unwrap();
-    let large = noise(256 * 1024);
-    let main = fixture
-        .commit(
-            &names.main,
-            &[
-                ("site.toml", b"title = 1\n"),
-                ("docs/a.md", b"a\n"),
-                ("large.bin", &large),
-            ],
-        )
-        .unwrap();
+    let main = fixture.commit(&names.main, files).unwrap();
     let staging = fixture
         .commit(&names.staging, &[("staging.md", b"s\n")])
         .unwrap();
@@ -87,7 +87,11 @@ fn verify(fixture: &GitFixture, path: &Path) -> IntegrityReport {
     let before = snapshot(path);
     let clone: GixRepository = fixture.repositories.open(path).unwrap().unwrap();
     let report = clone
-        .verify(&Names::new().unwrap().environments, None)
+        .verify(
+            &Names::new().unwrap().environments,
+            None,
+            WorkingFiles::Read,
+        )
         .unwrap();
     assert_eq!(snapshot(path), before, "verifying changed a file");
     report
@@ -291,6 +295,34 @@ fn working_copy_problems_are_reported_together_with_history_problems() {
     );
 }
 
+/// Of so many files, several are looked at at a time, and none is left out.
+#[test]
+fn each_of_many_objects_is_checked() {
+    let names: Vec<_> = (0..1_500).map(|at| format!("many/{at}.md")).collect();
+    let files: Vec<_> = { names.iter() }
+        .map(|name| (name.as_str(), name.as_bytes()))
+        .collect();
+    let (fixture, path, ..) = cloned_with(&files);
+    unpack(&fixture, &path);
+    let of = |report: IntegrityReport| {
+        let problems = report.problems.into_iter();
+        let missing = problems.filter_map(|problem| match problem {
+            IntegrityProblem::MissingObject { object, .. } => Some(object.to_string()),
+            _ => None,
+        });
+        missing.collect::<BTreeSet<_>>()
+    };
+    assert_eq!(of(verify(&fixture, &path)), BTreeSet::new());
+    let gone = { names.iter().step_by(100) }.map(|name| {
+        let id = id(&fixture, &path, &format!("main:{name}"));
+        fs::remove_file(loose(&path, &id)).unwrap();
+        id
+    });
+    let gone: BTreeSet<_> = gone.collect();
+    assert_eq!(gone.len(), 15);
+    assert_eq!(of(verify(&fixture, &path)), gone);
+}
+
 #[test]
 fn a_ref_or_an_index_that_cannot_be_read_fails_the_check() {
     let (fixture, path, _, _) = cloned();
@@ -298,11 +330,19 @@ fn a_ref_or_an_index_that_cannot_be_read_fails_the_check() {
     let staging = path.join(".git/refs/heads/staging");
     fs::write(&staging, "not a ref\n").unwrap();
     let clone: GixRepository = fixture.repositories.open(&path).unwrap().unwrap();
-    assert!(clone.verify(&names.environments, None).is_err());
+    assert!(
+        clone
+            .verify(&names.environments, None, WorkingFiles::Read)
+            .is_err()
+    );
     fs::remove_file(&staging).unwrap();
     fs::write(path.join(".git/index"), "not an index").unwrap();
     let clone: GixRepository = fixture.repositories.open(&path).unwrap().unwrap();
-    assert!(clone.verify(&names.environments, None).is_err());
+    assert!(
+        clone
+            .verify(&names.environments, None, WorkingFiles::Read)
+            .is_err()
+    );
 }
 
 #[test]
@@ -312,7 +352,9 @@ fn a_branch_at_an_unverified_commit_is_reported() {
     let clone: GixRepository = fixture.repositories.open(&path).unwrap().unwrap();
     let unverified = |trusted: Option<&CommitId>| {
         let before = snapshot(&path);
-        let report = clone.verify(&names.environments, trusted).unwrap();
+        let report = clone
+            .verify(&names.environments, trusted, WorkingFiles::Read)
+            .unwrap();
         assert_eq!(snapshot(&path), before, "verifying changed a file");
         report
             .problems

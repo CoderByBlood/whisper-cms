@@ -23,7 +23,7 @@ pub use error::{GitError, TreeReadError};
 pub use judge::{Evidence, judge};
 pub use ports::{
     Beginning, BranchMove, ChangedPath, CommitRecord, RemoteCredentials, SignatureError,
-    SignatureVerifier, SignedContent, SiteRepositories, SiteRepository,
+    SignatureVerifier, SignedContent, SiteRepositories, SiteRepository, WorkingFiles,
 };
 pub use pull::{Adopted, Fetched, adopt, ahead, fetch, pull, verify_branches, verify_environments};
 pub use use_cases::{

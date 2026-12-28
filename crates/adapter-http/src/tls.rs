@@ -11,6 +11,7 @@ use domain::certificate::{CertificateFacts, CertificatePair};
 use domain::serving_way::SiteHosts;
 use jiff::Timestamp;
 use rustls::ServerConfig;
+use rustls::pki_types::CertificateDer;
 
 pub(crate) use handshake::{Handshake, Secured, shake};
 
@@ -26,10 +27,17 @@ enum Waiting {
     },
 }
 
+/// The certificate that visitors are encrypted for with.
+struct InUse {
+    /// The first of its chain.
+    first: CertificateDer<'static>,
+    config: Arc<ServerConfig>,
+}
+
 /// What is shown to those who connect.
 #[derive(Default)]
 struct Shown {
-    in_use: Option<Arc<ServerConfig>>,
+    in_use: Option<InUse>,
     waiting: Option<Waiting>,
 }
 
@@ -64,7 +72,7 @@ impl ServingCertificates {
 
     /// How visitors are encrypted for.
     fn in_use(&self) -> Option<Arc<ServerConfig>> {
-        self.read(|shown| shown.in_use.clone())
+        self.read(|shown| { shown.in_use.as_ref() }.map(|used| Arc::clone(&used.config)))
     }
 
     /// The proof for a handshake with `host`.
@@ -99,8 +107,19 @@ impl CertificateUse for ServingCertificates {
     }
 
     fn put_in_use(&self, pair: &CertificatePair) -> Result<(), CertificateError> {
-        certificate::for_visitors(pair)
-            .map(|config| self.change(|shown| shown.in_use = Some(Arc::new(config))))
+        certificate::for_visitors(pair).map(|(first, config)| {
+            let config = Arc::new(config);
+            self.change(|shown| shown.in_use = Some(InUse { first, config }));
+        })
+    }
+
+    fn lacks(&self, hosts: &SiteHosts) -> Option<String> {
+        self.read(|shown| {
+            let used = shown.in_use.as_ref();
+            let covers =
+                |host: &&str| used.is_some_and(|used| certificate::covers(&used.first, host));
+            hosts.names().find(|host| !covers(host)).map(str::to_owned)
+        })
     }
 
     fn prove(&self, proof: Proof) -> Result<(), CertificateError> {

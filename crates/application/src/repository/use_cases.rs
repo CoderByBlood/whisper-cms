@@ -6,7 +6,9 @@ use domain::configuration::{EnvironmentName, Environments, InstanceSettings, Rep
 use domain::repository::{CommitId, EnvironmentHead, IntegrityReport, RepositoryPath, TreeEntry};
 use tracing::Span;
 
-use super::{GitError, RemoteCredentials, SiteRepositories, SiteRepository, TreeReadError};
+use super::{
+    GitError, RemoteCredentials, SiteRepositories, SiteRepository, TreeReadError, WorkingFiles,
+};
 use crate::telemetry::catalogue::{GIT_DURATION, GIT_OPERATIONS};
 use crate::telemetry::{Label, Metrics};
 
@@ -47,7 +49,7 @@ pub fn open_or_clone<R: SiteRepositories>(
 }
 
 /// Checks the site repository: every environment's branch, every object in their histories, and
-/// the working copy (FR-008, FR-009), and that every branch is at a commit verified on this
+/// the working copy, whose `files` are looked at so closely (FR-008, FR-009), and that every branch is at a commit verified on this
 /// instance or in the history of `trusted`. Writes nothing. Records operation `verify` and its
 /// duration.
 ///
@@ -58,10 +60,11 @@ pub fn check_integrity(
     repository: &impl SiteRepository,
     environments: &Environments,
     trusted: Option<&CommitId>,
+    files: WorkingFiles,
     metrics: &impl Metrics,
 ) -> Result<IntegrityReport, GitError> {
     observe(metrics, "verify", None, Some(Instant::now()), || {
-        repository.verify(environments, trusted)
+        repository.verify(environments, trusted, files)
     })
 }
 

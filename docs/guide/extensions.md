@@ -468,7 +468,7 @@ rules of a time zone. Pages show dates in the site's own time zone. A setting wi
 default, and one without a default has none. A list or a group without entries counts as no value.
 
 Then grant the extension `read-settings` ([capabilities](#capabilities)), run `whisper validate`, and commit.
-A server has the values of the commit that it started with, so a change has an effect at the next start.
+A change has an effect once its commit [comes into force](live-content.md#what-comes-into-force-by-itself), for all of the site at once.
 WhisperCMS never writes these files: they stay as they are when an extension is installed, replaced, or
 removed. When you install another version, the report says which values no longer fit.
 
@@ -3193,13 +3193,18 @@ event, and `length` the length of its data, which `read` gives.
 | 2 | `content.resolved` | The request's address was found to be a post, a page, or an item of a declared type. | `observe-requests` |
 | 3 | `response.answering` | The answer is ready, before it is sent. | `observe-requests` |
 | 4 | `response.sent` | The answer was sent, or the visitor went away. | `observe-requests` |
-| 5 | `system.started` | The server has started, before it listens. | — |
-| 6 | `system.stopping` | The server was told to stop, before it closes. | — |
+| 5 | `system.started` | An instance of the site was made, before a visitor gets it. | — |
+| 6 | `system.stopping` | An instance ends: the server was told to stop, or another instance took its place. | — |
 | 8 | `sitemap.entries` | The sitemap is about to be written, and some of its entries can be left out. | `guide-crawlers` |
 | 9 | `sitemap.additions` | The sitemap is about to be written, and addresses can be added. | `guide-crawlers` |
 | 10 | `content.changed` | Visitors find [other content](#hear-what-changed) than before. | `follow-content` |
 
 A theme can list the two events of the sitemap, and no others. The number 7 is an [event of another plugin](#events-of-plugins), one that `listens` names. Its data has its name.
+
+A change of the site's configuration is served by a [new instance](live-content.md#what-comes-into-force-by-itself) beside the present one. So for a while **a
+plugin can exist twice in one server**, each with a memory of its own, and in two versions. The new one gets `system.started` before its first visitor, and
+perhaps never gets one, if something else of the change fails. The former one gets `system.stopping` after its last request. Do nothing in either that
+must happen only once.
 
 A server that stops gives requests, and the handlers of `response.sent` and `system.stopping`, up to
 30 seconds together. They run side by side, so the last `response.sent` can come after

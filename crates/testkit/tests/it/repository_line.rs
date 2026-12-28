@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use application::repository::{
     Beginning, BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials,
-    SiteRepositories, SiteRepository, TreeReadError,
+    SiteRepositories, SiteRepository, TreeReadError, WorkingFiles,
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::repository::{
@@ -136,8 +136,9 @@ impl SiteRepository for BrokenRepository {
         &self,
         environments: &Environments,
         trusted: Option<&CommitId>,
+        files: WorkingFiles,
     ) -> Result<IntegrityReport, GitError> {
-        self.inner.verify(environments, trusted)
+        self.inner.verify(environments, trusted, files)
     }
     fn list(
         &self,

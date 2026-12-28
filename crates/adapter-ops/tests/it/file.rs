@@ -7,7 +7,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use adapter_ops::FileTold;
-use application::live::{Told, ToldError, ToldStore as _};
+use application::live::{Told, ToldStore as _};
+use application::note::NoteError;
 use tempfile::TempDir;
 use testkit::conformance::told_store::{first, second};
 
@@ -69,11 +70,11 @@ fn a_file_that_is_not_what_was_written_is_told_apart_and_replaced() {
     for text in wrong {
         fs::write(folder.file(), &text).unwrap();
         let read = folder.store().read();
-        assert!(matches!(read, Err(ToldError::Damaged { .. })), "{text}");
+        assert!(matches!(read, Err(NoteError::Damaged { .. })), "{text}");
     }
     fs::write(folder.file(), b"schema = \xff").unwrap();
     let read = folder.store().read();
-    assert!(matches!(read, Err(ToldError::Damaged { .. })), "{read:?}");
+    assert!(matches!(read, Err(NoteError::Damaged { .. })), "{read:?}");
     folder.store().write(&second()).unwrap();
     assert_eq!(folder.store().read(), Ok(Some(second())));
 }
@@ -83,7 +84,7 @@ fn a_file_of_a_newer_version_is_told_apart() {
     let folder = Folder::new();
     // It can have anything else.
     fs::write(folder.file(), "schema = 2\nservers = []\n").unwrap();
-    let newer = ToldError::Newer { found: 2, known: 1 };
+    let newer = NoteError::Newer { found: 2, known: 1 };
     assert_eq!(folder.store().read(), Err(newer));
 }
 
@@ -107,7 +108,7 @@ fn what_cannot_be_written_leaves_the_note_before() {
     // Nothing can be written there, as on a full disk.
     fs::create_dir(folder.unfinished()).unwrap();
     let written = folder.store().write(&second());
-    assert!(matches!(written, Err(ToldError::Unusable { .. })));
+    assert!(matches!(written, Err(NoteError::Unusable { .. })));
     assert_eq!(folder.store().read(), Ok(Some(first())));
 }
 
@@ -116,7 +117,7 @@ fn what_cannot_be_read_is_no_missing_note() {
     let folder = tempfile::tempdir().unwrap();
     fs::create_dir(folder.path().join("told.toml")).unwrap();
     let read = FileTold::new(folder.path()).read();
-    assert!(matches!(read, Err(ToldError::Unusable { .. })), "{read:?}");
+    assert!(matches!(read, Err(NoteError::Unusable { .. })), "{read:?}");
 }
 
 #[cfg(unix)]

@@ -6,10 +6,11 @@ use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use std::sync::Arc;
 use std::time::Duration;
 
-use application::extensions::RequestPhases;
-use application::serving::{Answers as _, Current};
+use application::extensions::RequestPhases as _;
+use application::serving::{Answers as _, Current as _};
 use application::telemetry::Metrics;
-use domain::serving_way::{LoopbackAddress, SiteHosts};
+use domain::ingress::TrustedProxies;
+use domain::serving_way::LoopbackAddress;
 use jiff::Timestamp;
 use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Runtime};
@@ -19,7 +20,8 @@ use tokio::time::sleep;
 
 use crate::connection;
 use crate::endpoint::{self, Endpoints};
-use crate::ingress::{Ingress, IngressRules};
+use crate::ingress::Ingress;
+use crate::instance::Instances;
 use crate::notice::{Notices, Receiving};
 use crate::page::Room;
 use crate::respond::{self, Site, Visit, connection_refused};
@@ -187,8 +189,6 @@ pub enum Listening {
         listen: SocketAddr,
         /// Where plain HTTP is answered with the way to the site, if anywhere.
         http: Option<SocketAddr>,
-        /// The only hosts that are served.
-        hosts: SiteHosts,
         /// What visitors are encrypted for with.
         certificates: ServingCertificates,
     },
@@ -202,10 +202,7 @@ pub(crate) enum Port {
     /// Serves the site in plain HTTP to this machine, and to trusted `proxies` if they may.
     Plain { proxies: bool },
     /// Serves the site over HTTPS.
-    Encrypted {
-        hosts: SiteHosts,
-        certificates: ServingCertificates,
-    },
+    Encrypted { certificates: ServingCertificates },
     /// Sends everyone to the site, and proves to an authority who this is.
     Redirect { certificates: ServingCertificates },
 }
@@ -220,6 +217,7 @@ pub struct Server {
     signals: Signals,
     stopper: Stopper,
     notices: Option<Notices>,
+    trusted_proxies: TrustedProxies,
 }
 
 /// What listening on `address` gave.
@@ -250,17 +248,13 @@ impl Server {
             Listening::Encrypted {
                 listen,
                 http,
-                hosts,
                 certificates,
             } => {
                 let redirect = http.map(|http| {
                     let certificates = certificates.clone();
                     (http, Port::Redirect { certificates })
                 });
-                let site = Port::Encrypted {
-                    hosts,
-                    certificates,
-                };
+                let site = Port::Encrypted { certificates };
                 (
                     listen,
                     [(listen, site)].into_iter().chain(redirect).collect(),
@@ -319,6 +313,7 @@ impl Server {
                     signals,
                     stopper: Stopper(watch::Sender::new(0)),
                     notices: None,
+                    trusted_proxies: TrustedProxies::default(),
                 })
             })
     }
@@ -344,40 +339,37 @@ impl Server {
         }
     }
 
+    /// Takes the word of `proxies` about the visitor, instead of that of this machine only.
+    #[must_use]
+    pub fn trusting(self, proxies: TrustedProxies) -> Self {
+        Self {
+            trusted_proxies: proxies,
+            ..self
+        }
+    }
+
     /// Stops the server while it runs.
     #[must_use]
     pub fn stopper(&self) -> Stopper {
         self.stopper.clone()
     }
 
-    /// Answers requests from the site that `answers` has when each comes, until the server is asked to stop and has
-    /// finished those in progress, within `limits`. It is asked only for requests that pass the checks of
-    /// the ingress controller, which goes by `rules`, and not for the server's health; `clock` is
-    /// read once for each of those.
-    pub fn run<A, P, C, M>(
-        self,
-        limits: Limits,
-        rules: IngressRules,
-        answers: A,
-        phases: Arc<P>,
-        clock: C,
-        metrics: M,
-    ) -> Stopped
+    /// Answers each request from the one of `instances` that is present when it comes, until the server is asked to stop and
+    /// has finished those in progress, within `limits`. Its site is asked only for requests that pass the checks of the
+    /// ingress controller, which goes by its rules, and not for the server's health; `clock` is read once for each of those.
+    pub fn run<I, C, M>(self, limits: Limits, instances: I, clock: C, metrics: M) -> Stopped
     where
-        A: Current,
-        P: RequestPhases,
+        I: Instances,
         C: Fn() -> Timestamp + Send + Sync + 'static,
         M: Metrics + Send + Sync + 'static,
     {
         let asked = Asked(self.stopper.0.subscribe());
-        let ingress = Ingress::new(rules, &limits);
-        if let Some(forgetting) = ingress.forgetting() {
-            self.runtime.spawn(forgetting.every(limits.forgetting));
-        }
+        let ingress = Ingress::new(self.trusted_proxies, &limits);
+        let forgetting = ingress.forgetting();
+        self.runtime.spawn(forgetting.every(limits.forgetting));
         let room = Room::new(limits.page_bytes);
         let site = Site::new(
-            answers,
-            phases,
+            instances,
             clock,
             metrics,
             asked.clone(),
@@ -418,15 +410,14 @@ fn addresses(listeners: &[(TcpListener, Port)]) -> io::Result<(SocketAddr, Optio
 /// Serves each connection in its own task until the server is `asked` to stop, then tells the
 /// phases of requests that it closes, and waits for them, the connections still open, and the
 /// requests that are not yet finalized. Gives how many connections it stopped waiting for.
-async fn accept<A, P, C, M>(
+async fn accept<I, C, M>(
     listeners: Vec<(TcpListener, Port)>,
     limits: Limits,
-    site: Arc<Site<A, P, C, M>>,
+    site: Arc<Site<I, C, M>>,
     mut asked: Asked,
 ) -> usize
 where
-    A: Current,
-    P: RequestPhases,
+    I: Instances,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
@@ -451,9 +442,13 @@ where
         // From then on the system refuses new connections.
         let _ = port.await;
     }
-    let (phases, now) = (Arc::clone(&site.phases), site.answers.now());
-    let moment = (site.clock)();
-    let closing = spawn_blocking(move || phases.closing(now.commit(), &now.reading(None, moment)));
+    let (instance, moment) = (site.instances.last(), (site.clock)());
+    let closing = spawn_blocking(move || {
+        let now = instance.answers.now();
+        instance
+            .phases
+            .closing(now.commit(), &now.reading(None, moment));
+    });
     let finished = async {
         let _ = open.acquire_many(u32::from(limits.connections)).await;
         // No connection is left that could bring another request.
@@ -470,16 +465,15 @@ where
 }
 
 /// Serves the connections that come to one `port`, until the server is `asked` to stop.
-async fn accept_on<A, P, C, M>(
+async fn accept_on<I, C, M>(
     listener: TcpListener,
     port: Arc<Port>,
     limits: Limits,
-    site: Arc<Site<A, P, C, M>>,
+    site: Arc<Site<I, C, M>>,
     open: Arc<Semaphore>,
     mut asked: Asked,
 ) where
-    A: Current,
-    P: RequestPhases,
+    I: Instances,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {

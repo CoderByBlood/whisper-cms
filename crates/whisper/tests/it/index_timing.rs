@@ -14,6 +14,7 @@
     reason = "test helpers: a failure fails the test"
 )]
 
+use crate::indexed::present;
 use crate::site_repository;
 
 use std::fmt::Write as _;
@@ -229,9 +230,7 @@ fn taxonomies_are_quick(plain: &Site, bound: Duration) {
         with[0] <= without[0] * LONGER,
         "rebuilding with taxonomies took {with:?} s, against {without:?} s without"
     );
-    let index = SiteIndex::new(site.work.join("site").join("index"))
-        .open()
-        .unwrap();
+    let index = present(&site).open().unwrap();
     let moment = "2026-12-31T00:00:00Z".parse().unwrap();
     let visitors = Visitors::new(&index, moment);
     // The largest archive, a whole chain, and the smallest, the end of one.
@@ -277,9 +276,7 @@ fn ten_thousand_posts_are_rebuilt_and_looked_up_within_the_bounds() {
         seconds < f64::from(60 * SLACK),
         "rebuilding {POSTS} posts took {seconds} s"
     );
-    let index = SiteIndex::new(site.work.join("site").join("index"))
-        .open()
-        .unwrap();
+    let index = present(&site).open().unwrap();
     let bound = Duration::from_millis(10) * SLACK;
     for at in (0..POSTS).step_by(POSTS / LOOKUPS) {
         let path = ContentPath::new(&format!("{}/p{at}", at % 100)).unwrap();
@@ -480,9 +477,7 @@ fn timed_queries() -> Vec<FieldQuery> {
 /// The first 20 visible items of each declared type, one item's fields, and each of
 /// [`timed_queries`] are answered within `bound`.
 fn custom_types_are_quick(site: &Site, bound: Duration) {
-    let index = SiteIndex::new(site.work.join("site").join("index"))
-        .open()
-        .unwrap();
+    let index = present(site).open().unwrap();
     let moment = "2026-12-31T00:00:00Z".parse().unwrap();
     let visitors = Visitors::new(&index, moment);
     for (slug, hierarchical) in TYPES {
@@ -753,7 +748,7 @@ fn ten_thousand_items_resolve_within_the_bound_and_their_addresses_add_little_to
     assert_eq!(report["terms"].as_u64(), Some(500));
     assert!(report["addresses"].as_u64().unwrap() > 8_000, "{report}");
     let full = report["seconds"].as_f64().unwrap();
-    let store = SiteIndex::new(site.work.join("site").join("index"));
+    let store = present(&site);
     addresses_are_quick(&store, Duration::from_millis(10) * SLACK);
     // What the rebuild stored, without addresses, written again with and without them.
     let index = store.open().unwrap();
@@ -857,7 +852,7 @@ fn a_site_with_a_thousand_commits_is_rebuilt_and_its_redirects_answer_within_the
         seconds < 60.0 * f64::from(SLACK),
         "the rebuild took {seconds} s"
     );
-    let index = SiteIndex::new(site.work.join("site").join("index"));
+    let index = present(&site);
     let index = index.open().unwrap();
     let base = domain::configuration::BaseAddress::parse("http://localhost:8080/").unwrap();
     let visitors = Visitors::new(&index, "2026-12-31T12:00:00Z".parse().unwrap());
@@ -940,9 +935,7 @@ fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
         seconds < f64::from(60 * SLACK),
         "rebuilding {POSTS} posts with links took {seconds} s"
     );
-    let index = SiteIndex::new(site.work.join("site").join("index"))
-        .open()
-        .unwrap();
+    let index = present(&site).open().unwrap();
     let visitors = Visitors::new(&index, "2026-12-31T00:00:00Z".parse().unwrap());
     let build = index.build();
     let base = testkit::content::sample_base();

@@ -5,14 +5,14 @@
 
 use std::time::Duration;
 
-use adapter_http::{IngressRules, Limits};
+use adapter_http::Limits;
 use testkit::fakes::{Driven, Gate};
 use testkit::http::{Connection, Reply};
 
 use crate::endpoints::{PLACE, phases, served};
 use crate::ingress::request;
 use crate::rate_limit::direct;
-use crate::support::{Encrypted, Running, limits, rules};
+use crate::support::{Encrypted, Rules, Running, limits, rules};
 
 const MOST: usize = 1 << 20;
 
@@ -321,7 +321,7 @@ fn callers_who_are_not_known_share_the_room_of_all() {
 /// Research R5: a connection of HTTP/2 may send what its requests announce, however many there are.
 #[test]
 fn many_large_messages_arrive_over_one_connection_of_http2() {
-    let unlimited = IngressRules {
+    let unlimited = Rules {
         rate_limit: None,
         ..rules()
     };

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use application::repository::{
     BranchMove, GitError, RemoteCredentials, SiteRepositories, SiteRepository, TreeReadError,
+    WorkingFiles,
 };
 use domain::configuration::{BranchName, RemoteAddress, RepositorySource};
 use domain::repository::{
@@ -196,7 +197,9 @@ fn a_handle_without_a_clone_reports_no_repository() {
     assert!(no_repository(missing.unfinished_update().unwrap_err()));
     assert!(no_repository(missing.uncommitted(&[]).unwrap_err()));
     assert!(no_repository(
-        missing.verify(&names.environments, None).unwrap_err()
+        missing
+            .verify(&names.environments, None, WorkingFiles::Read)
+            .unwrap_err()
     ));
     missing.edit("a", Some(b"a"));
     missing.lose(&CommitId::from_bytes([1; 20]));
@@ -348,7 +351,12 @@ fn the_fake_simulates_damage_and_interrupted_updates() {
         .record_verified(&VerifiedRecord::default().with(names.main.clone(), c1.clone()))
         .unwrap();
     let handle = fake.repositories.repository(Path::new("/c"));
-    let problems = || clone.verify(&names.environments, None).unwrap().problems;
+    let problems = || {
+        clone
+            .verify(&names.environments, None, WorkingFiles::Read)
+            .unwrap()
+            .problems
+    };
     let production = names.environments.iter().next().unwrap().0.clone();
     let staging = names.environments.iter().nth(1).unwrap().0.clone();
     let missing_branch = IntegrityProblem::MissingBranch {

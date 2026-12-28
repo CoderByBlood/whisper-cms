@@ -93,7 +93,7 @@ Somebody who is not allowed to change the site pushes a commit, or an author pus
 
 ### User Story 4 - A change of configuration waits, and says so (Priority: P1)
 
-An owner changes the title of the site or installs a plugin. That cannot be applied to a running server. The server goes on as it is, applies nothing of what is new, and says that it must be restarted.
+An owner changes the title of the site or installs a plugin. That cannot be applied to a running server. The server goes on as it is, applies nothing of what is new, and says that it must be restarted. (Changed by feature 40: it makes a second instance on the commit and serves that.)
 
 **Why this priority**: Configuration and content arrive through the same branch, so this happens at every site. Silence would look like a fault, and half of a change could show a site that nobody intended.
 
@@ -189,7 +189,7 @@ An operator wonders why a post is not there yet. The log and the metrics say whi
 - **A refused commit among several**: it and all after it do not count as new, as with `whisper pull` and at a start. The verified ones before it do.
 - **A commit that changes files that are neither content nor configuration**, such as a README: it is taken up, and nothing is made again.
 - **A commit that changes content and configuration together** is a change of configuration as a whole. Half a commit is never served.
-- **An author's name and other data of authors** are in the policy, so a change of them needs a restart. The guide says so.
+- **An author's name and other data of authors** are in the policy, so a change of them needs a restart. The guide says so. (changed by feature 40: it makes a new instance)
 - **A medium that content uses is removed**: checked as when the site is validated, against the whole new state, not only against the changed files.
 - **A changed post with an address that an unchanged one has**: the problem is found although only one of them changed.
 - **A pattern or a term that a thousand posts use** changes: all of them are made anew.
@@ -225,7 +225,7 @@ An operator wonders why a post is not there yet. The log and the metrics say whi
 
 - **FR-009**: Every new commit MUST be verified as `whisper pull` verifies it (feature 08) before anything of it is used, however it came to the repository. A refused commit and all after it MUST NOT be used, and the branch in the server's repository MUST go back to the last verified commit, as at a start.
 - **FR-010**: The server MUST take up the newest verified state as a whole, or nothing. It MUST NOT take up a state in between because the newest one cannot be applied.
-- **FR-011**: If the configuration of that state differs from that of the server's start, the server MUST take up nothing and MUST report that a restart is needed. A change of content alone MUST NOT need one.
+- **FR-011**: If the configuration of that state differs from that of the server's start, the server MUST take up nothing and MUST report that a restart is needed. A change of content alone MUST NOT need one. (changed by feature 40: the server serves it from a second instance by itself, and reports a failure of that; a restart is needed only for settings of the machine, secrets, and a new version)
 - **FR-012**: If the content of that state is invalid by the rules of `whisper validate`, including those between files that did not change, the server MUST take up nothing and MUST report the problems as that command does. The server MUST never go back to an earlier commit by itself.
 - **FR-013**: The configuration, the policy, the extensions, and what they are granted MUST NOT change while the server runs.
 

@@ -700,6 +700,13 @@ impl Invalid {
             .sum()
     }
 
+    /// Whether a file could not be read, which may pass, rather than that something in one is wrong.
+    #[must_use]
+    pub fn is_unread(&self) -> bool {
+        let mut problems = self.files.iter().flat_map(|(_, problems)| problems.iter());
+        problems.any(|problem| problem.code == ProblemCode::Unreadable)
+    }
+
     /// `<subject> is invalid (N problems in M files)`, such as `policy is invalid (1 problem in
     /// 1 file)`, or `are invalid` when the subject names several things. The error's own
     /// message uses the subject `configuration`.

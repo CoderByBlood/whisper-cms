@@ -176,13 +176,24 @@
     },
     "serving": {
       "type": "object",
-      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "mode", "theme", "proxy", "extensions", "notices", "kept_out"],
+      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "mode", "theme", "proxy", "extensions", "notices", "kept_out", "held_back"],
       "additionalProperties": false,
       "properties": {
         "outcome": { "const": "serving" },
         "kept_out": {
           "description": "Why search engines are asked not to list the site (specs/038-sitemaps-discovery): `setting` when `discovery.search_engines` is `false`, `environment` when another environment is the public one. `null` when they may list it.",
           "enum": ["setting", "environment", null]
+        },
+        "held_back": {
+          "description": "The newest commit, if it cannot be served, and the server serves the one that it served last (specs/040-blue-green-swaps contracts/operations.md); otherwise `null`.",
+          "type": ["object", "null"],
+          "required": ["commit", "step", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "commit": { "description": "Its whole id.", "type": "string" },
+            "step": { "description": "What failed.", "enum": ["repository", "configuration", "extensions", "content", "certificate", "pages"] },
+            "reason": { "description": "Why, for a person.", "type": "string" }
+          }
         },
         "way": {
           "description": "How visitors reach the site: in plain HTTP from the same machine only, over HTTPS with a certificate of the operator's own or one that the server obtained, or through a proxy that encrypts.",

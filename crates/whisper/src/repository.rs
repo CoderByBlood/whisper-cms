@@ -13,8 +13,8 @@ use adapter_signing::SshSignatures;
 use application::configuration::{Invalid, load_settings, load_site};
 use application::policy::load_policy_at;
 use application::repository::{
-    GitError, SecretCredentials, SiteRepositories, SiteRepository, Verification, check_integrity,
-    open_or_clone, pull,
+    GitError, SecretCredentials, SiteRepositories, SiteRepository, Verification, WorkingFiles,
+    check_integrity, open_or_clone, pull,
 };
 use application::telemetry::Metrics;
 use domain::configuration::{EnvironmentName, Environments, InstanceSettings, RepositorySource};
@@ -507,6 +507,7 @@ pub fn integrity(args: &IntegrityArgs, metrics: &impl Metrics) -> ExitStatus {
             &repository,
             &environments,
             settings.trusted_commit(),
+            WorkingFiles::Read,
             metrics,
         )
         .map_err(failed)
