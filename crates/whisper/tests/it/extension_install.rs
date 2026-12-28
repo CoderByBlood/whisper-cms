@@ -25,7 +25,7 @@ use testkit::git::{Git, Signer};
 use testkit::packages::Package;
 
 use crate::extensions::{Shop, acme, contents, gallery, publishers};
-use crate::process::command;
+use crate::process::{command, to_be_killed};
 use crate::site_repository::{ONE, Site, assert_status};
 
 const SITE: [&str; 2] = ["--site", "site/repository"];
@@ -377,10 +377,11 @@ fn an_install_that_is_killed_loses_neither_package() {
     };
     let (old, new) = (large("1.0.0"), large("2.0.0"));
     let (first, second) = (shop.offer("old", &old), shop.offer("new", &new));
+    let covered = tempfile::tempdir().unwrap();
     for moment in 0..12 {
         shop.run(&install(&first, &["--replace"]), 0);
         let all = [&["extension"][..], &install(&second, &["--replace"])].concat();
-        let mut child = command(&all, &[])
+        let mut child = to_be_killed(&mut command(&all, &[]), covered.path())
             .current_dir(shop.work())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
