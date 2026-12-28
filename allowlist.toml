@@ -22,3 +22,9 @@ crate = "sdk"
 module = "wasm"
 reason = "A plugin calls the host's functions, which are WebAssembly imports reachable only through FFI (`unsafe extern` and the calls of its functions)"
 plan = "specs/024-extension-sdk/plan.md"
+
+[[unsafe]]
+crate = "whisper"
+module = "memory"
+reason = "On Linux only glibc's own functions, reachable through FFI, make its allocator give freed memory back: a server kept up to four times what it uses"
+plan = "specs/039-live-content-updates/plan.md"

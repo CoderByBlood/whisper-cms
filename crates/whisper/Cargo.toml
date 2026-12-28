@@ -52,5 +52,25 @@ name = "benchmarks"
 path = "tests/benchmarks/main.rs"
 harness = false
 
-[lints]
-workspace = true
+# `memory` is on the unsafe allowlist, and a `forbid` of the workspace cannot be lowered
+# (docs/contributing/engineering-standards.md, *Lints*). Keep the rest equal to `[workspace.lints]`.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "deny"
+warnings = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"

@@ -13,6 +13,7 @@ use application::serving::{Current as _, ReadApart};
 use jiff::Timestamp;
 
 use crate::follow::LiveSite;
+use crate::memory::give_back;
 use crate::serve::Bus;
 
 /// Keeps the sitemap of the present `site` in `store`, with what the extensions of `events` decide, until the process
@@ -49,6 +50,7 @@ pub fn keep((site, events): (LiveSite, &Arc<Bus>), store: SiteSitemap, metrics: 
             while site.is_present(&present) {
                 let of = (index, &present.site);
                 let pause = kept.keep(of, &filters, *key, Timestamp::now(), &wanted);
+                give_back();
                 site.wait(&present, Instant::now() + pause);
             }
         }

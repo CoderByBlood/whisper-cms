@@ -248,3 +248,21 @@ Written after the first runs of CI, 2026-12-28.
 **Rationale**: before a server moves the working copy to a commit, it makes sure that nobody changed a file by hand. It read and hashed all of them for that, also when three of 10,000 changed: on macOS half of the time in which a commit is taken up, on Linux a fifth to a quarter. Times are compared to the nanosecond, which is stricter than Git.
 
 **Alternatives considered**: looking only at the files that the commit changes, as `git pull` does. It is as fast, but a server would no longer report a file that was changed by hand elsewhere, which the spec wants as `whisper pull` does it.
+
+## R20. Memory that is free goes back to the system
+
+Written after the first runs of CI, 2026-12-28.
+
+**Decision**: on Linux with glibc, `whisper` sets the size from which on a block of memory is of its own to 128 KiB (`mallopt`), and asks for what is free to be given back (`malloc_trim`) after a start, an update, a tidying, and a writing of the sitemap. Both are in the module `memory` of `whisper`, which is on the `unsafe` allowlist.
+
+**Rationale**: each update starts new threads of `tantivy`, which take about 14 MB and end. glibc keeps what a thread gave back in one of several parts of the memory, and the next threads use another part, so the server grew while it held nothing more. It begins with the same 128 KiB, but raises that by itself to the size of the largest block that was given back.
+
+| Linux on ARM, 4 processors | Before | After |
+|---|---|---|
+| Idle, with HTTPS, 1,000 posts | about 45 MB | 37.1 to 37.4 MB |
+| After 300 commits | 109 to 149 MB | 36.6 MB |
+| Services that misbehave (feature 28), at most | 128 to 141 MB | 65 MB |
+
+On the machines of CI the idle server took 51,868 KB of the 51,200 KB allowed.
+
+**Alternatives considered**: `GLIBC_TUNABLES`, which ends the growth and needs no code, but does little for an idle server, and whoever runs one would have to know it; a smaller budget for `tantivy`, which changed nothing, as it allots its tables and queues in any case; `mimalloc`, which feature 38 tried and which took more.

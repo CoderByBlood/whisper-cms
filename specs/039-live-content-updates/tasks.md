@@ -28,7 +28,7 @@ description: "Tasks for feature 039: Live content updates"
 - **CI**: no job is added, no time limit raised, and nextest's configuration stays as it is.
 - **Coverage**: 100 % on every platform on its own. The deviation of plan.md, *Complexity Tracking*, is the only one.
 - **Citing rules**: as `data-model.md` `Type.field`, as a research R-number, or as a contract file. The rule lives there and is not repeated here.
-- **No new dependency, `dyn`, or `unsafe`.** An index of an older schema is made anew; no code reads it.
+- **No new dependency or `dyn`**, and no `unsafe` but the module `memory` of `whisper` (plan.md, *Constitution Check* 14). An index of an older schema is made anew; no code reads it.
 - **Never on a request**: no code that answers a request checks, writes, fetches, or waits for a thread that does.
 
 ---

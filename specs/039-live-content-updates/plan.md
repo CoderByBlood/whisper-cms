@@ -76,7 +76,7 @@ The host interface becomes 0.3.16, and the index schema 17.
 | 11 | Deterministic, no global mutable state | XI | Yes: XI.2 allows exactly this, content only. The commit and the configuration give the index and the fingerprint, by whatever way they came. |
 | 12 | Administration local-first | XII | Yes: a notice carries no command but "fetch from your own remote". Everything works without a network. |
 | 13 | Tracing, typed errors, containment | XIII | Yes: spans, metrics, and lines for each step. XIII.3: tries that end and pauses for fetches, a time limit for the question at a start. A stop ends the threads between two steps, and a killed one leaves a whole state. |
-| 14 | New `unsafe` | XIV | None. |
+| 14 | New `unsafe` | XIV | One module, `memory` of `whisper`, with two functions of glibc, approved by the user on 2026-12-28 after the first runs of CI (research R20). They are reachable only through FFI, take no pointer, and are called on Linux with glibc only. |
 | 15 | Pure logic, no panics, documented | XV | Yes: `follow::next`, `changes`, and what an update must write are functions of values. What threads share is behind `Shared`, in adapters. |
 | 16 | Contracts and their tests | XVI | Below. New ports `IndexUpdate` and `ToldStore`, with fakes and suites; five are extended, with theirs. |
 | 17 | 100 % coverage through contracts, no exclusions | XVII | Yes for native Rust. The known deviation covers the SDK and the starters (Complexity Tracking). |

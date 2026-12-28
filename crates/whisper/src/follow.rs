@@ -29,6 +29,7 @@ use domain::policy::PolicySet;
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
+use crate::memory::give_back;
 use crate::serve::{Site, refusal_text};
 use crate::validate::problem_lines;
 
@@ -80,10 +81,14 @@ pub fn follow(site: LiveSite, source: Source, minute: Duration) -> Sender<Fetche
             match turn {
                 Turn::Look => {
                     let changed = follower.look();
+                    if changed {
+                        give_back();
+                    }
                     turns.looked(Instant::now(), changed);
                 }
                 Turn::Tidy => {
                     follower.tidy();
+                    give_back();
                     turns.tidied();
                 }
             }

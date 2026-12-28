@@ -77,6 +77,7 @@ use crate::fetch::{Remote, Told};
 use crate::follow::{LiveSite, Source, follow};
 use crate::instance::{current_directory, overrides, settings_location, variable};
 use crate::library;
+use crate::memory::give_back;
 use crate::outbound::{self, Calling};
 use crate::proxy;
 use crate::rebuild_index::{items, rebuild_status, refuse_invalid};
@@ -959,6 +960,7 @@ fn serve(
     if let Some(told) = told {
         remote.follow(told, minute, brought);
     }
+    give_back();
     let stopped = server.run(
         Limits::default(),
         rules,

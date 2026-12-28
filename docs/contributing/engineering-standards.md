@@ -188,7 +188,7 @@ stay out of extensions' reach (feature 06, FR-016).
 The workspace manifest declares the lint table, and every crate inherits it with
 `[lints] workspace = true`, except a crate with an `[[unsafe]]` allowlist entry: an inherited
 `forbid` cannot be lowered, so such a crate copies the table into its own `[lints]` with
-`unsafe_code = "deny"` and every other lint unchanged (today only `crates/sdk`).
+`unsafe_code = "deny"` and every other lint unchanged (today `crates/sdk` and `crates/whisper`).
 
 | Lint | Level | Rule |
 | ---- | ----- | ---- |

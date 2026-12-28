@@ -178,6 +178,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-163 | The sitemap has an index of its own | A slow filter holds up no new content |
 | AD-164 | Plugins are told of the difference between two states, not of commits | Nothing hidden is named, and nothing piles up |
 | AD-165 | Libraries are built without line tables for development and tests | The caches of CI fit |
+| AD-166 | On Linux the server has glibc give freed memory back | A server that takes up commits for months does not grow |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -2970,3 +2971,18 @@ In the `dev` profile, libraries are built with `debug = false`. Our own crates k
 
 **Consequences:**  
 - In the backtrace of a panic, the lines of libraries have no line number.
+
+## 9.167 AD-166 — On Linux the Server Has glibc Give Freed Memory Back
+**Context:**  
+Each update of the index has threads that take about 14 MB and end. The allocator of glibc keeps that for later threads, in several places, so a server that took up hundreds of commits held up to four times what it uses. Only functions of glibc itself change that.
+
+**Decision (2026-12-28):**  
+The module `memory` of `whisper` calls `mallopt` once at the beginning of the program, so that blocks from 128 KiB on go back at once, and `malloc_trim` after a start, an update, a tidying, and a writing of the sitemap. It is on the `unsafe` allowlist and does nothing on other systems. Specification: `specs/039-live-content-updates/`, research R20.
+
+**Rationale:**  
+- An idle server with HTTPS takes 37 MB instead of 45 MB, and as much after 300 commits.  
+- Neither function takes a pointer or touches what the program holds.  
+- Rejected: `GLIBC_TUNABLES` (does little for an idle server, and whoever runs one would have to set it); another allocator (a dependency in C, and `mimalloc` took more).
+
+**Consequences:**  
+- `whisper` denies `unsafe` where it forbade it, and the allowlist check keeps it to this one module.
