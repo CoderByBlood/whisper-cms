@@ -109,9 +109,12 @@ jobs:
         env:
           QUARTER: ${{ needs.mutants-quarter.outputs.quarter }}
           PART: ${{ matrix.part }}/${{ strategy.job-total }}
-        # A machine that runs out of disk or memory is stopped without a word of why, and its files are lost with
-        # it. So the log says each minute how much there is, and what runs.
+        # A mutant can make a loop endless that collects something. A machine that runs out of memory is stopped
+        # without a word of why, and its results are lost with it. So no program gets more than 3 GB: the test ends,
+        # and has caught the mutant. Four tests run at once, and the machine has 16 GB. The compiler takes 1.6 GB.
+        # The log says each minute how much memory and disk there is, and what runs.
         run: |
+          ulimit -d 3145728
           (while sleep 60; do
             echo "$(date -u +%T) disk: $(df -h --output=used,avail . | tail -1), memory: $(free -m | awk '/^Mem/ {print $3 " MB used, " $7 " MB available"}')"
             ps -eo rss=,comm= --sort=-rss | head -3 | awk '{printf "  %d MB %s\n", $1 / 1024, $2}'
