@@ -164,7 +164,9 @@ fn one_part_of_a_quarter_is_tested_and_leaves_its_results() -> Result<(), String
         // `cargo mutants` counts from 0.
         assert_eq!(after("--shard"), ["2/5"]);
         assert_eq!(after("--file"), mutated_files(&root, quarter)?);
-        let folder = root.join("mutants.out.parts/quarter-2/part-3-of-5");
+        let folder = ["mutants.out.parts", "quarter-2", "part-3-of-5"]
+            .iter()
+            .fold(root.clone(), |folder, name| folder.join(name));
         assert_eq!(after("--output"), [folder.to_string_lossy()]);
         assert!(folder.is_dir());
     }

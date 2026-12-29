@@ -328,11 +328,10 @@ fn without_a_note_nothing_is_told() {
         }
         let server = Serving::start(&site, &["--log", "info"]);
         noted(&site, server.report["commit"].as_str().unwrap());
-        let log = server.log();
+        let log = server.whole_log();
         assert_eq!(changes(&log), [Value::Null; 0], "{text:?}");
         assert_eq!(log.contains(wrong), warning.is_some(), "{log}");
         assert!(warning.is_none_or(|warning| log.contains(warning)), "{log}");
-        server.stop();
     }
 }
 
