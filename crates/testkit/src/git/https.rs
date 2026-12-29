@@ -10,7 +10,7 @@ use std::iter;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -60,6 +60,8 @@ struct Context {
     root: PathBuf,
     expected: Option<String>,
     requests: Mutex<Requests>,
+    /// The fetches that it began to answer.
+    fetches: AtomicUsize,
 }
 
 /// A running server. It stops when dropped.
@@ -90,6 +92,7 @@ impl HttpsServer {
                         root: root.to_path_buf(),
                         expected: token.map(|token| basic(&format!("{TOKEN_USER}:{token}"))),
                         requests: Mutex::new(Requests::default()),
+                        fetches: AtomicUsize::new(0),
                     });
                     let accepting = {
                         let context = Arc::clone(&context);
@@ -125,6 +128,13 @@ impl HttpsServer {
             .pace
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = pace;
+    }
+
+    /// How many requests for what a fetch wants it began to answer so far. A client with little patience may leave
+    /// before that.
+    #[must_use]
+    pub fn fetches(&self) -> usize {
+        self.context.fetches.load(Ordering::SeqCst)
     }
 
     /// How the requests so far were authenticated.
@@ -239,6 +249,7 @@ fn send(
         .body
         .windows(13)
         .any(|part| part == b"command=fetch");
+    (context.fetches).fetch_add(usize::from(fetches), Ordering::SeqCst);
     let pace = *context.pace.lock().unwrap_or_else(PoisonError::into_inner);
     match pace {
         Pace::Silent => {
