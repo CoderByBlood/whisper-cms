@@ -111,7 +111,7 @@ impl<'a, I: ContentIndex> Pass<'a, I> {
     ) -> Result<(), IndexError> {
         let mut item = None;
         if let Some(front) = self.visitors.front()? {
-            let page = self.visitors.item(&front.page)?;
+            let page = self.visitors.described(&front.page)?;
             item = page.map(|page| (page.item.id(), changed(&page)));
             self.placed.push(front.page);
             let build = self.visitors.index().build();
@@ -205,7 +205,7 @@ impl<'a, I: ContentIndex> Pass<'a, I> {
         take: &mut impl FnMut(Section, Found) -> Result<(), IndexError>,
     ) -> Result<(), IndexError> {
         let kind = id.kind();
-        let item = self.visitors.item(id)?;
+        let item = self.visitors.described(id)?;
         let item = item.inspect(|item| self.count_in(item));
         let shown = !self.settings().without_types.contains(&kind) && !self.placed.contains(id);
         let item = item.filter(|_| shown);

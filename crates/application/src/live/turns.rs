@@ -28,6 +28,8 @@ pub struct Turns {
     /// How many changes were taken up since the last tidying, and when the last one was.
     changes: u32,
     changed: Instant,
+    /// How long the last tidying took.
+    took: Duration,
 }
 
 impl Turns {
@@ -37,6 +39,10 @@ impl Turns {
     /// The part of a minute without a change after which there is tidying: 10 seconds.
     const QUIET: u32 = 6;
 
+    /// How many times as long as the last tidying it is quiet before the next: what comes meanwhile has to wait for it,
+    /// and it takes longer the larger the site is.
+    const TIMES: u32 = 4;
+
     /// Begins `now`, with a look each `minute`.
     #[must_use]
     pub const fn new(minute: Duration, now: Instant) -> Self {
@@ -45,6 +51,7 @@ impl Turns {
             looked: now,
             changes: 0,
             changed: now,
+            took: Duration::ZERO,
         }
     }
 
@@ -53,9 +60,14 @@ impl Turns {
     pub fn next(&self) -> (Turn, Instant) {
         match self.changes {
             0 => (Turn::Look, self.looked + self.minute),
-            // A change is never later than the last look, so this is before the next one.
             changes if changes < Self::CHANGES => {
-                (Turn::Tidy, self.changed + self.minute / Self::QUIET)
+                let quiet = (self.minute / Self::QUIET).max(self.took * Self::TIMES);
+                let (tidy, look) = (self.changed + quiet, self.looked + self.minute);
+                if tidy <= look {
+                    (Turn::Tidy, tidy)
+                } else {
+                    (Turn::Look, look)
+                }
             }
             _ => (Turn::Tidy, self.changed),
         }
@@ -70,8 +82,9 @@ impl Turns {
         }
     }
 
-    /// The tidying is done. If it was not possible, the next change leads to another.
-    pub const fn tidied(&mut self) {
+    /// The tidying is done, and `took` this long. If it was not possible, the next change leads to another.
+    pub const fn tidied(&mut self, took: Duration) {
+        self.took = took;
         self.changes = 0;
     }
 }

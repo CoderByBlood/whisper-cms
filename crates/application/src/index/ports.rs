@@ -35,8 +35,8 @@ use super::{FieldQuery, Matches, Search};
 /// what is known of the files among them (specs/037-media-references research R10); version 16 can have the
 /// sitemap beside the content (specs/038-sitemaps-discovery research R1); version 17 keeps the state of each record
 /// and the former addresses, and has no sitemap (specs/039-live-content-updates research R3, R4, R6); version 18 says who could be an author
-/// (specs/040-blue-green-swaps research R4).
-pub const INDEX_SCHEMA_VERSION: u32 = 18;
+/// (specs/040-blue-green-swaps research R4); version 19 also has each item without its body (docs/arc42 AD-160).
+pub const INDEX_SCHEMA_VERSION: u32 = 19;
 
 /// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
 /// moment (specs/030-site-search research R17).
@@ -432,6 +432,14 @@ pub trait ContentIndex {
     ///
     /// [`IndexError::Damaged`].
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError>;
+
+    /// The item with identity `id` as [`get`](Self::get) gives it, but with an empty body. Who reads many items and
+    /// no body asks for this: bodies are most of an index.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn described(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError>;
 
     /// The final HTML of the item `id`, also of one that visitors do not see: whoever shows it asks
     /// for that first. `None` for an item that the index does not have, and for one that was added

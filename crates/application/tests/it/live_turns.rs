@@ -23,7 +23,7 @@ fn it_looks_each_minute_and_tidies_once_nothing_new_came_for_ten_seconds() {
     turns.looked(later, true);
     turns.looked(later + QUIET / 2, false);
     assert_eq!(turns.next(), (Turn::Tidy, later + QUIET));
-    turns.tidied();
+    turns.tidied(QUIET / 10);
     assert_eq!(turns.next(), (Turn::Look, later + QUIET / 2 + MINUTE));
 }
 
@@ -40,6 +40,21 @@ fn it_tidies_after_twenty_changes_however_soon_they_come() {
     now += QUIET / 10;
     turns.looked(now, true);
     assert_eq!(turns.next(), (Turn::Tidy, now));
-    turns.tidied();
+    turns.tidied(QUIET / 10);
     assert_eq!(turns.next(), (Turn::Look, now + MINUTE));
+}
+
+#[test]
+fn it_is_quiet_for_four_times_as_long_as_the_last_tidying_and_looks_meanwhile() {
+    let start = Instant::now();
+    let mut turns = Turns::new(MINUTE, start);
+    turns.looked(start, true);
+    turns.tidied(QUIET);
+    turns.looked(start, true);
+    assert_eq!(turns.next(), (Turn::Tidy, start + QUIET * 4));
+    turns.tidied(QUIET * 2);
+    turns.looked(start, true);
+    assert_eq!(turns.next(), (Turn::Look, start + MINUTE));
+    turns.looked(start + MINUTE, false);
+    assert_eq!(turns.next(), (Turn::Tidy, start + QUIET * 8));
 }

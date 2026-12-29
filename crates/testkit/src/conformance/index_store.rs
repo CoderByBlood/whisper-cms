@@ -317,11 +317,21 @@ fn newest_first(items: &[IndexedItem], kind: ContentKind) -> Vec<ContentId> {
     posts.into_iter().map(|item| item.item.id()).collect()
 }
 
+/// Whether `described` of `index` gives `item` without its body.
+pub(super) fn describes(index: &impl ContentIndex, item: &IndexedItem) -> bool {
+    let described = IndexedItem {
+        body: String::new(),
+        ..item.clone()
+    };
+    index.described(&item.item.id()) == Ok(Some(described))
+}
+
 /// Whether every query of `index` answers as `items` say it should, for every kind.
 fn answers(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
     let every_item = items
         .iter()
-        .all(|item| index.get(&item.item.id()).as_ref() == Ok(&Some(item.clone())));
+        .all(|item| index.get(&item.item.id()).as_ref() == Ok(&Some(item.clone())))
+        && items.iter().all(|item| describes(index, item));
     let slugs = items.iter().all(|item| {
         let slug = &item.item.details().slug;
         let parent = match &item.item {

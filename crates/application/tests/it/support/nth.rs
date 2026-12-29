@@ -102,6 +102,10 @@ impl<I: ContentIndex> ContentIndex for Nth<I> {
         self.read()?.get(id)
     }
 
+    fn described(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        self.read()?.described(id)
+    }
+
     fn content(
         &self,
         id: &domain::content::ContentId,

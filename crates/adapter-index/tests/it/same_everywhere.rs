@@ -19,7 +19,7 @@ use testkit::resolution::generated_site;
 
 /// The checksum of the index of [`site`]. It changes with what an index holds, and then
 /// `INDEX_SCHEMA_VERSION` changes too.
-const EXPECTED: &str = "sha256:26e1bf0047abf9daee5644ed342a16c0fa841aad2d4bcb4bee5bc33e82db0b17";
+const EXPECTED: &str = "sha256:c7c8561f013b16627e8328d4c3dfabd8b722306c24c07810b2301858cb1062ff";
 
 /// The checksum of what 2,000 searches find there. It changes with the words of items, the rules of a
 /// language, and the order of results.

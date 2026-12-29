@@ -279,6 +279,13 @@ impl ContentIndex for PostsForPages {
         self.0.get(&post(id.path().as_str()))
     }
 
+    fn described(
+        &self,
+        id: &ContentId,
+    ) -> Result<Option<IndexedItem>, application::index::IndexError> {
+        self.0.described(&post(id.path().as_str()))
+    }
+
     fn content(
         &self,
         id: &domain::content::ContentId,

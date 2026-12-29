@@ -85,6 +85,8 @@ The number of mistakes in components is kept for each item, so the sum in the bu
 
 This is a named exception to FR-016 (Spec Changes 2).
 
+*Changed on 2026-12-28*: new commits wait while the index is tidied, and that takes longer the larger the site is. So the pause before it is at least four times as long as the last tidying took. For one of up to 2.5 seconds, it stays at 10 seconds; 20 changes still lead to it at once.
+
 ## R6. The sitemap gets an index of its own
 
 **Decision**: The files of the sitemap move from the content index to a second index in `index/sitemap/`, with the same layout, port, and suite. A writing that is under way when content changes is given up between two groups of entries, and starts again for the new content.

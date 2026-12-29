@@ -101,9 +101,10 @@ pub fn follow(instances: Arc<Instances>, source: Source, minute: Duration) -> Se
             let again = again.is_some_and(|again| again <= Instant::now());
             match turn {
                 Turn::Tidy if !again => {
+                    let began = Instant::now();
                     follower.tidy();
                     give_back();
-                    turns.tidied();
+                    turns.tidied(began.elapsed());
                 }
                 _ => {
                     if again {

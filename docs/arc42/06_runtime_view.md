@@ -108,7 +108,7 @@ A server follows its own repository, and visitors notice only the new content. H
 4. **Update.** The changed files and what depends on them are checked and made again, the rules between all items are applied, and the records that differ are written into the index in one commit (AD-160).
 5. **Exchange.** The next request gets the new state. Requests that have begun keep the one that they began with (AD-161). A sitemap that is being written for the former content is given up, and begins again.
 6. **Tell.** The teller compares what visitors found before with what they find now, sends `content.changed` to the plugins that follow the content, and notes up to where it told them (AD-164). It does the same when the moment of a scheduled item comes, and after a start.
-7. **Tidy.** 10 seconds after the last change, or after 20 of them, the index is merged into one piece.
+7. **Tidy.** 10 seconds after the last change, or after 20 of them, the index is merged into one piece. New commits wait meanwhile, so if the last tidying took more than 2.5 seconds, it is quiet for four times as long as that before the next.
 
 **A notice.** If the server is set up for it, the host of the repository sends a message after a push to `/_whisper/repository/notice`. The server checks its proof while it reads it, keeps nothing of it, answers, and wakes the fetcher. A fetch only gets commits; the follower does the rest. After a failure the fetcher tries again after 1, 2, 4, 8, 16, and 32 minutes, and then waits for the next notice. Without a notice it contacts the remote only once, after the start, to say in the log whether there is something new (AD-162).
 

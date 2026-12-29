@@ -114,7 +114,7 @@ impl Served {
         let known: Option<_> = items_of(&states)
             .filter(|id| !read.contains(*id))
             .map(|id| {
-                let item = index.get(id).ok().flatten();
+                let item = index.described(id).ok().flatten();
                 item.map(|item| (id.clone(), item.item))
             })
             .collect();

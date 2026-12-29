@@ -2896,6 +2896,7 @@ A running server must take up new content without a restart (feature 39), within
 
 **Consequences:**  
 - The index has schema version 17. TD-24, TD-25, and TD-29 are paid.  
+- *Since 2026-12-28 (schema version 19)*: each item is also in the index without its body, in records that lie next to each other. An update and the sitemap read all items but no body, and had to unpack all of them.  
 - Each commit compares all items with each other (TD-69).  
 - If more than half of the items must be made again, an update is a rebuild.  
 - After changes the index has more pieces, which a server merges once it is quiet.

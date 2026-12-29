@@ -606,6 +606,15 @@ impl ContentIndex for FakeIndex {
         Ok(self.0.items.get(id).cloned())
     }
 
+    fn described(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        self.get(id).map(|found| {
+            found.map(|item| IndexedItem {
+                body: String::new(),
+                ..item
+            })
+        })
+    }
+
     fn content(&self, id: &ContentId) -> Result<Option<StoredContent>, IndexError> {
         if self.0.unreadable_content.as_ref() == Some(id) {
             return Err(IndexError::Damaged {

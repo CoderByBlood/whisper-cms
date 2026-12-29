@@ -117,6 +117,8 @@ enum Fault {
     NoMissing,
     /// `get` finds nothing.
     Forgets,
+    /// `described` gives the body too.
+    DescribedWithBody,
     /// `children` comes in reverse slug order.
     ChildrenReversed,
     /// `children` has hidden ones at a moment.
@@ -420,6 +422,14 @@ impl ContentIndex for BrokenIndex<'_> {
             Ok(None)
         } else {
             self.current().get(id)
+        }
+    }
+
+    fn described(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        if self.store.fault == Fault::DescribedWithBody {
+            self.current().get(id)
+        } else {
+            self.current().described(id)
         }
     }
 
@@ -882,6 +892,7 @@ fn the_suite_catches_every_broken_rule() {
     for (fault, rule) in [
         (Fault::NoMissing, "open must fail with Missing"),
         (Fault::Forgets, ANSWER_RULE),
+        (Fault::DescribedWithBody, ANSWER_RULE),
         (Fault::ChildrenReversed, ANSWER_RULE),
         (Fault::ChildrenHidden, ANSWER_RULE),
         (

@@ -114,6 +114,8 @@ pub enum Record {
     Build = b'b',
     /// An item and its body, by [`item_key`].
     Item = b'i',
+    /// An item without its body, by [`item_key`].
+    Facts = b'e',
     /// The final HTML of an item, by [`item_key`].
     Content = b'h',
     /// A term, by [`term_key`]: a taxonomy's terms are in path order.
@@ -195,10 +197,11 @@ pub fn term_key(id: &TermId) -> String {
     format!("{}\0{}", id.taxonomy(), id.path())
 }
 
-/// The keys of what is stored for `name`: its record first, and for an item also its final HTML and what it asked for.
+/// The keys of what is stored for `name`: its record first, and for an item also what is known of it without its body,
+/// its final HTML, and what it asked for.
 pub fn named_keys(name: &RecordName) -> Vec<Vec<u8>> {
     match name {
-        RecordName::Item(id) => [Record::Item, Record::Content, Record::Asked]
+        RecordName::Item(id) => [Record::Item, Record::Facts, Record::Content, Record::Asked]
             .map(|record| record_key(record, &item_key(id)))
             .to_vec(),
         RecordName::Pattern(name) => vec![record_key(Record::Pattern, name.as_str().as_bytes())],

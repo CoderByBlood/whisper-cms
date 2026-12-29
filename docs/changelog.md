@@ -443,7 +443,7 @@
   visitors get the new one, and nobody is refused or cut off. If anything fails, the site stays as it is, and the log says why. Settings of the machine, secrets, and a new version of WhisperCMS still need a restart.
 - **A start whose newest commit has a mistake serves the commit that was served last**, and warns. So a server that starts is no proof that the newest commit works: scripts look at `held_back` in the output of `whisper serve --format json`.
 - **Taking a right away always takes effect.** A commit after which the policy no longer allows an extension, or no longer trusts its publisher, is served without that extension, and the log warns. Without its theme, the site has the built-in pages.
-- A change of a title, a menu, a widget, or a limit does not build the index again. The folder `index/` has another layout, and schema version 18: the first start builds it again.
+- A change of a title, a menu, a widget, or a limit does not build the index again. The folder `index/` has another layout, and schema version 19: the first start builds it again.
 - A commit that came while others were being verified could be served without a check of its signer. Now only what was verified is served.
 - **GitHub, GitLab, and Forgejo can tell the server of a push**, so that a change is there within seconds: `from` in `[server.notices]` of the settings of the machine, and the secret `repository.notice`. Without that the server takes no notices.
 - **`whisper serve` does not pull any more.** It clones the repository at its first start, and otherwise serves what is there. Run `whisper pull` before a restart if you want what is new at the remote. The log says after each start whether there is something.

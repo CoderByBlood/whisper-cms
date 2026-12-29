@@ -53,6 +53,16 @@ fn queryable(declared: &ContentType, name: &FieldName) -> Option<(u8, bool)> {
 }
 
 impl SiteReader {
+    /// The item `id` as its record of the sort `record` has it.
+    fn item(&self, record: Record, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        let record = self.lists.record(&record_key(record, &item_key(id)));
+        record.and_then(|record| {
+            record
+                .map(|record| decode_item(&record, &self.build.types))
+                .transpose()
+        })
+    }
+
     /// A reader of `lists`, once its build record is found and of this schema.
     pub(crate) fn new(lists: Lists) -> Result<Self, IndexError> {
         lists
@@ -165,13 +175,11 @@ impl ContentIndex for SiteReader {
     }
 
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
-        self.lists
-            .record(&record_key(Record::Item, &item_key(id)))
-            .and_then(|record| {
-                record
-                    .map(|record| decode_item(&record, &self.build.types))
-                    .transpose()
-            })
+        self.item(Record::Item, id)
+    }
+
+    fn described(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        self.item(Record::Facts, id)
     }
 
     fn content(&self, id: &ContentId) -> Result<Option<StoredContent>, IndexError> {
