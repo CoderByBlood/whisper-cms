@@ -1,5 +1,7 @@
 //! Contract tests of HTTP/2 (specs/019-ingress-controller contracts/http.md, HTTP/2; FR-039, FR-040).
 
+use std::time::{Duration, Instant};
+
 use application::serving::Answer;
 use domain::address::HEALTH_ADDRESS;
 use domain::ingress::{RateLimit, TrustedProxies};
@@ -298,6 +300,10 @@ fn requests_in_progress_finish_when_the_server_stops() {
     for pending in slow {
         assert_eq!(browser.answer(pending).unwrap().status, 200);
     }
-    assert!(idle.ask("GET", "https://example.com/", &[]).is_err());
+    // What is on its way when the server stops is still answered, so only later requests are refused.
+    let began = Instant::now();
+    while idle.ask("GET", "https://example.com/", &[]).is_ok() {
+        assert!(began.elapsed() < Duration::from_secs(10), "still answered");
+    }
     assert_eq!(site.site.stopped().closed, 0);
 }
