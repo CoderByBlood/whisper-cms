@@ -58,10 +58,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the Miri toolchain when allowlist.toml has [[unsafe]] entries
+      - name: Install the Miri toolchain when allowlist.toml has [[unsafe]] entries that Miri can check
         shell: bash
         run: |
-          if grep -q '^\[\[unsafe\]\]' allowlist.toml; then
+          entries=$(grep -c '^\[\[unsafe\]\]' allowlist.toml || true)
+          unchecked=$(grep -c '^no_miri = ' allowlist.toml || true)
+          if [ "$entries" -gt "$unchecked" ]; then
             toolchain=$(sed -n 's/^miri-toolchain = "\(.*\)"/\1/p' Cargo.toml)
             rustup toolchain install "$toolchain" --profile minimal --component miri
           fi
@@ -74,10 +76,14 @@ jobs:
         with:
           path: ~/.cache/whispercms-dev/chromium
           key: chromium-${{ hashFiles('crates/xtask/src/chromium.rs') }}
+      # What is built for phones is the same on every machine, so each target is built on one: those of Android on
+      # Linux, those of iOS on macOS. The local check builds them all.
       - uses: ./.github/actions/check
         with:
-          arguments: --except tests coverage timing benchmarks ${{ runner.os == 'macOS' && 'accessibility' || '' }}
-          cache: guardrails
+          arguments: >-
+            --except tests coverage timing benchmarks
+            ${{ runner.os == 'Linux' && 'mobile-ios' || runner.os == 'macOS' && 'mobile-android accessibility' || 'mobile-android mobile-ios' }}
+          cache: guardrails-2
           save-cache: true
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.chromium.outputs.cache-hit != 'true'

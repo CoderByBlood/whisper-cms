@@ -93,6 +93,9 @@ Decisions for feature 02. Versions were checked on 2026-12-16.
 - **Consequence:** contributors download five additional standard libraries (about 30 MB each) on
   their first build. A future admin-client crate with C code needs the platform SDKs; the feature
   that adds it moves that crate's build to the right runner.
+- **Changed on 2026-12-28:** the guardrail is two, `mobile-android` and `mobile-ios`, and CI builds the Android targets on
+  Linux and the iOS targets on macOS only. Built on every runner, they took 17 of the 43 minutes of the Windows guardrails
+  without a cache. A failure that only a Windows host has is no longer found in CI.
 - **Alternatives considered:** `cargo check` (no code generation, so misses some target errors);
   building on platform-specific runners only (needs SDK setup today for no benefit).
 
@@ -119,7 +122,7 @@ Decisions for feature 02. Versions were checked on 2026-12-16.
   one command, `cargo xtask scheduled <job>`:
   - **audit**, daily at 06:00 UTC: runs the `deny` and `audit` guardrails; their findings are the
     job's findings;
-  - **mutants**, weekly on Monday at 07:00 UTC: runs `cargo mutants --workspace --no-shuffle`;
+  - **mutants**, weekly on Monday at 07:00 UTC: runs `cargo mutants` (see "Changed on 2026-12-28");
     each line of `mutants.out/missed.txt` and `mutants.out/timeout.txt` is a finding. Exit status
     0, 2 (missed), and 3 (timeouts) are results; any other status is a tool failure.
 
@@ -136,6 +139,24 @@ Decisions for feature 02. Versions were checked on 2026-12-16.
   runner, and runnable by a maintainer locally.
 - **Alternatives considered:** shell steps calling `gh` directly (untested, platform-specific);
   third-party "create issue" actions (another dependency to pin and trust).
+- **Changed on 2026-12-28:** the workspace had come to 26,616 mutants, far more than one job's six
+  hours, and the run never got past the tests of the unchanged code: plain `cargo test` also runs the
+  timing tests, all at once. Mutation testing now works like this:
+  - **A quarter each week.** The hash of a file's path decides its quarter, so files stay in theirs as
+    others come and go, and new ones need no list. Testing only what changed in the week would not
+    help: a week can change more than a quarter of the code.
+  - **On ten machines**, each `cargo xtask mutants --quarter <q> --part <n>/10`. A quarter is about 5,000
+    mutants, and one took 13 seconds on average on a developer's Mac; GitHub's machines are slower. The job `mutants` then
+    reads what they all found, and changes no issue unless every part finished.
+  - **An issue for each quarter**, so that a week replaces only the findings of the files it tested. One
+    issue for all could not hold them: GitHub takes 65,536 characters.
+  - **With `cargo nextest`**, as the guardrail `tests`, which leaves the timing tests out. It runs no
+    doctests, so a mutant that only a doctest would catch is listed.
+  - **With the lints as warnings.** They refused many mutants, such as those that no longer use a
+    parameter, and no test was asked about them.
+  - **Without** `testkit` (no part of the product), `whisper` (a mutant takes minutes, as its tests start
+    servers and compile plugins), and the SDK's `wasm` module (compiled for WebAssembly alone). The few
+    functions that are compiled for Windows or macOS alone are tested, and always listed.
 
 ## R8. Required checks
 

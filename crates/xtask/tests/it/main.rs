@@ -2,6 +2,8 @@
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 
 // Shared by the test modules below.
+#[path = "support/fake.rs"]
+mod fake;
 #[path = "support/fixtures.rs"]
 mod fixtures;
 #[path = "support/locked.rs"]
@@ -21,6 +23,7 @@ mod doc_engine;
 mod doc_links;
 mod miri;
 mod mobile;
+mod mutants;
 mod report;
 mod request_path;
 mod required_checks;

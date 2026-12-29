@@ -9,7 +9,7 @@ with administrator rights on the repository for §6, and `cargo-mutants` 27.1.0 
 cargo xtask check
 ```
 
-Expect 12 PASS and `miri` N/A, including `mobile` (five targets built). Then:
+Expect every guardrail to pass and `miri` to be N/A, including `mobile-android` and `mobile-ios` (five targets built). Then:
 
 ```sh
 cargo xtask coverage export --output target/coverage-local.json
@@ -44,11 +44,11 @@ location. Close the pull request and delete the branch.
 
 ```sh
 cargo xtask scheduled audit --dry-run      # "nothing to do" with no advisories
-cargo xtask scheduled mutants --dry-run    # lists surviving mutants, or "nothing to do"
+cargo xtask mutants --quarter 1 --part 1/500   # a sample of a quarter; some minutes
 ```
 
 After merge, start each job from the Actions tab (`Scheduled` → Run workflow) and confirm the
-result; a finding opens one issue labelled `scheduled-audit` or `scheduled-mutants`, and a second
+result; a finding opens one issue labelled `scheduled-audit` or `scheduled-mutants-<quarter>`, and a second
 run updates it.
 
 ## 6. Required checks (FR-008)

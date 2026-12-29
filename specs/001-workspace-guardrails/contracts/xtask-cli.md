@@ -6,7 +6,7 @@ The single local command (FR-012, FR-014). `cargo xtask` is a Cargo alias for
 ## `cargo xtask check [--only <guardrail>... | --except <guardrail>...] [--workspace <path>]`
 
 Runs guardrails in this order: `toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`,
-`timing`, `benchmarks`, `mobile`, `dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`,
+`timing`, `benchmarks`, `mobile-android`, `mobile-ios`, `dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`,
 `miri`, `accessibility` (`benchmarks` since
 2026-12-19, feature 17; `accessibility` since 2026-12-25, feature 32).
 

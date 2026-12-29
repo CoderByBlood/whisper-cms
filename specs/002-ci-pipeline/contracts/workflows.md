@@ -25,7 +25,7 @@ Inputs: `platform`, `runner`, and `parts`, the numbers of the parts as a JSON li
 | Job | Runs on | Steps |
 | --- | ------- | ----- |
 | `tests <part>` — matrix, `fail-fast: false`, timeout 45 min | the platform's runner | `cargo xtask check --only tests --part <part>/<parts>`; `cargo xtask coverage export`; upload artifact `coverage-<platform>-<part>` |
-| `guardrails`, timeout 45 min | the platform's runner | install the Miri toolchain only if `allowlist.toml` has `[[unsafe]]`; `cargo xtask check --except tests coverage timing benchmarks`; on macOS also without `accessibility`, whose Chromium Linux keeps in a build cache (specs/032-default-theme research R14) |
+| `guardrails`, timeout 45 min | the platform's runner | install the Miri toolchain only if `allowlist.toml` has an `[[unsafe]]` entry without `no_miri`; `cargo xtask check --except tests coverage timing benchmarks`, on Linux also without `mobile-ios`, on Windows without `mobile-android` and `mobile-ios`, and on macOS without `mobile-android` and `accessibility`, whose Chromium Linux keeps in a build cache (specs/032-default-theme research R14) |
 | `coverage`, `needs: tests` | `ubuntu-latest` | `cargo xtask coverage merge` of the export of each part, named one by one so that a missing one fails: 100 % on this platform alone |
 
 `.github/actions/check` sets a runner up for the first two and runs the command: the pinned toolchain; rust-cache
@@ -47,10 +47,12 @@ Guarantees: each platform reports its own result (US1 #4); a check failure anywh
 ## `.github/workflows/scheduled.yml` — name `Scheduled`
 
 Triggers: `schedule` (`0 6 * * *` audit; `0 7 * * 1` mutants), `workflow_dispatch` with input
-`job` (`audit` | `mutants` | `both`). Every job: `if: github.repository == 'CoderByBlood/whisper-cms'`,
-`permissions: { contents: read, issues: write }`, `GH_TOKEN: ${{ github.token }}`.
+`job` (`audit` | `mutants` | `both`) and input `quarter` (this week's, or `1` to `4`). Every job: `if: github.repository == 'CoderByBlood/whisper-cms'`,
+`permissions: { contents: read }`; those that keep an issue also `issues: write` and `GH_TOKEN: ${{ github.token }}`.
 
 | Job | Runs on | Command |
 | --- | ------- | ------- |
 | `audit` | `ubuntu-latest` | `cargo xtask scheduled audit --run-url <run URL>` |
-| `mutants`, timeout 360 min | `ubuntu-latest` | install `cargo-mutants@27.1.0`; `cargo xtask scheduled mutants --run-url <run URL>`; upload `mutants.out` |
+| `mutants-quarter` | `ubuntu-latest` | choose the quarter: the input, or the week's number, from 1 to 4 in turn |
+| `mutants <n>`, ten of them, timeout 360 min each | `ubuntu-latest` | install `cargo-mutants@27.1.0` and what the tests need; `cargo xtask mutants --quarter <q> --part <n>/10`; upload `mutants.out.parts` |
+| `mutants`, after all ten succeeded | `ubuntu-latest` | download what they found; `cargo xtask scheduled mutants --quarter <q> --parts 10 --run-url <run URL>`, with `--dry-run` on other branches than `main` |

@@ -8,7 +8,7 @@ documented behavior is binding. Tests in `crates/xtask/tests/` use only these it
 ## Reporting
 
 ```rust
-pub enum GuardrailName { Toolchain, Fmt, Clippy, Tests, Doctests, Coverage, Mobile,
+pub enum GuardrailName { Toolchain, Fmt, Clippy, Tests, Doctests, Coverage, MobileAndroid, MobileIos,
                          DependencyGraph, Allowlist, SourceRules, Deny, Audit, Miri }
 impl GuardrailName { pub const ALL: [Self; 13]; /* run order, as in xtask-cli.md */ }
 ```
@@ -59,14 +59,12 @@ pub fn coverage_merge_command(paths: &[&Path]) -> Result<String, String>; // Err
 ## Scheduled jobs and tracking issues
 
 ```rust
-pub enum ScheduledJob { Audit, Mutants }
-impl ScheduledJob { pub const fn label(self) -> &'static str; pub const fn title(self) -> &'static str; }
-/// Runs the job through `runner` and returns its findings (empty when clean).
-/// Err when a tool fails in a way that is not a finding.
+pub enum ScheduledJob { Audit, Mutants { quarter: Quarter, parts: NonZeroU16 } }
+impl ScheduledJob { pub fn label(self) -> String; pub fn title(self) -> String; }
+/// Runs the audit through `runner`, or reads what each part of the mutation testing left, and returns the
+/// findings (empty when clean). Err when the results of a part are missing.
 pub fn run_scheduled<R: ToolRunner>(job: ScheduledJob, root: &Path, runner: &R)
     -> Result<Vec<Finding>, String>;
-/// Parses cargo-mutants' `missed.txt` / `timeout.txt` lines into findings.
-pub fn mutant_findings(missed: &str, timed_out: &str) -> Vec<Finding>;
 
 pub struct OpenIssue { pub number: u64 }
 pub enum IssueAction { Open { title: String, body: String },
@@ -84,6 +82,21 @@ pub fn describe_action(job: ScheduledJob, action: &IssueAction) -> String;
 /// issue were open and calls no `gh`. Err (exit 1) when there are findings or anything fails.
 pub fn scheduled_command<R: ToolRunner>(job: ScheduledJob, root: &Path, run_url: &str,
                                         dry_run: bool, runner: &R) -> Result<String, String>;
+```
+
+## Mutation testing
+
+```rust
+/// One of four quarters of the source files; `FromStr` reads `1` to `4`, `Display` writes it.
+pub struct Quarter(..);
+impl Quarter { pub fn of(path: &str) -> Self; } // by the FNV-1a hash of the path
+/// The quarter's source files, without those left out (research R7). Err when there are none.
+pub fn mutated_files(root: &Path, quarter: Quarter) -> Result<Vec<String>, String>;
+/// `cargo xtask mutants`. Err when a tool fails; surviving mutants are results.
+pub fn mutants_command<R: ToolRunner>(root: &Path, quarter: Quarter, part: Part, runner: &R)
+    -> Result<String, String>;
+/// Parses cargo-mutants' `missed.txt` / `timeout.txt` lines into findings.
+pub fn mutant_findings(missed: &str, timed_out: &str) -> Vec<Finding>;
 ```
 
 ## Required checks

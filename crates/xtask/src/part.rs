@@ -2,6 +2,7 @@
 //! (specs/002-ci-pipeline/contracts/xtask-cli.md).
 
 use std::fmt;
+use std::num::NonZeroU16;
 use std::str::FromStr;
 
 /// One of several parts that a suite is split into: every test is in exactly one of them.
@@ -24,6 +25,17 @@ impl Part {
     /// stays there when others are added.
     pub(crate) fn argument(self) -> String {
         format!("--partition=hash:{self}")
+    }
+
+    /// What `cargo mutants` is told, which counts from 0.
+    pub(crate) fn shard(self) -> String {
+        format!("{}/{}", self.number.saturating_sub(1), self.of)
+    }
+
+    /// Every part of `of`.
+    pub(crate) fn all(of: NonZeroU16) -> impl Iterator<Item = Self> {
+        let of = of.get();
+        (1..=of).map(move |number| Self { number, of })
     }
 }
 

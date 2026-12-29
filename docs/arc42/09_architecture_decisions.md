@@ -838,7 +838,7 @@ CI runs on GitHub Actions, and every merge gate is a required status check on `m
 **Consequences:**  
 - The CI feature (02) is achievable without mobile test infrastructure.  
 - Until feature 41, a mobile-only defect in shared crates can be caught only by building, not by tests (R-24).  
-- It is implemented as six required checks (`check` on each desktop platform, `timing` and, since AD-063, `benchmarks` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the `mobile` guardrail of the local check, which compiles libraries without linking and so runs on every runner.  
+- It is implemented as six required checks (`check` on each desktop platform, `timing` and, since AD-063, `benchmarks` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the guardrails `mobile-android` and `mobile-ios` of the local check, which compile libraries without linking and so run on every machine; CI runs the first on Linux and the second on macOS, as what they build does not depend on the machine.  
 
 ## 9.41 AD-040 — Name Tools in Engineering Standards, Not the Constitution
 **Context:**  
@@ -949,7 +949,7 @@ Every privileged action is authorized by policy versioned in the site repository
 - Hand-written evaluation would need its own proof of correctness; OPA/Rego needs a Go or WebAssembly runtime.
 
 **Consequences:**  
-- `cedar-policy` needs `stacker`, which compiles assembly with each target's C toolchain, so `adapter-policy` is not yet in the `mobile` guardrail (TD-15).  
+- `cedar-policy` needs `stacker`, which compiles assembly with each target's C toolchain, so `adapter-policy` is not yet in the guardrails `mobile-android` and `mobile-ios` (TD-15).  
 - Cedar's extension functions are refused, and an owner's Cedar `permit` cannot allow an identity kind an action outside its set.  
 - Only `adapter-policy` depends on Cedar; the `policy-engine` banned category keeps it out of `domain` and `application`.
 

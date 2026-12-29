@@ -221,7 +221,8 @@ that merging is blocked; a passing one can be merged.
   `[[unsafe]]` allowlist entry under the undefined-behavior checker, on a pinned verification
   toolchain, both locally and in CI; with no entries it MUST report not applicable.
 - **FR-007**: A dependency audit MUST run on `main` daily, and mutation testing MUST run on `main`
-  weekly; both MUST also be startable by hand. Each finding MUST open or update a tracking issue
+  weekly, each week on a quarter of the code so that every file it covers is tested every four weeks
+  (changed on 2026-12-28); both MUST also be startable by hand. Each finding MUST open or update a tracking issue
   that names it, without duplicates.
 - **FR-008**: The list of required checks on `main` MUST be kept in the repository, and the
   repository MUST provide a documented way to apply it to `main`.

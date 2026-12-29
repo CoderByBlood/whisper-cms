@@ -6,7 +6,7 @@ subcommand exits 0 on success, 1 when it ran and found a failure, and 2 on a usa
 ## `cargo xtask check` — guardrail order
 
 `toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`,
-`timing`, `benchmarks`, `mobile`, `dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`,
+`timing`, `benchmarks`, `mobile-android`, `mobile-ios`, `dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`,
 `miri`, `accessibility`.
 
 ### `--part <number>/<of>` (new)
@@ -17,9 +17,9 @@ can share it. Every test is in exactly one part: its name decides which
 A usage error without `--only`, with any other guardrail (one part does not reach 100 % coverage: export each
 part's and merge them), and for a number that is not from 1 to `<of>`.
 
-### `mobile` (new)
+### `mobile-android` and `mobile-ios` (new; one guardrail, `mobile`, until 2026-12-28)
 
-Builds the library of every crate in `admin-client-crates` for every Android and iOS target in the
+Each builds the library of every crate in `admin-client-crates` for every target of its platform in the
 `targets` list of `rust-toolchain.toml` (other targets, such as the WebAssembly target of plugins, are
 not built here since 2026-12-21, feature 24): `cargo build --lib --locked --target <target> -p <crate>…`, one run per
 target.
@@ -27,7 +27,7 @@ target.
 - Fails, per target, with the compiler output, when a build fails.
 - Fails when `admin-client-crates` is empty or malformed; a crate that is not a workspace member
   fails the build, with Cargo's message naming it.
-- Not applicable when `rust-toolchain.toml` lists no Android or iOS target.
+- Not applicable when `rust-toolchain.toml` lists no target of its platform.
 
 ### `miri` (changed)
 
@@ -56,7 +56,18 @@ Reads one or more exports, merges them (`data-model.md`), prints one line per me
 (`lines 1234/1234 100.00 %`) and each uncovered location, and exits 1 if any metric is below 100 %
 or any file is unreadable or has an unknown `format`.
 
-## `cargo xtask scheduled audit|mutants [--workspace <path>] [--run-url <url>] [--dry-run]`
+## `cargo xtask mutants --quarter <1-4> --part <n>/<of> [--workspace <path>]`
+
+Builds `whisper`, which some tests run, and tests the mutants of one part of a quarter of the source files with
+`cargo mutants` (research R7). The results go to `mutants.out.parts/quarter-<q>/part-<n>-of-<of>/mutants.out`,
+and builds to `target/mutants`. Exit 0 also when mutants survive; 1 when a tool fails, such as when the
+tests of the unchanged code do.
+
+## `cargo xtask scheduled audit [--workspace <path>] [--run-url <url>] [--dry-run]`
+
+## `cargo xtask scheduled mutants --quarter <1-4> --parts <of> [--workspace <path>] [--run-url <url>] [--dry-run]`
+
+`mutants` reads what `cargo xtask mutants` left for each of the parts, and fails if any is missing.
 
 `--dry-run` plans the issue action as if no issue were open, so it needs no `gh` access.
 

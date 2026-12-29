@@ -18,6 +18,7 @@ mod default_theme;
 mod dependency_graph;
 mod miri;
 mod mobile;
+mod mutants;
 mod part;
 mod report;
 mod request_path;
@@ -31,6 +32,8 @@ mod workspace;
 
 use std::path::Path;
 use std::time::Instant;
+
+use mobile::Phones;
 
 pub use accessibility::accessibility_guardrail;
 pub use allowlist::{Allowlist, DynEntry, UnsafeEntry, allowlist_findings, parse_allowlist};
@@ -50,6 +53,7 @@ pub use dependency_graph::{
     BANNED_CORE_CRATES, BannedList, Category, dependency_graph_findings, parse_banned_list,
     request_path_graph_findings,
 };
+pub use mutants::{Quarter, mutant_findings, mutants_command, mutated_files};
 pub use part::Part;
 pub use report::{Finding, Findings, GuardrailName, GuardrailResult, Outcome, Report};
 pub use request_path::{
@@ -63,8 +67,8 @@ pub use required_checks::{
 };
 pub use runner::{ProcessRunner, ToolError, ToolOutput, ToolRunner};
 pub use scheduled::{
-    IssueAction, OpenIssue, ScheduledJob, describe_action, issue_action, mutant_findings,
-    run_scheduled, scheduled_command, sync_issue,
+    IssueAction, OpenIssue, ScheduledJob, describe_action, issue_action, run_scheduled,
+    scheduled_command, sync_issue,
 };
 pub use settings::{XtaskSettings, parse_settings, toolchain_targets};
 pub use source_rules::{
@@ -131,7 +135,8 @@ fn run<R: ToolRunner>(
         GuardrailName::Coverage => tools::coverage(root, runner, tests_ran),
         GuardrailName::Timing => tools::timing(root, part, runner),
         GuardrailName::Benchmarks => benchmarks_guardrail(root, std::env::consts::OS, runner),
-        GuardrailName::Mobile => mobile::guardrail(root, runner),
+        GuardrailName::MobileAndroid => mobile::guardrail(root, Phones::Android, runner),
+        GuardrailName::MobileIos => mobile::guardrail(root, Phones::Ios, runner),
         GuardrailName::DependencyGraph => dependency_graph::guardrail(root, runner, banned_list),
         GuardrailName::Allowlist => allowlist::guardrail(root),
         GuardrailName::SourceRules => source_rules::guardrail(root),

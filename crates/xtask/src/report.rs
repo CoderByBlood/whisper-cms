@@ -24,8 +24,10 @@ pub enum GuardrailName {
     Timing,
     /// No benchmark costs more than at the commit the change started from, without an explanation.
     Benchmarks,
-    /// The crates used by admin clients build for every mobile target.
-    Mobile,
+    /// The crates used by admin clients build for every Android target.
+    MobileAndroid,
+    /// The crates used by admin clients build for every iOS target, which cover iPadOS.
+    MobileIos,
     /// Only allowed dependency edges exist, and the core reaches no banned crate.
     DependencyGraph,
     /// Every `dyn` and `unsafe` use is listed in `allowlist.toml`, and no entry is stale.
@@ -44,7 +46,7 @@ pub enum GuardrailName {
 
 impl GuardrailName {
     /// Every guardrail, in run order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Toolchain,
         Self::Fmt,
         Self::Clippy,
@@ -53,7 +55,8 @@ impl GuardrailName {
         Self::Coverage,
         Self::Timing,
         Self::Benchmarks,
-        Self::Mobile,
+        Self::MobileAndroid,
+        Self::MobileIos,
         Self::DependencyGraph,
         Self::Allowlist,
         Self::SourceRules,
@@ -75,7 +78,8 @@ impl GuardrailName {
             Self::Coverage => "coverage",
             Self::Timing => "timing",
             Self::Benchmarks => "benchmarks",
-            Self::Mobile => "mobile",
+            Self::MobileAndroid => "mobile-android",
+            Self::MobileIos => "mobile-ios",
             Self::DependencyGraph => "dependency-graph",
             Self::Allowlist => "allowlist",
             Self::SourceRules => "source-rules",
