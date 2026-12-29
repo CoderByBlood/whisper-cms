@@ -107,13 +107,19 @@ the plan's dependency list is reviewed in the pull request.
 7. A new store, or a change of engine for an existing one, MUST have a plan entry stating its
    classification, engine and the reason for choosing it, owner crate, and backup or rebuild
    procedure.
-8. When a site runs on several server instances, exactly one primary instance MUST own the site's
-   authoritative stores and be their only writer. Other instances forward change proposals and
-   visitor submissions to the primary and read a replica of the data they need to render. During
-   a blue-green swap, ownership passes to the new instance only once it is ready.
+8. Every authoritative store MUST state to whom its data belongs: to the **site**, in one
+   environment (such as change proposals, the audit log, visitor personal data, and extension
+   data), or to **one server** (such as its secrets and its notes of what it served and told
+   last). Data of one server MUST NOT be kept in a store of the site.
+9. How many servers a site runs on, where their stores are, how those are shared or replicated,
+   and which servers run scheduled events and agent tasks is the operator's concern. The core MUST
+   NOT prescribe any of it, and MUST NOT contain a primary server, forwarding between servers, or
+   replication of stores.
 
 **Rationale:** Knowing which data is disposable and which is irreplaceable makes backup, recovery,
 and cache invalidation explicit, while leaving each engine choice to the plan that needs it.
+Scaling out belongs to whoever runs the servers, with tools made for it; a scheme of our own would
+decide for them and bring its own failures.
 
 **Enforcement:** CI tests that a `rebuild-index` from Git matches the incrementally maintained
 index; restore tests run against operational-store backups; the Principle I dependency test keeps
@@ -589,4 +595,4 @@ open critical risk has been mitigated to Medium or below.
   clarifications and wording.
 - Compliance is reviewed at every pull request and in a quarterly architectural risk audit.
 
-**Version**: 6.0.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-27
+**Version**: 7.0.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-29

@@ -10,7 +10,7 @@ The system consists of two primary deployable artifacts:
 These two components communicate only through **Git repositories**, not through direct API calls â€” including change-proposal review, which travels on a dedicated review branch.
 Git serves as the **synchronization and audit boundary**, ensuring all configuration and content are versioned and verified.
 
-The admin client, updates while a server runs, the operational store, the extension data store, the review branch, several instances of a site, and agents are planned. [5.1](05_building_block_view.md#planned-parts) lists each with its feature.
+The admin client, updates while a server runs, the operational store, the extension data store, the review branch, and agents are planned. [5.1](05_building_block_view.md#planned-parts) lists each with its feature.
 
 Extensions are not deployed as separate processes or services. They are signed WebAssembly modules that arrive with the Git repository and run inside the sandboxes of the runtime that hosts them.
 
@@ -46,7 +46,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
 | **Ingress Controller** | Edge layer for request validation and forwarding. |
 | **Web Server** | Hosts routes mapped to active Theme handlers. |
 | **Content Index** | Derived embedded store for indexing, queries, and search; rebuildable from Git. |
-| **Operational Store** | Planned (feature 57): authoritative embedded store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
+| **Operational Store** | Planned (feature 57): authoritative embedded store of the site for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
 | **Extension Data Store** | Planned (feature 60): authoritative embedded store for host-provided per-extension data. |
 | **Local Storage** | For the Git clone, content, and templates. Files of `media/` in the repository are delivered by the server itself from a cache (`cache/media/`), which each start empties; other media are stored and delivered by media provider extensions. |
 | **Extension Sandboxes** | WebAssembly sandboxes, hosted by the server process, that run plugin and theme modules. |
@@ -80,10 +80,23 @@ Git acts as the **delivery and control channel** between admin and server, repla
   - Content index in `index/` in the site directory: a numbered folder of files that `tantivy` writes for each instance (AD-118, AD-168), and the file `present`, which names the one to use. It is derived: never backed up, deletable at any time, and rebuilt by `whisper rebuild-index` from the checked-out commit. Any process may read it at any time, also while a server runs; one at a time rebuilds it, and another that tries gets exit status 75.
     It also has the finished sitemap. A server writes it after its start if nothing that fits is there, and later when something changed, on a thread of its own; requests only read it (AD-153). It is in a folder of its own, `sitemap/` beside the content, so that writing it holds up no new content (AD-163).
   - `serve.lock` in the site directory, which the running server holds: a second server on the same site directory gets exit status 75. The system frees it when the process ends.
-  - Operational store in `ops/` in the site directory, authoritative. So far it is two files. `told.toml` has up to where the plugins of this server were told of changed content, and `served.toml` the commit that was served last. Back them up by copying the folder, and put it back while no server runs. Without them, plugins are not told what changed before the next start, and a start cannot come back to the last commit. Each server has its own. The rest of the operational store (feature 57) and the extension data store (feature 60) are planned, with the same rules.
+  - Operational store in `ops/` in the site directory, authoritative. So far it is two files. `told.toml` has up to where the plugins of this server were told of changed content, and `served.toml` the commit that was served last. Back them up by copying the folder, and put it back while no server runs. Without them, plugins are not told what changed before the next start, and a start cannot come back to the last commit. Each server has its own, and they stay files (AD-175). The operational store of the site (feature 57) and the extension data store (feature 60) are planned.
   - Secrets store in `secrets/` in the site directory, owner-only on Unix. With an automatic certificate it also holds that certificate, its key, and the account at the authority, so several servers for one name each have their own. It is authoritative and belongs to the instance, not the site: each instance holds only its own environments' credentials, and it is never replicated to other instances. Back it up, and back up its protection key separately.
   - Protection key: on a server, in a key file outside the site directory that only its owner can read (`secrets.key = "file"`), or in the `WHISPER_SECRETS_KEY` variable (`"environment"`). Where the host has a user session with a credential store, the platform store also works (`"platform"`).
 - **Configuration:** local instance settings identify the repository and the site directory.
+
+#### All stored data, and to whom it belongs
+
+| Belongs to | Data | Where | If it is lost |
+| ---------- | ---- | ----- | ------------- |
+| The site, in Git | Content, configuration, policies, extension packages | The repository | Clone it from the remote again |
+| Nobody: derived | Content index and sitemap; media files of the present commit | `index/` and `cache/media/` in the site directory | Built again |
+| The site, in one environment | Change proposals, decisions, the audit log, visitor personal data, operational settings (feature 57); data of extensions (feature 60) | The authoritative stores | Restore the backup |
+| One server | What its plugins were told, and what it served last | `ops/told.toml`, `ops/served.toml` | Restore the backup; without one, nothing breaks (see above) |
+| One server | Credentials, and an automatic certificate with its key and account | `secrets/`, with the protection key elsewhere | Restore the backup and the key, or store the credentials again |
+| One server | Local instance settings, with the trusted commit | The settings file | Write it again |
+
+Data of one server is never kept in a store of the site: servers that share the store would overwrite each other's (constitution IV.8, AD-175). Logs, metrics, and spans are no store; they do not replace the audit log.
 
 ### Lifecycle
 `whisper serve` runs a server in the foreground, for a service manager to start, stop with `SIGTERM`, and check at `/_whisper/health`. It serves one environment of one instance.
@@ -171,12 +184,12 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 - Both share a common Git remote.
 - Admin pushes commits; server pulls updates, and both exchange change-proposal review through the review branch.
 
-### Scenario C: Multi-Instance Deployment
+### Scenario C: Several Servers for One Site
 - Multiple WhisperCMS servers (edge nodes) clone from the same Git repository.
-- Each instance serves identical content but operates independently.
+- Each server serves identical content but operates independently.
 - Suitable for high-availability or CDN-style distribution.
-- Each instance keeps its own content index, built from Git; Git ensures eventual consistency of content and configuration.
-- One **primary instance** per site owns the operational store and the extension data store and is their only writer. Other instances forward change proposals and visitor submissions to it and read a replica of the data they need to render, such as commenters' display details. Scheduled events and agent tasks run only on the primary, so they never run twice (AD-033).
+- Each server keeps its own content index, built from Git; Git ensures eventual consistency of content and configuration.
+- How the servers share or replicate the authoritative stores, and which of them run scheduled events and agent tasks, is the operator's concern. WhisperCMS prescribes nothing, forwards nothing between servers, and replicates nothing (AD-174). By itself, each server emits its own events and runs its own agents, so plugins to which that matters have to deal with it.
 
 ## 7.7 Container and Cloud Deployment
 **Summary:** WhisperCMS Server can be containerized with minimal dependencies.
@@ -192,7 +205,7 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 ### Cloud Hosting
 - **Container** model: each instance pulls Git updates and serves locally; configuration changes roll out by starting a new container on the new commit and switching traffic to it (blue-green).
 - **Persistent storage**: use mounted volumes for the Git repo and data stores. The content index may be discarded; the volumes of the operational store, extension data store, and secrets store must be backed up, and the secrets protection key backed up apart from them.
-- **Scaling**: horizontal scale-out with a shared Git remote keeps content and configuration consistent; one primary instance per site owns the authoritative stores (AD-033). A blue-green swap hands store ownership to the new instance once it is ready.
+- **Scaling**: horizontal scale-out with a shared Git remote keeps content and configuration consistent. Everything else about it, such as how the authoritative stores are shared or replicated, is the operator's concern (AD-174).
 - **Monitoring**: ask `/_whisper/health` whether the server accepts requests. Metrics, and spans if wanted, are pushed to a collector over OTLP/HTTP; no address of the server shows them (AD-043).
 
 ## 7.8 Agent and Model Deployment
@@ -206,10 +219,10 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 - **Unavailability:** if the model endpoint cannot be reached, agent tasks do not complete. Content delivery and administration are unaffected.
 
 ### Resolved: Operational Store Placement
-Each server holds its own authoritative operational store, backed up. Pending change proposals, without visitor personal data, are pushed by the server to the review branch, which is never served; admin clients pull it, administrators approve or reject by committing their decisions to that branch, and the server applies approved change proposals and records every decision in its audit log. There is no remote admin API (AD-028).
+Servers hold the authoritative operational store, backed up; admin clients do not. Pending change proposals, without visitor personal data, are pushed by the server to the review branch, which is never served; admin clients pull it, administrators approve or reject by committing their decisions to that branch, and the server applies approved change proposals and records every decision in its audit log. There is no remote admin API (AD-028).
 
-### Resolved: Multi-Instance Deployments
-One primary instance per site owns the authoritative stores and is their only writer; other instances forward change proposals and visitor submissions to it and read a replica of what they need to render. Scheduled events and agent tasks on servers run only on the primary (AD-033).
+### Resolved: Several Servers for One Site
+Scaling out is the operator's concern, with tools made for it. There is no primary server, no channel between servers, and no replication of our own (AD-174, which replaces AD-033).
 
 ### Open Points
 This follows from hosting agents and is not yet decided:

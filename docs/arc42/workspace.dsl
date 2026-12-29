@@ -139,7 +139,7 @@ workspace {
 
             # Internal data stores (modeled as containers); engines are chosen per store in feature plans
             ContentIndex = container ContentIndex "Derived store: structured content, metadata, and search indexes; rebuildable from Git, never backed up" "Embedded store" "Container,Database,Derived"
-            OpsStore = container OpsStore "Planned (feature 57): authoritative store held by each server: change proposals, decisions, audit log, visitor personal data, operational settings; backed up" "Embedded store" "Container,Database,Authoritative"
+            OpsStore = container OpsStore "Planned (feature 57): authoritative store of the site, held by servers: change proposals, decisions, audit log, visitor personal data, operational settings; backed up" "Embedded store" "Container,Database,Authoritative"
 
             ExtensionData = container ExtensionData "Planned (feature 60): authoritative store: per-extension data that is not content (counters, subscriber lists, form entries); backed up" "Embedded store" "Container,Database,Authoritative"
 

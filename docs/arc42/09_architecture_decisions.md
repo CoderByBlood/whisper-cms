@@ -45,7 +45,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-030 | Server-side commit signer verification | Roles that direct pushes cannot bypass |
 | AD-031 | Signed extension packages | Tamper-evident extension supply chain |
 | AD-032 | Media with services through extensions | A small core with pluggable media services; files in the repository need none |
-| AD-033 | One primary instance per site | Consistent authoritative stores; background work runs once |
+| AD-033 | One primary instance per site — replaced by AD-174 | — |
 | AD-034 | Pinned stable toolchain | Reproducible builds and CI results |
 | AD-035 | Shared test kit crate | One conformance suite per port, reusable by every implementation |
 | AD-036 | Panic lints relaxed in `#[test]` functions | Idiomatic tests without weakening production rules |
@@ -186,6 +186,10 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-171 | Another host comes into force only if the certificate in use is for it | A site is not lost under both names |
 | AD-172 | A start whose newest commit cannot be served serves the last one that was | A mistake is no outage at the next reboot |
 | AD-173 | Withdrawing a right or the trust in a publisher always takes effect | An extension that cannot be without it stops, also the theme |
+| AD-174 | Scaling out is the operator's concern | No cluster of our own, and no rule that decides for operators |
+| AD-175 | Data of one server is never kept in a store of the site | Servers that share a store cannot overwrite each other's notes |
+| AD-176 | Git says whether a change proposal was applied, and the review branch is cleared | Nothing is applied twice, and rejected text does not stay |
+| AD-177 | What leaves the server needs the rights of that moment, from an instance that serves | Nothing goes out for a state that never was, or against a right just withdrawn |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -686,7 +690,8 @@ Each **server holds its own operational store** — authoritative and backed up.
 **Consequences:**  
 - Servers need push access to the review branch, and policy must restrict which signers may commit decisions to it.  
 - Concurrent decisions can conflict on the review branch (R-18).  
-- When a site runs on several instances, the primary instance holds the operational store (AD-033).
+- How several servers of a site share the store is the operator's concern (AD-174).  
+- The review branch is cleared of what is decided (AD-176).
 
 ## 9.30 AD-029 — Keep Visitor Personal Data Out of Git
 **Context:**  
@@ -755,6 +760,8 @@ This decision said that all storage and delivery of media are done by extensions
 - Providing media needs no access to the network (AD-150). A plugin that does more with a service calls it through the capability-gated outbound network service.
 
 ## 9.34 AD-033 — One Primary Instance per Site Owns the Authoritative Stores
+**Replaced by AD-174 on 2026-12-29.** Nothing of it was built. It is kept for its reasons.
+
 **Context:**  
 A site may run on several server instances, for scale-out or during a blue-green swap. Each instance holding its own operational store would split visitor personal data and pending change proposals across instances, so no instance could render every comment or see every proposal, and background work would run once per instance.
 
@@ -958,7 +965,7 @@ Every privileged action is authorized by policy versioned in the site repository
 Each instance needs credentials, such as a Git remote token, a commit signing key, or a model provider's key, that must never reach Git, output, telemetry, or extensions (Principle IX.4). Production and staging hold different values under the same names. Desktops have a credential store in the user's session; servers and containers run unattended and get their secrets from the operator. Every store outside Git must be classified, owned by one adapter, and crash-safe (Principle IV).
 
 **Decision:**  
-`adapter-secrets` implements the `SecretsStore` and `KeySource` ports. Each instance keeps one file, `secrets/store` in its site directory beside the repository, sealed as a whole with XChaCha20-Poly1305 (`chacha20poly1305`) under a 256-bit protection key, with a random 24-byte nonce for every write. The header (magic, format version, key check, nonce) is the associated data; the key check is SHA-256 of a fixed label and the key. Changes are written to a temporary file, synced, and renamed over the store under an exclusive lock. The key comes from the platform's credential store (Keychain, Credential Manager, Secret Service), a key file, or the `WHISPER_SECRETS_KEY` variable, as the `[secrets]` instance settings choose. A platform re-key stages the new key as a pending entry before re-sealing and promotes it after. Values are read only through `read_secret` by a closed set of trusted readers. The store is authoritative and per instance, not owned by the site's primary instance (plan Complexity Tracking, IV.8). Specification: `specs/006-secrets-store/research.md` R1–R8, R12.
+`adapter-secrets` implements the `SecretsStore` and `KeySource` ports. Each instance keeps one file, `secrets/store` in its site directory beside the repository, sealed as a whole with XChaCha20-Poly1305 (`chacha20poly1305`) under a 256-bit protection key, with a random 24-byte nonce for every write. The header (magic, format version, key check, nonce) is the associated data; the key check is SHA-256 of a fixed label and the key. Changes are written to a temporary file, synced, and renamed over the store under an exclusive lock. The key comes from the platform's credential store (Keychain, Credential Manager, Secret Service), a key file, or the `WHISPER_SECRETS_KEY` variable, as the `[secrets]` instance settings choose. A platform re-key stages the new key as a pending entry before re-sealing and promotes it after. Values are read only through `read_secret` by a closed set of trusted readers. The store is authoritative and belongs to one server, not to the site (IV.8). Specification: `specs/006-secrets-store/research.md` R1–R8, R12.
 
 **Rationale:**  
 - One sealed body hides names and environments on disk, and one tag covers the whole file, so entries cannot be swapped, dropped, or replayed one at a time.  
@@ -2954,7 +2961,7 @@ Plugins that report new pages, or empty a cache elsewhere, need to know what was
 **Decision (2026-12-27):**  
 A thread compares what visitors found when plugins were told last with what they find now, only through `Visitors`, and sends `content.changed` in parts of at most 50 changes. The event needs the capability `follow-content`. What was told last is one note, the environment, the commit, and the moment, in `ops/told.toml`, written after plugins were told. After a start on another commit, the state of the noted one is built again in the background and compared. The note is authoritative, as it is not in Git, and the first part of the operational store, which `adapter-ops` owns. Specification: `specs/039-live-content-updates/`, research R13 and R14.
 
-**For feature 57:** its engine, most likely SQLite or something like it, takes over the note of `ops/told.toml` once, and then deletes the file. The port `ToldStore` names no engine and no file, and its conformance suite holds for any, so only `adapter-ops` changes for it. Nothing else may be put into the file until then.
+**Changed on 2026-12-29:** feature 57 was to take the note over into its engine. It stays a file (AD-175).
 
 **Rationale:**  
 - A hidden item can be named only by becoming visible.  
@@ -3069,7 +3076,7 @@ If the server encrypts by itself, a swap to another host fails while the certifi
 A mistake that a running server leaves out would be an outage at the next reboot.
 
 **Decision (the user's, 2026-12-28):**  
-`ops/served.toml` notes the environment and the commit that are served, after a start, a swap, and each taken up commit. If the newest commit cannot be served for a reason that lies in it, a start serves the noted one, if that is of the same environment and lies between the trusted commit and the verified head of the branch. It compares the two as a swap does. For a reason that can pass, it fails as before. `adapter-ops` implements the port `ServedStore`; feature 57 takes the note over with that of AD-164. Specification: `specs/040-blue-green-swaps/`, research R13.
+`ops/served.toml` notes the environment and the commit that are served, after a start, a swap, and each taken up commit. If the newest commit cannot be served for a reason that lies in it, a start serves the noted one, if that is of the same environment and lies between the trusted commit and the verified head of the branch. It compares the two as a swap does. For a reason that can pass, it fails as before. `adapter-ops` implements the port `ServedStore`; the note stays a file of its own server (AD-175). Specification: `specs/040-blue-green-swaps/`, research R13.
 
 **Rationale:**  
 - It opens no way to a state that nobody verified, nor to one that was not served.  
@@ -3092,3 +3099,64 @@ If the new policy would refuse the package that the present instance runs, as it
 
 **Consequences:**  
 - A right of the theme that is withdrawn by mistake changes how the site looks at once. A commit that grants it again brings the theme back.
+
+## 9.175 AD-174 — Scaling Out Is the Operator's Concern
+**Context:**  
+AD-033 had one primary instance for each site, to which others forward, and from which they replicate. It needs trust between servers, queues, replicas, and a way to pass the role on, all before the first store exists. A review of the architecture on 2026-12-29 asked whether that is ours to do.
+
+**Decision (the user's, 2026-12-29):**  
+WhisperCMS says nothing about how many servers a site has, where their data is, or which of them run scheduled events and agents. It has no primary server, forwards nothing between servers, and replicates nothing. Engines stay embedded (IV.5), and operators who scale the operational store do so with tools beside the program. This replaces AD-033 and rule IV.8 of the constitution of version 6.
+
+**Rationale:**  
+- If scaling out is the operator's concern, it has to be wholly theirs. A rule such as "only one server accepts submissions" would decide for them.  
+- For an engine such as SQLite, there are enough programs that replicate and back up without a change of the application.  
+- Rejected: a setting that turns events and agents off on a server; engines that are a service of their own.
+
+**Consequences:**  
+- By itself, each server emits its own events and runs its own agents. Plugins to which that matters have to coordinate, for example through the operational store, if the operator has scaled it. The guide says so (feature 65).  
+- How a machine is divided between servers is the operator's concern too, with systemd or containers. A limit gets a setting only if a measurement shows that one is missing (feature 87).
+
+## 9.176 AD-175 — Data of One Server Is Never Kept in a Store of the Site
+**Context:**  
+`ops/told.toml` and `ops/served.toml` were to move into the engine of feature 57 (AD-164, AD-172). They say what *this* server told its plugins and served last. In a store that several servers share, they would overwrite each other's, and a start could come back to a commit that another server had served.
+
+**Decision (the user's, 2026-12-29):**  
+Authoritative data belongs to the site, in one environment, or to one server, and a store has only one sort ([7](07_deployment_view.md#all-stored-data-and-to-whom-it-belongs)). The two notes stay files for good. The operational store of the site does not open for another environment than its own.
+
+**Rationale:**  
+- A small file that is replaced whole does all that one record needs.  
+- Rejected: a permanent ID for each server, by which a shared store could keep the notes apart. Nothing else needs one yet.
+
+**Consequences:**  
+- `adapter-ops` has two sorts of storage. Backups of a server include `ops/` beside those of the store.
+
+## 9.177 AD-176 — Git Says Whether a Change Proposal Was Applied, and the Review Branch Is Cleared
+**Context:**  
+An approved change is written in Git and in the operational store, which cannot be done in one step. A crash in between could apply it twice, or leave it waiting though it is published. Besides, a comment that waits for approval is on the review branch, and visitors can write anything into it, so rejected text with personal details would stay in Git for good.
+
+**Decision (the user's, 2026-12-29):**  
+The commit of an applied change carries the ID of its proposal, and after a crash the server looks there before it tries again. Each step is recorded before and after it; committed and pushed are separate states. What no longer applies as it was approved goes back to a person. Permission is checked again when the change is applied. The review branch is cleared regularly of what is decided. Features 58 and 59 build it.
+
+**Rationale:**  
+- Only the commit makes a change real, so it is the one place to ask.  
+- The review branch is never served and the audit log keeps the decisions, so clearing it takes nothing from the site.  
+- Rejected: leaving the text on the branch and saying so in the guide; only a reference on the branch, as administrators could not read what they decide on.
+
+**Consequences:**  
+- Copies of the review branch that were pulled before keep the text until they are cleared too.  
+- Approved text stays in Git, as other content does, and the privacy guide says so (feature 64).
+
+## 9.178 AD-177 — What Leaves the Server Needs the Rights of That Moment, From an Instance That Serves
+**Context:**  
+Plugins of a new instance are told `system.started` before it is certain that it will serve the site, and can call services at once. The old instance keeps the rights that it was made with while it finishes its requests, for up to 10 minutes, though AD-173 has a withdrawn right take effect always.
+
+**Decision (the user's, 2026-12-29):**  
+Before anything leaves the server or is saved, the rights in force at that moment are checked, not those from when the work began. What plugins of a new instance hand over waits until it serves the site, and is dropped if it never does. The old instance gets a short time to finish calls that wait and are still allowed. Feature 82 builds this for calls to services; features 57 to 64 and 83 keep to it for changes and saved calls.
+
+**Rationale:**  
+- Calls wait in a queue anyway, and their time counts from the first attempt, so plugins notice nothing.  
+- Rejected: a second event for the moment when an instance begins to serve, which would change the SDK and every plugin that calls something at its start.
+
+**Consequences:**  
+- The promise is that nothing goes out from an instance that never served, not that it goes out exactly once: a restart, or another server, tells plugins of a start again.  
+- Pages that were already asked for are finished with the old rights. A call that was sent cannot be taken back.

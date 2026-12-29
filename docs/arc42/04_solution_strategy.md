@@ -68,7 +68,9 @@ The system leverages Git not merely as a developer tool but as a distributed con
 ## Embedded Data Stores: Local Performant Persistence
 Alongside Git, WhisperCMS keeps embedded data stores — never a separately operated database service. Every store is classified as exactly one of:
 - **Derived:** fully rebuildable from the Git repository; a disposable cache that is never backed up. The **content index**, used for site indexing, queries, and search, is derived, and a `rebuild-index` command recreates it from Git.
-- **Authoritative:** holds data that cannot be rebuilt from Git and is therefore backed up, with tested restores. The **operational store**, held by each server, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The **extension data store** holds host-provided per-extension data.
+- **Authoritative:** holds data that cannot be rebuilt from Git and is therefore backed up, with tested restores. The **operational store**, held by servers and not by admin clients, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The **extension data store** holds host-provided per-extension data.
+
+An authoritative store holds data of the site, in one environment, or of one server, never both (AD-175). How many servers a site has, and how their stores are shared or replicated, is the operator's concern (AD-174).
 
 Each store is owned by one adapter crate and reached only through ports, so the storage engine never leaks into the domain. Engines are chosen per store, in the plan of the feature that introduces it, according to the store's access pattern — for example, a full-text search engine for the content index and an embedded transactional engine for the operational store. Data derivable from Git is never the source of truth in an authoritative store.
 
@@ -132,7 +134,7 @@ Authors enter through the **extension SDK**, one per language, Rust and Assembly
   - Visitor personal data never enters Git; it stays in the operational store, referenced by pseudonymous identifiers.
   - Commits provide traceability, rollback, and verification.
 - **Content index (derived):** Local query and search engine, rebuildable from Git at any time.
-- **Operational store (authoritative):** Change proposals, decisions, audit log, visitor personal data, and operational settings; held by each server, backed up and restore-tested.
+- **Operational store (authoritative):** Change proposals, decisions, audit log, visitor personal data, and operational settings; held by servers, backed up and restore-tested.
 - **Extension data store (authoritative):** Host-provided per-extension data, written only through change proposals decided by policy.
 - **Review branch:** Carries pending change proposals and their decisions between servers and admin clients; never served.
 - **Layered design:** Combines Git’s auditability with fast local stores — ensuring both global consistency and local determinism.
