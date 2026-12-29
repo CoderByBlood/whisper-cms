@@ -19,6 +19,7 @@ use domain::extension::{EXTENSIONS_DIRECTORY, PackagePath};
 use domain::repository::RepositoryPath;
 
 use crate::GixRepository;
+use crate::locked::Locked;
 
 /// The files beside the packages that make Git keep every file of them, unchanged, and the lines
 /// each has to end with: the last line that matches a path decides.
@@ -76,7 +77,7 @@ struct Workshop<'a> {
     clone: &'a GixRepository,
     folder: PathBuf,
     /// Keeps the lock as long as this is there.
-    _lock: Option<File>,
+    _lock: Option<Locked>,
 }
 
 impl<'a> Workshop<'a> {
@@ -99,7 +100,7 @@ impl<'a> Workshop<'a> {
             .truncate(false)
             .write(true)
             .open(&path)
-            .and_then(|file| file.try_lock().map(|()| file).map_err(io::Error::from))
+            .and_then(Locked::at_once)
             .map_err(failed(&path))?;
         Ok(Self {
             _lock: Some(lock),

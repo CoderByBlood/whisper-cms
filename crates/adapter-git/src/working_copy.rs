@@ -25,6 +25,7 @@ use gix::index::entry::{Mode, Stat, stat};
 use gix::index::fs::Metadata;
 
 use crate::branches::{checked_out, object_id};
+use crate::locked::Locked;
 use crate::references::open;
 use crate::{GixRepository, damaged, io_error};
 
@@ -260,13 +261,13 @@ pub fn update(clone: &GixRepository) -> Result<WorkingCopyUpdate, GitError> {
 }
 
 /// Waits until no other program changes the working copy, such as `whisper pull` beside a running server, and keeps
-/// others from it until the file is closed.
-fn alone(clone: &GixRepository) -> Result<fs::File, GitError> {
+/// others from it until this is dropped.
+fn alone(clone: &GixRepository) -> Result<Locked, GitError> {
     let path = record(clone).with_extension("lock");
     path.parent()
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| open(&path))
-        .and_then(|file| file.lock().map(|()| file))
+        .and_then(Locked::wait_for)
         .map_err(io_error(&path))
 }
 

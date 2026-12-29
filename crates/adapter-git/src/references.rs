@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use application::repository::GitError;
 
+use crate::locked::Locked;
 use crate::{GixRepository, io_error};
 
 /// What any change of references may lock besides them.
@@ -38,10 +39,10 @@ pub fn changing<T>(
 
 /// Writes `names` to a record in `folder` that is locked until it is closed. One process at a time
 /// does this, for no longer than it takes.
-fn begin(git: &Path, folder: &Path, names: &str) -> io::Result<File> {
+fn begin(git: &Path, folder: &Path, names: &str) -> io::Result<Locked> {
     let gate = fs::create_dir_all(folder)
         .and_then(|()| open(&folder.join("lock")))
-        .and_then(|gate| gate.lock().map(|()| gate));
+        .and_then(Locked::wait_for);
     gate.and_then(|_gate| {
         free_record(git, folder).and_then(|mut record| {
             record
@@ -53,13 +54,13 @@ fn begin(git: &Path, folder: &Path, names: &str) -> io::Result<File> {
 }
 
 /// An empty record that this process has locked.
-fn free_record(git: &Path, folder: &Path) -> io::Result<File> {
+fn free_record(git: &Path, folder: &Path) -> io::Result<Locked> {
     let path = |number: usize| folder.join(number.to_string());
     let existing: Vec<PathBuf> = (0..usize::MAX)
         .map(path)
         .take_while(|path| path.exists())
         .collect();
-    let free: Vec<File> = existing
+    let free: Vec<Locked> = existing
         .iter()
         .filter_map(|path| locked(path).ok())
         .collect();
@@ -76,7 +77,7 @@ fn free_record(git: &Path, folder: &Path) -> io::Result<File> {
 
 /// `record` without what it names, whose lock files are removed; `None` if it names something and
 /// this process is not `alone`.
-fn emptied(git: &Path, mut record: File, alone: bool) -> io::Result<Option<File>> {
+fn emptied(git: &Path, mut record: Locked, alone: bool) -> io::Result<Option<Locked>> {
     let mut names = String::new();
     record.read_to_string(&mut names).and_then(|_| {
         if names.is_empty() {
@@ -117,6 +118,6 @@ pub fn open(path: &Path) -> io::Result<File> {
 }
 
 /// The file at `path`, locked by this process; an error if another has it.
-fn locked(path: &Path) -> io::Result<File> {
-    open(path).and_then(|file| file.try_lock().map(|()| file).map_err(io::Error::from))
+fn locked(path: &Path) -> io::Result<Locked> {
+    open(path).and_then(Locked::at_once)
 }
