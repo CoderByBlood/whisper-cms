@@ -129,7 +129,7 @@ The diagram shows desktop and mobile admin devices and no model endpoint. Whethe
 | **Backend** | Rust backend containing the core; executes all privileged operations. `domain` and `application` are identical on every platform; platform differences live in adapters. |
 | **Extension Sandbox** | WebAssembly sandbox for previews and extension configuration. On iOS and iPadOS, which prohibit JIT compilation, it runs without a JIT. It may reload when the administrator changes extensions or configuration. |
 | **Frontend** | Admin UI that reaches the backend only through the UI-to-backend bridge. Meets WCAG 2.2 AA; localizable, including right-to-left layouts. |
-| **Storage** | Local Git repositories on the user's machine. The instance's secrets store sits in the site directory; its protection key is in the platform's credential store: Keychain on macOS, iOS, and iPadOS, Credential Manager on Windows, and the Secret Service on Linux. Android uses a key file until feature 41 (TD-16). |
+| **Storage** | Local Git repositories on the user's machine. The instance's secrets store sits in the site directory; its protection key is in the platform's credential store: Keychain on macOS, iOS, and iPadOS, Credential Manager on Windows, and the Secret Service on Linux. Android uses a key file (TD-16), as every system will from feature 88 on. |
 | **Connectivity** | Outbound access to remote Git repositories and, if enabled, the marketplace; no open network ports. |
 | **Security Model** | The UI is isolated from file I/O; all privileged actions are routed through the backend. |
 
