@@ -75,6 +75,10 @@ fn a_failure_ends_only_its_call_and_never_shows_part_of_a_page() {
         let own = ask(&served, "/own/", now()).unwrap();
         let good = matches!(&own, Answer::ThemeFailed { reason: said } if said.contains(reason));
         assert!(good, "{reason}: {own:?}");
+        // Whose template it was goes without saying for a theme without a parent.
+        let whose =
+            matches!(&own, Answer::ThemeFailed { reason } if reason.contains("in a template of"));
+        assert!(!whose, "{own:?}");
     }
 }
 

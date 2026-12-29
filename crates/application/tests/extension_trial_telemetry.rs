@@ -63,6 +63,7 @@ fn a_run_records_the_plugin_and_its_tests() {
         site: None,
         tests: vec![
             trial("passes", Outcome::Completed),
+            trial("passes too", Outcome::Completed),
             trial("fails", Outcome::Fault),
         ],
     };
@@ -76,11 +77,11 @@ fn a_run_records_the_plugin_and_its_tests() {
                 .map(|name| span.fields.get(name).cloned().unwrap_or_default())
         })
         .collect();
-    assert_eq!(spans, [["acme/hello", "2", "1"].map(str::to_owned)]);
+    assert_eq!(spans, [["acme/hello", "3", "1"].map(str::to_owned)]);
     let invoked = captured
         .spans
         .iter()
         .filter(|span| span.name == "whisper.extension.invoke")
         .count();
-    assert_eq!(invoked, 2);
+    assert_eq!(invoked, 3);
 }

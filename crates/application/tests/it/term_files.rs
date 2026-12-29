@@ -216,7 +216,23 @@ fn the_settings_of_a_term_file_are_checked() {
             value: text("b"),
         },
     ]);
-    assert_eq!(defects("tags.toml", mixed)[0].0, "wrong-type");
+    let found = defects("tags.toml", mixed);
+    assert_eq!(found[0].0, "wrong-type");
+    assert!(found[0].3.contains("[[terms]]"), "{found:?}");
+}
+
+/// What was found is quoted, unless it is nothing.
+#[test]
+fn a_wrong_value_of_a_term_is_quoted() {
+    let front_matter = FakeFrontMatter::default();
+    let root = terms(vec![named(2, "Guides", "Guides"), named(5, "ok", "")]);
+    let files = site(&front_matter, vec![("categories.toml", root)]);
+    let found = problems(&check(&files, &front_matter));
+    let quoted: Vec<_> = { found.iter() }
+        .map(|one| one.message.contains("(found "))
+        .collect();
+    assert_eq!(quoted, [true, false], "{found:?}");
+    assert!(found[0].message.ends_with("(found `Guides`)"));
 }
 
 #[test]
@@ -300,10 +316,12 @@ fn every_value_of_a_term_is_checked_where_it_is() {
 
 #[test]
 fn a_file_defines_at_most_10000_terms() {
-    let tables: Vec<Node> = (0..=MAX_TERMS_A_FILE)
-        .map(|n| named(2, &format!("t{n}"), "T"))
-        .collect();
-    let found = defects("tags.toml", terms(tables));
+    let tables = |count: usize| {
+        let all = (0..count).map(|n| named(2, &format!("t{n}"), "T"));
+        terms(all.collect())
+    };
+    assert_eq!(defects("tags.toml", tables(MAX_TERMS_A_FILE)), []);
+    let found = defects("tags.toml", tables(MAX_TERMS_A_FILE + 1));
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].0, "invalid-value");
     assert!(found[0].3.contains("remove unused ones"), "{found:?}");

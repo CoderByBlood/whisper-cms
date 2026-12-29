@@ -240,7 +240,10 @@ fn objects_that_hash_correctly_but_do_not_decode_are_damaged() {
         .problems
         .iter()
         .filter_map(|problem| match problem {
-            IntegrityProblem::DamagedObject { object, .. } => Some(object.as_str()),
+            IntegrityProblem::DamagedObject { object, reason } => {
+                assert_eq!(reason, "object parsing failed");
+                Some(object.as_str())
+            }
             _ => None,
         })
         .collect();

@@ -475,9 +475,19 @@ fn a_name_and_a_type_are_helped_with() {
         );
     }
     assert!(expected.contains("`group`"), "{expected}");
+    assert_eq!(found.message, "`settings.x.type` names no type: `number`");
     let nested = "[settings.r]\ntype = \"group\"\n[settings.r.fields.a]\ntype = \"group\"\n";
-    let message = refused(nested).remove(0).message;
+    let found = refused(nested).remove(0);
+    let message = found.message;
     assert!(message.contains("a group has no groups in it"), "{message}");
+    // Of a field, a group is no choice.
+    let expected = found.expected.unwrap();
+    assert!(!expected.contains("group"), "{expected}");
+    let found = refused(&nested.replace("a]\ntype = \"group\"", "a]\ntype = \"number\"")).remove(0);
+    assert_eq!(
+        found.message,
+        "`settings.r.fields.a.type` names no type: `number`"
+    );
 }
 
 #[test]

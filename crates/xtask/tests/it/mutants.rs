@@ -154,6 +154,7 @@ fn one_part_of_a_quarter_is_tested_and_leaves_its_results() -> Result<(), String
             "--cargo-test-arg=--fail-fast",
             "--cap-lints=true",
             "--copy-vcs=true",
+            "--build-timeout=600",
             "--sharding=round-robin",
         ] {
             assert!(call.iter().any(|arg| arg == expected), "{expected}");

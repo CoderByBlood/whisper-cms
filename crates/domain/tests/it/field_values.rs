@@ -79,6 +79,10 @@ fn a_decimal_is_finite_and_ordered_totally() -> TestResult {
         std::hash::BuildHasher::hash_one(&state, zero),
         std::hash::BuildHasher::hash_one(&state, negative_zero)
     );
+    assert_ne!(
+        std::hash::BuildHasher::hash_one(&state, zero),
+        std::hash::BuildHasher::hash_one(&state, Decimal::new(1.5)?)
+    );
     assert!(Decimal::new(-1.5)? < zero);
     assert_eq!(
         Decimal::new(2.5)?.partial_cmp(&zero),
@@ -432,5 +436,31 @@ fn only_texts_choices_and_lists_of_them_have_words() -> TestResult {
     assert_eq!(two.words(), ["sweet", "two\nlines"]);
     assert_eq!(FieldValue::Text(text("one")?).words(), ["one"]);
     assert_eq!(FieldValue::Boolean(true).words(), [""; 0]);
+    Ok(())
+}
+
+/// Values of different types are in the order in which the types are listed.
+#[test]
+fn values_of_different_types_are_ordered_by_type() -> TestResult {
+    let text = |text: &str| FieldText::new(text);
+    let post = ContentId::new(ContentKind::Post, ContentPath::new("a")?);
+    let zone = TimeZoneName::parse("UTC")?;
+    let ordered = [
+        FieldValue::Text(text("z")?),
+        FieldValue::LongText(text("y")?),
+        FieldValue::Integer(9),
+        FieldValue::Decimal(Decimal::new(8.5)?),
+        FieldValue::Boolean(true),
+        FieldValue::Date(ContentDate::new(WrittenDate::parse("2026-01-01")?, &zone)?),
+        FieldValue::Choice("x".to_owned()),
+        FieldValue::address("https://example.com/")?,
+        FieldValue::Media(Medium::new(MediaReference::parse("a.jpg")?)),
+        FieldValue::Reference(post),
+        FieldValue::List(Vec::new()),
+    ];
+    let mut sorted = ordered.to_vec();
+    sorted.reverse();
+    sorted.sort();
+    assert_eq!(sorted, ordered);
     Ok(())
 }

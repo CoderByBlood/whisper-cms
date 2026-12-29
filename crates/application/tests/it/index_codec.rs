@@ -1137,8 +1137,18 @@ fn a_build_record_with_invalid_types_or_counts_is_damaged() {
         custom: std::collections::BTreeMap::new(),
         ..typed_build()
     }));
-    // A count repeated: the second slug written as the first.
-    let repeated = with_text(&record, "recipes", "docs");
+    // A type repeated, and a count: the second slug written as the first.
+    assert!(damaged_record(&with_text(&record, "recipes", "docs")));
+    let count = |slug: &str, count: u64| {
+        let length = u32::try_from(slug.len()).unwrap().to_le_bytes();
+        [&length[..], slug.as_bytes(), &count.to_le_bytes()].concat()
+    };
+    let (second, first) = (count("recipes", 3), count("docs", 3));
+    let place = { record.windows(second.len()) }
+        .position(|part| part == second)
+        .unwrap();
+    let mut repeated = record;
+    repeated.splice(place..place + second.len(), first);
     assert!(damaged_record(&repeated));
 }
 

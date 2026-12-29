@@ -274,3 +274,41 @@ fn a_plugin_can_wait_without_handing_over() {
     // One that can only hand over has no function to wait with.
     assert_ne!(ending(Capability::CallServices), Ending::Completed);
 }
+
+/// Surroundings that take 400 ms by the clock before a wait, and work for 250 ms during it.
+struct Working;
+
+impl Surroundings for Working {
+    fn wait_for_service(&mut self, _: &[u8], _: &[u8]) -> Result<(), CallRefusal> {
+        thread::sleep(Duration::from_millis(400));
+        Ok(())
+    }
+
+    fn waited(&mut self, place: &mut impl HandlerPlace) -> bool {
+        let until = Instant::now() + LONG;
+        let work = || {
+            let began = Instant::now();
+            while began.elapsed() < Duration::from_millis(250) {}
+        };
+        place.without(until, work).is_some()
+    }
+}
+
+/// What the host works while a handler waits is no work of the handler.
+#[test]
+fn work_during_a_wait_is_not_that_of_the_handler() {
+    let limits = InvocationLimits {
+        time: Duration::from_millis(300),
+        clock: LONG,
+        ..PATIENT
+    };
+    let sandbox = WasmSandbox::new(limits);
+    let module = sandbox.prepare(&endpoint("(call $pause)")).unwrap();
+    let all = [Capability::CallServices, Capability::WaitForServices];
+    let requests = all.map(|one| (one, Need::Required)).into();
+    let access = Access::decide(&requests, &all.into()).unwrap();
+    let asked = testkit::conformance::answering::asked();
+    let call = Call::endpoint(asked.endpoint.unwrap(), &limits);
+    let result = sandbox.run(&module, &call, &access, &mut Working);
+    assert_eq!(result.ending, Ending::Completed);
+}

@@ -80,19 +80,16 @@ impl Identity {
             hasher.update([0]);
         }
         let digest: [u8; 32] = hasher.finalize().into();
-        let bits = digest
-            .iter()
-            .take(16)
-            .fold(0_u128, |bits, byte| (bits << 8) | u128::from(*byte));
-        // Version 8, a UUID of the maker's own kind, and the variant of RFC 9562.
-        let bits = (bits & !(0xF_u128 << 76)) | (8_u128 << 76);
-        let bits = (bits & !(3_u128 << 62)) | (2_u128 << 62);
+        let bits = digest.first_chunk().copied();
+        let bits = bits.map_or_default(u128::from_be_bytes);
+        // The third part begins with 8, the version for a UUID of the maker's own kind, and the fourth with the
+        // two bits of the variant of RFC 9562.
         Self(format!(
-            "urn:uuid:{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+            "urn:uuid:{:08x}-{:04x}-8{:03x}-{:04x}-{:012x}",
             bits >> 96,
             (bits >> 80) & 0xFFFF,
-            (bits >> 64) & 0xFFFF,
-            (bits >> 48) & 0xFFFF,
+            (bits >> 64) & 0xFFF,
+            0x8000 + ((bits >> 48) & 0x3FFF),
             bits & 0xFFFF_FFFF_FFFF,
         ))
     }

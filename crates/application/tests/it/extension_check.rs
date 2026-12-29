@@ -9,10 +9,10 @@
 
 use std::path::Path;
 
-use application::configuration::{Problem, ProblemCode, ReadError};
+use application::configuration::{Invalid, Problem, ProblemCode, ReadError};
 use application::extensions::{
     CheckError, CheckPorts, Entries, ModuleError, Operation, PackageFiles, Trust, check_package,
-    try_templates,
+    first_problem, try_templates,
 };
 use application::templates::TemplateEngine;
 use domain::extension::{
@@ -1194,4 +1194,63 @@ fn a_child_has_no_module_and_every_other_theme_has_one() {
     let changed = signed(whole).with("assets/a.css", b"b{}");
     let changed = Shop::with(&changed).check(None, None);
     assert_eq!(changed.unwrap_err().code(), ProblemCode::ChangedFile);
+}
+
+/// A name that no file can have counts as an entry, so that a folder of a great many is not read to its end; the name
+/// is told with what is wrong with it.
+#[test]
+fn files_with_names_that_none_can_have_are_told_until_there_are_too_many() {
+    let named = |count: usize| {
+        let files = signed(plugin()).add_to(FakePackageFiles::default(), Path::new(FOLDER));
+        let files = (0..count).fold(files, |files, n| {
+            files.with_file(&Path::new(FOLDER).join(format!(".x{n}")), "")
+        });
+        Shop::new(files).check(None, None)
+    };
+    let found = problems(named(1));
+    assert_eq!(found.len(), 1, "{found:?}");
+    let told = "the name of a file in a package ";
+    assert!(found[0].message.starts_with(told), "{}", found[0].message);
+    assert!(
+        found[0].message.len() > told.len() + 5,
+        "{}",
+        found[0].message
+    );
+    // The manifest, the module, the list, and the signature are there too.
+    let rest = PackageLimits::FILES + 2 - 4;
+    assert_eq!(problems(named(rest)).len(), rest);
+    assert_eq!(places(named(rest + 1)), one("", ProblemCode::TooManyFiles));
+}
+
+/// One file more than there may be is too many also in a package that is not signed.
+#[test]
+fn an_unsigned_package_has_no_more_files() {
+    let with = |count: usize| {
+        let whole = as_theme(Package::plugin("a/b", "1.0.0"));
+        let whole = (0..count).fold(whole, |package, index| {
+            package.with(&format!("assets/{index:04}.css"), b"")
+        });
+        let folder = Path::new(FOLDER);
+        let files = whole.add_to(FakePackageFiles::default(), folder);
+        assert_eq!(
+            files.entries(folder, usize::MAX).unwrap().found.len(),
+            count + 2
+        );
+        places(Shop::new(files).check(None, None))
+    };
+    let too_many = one("", ProblemCode::TooManyFiles);
+    assert_ne!(with(PackageLimits::FILES - 2), too_many);
+    assert_eq!(with(PackageLimits::FILES - 1), too_many);
+}
+
+/// The problems of the manifest itself come before those of what it means.
+#[test]
+fn a_problem_of_the_manifest_is_the_first_of_two() {
+    let problem = |code, file: &str| Problem::new(code, Path::new(file), "x");
+    let both = Invalid::new(vec![
+        problem(ProblemCode::WrongPlace, "a"),
+        problem(ProblemCode::InvalidValue, "b"),
+    ]);
+    let first = first_problem(&both).map(|problem| problem.code);
+    assert_eq!(first, Some(ProblemCode::InvalidValue));
 }

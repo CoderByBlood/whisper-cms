@@ -10,6 +10,7 @@ use domain::media::MediaType;
 use testkit::fakes::{FakeAnswers, Gate, page};
 use testkit::http2::{Frame, Frames, frame, head, kind};
 
+use crate::endpoints::{PLACE, phases};
 use crate::support::{Encrypted, HOST, Rules, limits, rules};
 
 const CANCEL: [u8; 4] = [0, 0, 0, 8];
@@ -324,4 +325,168 @@ fn what_browsers_do_is_not_taken_for_an_attack() {
     for _ in 0..100 {
         assert_eq!(browser.ask("GET", large, &[]).unwrap().status, 200);
     }
+}
+
+/// About `bytes` that have no purpose, in frames of a kind that does not exist.
+fn useless(bytes: usize) -> Vec<u8> {
+    frame(99, 0, 0, &[0; 991]).repeat(bytes / 1_000)
+}
+
+/// Whether the server still answers over the connection of `frames`.
+fn is_open(frames: &mut Frames) -> bool {
+    let asked = frames.send(kind::PING, 0, 0, &[7; 8]);
+    asked.is_ok()
+        && loop {
+            match frames.read() {
+                Ok(frame) if frame.kind == kind::PING && frame.flags & 1 == 1 => break true,
+                Ok(frame) if frame.kind == kind::GOAWAY => break false,
+                Ok(_) => {}
+                Err(_) => break false,
+            }
+        }
+}
+
+/// A connection may send some bytes for each request, and some for what it was sent.
+#[test]
+fn each_request_and_what_was_sent_for_it_allow_some_bytes() {
+    let few = Limits {
+        idle_bytes: 8 * 1024,
+        ..limits()
+    };
+    let site = site(few);
+    let downloaded = || {
+        let mut frames = frames(&site, &[(4, 1 << 30)]);
+        let room = (1_u32 << 30).to_be_bytes();
+        frames.send(kind::WINDOW_UPDATE, 0, 0, &room).unwrap();
+        frames.send(kind::HEADERS, 0x5, 1, &asks("/large")).unwrap();
+        loop {
+            let frame = frames.read().unwrap();
+            if frame.kind == kind::DATA && frame.flags & 1 == 1 {
+                break frames;
+            }
+        }
+    };
+    // 8 KiB, 32 KiB for the request, and 6 KiB for the 400,000 bytes: about 47,000.
+    let mut frames = downloaded();
+    frames.send_all(&useless(43_500)).unwrap();
+    assert!(is_open(&mut frames));
+    let mut frames = downloaded();
+    let _ = frames.send_all(&useless(49_000));
+    assert!(!is_open(&mut frames));
+}
+
+#[test]
+fn as_many_requests_as_may_be_cancelled_do_not_end_the_connection() {
+    let few = Limits {
+        cancelled: 5,
+        ..limits()
+    };
+    let site = site(few);
+    // The answers cannot be sent, so that no request is finished.
+    let mut frames = frames(&site, &[(4, 0)]);
+    for round in 0..5 {
+        let stream = stream(round);
+        frames
+            .send(kind::HEADERS, 0x5, stream, &asks("/large"))
+            .unwrap();
+        while frames.read().unwrap().stream != stream {}
+        frames.send(kind::RST_STREAM, 0, stream, &CANCEL).unwrap();
+    }
+    for _ in 0..3 {
+        assert!(is_open(&mut frames));
+    }
+}
+
+/// Someone who sees as many answers as they leave is no attacker, however many those are.
+#[test]
+fn as_many_cancelled_requests_as_finished_ones_do_not_end_the_connection() {
+    let few = Limits {
+        cancelled: 5,
+        ..limits()
+    };
+    let site = site(few);
+    let mut frames = frames(&site, &[]);
+    for round in 0..6 {
+        let stream = stream(round);
+        frames.send(kind::HEADERS, 0x5, stream, &asks("/")).unwrap();
+        loop {
+            let frame = frames.read().unwrap();
+            if (frame.kind, frame.flags & 1, frame.stream) == (kind::DATA, 1, stream) {
+                break;
+            }
+        }
+    }
+    // These are larger than what may be sent without being asked for more.
+    for round in 6..12 {
+        let stream = stream(round);
+        frames
+            .send(kind::HEADERS, 0x5, stream, &asks("/large"))
+            .unwrap();
+        while frames.read().unwrap().stream != stream {}
+        frames.send(kind::RST_STREAM, 0, stream, &CANCEL).unwrap();
+    }
+    for _ in 0..3 {
+        assert!(is_open(&mut frames));
+    }
+}
+
+/// Sends a message of 1 MiB to an endpoint, but its last byte, as the server makes room for it.
+fn large_message(site: &Encrypted) -> Frames {
+    let mut frames = frames(site, &[]);
+    let request = head(&[
+        (":method", "POST"),
+        (":scheme", "https"),
+        (":path", &format!("{PLACE}large/1")),
+        (":authority", HOST),
+    ]);
+    frames.send(kind::HEADERS, 0x4, 1, &request).unwrap();
+    // Those of the connection and of the request, until the server says more (RFC 9113, section 6.9.2).
+    let (mut connection, mut message) = (65_535, 65_535);
+    let mut left = (1 << 20) - 1;
+    while left > 0 {
+        let piece = left.min(16_000);
+        if connection.min(message) < piece {
+            let frame = frames.read().unwrap();
+            if frame.kind == kind::WINDOW_UPDATE {
+                let more = u32::from_be_bytes(frame.content.try_into().unwrap());
+                let room = if frame.stream == 0 {
+                    &mut connection
+                } else {
+                    &mut message
+                };
+                *room += more as usize;
+            }
+            continue;
+        }
+        frames.send(kind::DATA, 0, 1, &vec![b'a'; piece]).unwrap();
+        connection -= piece;
+        message -= piece;
+        left -= piece;
+    }
+    frames
+}
+
+/// A message may have a quarter more around its pieces.
+#[test]
+fn a_message_allows_what_is_around_its_pieces() {
+    let rules = Rules {
+        rate_limit: None,
+        ..rules()
+    };
+    let site = Encrypted::serving(rules, limits(), phases(None));
+    // Besides the message these are 256 KiB, 32 KiB for the request, and 256 KiB for the message.
+    let mut frames = large_message(&site);
+    frames.send_all(&useless(400_000)).unwrap();
+    assert!(is_open(&mut frames));
+    frames.send(kind::DATA, 0x1, 1, b"a").unwrap();
+    let answer = loop {
+        let frame = frames.read().unwrap();
+        if frame.kind == kind::HEADERS {
+            break testkit::http2::status(&frame.content);
+        }
+    };
+    assert_eq!(answer, Some(200));
+    let mut frames = large_message(&site);
+    let _ = frames.send_all(&useless(700_000));
+    assert!(!is_open(&mut frames));
 }

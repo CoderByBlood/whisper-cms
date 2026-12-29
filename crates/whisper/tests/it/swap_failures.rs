@@ -216,5 +216,24 @@ fn what_can_pass_is_tried_again() {
     assert!(line.contains(" next="), "{line}");
     fs::remove_dir(&lock).unwrap();
     swapped(&server, &commit);
+
+    // An instance that is made, but whose index cannot be said to be the present one, is given up with its index.
+    let unfinished = site.work.join("site/index/present.new");
+    server.log_when(|_| indexes(&site) == 1);
+    fs::create_dir(&unfinished).unwrap();
+    // Somebody uses it, so that no server removes it.
+    let used = fs::File::create(unfinished.join("in_use")).unwrap();
+    used.lock_shared().unwrap();
+    let commit = brought(&site, &titled("Present"));
+    let line = failed(&server, &commit);
+    assert_eq!(field(&line, "step"), "exchange", "{line}");
+    assert!(line.contains(" next="), "{line}");
+    assert!(server.get("/").text().contains("GET home"));
+    server.log_when(|_| indexes(&site) == 2);
+    assert_eq!(indexes(&site), 2, "the present one, and what is no index");
+    drop(used);
+    // The server may be the one that removes it.
+    let _ = fs::remove_dir_all(&unfinished);
+    swapped(&server, &commit);
     server.stop();
 }

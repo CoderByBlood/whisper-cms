@@ -5,11 +5,14 @@
 
 use std::path::Path;
 
-use application::extensions::{InstalledExtensions, check_installed};
+use application::configuration::Position;
+use application::extensions::{
+    CheckedSettings, InstalledExtensions, SettingMedium, check_installed,
+};
 use application::media::{list, review_library, site_library, unusable};
 use domain::configuration::SiteConfiguration;
 use domain::extension::{Capability, Need};
-use domain::media::{Library, LibraryName, MediaHosts};
+use domain::media::{Library, LibraryName, MediaHosts, MediaReference};
 use domain::policy::{Grants, PolicySet};
 use domain::proposal::ScriptSources;
 use domain::service::ServiceGrants;
@@ -376,4 +379,68 @@ fn a_source_can_be_used_by_the_pictures_of_the_site() {
     let content = Site::new(&[]).check();
     let notices = review_library(Path::new("site.toml"), &library, &content, &installed);
     assert_eq!(notices, []);
+}
+
+/// A medium of a library that a pattern has is a use of it, at its place in the pattern.
+#[test]
+fn a_pattern_uses_a_library_too() {
+    let content = Site::new(&[(
+        "content/patterns/hours.md",
+        "Open.\n\n[A](library:photos/a.pdf)\n",
+    )])
+    .naming(&["photos"])
+    .check();
+    assert_eq!(content.invalid, None);
+    let uses = content.from_library.iter();
+    let uses: Vec<_> = uses
+        .map(|one| format!("{} {}", one.source, one.place()))
+        .collect();
+    assert_eq!(uses, ["photos content/patterns/hours.md:3:1"]);
+}
+
+/// One file is one, and a source that only a setting of an extension names is used.
+#[test]
+fn a_library_is_told_with_the_one_file_or_setting_that_uses_it() {
+    let package = signed(provider("acme/photocloud", Need::Required));
+    let shop = shop(&[("acme/photocloud", package)]);
+    let granted = granting(&["acme/photocloud"], &["spare.photocloud.example"]);
+    let configuration = sources("photos spare");
+    let ports = shop.ports();
+    let library = site_library(&ports, Path::new(TOP), Some(&granted), &configuration);
+    let text = front("excerpt = \"A\"", "[A](library:photos/a.pdf)");
+    let content = Site::new(&[("content/posts/a.md", &text)])
+        .naming(&["photos"])
+        .check();
+    let messages = |media: Vec<SettingMedium>| -> Vec<String> {
+        let settings = CheckedSettings {
+            media,
+            ..CheckedSettings::default()
+        };
+        let installed = InstalledExtensions {
+            settings: vec![settings],
+            ..InstalledExtensions::default()
+        };
+        let notices = review_library(Path::new("site.toml"), &library, &content, &installed);
+        notices.into_iter().map(|one| one.message).collect()
+    };
+    let both = messages(Vec::new());
+    assert!(
+        both[0].ends_with("; 1 file uses it: content/posts/a.md:7:1"),
+        "{both:?}"
+    );
+    assert_eq!(both[1..], ["nothing uses the library `spare`"]);
+    let logo = SettingMedium {
+        file: "settings/acme/shop/settings.toml".into(),
+        setting: "logo".to_owned(),
+        position: Position::new(3, 8),
+        reference: MediaReference::parse("library:spare/a.svg").unwrap(),
+    };
+    // What a site set is not in a log.
+    let shown = format!("{logo:?}");
+    assert!(
+        shown.contains("\"logo\"") && shown.contains("settings.toml"),
+        "{shown}"
+    );
+    assert!(!shown.contains("a.svg"), "{shown}");
+    assert_eq!(messages(vec![logo]), both[..1]);
 }

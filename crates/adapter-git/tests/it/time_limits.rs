@@ -14,20 +14,21 @@ use crate::https::{main, served, trusting};
 const SOON: Duration = Duration::from_millis(300);
 const LATER: Duration = Duration::from_mins(5);
 
-/// Whether `error` is what a fetch ends with that takes too long, and not one that hears nothing.
-type Expected = fn(&GitError) -> bool;
+/// Whether an error is what a fetch ends with that takes longer than this limit, and not one that hears nothing.
+type Expected = fn(&GitError, Duration) -> bool;
 
 /// A fetch ends soon after its limit, or after the remote fell silent. Nothing that came leads anywhere, and the next one
 /// gets everything.
 #[test]
 fn a_fetch_ends_whatever_the_remote_does() {
-    let late: Expected = |error| matches!(error, GitError::TooSlow { limit: SOON, .. });
-    let silent: Expected = |error| matches!(error, GitError::Unreachable { .. });
-    for (pace, (silence, whole), expected) in [
-        (Pace::Silent, (SOON, LATER), silent),
-        (Pace::Halting, (SOON, LATER), silent),
-        (Pace::Slow, (LATER, SOON), late),
-        (Pace::Endless, (LATER, SOON), late),
+    let late: Expected =
+        |error, soon| matches!(error, GitError::TooSlow { limit, .. } if *limit == soon);
+    let silent: Expected = |error, _| matches!(error, GitError::Unreachable { .. });
+    for (pace, expected) in [
+        (Pace::Silent, silent),
+        (Pace::Halting, silent),
+        (Pace::Slow, late),
+        (Pace::Endless, late),
     ] {
         let (fixture, server, source) = served(None);
         let credentials = FakeCredentials::default();
@@ -35,18 +36,33 @@ fn a_fetch_ends_whatever_the_remote_does() {
         let repositories = trusting(&server);
         drop({ repositories.clone_from(&source, &path, &fixture.start(), &credentials) }.unwrap());
         let next = fixture.commit(&main(), &[("a.md", b"a")]).unwrap();
-        let clone = repositories.clone().with_patience(silence, whole);
-        let clone = clone.open(&path).unwrap().unwrap();
 
         server.answer(pace);
-        let began = Instant::now();
-        let error = clone.fetch(&source, &[main()], &credentials).unwrap_err();
-        let took = began.elapsed();
-        assert!(expected(&error), "{pace:?}: {error:?}");
-        assert!(
-            took >= SOON && took < Duration::from_secs(20),
-            "{pace:?}: {took:?}"
-        );
+        let before = server.fetches();
+        let mut soon = SOON;
+        let (clone, error) = loop {
+            let (silence, whole) = match pace {
+                Pace::Silent | Pace::Halting => (soon, LATER),
+                _ => (LATER, soon),
+            };
+            let clone = repositories.clone().with_patience(silence, whole);
+            let clone = clone.open(&path).unwrap().unwrap();
+            let began = Instant::now();
+            let error = clone.fetch(&source, &[main()], &credentials).unwrap_err();
+            let took = began.elapsed();
+            assert!(expected(&error, soon), "{pace:?}: {error:?}");
+            assert!(
+                took >= soon && took < soon + Duration::from_secs(20),
+                "{pace:?}: {took:?}"
+            );
+            // On a slow computer the time may be over before the remote is asked for anything that it could send
+            // at its pace. One that is silent never gets there.
+            if pace == Pace::Silent || server.fetches() > before {
+                break (clone, error);
+            }
+            soon *= 2;
+            assert!(soon < Duration::from_secs(30), "{pace:?}: no fetch begins");
+        };
         assert!(error.to_string().contains(&server.url("source")), "{error}");
         assert!(!clone.holds(&next).unwrap(), "{pace:?}");
         let tracking = path.join(".git/refs/remotes/origin/main");

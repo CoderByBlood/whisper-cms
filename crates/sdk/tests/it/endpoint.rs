@@ -233,7 +233,14 @@ fn declarations_are_written_and_checked() {
         largest_message: Some(103_210),
         ..one
     };
-    for endpoint in [large, larger] {
+    let [nine, ten] = [9, 10].map(|bytes| DeclaredEndpoint {
+        largest_message: Some(bytes),
+        ..one
+    });
+    let length = |endpoint| section_len(&[], &[], &[endpoint], &[], &[]);
+    assert_eq!(length(ten), length(nine) + 1);
+    assert_eq!(length(large), length(ten) + 4);
+    for endpoint in [large, larger, nine, ten] {
         check_endpoint(&endpoint);
         let written = section::<100>(&[], &[], &[endpoint], &[], &[]);
         let text = String::from_utf8_lossy(&written).into_owned();

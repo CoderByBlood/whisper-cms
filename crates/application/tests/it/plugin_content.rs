@@ -8,24 +8,26 @@ use std::sync::atomic::Ordering;
 
 use application::configuration::ProblemCode;
 use application::content::Asked;
+use application::discovery::SitemapContent as _;
 use application::extensions::{
     Call, During, LookupRefusal, NoReading, Reading, RequestPhases as _,
 };
 use application::proposals::{Made, Mode};
-use application::serving::{AnswerError, Answers as _};
+use application::serving::{AnswerError, Answers as _, ReadApart};
 use domain::address::Address;
 use domain::content::{ContentChange, ContentId, ContentKind};
-use domain::extension::{Capability, HostCall, InvocationLimits, Need};
+use domain::extension::{Capability, HostCall, InvocationLimits, Need, Phase};
 use domain::proposal::AcceptanceRules;
+use domain::theme::LookupLimits;
 use testkit::fakes::{FakeRenderedItems, FakeSandbox, served_commit, site_page};
 use testkit::packages::Package;
 
 use crate::history::published;
 use crate::nth::Nth;
 use crate::proposal_events::{Bus, PAGE, answer_facts, bus_with, facts, making, text};
-use crate::served::{Served, id};
+use crate::served::{Served, ask, id};
 use crate::support::packages::{Shop, module, problems, signed};
-use crate::themed::{now, post, site};
+use crate::themed::{asking, now, post, site};
 
 /// What each of `lookups` gives a plugin in one call on `served`, whose page shows `shown`, if the call may
 /// know it.
@@ -375,4 +377,42 @@ fn a_handler_of_no_page_reads_nothing_and_an_endpoint_reads() {
     let call = testkit::conformance::emitting::told(During::Endpoint);
     assert!(call.allows(HostCall::ContentFind) && call.allows(HostCall::ContentRead));
     assert!(!call.allows(HostCall::ResponsePropose));
+}
+
+/// The bytes of all answers may be as many as the limit, and one more is too many.
+#[test]
+fn a_call_that_has_exactly_the_most_may_ask_again() {
+    let mut asked = Asked::default();
+    asked.answered(LookupLimits::BODY_BYTES);
+    assert!(!asked.enough());
+    asked.answered(1);
+    assert!(asked.enough());
+}
+
+/// Who asked is told with each lookup that is counted.
+#[test]
+fn lookups_are_counted_by_who_asks() {
+    let askers = |served: &Served| {
+        let recorded = served.metrics.recorded().into_iter();
+        let of_lookups = recorded.filter(|one| one.name == "whisper.extension.lookups");
+        let labels = of_lookups.flat_map(|one| one.labels);
+        labels
+            .filter(|(key, _)| *key == "asker")
+            .map(|(_, asker)| asker)
+            .collect::<Vec<_>>()
+    };
+    let lookup = r#"{"item":"/no/"}"#;
+    let served = boats();
+    let _found = reply(&served, lookup);
+    let entries = ReadApart {
+        served: &served,
+        index: &served.index,
+    };
+    let filter = entries.reading_of(&[None], now());
+    let mut asked = Asked::during(Phase::Sitemap);
+    assert!(filter.look_up(lookup.as_bytes(), true, &mut asked).is_ok());
+    assert_eq!(askers(&served), ["plugin", "sitemap"]);
+    let served = asking(boats(), &[lookup]);
+    assert!(ask(&served, "/no/", now()).is_ok());
+    assert_eq!(askers(&served), ["theme"]);
 }

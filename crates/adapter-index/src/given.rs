@@ -38,10 +38,7 @@ impl Tokenizer for GivenWords {
     fn token_stream<'a>(&'a mut self, text: &'a str) -> Reading<'a> {
         Reading {
             rest: text,
-            token: Token {
-                position_length: 1,
-                ..Token::default()
-            },
+            token: Token::default(),
         }
     }
 }

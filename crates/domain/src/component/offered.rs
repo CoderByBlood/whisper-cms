@@ -196,9 +196,6 @@ fn lines(text: &str) -> String {
         format!("'''\n{text}'''")
     } else {
         quoted(text)
-            .replace('\n', "\\n")
-            .replace('\r', "\\r")
-            .replace('\t', "\\t")
     }
 }
 

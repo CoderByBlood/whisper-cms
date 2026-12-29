@@ -243,3 +243,23 @@ fn a_theme_is_named_in_a_site_configuration() {
         assert_eq!(named, Err(NotAdded::NoTable), "{text}");
     }
 }
+
+/// A folder that cannot be made says why, not that it is not there.
+#[test]
+fn a_folder_that_cannot_be_made_is_told_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let locked = dir.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    let original = fs::metadata(&locked).unwrap().permissions();
+    let mut permissions = original.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&locked, permissions).unwrap();
+    let new = locked.join("new");
+    // Some systems ignore the read-only flag, as above.
+    if let Err(denied) = fs::create_dir(&new) {
+        let error = TomlFiles.prepare_directory(&new).unwrap_err();
+        let told = error.to_string();
+        assert!(told.contains(&denied.to_string()), "{told}");
+    }
+    fs::set_permissions(&locked, original).unwrap();
+}

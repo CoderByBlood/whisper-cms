@@ -280,6 +280,59 @@ fn a_component_says_what_was_declared() -> TestResult {
 }
 
 #[test]
+fn a_component_for_a_sentence_says_so_and_has_its_values() -> TestResult {
+    let title = || {
+        value(
+            "title",
+            SettingType::Text,
+            false,
+            FieldRules::default(),
+            None,
+        )
+    };
+    let description = ShownText::new("A remark", ShownText::DESCRIPTION)?;
+    let name = ComponentName::new("mark")?;
+    let form = "<b>{{ title }}</b>";
+    let made = made(Component::new(
+        name,
+        description,
+        vec![title()?],
+        (false, true),
+        form,
+    ))?;
+    assert_eq!(made.values(), [title()?]);
+    assert!(!made.has_inside());
+    assert!(made.is_inline());
+    Ok(())
+}
+
+/// A form of several lines is written as it is, unless TOML would read it otherwise.
+#[test]
+fn a_form_is_written_for_people_where_that_can_be() -> TestResult {
+    for (form, written) in [
+        ("<b>x</b>", r#"form = "<b>x</b>""#),
+        ("<b>\nx</b>", "form = '''\n<b>\nx</b>'''"),
+        ("<b>\n'''x</b>", r#"form = "<b>\u000A'''x</b>""#),
+        ("<b>\r\nx</b>", r#"form = "<b>\u000D\u000Ax</b>""#),
+        ("<b>\nx</b>'", r#"form = "<b>\u000Ax</b>'""#),
+        ("<b>\tx</b>", r#"form = "<b>\u0009x</b>""#),
+    ] {
+        let description = ShownText::new("A remark", ShownText::DESCRIPTION)?;
+        let name = ComponentName::new("mark")?;
+        let made = made(Component::new(
+            name,
+            description,
+            Vec::new(),
+            (false, true),
+            form,
+        ))?;
+        let toml = made.to_toml();
+        assert!(toml.ends_with(&format!("{written}\n")), "{toml}");
+    }
+    Ok(())
+}
+
+#[test]
 fn attributes_are_read_by_the_types_of_their_values() -> TestResult {
     let none = FieldRules::default;
     let all = component(

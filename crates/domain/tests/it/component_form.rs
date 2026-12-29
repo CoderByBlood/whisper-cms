@@ -608,6 +608,37 @@ fn several_mistakes_are_told_together() {
 }
 
 #[test]
+fn nothing_follows_the_name_of_else_and_endif() {
+    is_told(&[
+        (
+            "{% if open %}{% else open %}{% endif %}",
+            "1:14 is not understood here; see the rules of the plain form",
+        ),
+        (
+            "{% if open %}{% endif %}{% endif open %}",
+            "1:25 is not understood here; see the rules of the plain form",
+        ),
+    ]);
+}
+
+/// Reading goes on right behind the `>` of a tag that is not understood: neither is that `>` a text in the list,
+/// nor is the end of the list missed.
+#[test]
+fn reading_goes_on_behind_a_tag_that_is_not_understood() {
+    assert_eq!(
+        wrong("<ul><li {x}></ul>", &[], BLOCK),
+        wrong("<ul></ul><li {x}>", &[], BLOCK)
+            .iter()
+            .map(|told| told.replace("1:14", "1:9"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        wrong("</b$>", &[], BLOCK),
+        ["1:1 is not understood here; see the rules of the plain form"]
+    );
+}
+
+#[test]
 fn a_component_for_sentences_has_only_elements_for_text() -> TestResult {
     assert_eq!(shown("<b>x</b>", &[], INLINE)?, "<b>x</b>");
     assert_eq!(

@@ -13,13 +13,13 @@ fn number(value: u32, bytes: usize, big: bool) -> Vec<u8> {
     all
 }
 
-/// The EXIF data with the note `turn`, after another entry, in one byte order.
+/// The EXIF data with the note `turn`, after two other entries, in one byte order.
 fn exif(turn: u32, big: bool) -> Vec<u8> {
     let mut data = b"Exif\0\0".to_vec();
     data.extend(if big { b"MM\0*" } else { b"II*\0" });
     data.extend(number(8, 4, big));
-    data.extend(number(2, 2, big));
-    for (tag, value) in [(0x0100, 7), (0x0112, turn)] {
+    data.extend(number(3, 2, big));
+    for (tag, value) in [(0x0100, 7), (0x0101, 7), (0x0112, turn)] {
         data.extend(number(tag, 2, big));
         data.extend(number(3, 2, big));
         data.extend(number(1, 4, big));

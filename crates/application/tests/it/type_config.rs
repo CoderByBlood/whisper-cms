@@ -821,3 +821,22 @@ fn a_kind_declares_at_most_64_fields_8_of_them_queryable() {
     }
     site_with_fields(vec![entry(110, "recipes", table(fields(64, false)))]).unwrap();
 }
+
+/// The kinds that are always there are known also when a declaration of a type is wrong.
+#[test]
+fn kinds_are_checked_beside_a_wrong_type() {
+    let wrong = declared(20, "recipes", vec![("name", text(""))]);
+    let kinds = ["posts", "pages", "recipes", "nowhere"];
+    let invalid = site_declaring(vec![wrong], vec![taxonomy(60, "series", &kinds)]).unwrap_err();
+    let problems = invalid.files.iter().flat_map(|(_, all)| all.iter());
+    let told: Vec<_> = problems
+        .map(|one| (one.setting.clone().unwrap(), one.position.unwrap().line))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("types.recipes.name".to_owned(), 21),
+            ("taxonomies.series.kinds".to_owned(), 62),
+        ]
+    );
+}

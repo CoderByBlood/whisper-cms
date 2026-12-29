@@ -424,7 +424,7 @@ fn tree(index: &impl ContentIndex, kind: ContentKind) -> Result<Vec<Children>, I
         let children = index.children(kind, parent.as_ref(), None)?;
         let new: Vec<ContentPath> = children
             .iter()
-            .filter(|child| child.kind() == kind && seen.insert(child.path().clone()))
+            .filter(|child| seen.insert(child.path().clone()))
             .map(|child| child.path().clone())
             .collect();
         next.extend(new.into_iter().rev().map(Some));

@@ -798,3 +798,25 @@ fn set_problems_that_unread_parts_could_cause_wait_for_valid_files() {
         .collect();
     assert_eq!(codes, [ProblemCode::UnknownAction, ProblemCode::WrongType]);
 }
+
+/// A role for a system that may not have it is told where it is given.
+#[test]
+fn a_forbidden_grant_of_a_system_is_reported_there_too() {
+    let identities = identities_file(vec![
+        admins(),
+        entry(
+            8,
+            "systems",
+            table(vec![member(9, "server", &["administrator"])]),
+        ),
+    ]);
+    let found = found(&[roles_file(vec![administrator()]), identities]);
+    assert_ne!(found, []);
+    for (code, setting, line) in &found {
+        assert_eq!(*code, ProblemCode::ForbiddenGrant);
+        assert_eq!(
+            (setting.as_str(), *line),
+            ("systems.server.roles", Some(10))
+        );
+    }
+}

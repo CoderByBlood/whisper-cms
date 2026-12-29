@@ -389,7 +389,10 @@ fn an_answer_that_is_known_is_not_sent_again() {
     assert_eq!(again.header("etag"), Some(tag.as_str()));
     assert_eq!(again.header("content-type"), None);
     assert_eq!(again.header("cache-control"), Some("max-age=60"));
-    // Another type of the same content is another answer.
+    // Another type of the same content is another answer, and with other headers it is the same.
+    let other = r#"{"type":"text/calendar","headers":[["Cache-Control","max-age=9"]]}"#;
+    site.phases.serve(answered(other, b"BEGIN"));
+    assert_eq!(send(&site, "GET", "events.ics", &[&known], b"").status, 304);
     site.phases
         .serve(answered(r#"{"type":"text/plain"}"#, b"BEGIN"));
     assert_eq!(send(&site, "GET", "events.ics", &[&known], b"").status, 200);

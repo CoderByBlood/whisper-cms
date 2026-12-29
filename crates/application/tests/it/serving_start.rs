@@ -155,12 +155,22 @@ impl Instance {
 
     /// Makes the commit's site name `theme`.
     fn names(&self, theme: &str) {
+        self.names_with(theme, "");
+    }
+
+    /// The same with `more` at the end of its settings.
+    fn names_with(&self, theme: &str, more: &str) {
         let mut entries = site_toml("Committed").root;
         if let Value::Table(entries) = &mut entries.value
             && let Some((_, site)) = entries.iter_mut().find(|(key, _)| key.name == "site")
             && let Value::Table(site) = &mut site.value
         {
             site.push(entry(5, "theme", text(theme)));
+        }
+        if let Value::Table(entries) = &mut entries.value
+            && let Value::Table(more) = document(more).value
+        {
+            entries.extend(more);
         }
         self.site.files.register("title = 1\n", entries);
     }
@@ -1104,6 +1114,30 @@ fn a_route_that_content_hides_is_told_of() {
     assert_eq!(
         told.last().map(String::as_str),
         Some("acme/plain hidden GET /about/")
+    );
+}
+
+/// As above, for an address that a redirect or a file for search engines has.
+#[test]
+fn a_route_that_a_setting_hides_is_told_of() {
+    let instance = Instance::with_publisher();
+    let routes = [
+        "GET /old/",
+        "GET /robots.txt/",
+        "GET /free/",
+        "GET fallback",
+    ];
+    let theme = Package::theme("acme/plain", "1.0.0")
+        .routing(&routes, &modules::theme())
+        .signed_for_fakes(&signer("acme"));
+    let _ = instance.site.main(installed("acme/plain", &theme));
+    let redirect = "[[redirects]]\nfrom = \"/old/\"\nto = \"/\"\n";
+    instance.names_with("acme/plain", redirect);
+    let (started, told) = instance.start();
+    started.unwrap();
+    assert_eq!(
+        told.last().map(String::as_str),
+        Some("acme/plain hidden GET /old/, GET /robots.txt/")
     );
 }
 

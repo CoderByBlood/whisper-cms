@@ -498,3 +498,11 @@ fn the_entries_that_lead_to_nothing_are_found_in_the_index() {
         expected.map(|(at, to)| (at.to_owned(), to.to_owned()))
     );
 }
+
+/// A term that is described is there without items, and one that is not is there with one that visitors see.
+#[test]
+fn a_term_that_is_described_or_has_items_is_no_notice() {
+    let entries = "{term = \"categories:boats\"}, {term = \"tags:open\"}";
+    let (problems, notices) = told(&checked(("", "", &main(entries)), &[]), &none());
+    assert_eq!((problems, notices), (Vec::new(), Vec::new()));
+}

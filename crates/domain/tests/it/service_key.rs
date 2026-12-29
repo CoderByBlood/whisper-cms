@@ -107,7 +107,22 @@ fn a_key_is_found_in_every_form() {
 fn what_is_not_the_key_is_not_found() {
     let key = key(&KeyKind::User("api".to_owned()), SECRET.as_bytes()).expect("a right key");
     let part = SECRET.get(1..).unwrap_or_default();
-    for content in ["", "api", "%", "%4", "%zz k?~>", part, "Basic YXBpOg=="] {
+    // Some characters of a form are not enough: another text could have them too.
+    let base64 = Base64::encode_string(SECRET.as_bytes());
+    // Those that have only bits of the key: a character has 6 bits.
+    let own = SECRET.len() * 8 / 6;
+    let (start, end) = (&base64[..own - 1], &base64[4..]);
+    for content in [
+        start,
+        end,
+        "",
+        "api",
+        "%",
+        "%4",
+        "%zz k?~>",
+        part,
+        "Basic YXBpOg==",
+    ] {
         let given = answer(&[("x-user", "api")], content.as_bytes());
         assert!(!key.is_in(&given), "{content}");
     }

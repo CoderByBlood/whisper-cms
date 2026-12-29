@@ -604,3 +604,47 @@ fn an_update_reads_the_files_that_may_have_changed() {
     fs::write(folder.join("one.md"), "xy").expect("not written");
     assert!(has_changed(WorkingFiles::AsRecorded));
 }
+
+/// A file changed in the second in which it was recorded is found, as its times are compared to the nanosecond.
+#[test]
+fn a_change_in_the_same_second_is_found() {
+    let fixture = GitFixture::default();
+    let _ = fixture.commit(&main(), &[("one.md", b"1")]).unwrap();
+    let (clone, ..) = advanced(&fixture, &[("one.md", b"1"), ("two.md", b"2")]);
+    let folder = fixture.destination("clone");
+    clone.update_working_copy().expect("no update");
+    let path = folder.join("one.md");
+    let set = |nanoseconds| {
+        let file = fs::File::options().write(true).open(&path);
+        let moment = std::time::Duration::new(1_800_000_000, nanoseconds);
+        let set = file.and_then(|file| file.set_modified(std::time::UNIX_EPOCH + moment));
+        set.expect("no time");
+    };
+    set(0);
+    record_now(&folder, "one.md", 2);
+    fs::write(&path, "x").expect("not written");
+    set(500_000_000);
+    advance(&fixture, &clone, &[("two.md", b"3")]);
+    let paths = vec!["one.md".to_owned()];
+    let refused = Err(GitError::WorkingCopyChanged { paths });
+    assert_eq!(clone.update_working_copy(), refused);
+}
+
+/// A file that an update was to remove may be gone already, when it did not come to its end.
+#[test]
+fn a_file_that_is_gone_already_is_no_failure() {
+    let fixture = GitFixture::default();
+    let files: [(&str, &[u8]); 2] = [("gone.md", b"g"), ("keep.md", b"k")];
+    let _ = fixture.commit(&main(), &files).unwrap();
+    let git = &fixture.git;
+    git.run(&fixture.source_path(), &["rm", "--quiet", "gone.md"])
+        .unwrap();
+    let (clone, ..) = advanced(&fixture, &[("keep.md", b"k2")]);
+    let path = fixture.destination("clone");
+    let stopped = GixRepositories::default().interrupted(0).open(&path);
+    let stopped = stopped.unwrap().unwrap().update_working_copy();
+    assert!(matches!(stopped, Err(GitError::Io { .. })), "{stopped:?}");
+    assert!(!path.join("gone.md").exists());
+    clone.update_working_copy().expect("no update");
+    assert_eq!(fs::read(path.join("keep.md")).unwrap(), b"k2");
+}

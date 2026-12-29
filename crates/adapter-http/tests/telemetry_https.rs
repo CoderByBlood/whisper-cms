@@ -163,6 +163,11 @@ fn visits(
     let taken = |frame: &Frame| (frame.kind, frame.flags) == (kind::SETTINGS, 1);
     while !taken(&broken.read().unwrap()) {}
     broken.reset().unwrap();
+    // An answer to a request that is none breaks the protocol.
+    let mut wrong = Frames::open(address, HOST, &http2, &[]).unwrap();
+    while !taken(&wrong.read().unwrap()) {}
+    wrong.send(kind::DATA, 0, 0, b"secret").unwrap();
+    let _ = wrong.rest();
 
     let mut frames = Frames::open(address, HOST, &http2, &[]).unwrap();
     while frames.send(kind::PING, 0, 0, &[0; 8]).is_ok() {}
@@ -200,6 +205,7 @@ fn handshakes_protocols_and_closed_connections_are_recorded_and_name_nobody() {
             "ok",
             "ok",
             "ok",
+            "ok",
             "ok"
         ]
     );
@@ -220,7 +226,7 @@ fn handshakes_protocols_and_closed_connections_are_recorded_and_name_nobody() {
         ["1.1", "1.0", "1.1", "1.1", "2", "1.1", "1.1"]
     );
     let refused = || counted(metrics, "whisper.http.connections.refused", "reason");
-    assert_eq!(refused(), ["abusive"]);
+    assert_eq!(refused(), ["abusive", "abusive"]);
 
     if let Some(network) = network_address() {
         let everywhere = Listening::BehindProxy("0.0.0.0:0".parse().unwrap());
@@ -228,7 +234,7 @@ fn handshakes_protocols_and_closed_connections_are_recorded_and_name_nobody() {
             let mut other = Connection::open((network, address.port()).into()).unwrap();
             assert_eq!(other.rest().unwrap_or_default(), b"");
         });
-        assert_eq!(refused(), ["abusive", "not_a_proxy"]);
+        assert_eq!(refused(), ["abusive", "abusive", "not_a_proxy"]);
     }
     let captured = captured();
     let closed: Vec<_> = captured

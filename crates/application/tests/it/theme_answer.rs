@@ -1,9 +1,13 @@
 //! What becomes of a theme's answer (specs/025-theme-runtime US1, FR-014 to FR-018).
 
+use application::proposals::Made;
 use application::serving::Answer;
 use application::themes::{ActiveTheme, SitePage};
+use domain::feed::FeedFormat;
+use domain::proposal::AddedHeader;
 use domain::template::TemplateName;
 use domain::template::Value;
+use domain::theme::PageKind;
 use testkit::fakes::{FakeSandbox, site_page};
 
 use crate::history::{SITE, published};
@@ -104,6 +108,39 @@ fn an_answer_sets_the_status_the_headers_and_the_template() {
         .collect();
     assert_eq!((shown.status, shown.html.as_str()), (410, "other"));
     assert_eq!(headers, [("cache-control", "max-age=60")]);
+    assert_eq!(caching(&shown), ["max-age=60"]);
+}
+
+/// Every `Cache-Control` that is sent with `page`.
+fn caching(page: &SitePage) -> Vec<&str> {
+    let sent = page.sent_headers();
+    let sent = sent.filter(|(name, _)| *name == "cache-control");
+    sent.map(|(_, value)| value).collect()
+}
+
+/// That of the theme, or else of a plugin, takes the place of the page's own; another header does not.
+#[test]
+fn a_page_is_sent_with_one_cache_control() {
+    let own = site_page("");
+    let [caching_of_page] = caching(&own)[..] else {
+        panic!("{own:?}");
+    };
+    let with = |name: &str, value: &str| SitePage {
+        added: vec![AddedHeader::new(name, value).unwrap()],
+        ..own.clone()
+    };
+    let other = with("Content-Security-Policy", "img-src 'self'");
+    assert_eq!(caching(&other), [caching_of_page]);
+    assert_eq!(caching(&with("Cache-Control", "max-age=5")), ["max-age=5"]);
+}
+
+#[test]
+fn proposals_for_a_page_do_not_apply_to_a_feed_that_takes_none() {
+    let mut page = site_page("");
+    assert!(matches!(page.made(), Made::Page(_)));
+    page.kind = Some(PageKind::Feed(FeedFormat::Rss));
+    page.feed = None;
+    assert!(matches!(page.made(), Made::Other));
 }
 
 #[test]
@@ -365,9 +402,8 @@ fn an_item_is_shown_with_the_template_that_it_asks_for_if_it_is_offered() {
 
 #[test]
 fn a_theme_leaves_the_choice_only_where_there_is_one() {
-    // The manifest does not say that it does.
-    let answer = r#"{"hierarchy":true}"#;
-    let served = answering(&["GET fallback"], answer);
+    // The manifest does not say that it does, though there is a template that would fit.
+    let served = choosing(site(&[]), &["GET fallback"], &["index"], "");
     assert!(matches!(ask(&served, "/", now()), Ok(Answer::BuiltIn(_))));
     // It has a template for other pages only. What it lost, a check would have told.
     let served = choosing(

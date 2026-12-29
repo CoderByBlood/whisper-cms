@@ -11,6 +11,7 @@ use application::repository::{
     GitError, READ_LIMIT, SiteRepositories, SiteRepository, environment_head, list_environment,
     read_environment,
 };
+use domain::configuration::EnvironmentName;
 use domain::configuration::RepositorySource;
 use domain::repository::{EntryKind, TreeEntry};
 use support::abs;
@@ -202,4 +203,49 @@ fn errors_found_outside_the_use_cases_have_their_own_kinds() {
     assert_eq!(no_repository.kind(), "no_repository");
     assert_eq!(certificate.kind(), "invalid_certificate");
     assert!(certificate.to_string().contains("no PEM certificate found"));
+}
+
+/// What an operator is told names the address, the environments, and what to do.
+#[test]
+fn refused_credentials_and_environments_are_told_with_what_to_do() {
+    let refused = |token_stored| {
+        let address = "https://git.example.com/a.git".to_owned();
+        GitError::CredentialsRefused {
+            address,
+            token_stored,
+        }
+        .to_string()
+    };
+    for (told, why) in [
+        (refused(true), "refused the stored token; replace it with"),
+        (
+            refused(false),
+            "needs a token, and no `git.remote.token` is stored",
+        ),
+    ] {
+        assert!(told.contains("https://git.example.com/a.git"), "{told}");
+        assert!(told.contains(why), "{told}");
+        assert!(
+            told.contains("`whisper secret set git.remote.token`"),
+            "{told}"
+        );
+    }
+    let both = ["production", "staging"].map(|name| EnvironmentName::new(name).unwrap());
+    let required = |defined: &[EnvironmentName]| {
+        let defined = defined.to_vec();
+        GitError::EnvironmentRequired { defined }.to_string()
+    };
+    let several = "the site has several environments (`production`, `staging`)";
+    assert!(required(&both).contains(several), "{}", required(&both));
+    let unknown = "the site's environments are not known before it is cloned";
+    assert!(required(&[]).contains(unknown), "{}", required(&[]));
+    let other = GitError::UnknownEnvironment {
+        environment: "test".to_owned(),
+        defined: both.to_vec(),
+    };
+    let other = other.to_string();
+    assert!(
+        other.contains("`test`") && other.contains("`production`, `staging`"),
+        "{other}"
+    );
 }

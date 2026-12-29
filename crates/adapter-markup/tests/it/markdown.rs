@@ -171,6 +171,7 @@ fn the_content_of_scripts_and_the_like_is_not_shown() {
         html("a <script>*b*</script> c <style>d</style> e"),
         "<p>a  c  e</p>\n"
     );
+    assert_eq!(html("a <script>b <i>c</i> d</script> e"), "<p>a  e</p>\n");
     assert_eq!(html("a <script>b"), "<p>a b</p>\n");
     assert_eq!(
         html("a </script> <title>b</title><title>c"),
@@ -416,6 +417,7 @@ fn a_decorative_picture_is_alone_in_a_link_without_words() {
             vec![true; 2],
         ),
         ("[![](a.jpg)](b.md)", vec![false]),
+        ("[<img src=a.jpg alt=''>](b.md) words", vec![true]),
         ("<a href=b.md><img src=a.jpg alt=''></a> words", vec![true]),
         ("<a href=b.md><img src=a.jpg alt=''> words</a>", vec![false]),
         (

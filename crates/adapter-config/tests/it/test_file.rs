@@ -1105,6 +1105,11 @@ fn the_addresses_of_scripts_are_checked() {
             "[1]",
             "4:12: an address of `scripts` must be a string, not an integer",
         ),
+        // The others are not looked at then.
+        (
+            "[1, \"http://b.example/\"]",
+            "4:12: an address of `scripts` must be a string, not an integer",
+        ),
         ("1", "4:11: `scripts` must be an array, not an integer"),
     ];
     for (scripts, expected) in cases {

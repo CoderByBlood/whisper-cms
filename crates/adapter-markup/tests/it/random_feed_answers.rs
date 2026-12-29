@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use adapter_markup::Insertions;
 use application::feeds::{
-    Adding, CheckedFeed, FeedFault, FeedMarkup as _, FeedRules, Given, ItsPage,
+    Adding, CheckedFeed, FeedFault, FeedMarkup as _, FeedRule, FeedRules, Given, ItsPage,
 };
 use application::proposals::InsertionMarkup as _;
 use domain::address::Address;
@@ -512,13 +512,29 @@ fn a_long_text_that_was_given_is_good_however_it_is_written() {
             given: &pages.given,
             permitted: &pages.permitted,
         };
-        for feed in [feed, summary] {
+        for feed in [feed, summary.clone()] {
             let checked = Insertions.check(feed.clone(), &rules);
             // With a comment at its end, it is read as a whole.
             let whole = Insertions.check(feed.clone() + "<!-- -->", &rules);
             let places =
                 |checked: Result<CheckedFeed, FeedFault>| checked.unwrap().places().clone();
             assert_eq!(places(checked), places(whole), "{feed}");
+        }
+        // The same with what no text of XML may have, whether the text with it was given or not.
+        for wrong in ["&nope;", "]]>"] {
+            let mut given = pages.given.clone();
+            given.give_text(&(long.clone() + "]]>").into());
+            let rules = FeedRules {
+                given: &given,
+                ..rules
+            };
+            // Only the last text may be left out.
+            let feed = summary.replace(
+                &format!("{body}</summary>"),
+                &format!("{escaped}{wrong}</summary>"),
+            );
+            let checked = Insertions.check(feed.clone(), &rules);
+            assert_eq!(checked.unwrap_err().rule, FeedRule::Xml, "{feed}");
         }
     }
 }

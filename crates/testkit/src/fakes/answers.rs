@@ -61,6 +61,12 @@ impl Gate {
         drop(waited.unwrap_or_else(PoisonError::into_inner));
     }
 
+    /// How many requests have reached the gate so far.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.state().0
+    }
+
     /// Waits here until the gate is open.
     pub(super) fn pass(&self) {
         let mut state = self.state();

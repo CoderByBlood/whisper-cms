@@ -1239,6 +1239,17 @@ fn a_library_is_shown_as_on_a_site() {
         using(start, with, shown),
         using("![A](../../media/a.jpg)", with, own),
         using("[Sheet](library:test/a.pdf)", with, sheet),
+        // No address in a `srcset` can end with a comma, so that such a picture has none.
+        using(
+            "![A](library:test/a.jpg#x,)",
+            with,
+            "<img src=\"https://regatta.example/a.jpg#x,\" alt=\"A\">",
+        ),
+        using(
+            "![A](../../media/a.svg#top)",
+            with,
+            "<img src=\"/media/a.svg#top\" alt=\"A\">",
+        ),
         using(
             "![A](https://example.org/a.jpg)",
             with,

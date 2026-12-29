@@ -123,6 +123,10 @@ fn a_head_may_be_as_large_as_its_limits() {
     let long = |length: usize| with(&format!("a: {}\r\n", "b".repeat(length)));
     assert!(long(most).is_ok());
     assert_eq!(long(most + 1), Err(CallFailure::TooLarge));
+    // What is around the headers has its limit too.
+    let reason = "a".repeat(ServiceAnswerLimits::HEADER_BYTES + (8 << 10));
+    let wordy = Answering::with(&format!("200 {reason}"), "", b"");
+    assert_eq!(of(wordy), Err(CallFailure::TooLarge));
     let endless = Answering::Endless(b"HTTP/1.1 200 OK\r\n".to_vec(), b"a: b\r\n".to_vec());
     assert_eq!(of(endless), Err(CallFailure::TooLarge));
 }

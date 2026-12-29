@@ -163,7 +163,10 @@ fn a_home_page_is_a_plain_web_address() -> TestResult {
         HomePage::parse("example.com"),
         Err(InvalidValue::Malformed { .. })
     ));
-    let long = format!("https://example.com/{}", "a".repeat(2_000));
+    let start = "https://example.com/";
+    let longest = start.to_owned() + &"a".repeat(HomePage::MAX - start.len());
+    assert!(HomePage::parse(&longest).is_ok());
+    let long = format!("{longest}a");
     assert!(matches!(
         HomePage::parse(&long),
         Err(InvalidValue::TooLong { max: 2_000, .. })

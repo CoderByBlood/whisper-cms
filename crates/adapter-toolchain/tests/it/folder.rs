@@ -101,3 +101,21 @@ fn files_that_only_look_like_temporary_ones_are_refused() -> Result<(), String> 
     }
     Ok(())
 }
+
+/// A folder of presentation is one of a package only if the package is there: otherwise it is somebody's work.
+#[test]
+fn a_folder_of_templates_without_a_package_is_refused() -> Result<(), String> {
+    for name in ["templates", "assets"] {
+        let root = scratch()?;
+        let theirs = root.path().join(name);
+        fs::create_dir_all(&theirs).map_err(|error| error.to_string())?;
+        write(&theirs, &[("mine.html", "mine")])?;
+        let occupied = FolderError::Occupied {
+            folder: root.path().to_path_buf(),
+            files: vec![name.to_owned()],
+        };
+        assert_eq!(Folders.replace(root.path(), &package()?), Err(occupied));
+        assert!(theirs.join("mine.html").is_file(), "{name}");
+    }
+    Ok(())
+}

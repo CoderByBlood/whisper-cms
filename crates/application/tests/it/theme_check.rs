@@ -408,6 +408,38 @@ fn plugins_that_the_theme_never_listens_to_are_worth_a_notice() {
     assert_eq!(never(all, None, true), [""; 0]);
 }
 
+/// What a child of the site's theme accepts counts only where the site names the child.
+#[test]
+fn a_child_beside_the_theme_accepts_for_itself() {
+    let child = Package::child("acme/own", "1.0.0", ("acme/plain", "^1"))
+        .stating("[accepts]\nscripts = false\n");
+    let adds = Package::plugin("acme/adds", "1.0.0")
+        .requesting(Capability::ProposeResponses, Need::Optional)
+        .requesting(Capability::AddScripts, Need::Optional);
+    let mut shop = shop(&[
+        ("acme/plain", Package::theme("acme/plain", "1.0.0")),
+        ("acme/own", child),
+        ("acme/adds", adds),
+    ]);
+    shop.modules = { shop.modules }.shaping(&module("acme/adds"), ModuleShape::default());
+    let both = vec![Capability::ProposeResponses, Capability::AddScripts];
+    let sources = ScriptSources::new(&["https://a.example/"]).unwrap();
+    let grants = Grants::with_scripts(extension("acme/adds"), both, sources).unwrap();
+    let policy = granting(&["acme/plain"]).with_grants(vec![grants]).unwrap();
+    let installed = check_installed(&shop.ports(), Path::new(TOP), Some(&policy));
+    assert_eq!(installed.refused.len(), 0, "{:?}", installed.refused);
+    let told = |theme| {
+        never_accepted(
+            Path::new(FILE),
+            Some(&extension(theme)),
+            &installed,
+            &policy,
+        )
+        .len()
+    };
+    assert_eq!((told("acme/plain"), told("acme/own")), (0, 1));
+}
+
 /// specs/026-plugin-response-proposals FR-020.
 #[test]
 fn an_order_names_plugins_that_are_installed() {
@@ -645,4 +677,20 @@ fn a_child_theme_is_told_of_what_neither_it_nor_its_parent_shows() {
     assert_eq!(told("a", "b"), ["gallery", "attachments"]);
     assert_eq!(told("item.gallery", "b"), ["attachments"]);
     assert_eq!(told("item.gallery", "item.attachments"), [""; 0]);
+}
+
+/// A site that shows a theme of which a child is installed too is told of what the theme itself shows.
+#[test]
+fn a_theme_with_a_child_beside_it_is_told_of_its_own_templates() {
+    let items = [("pages/a", "gallery = [{ file = \"a.png\", alt = \"A\" }]")];
+    let parent = Package::theme("acme/plain", "1.0.0").with("templates/index.html", b"index");
+    let child = Package::child("acme/own", "1.0.0", ("acme/plain", "^1"))
+        .with("templates/single.html", b"item.gallery");
+    let packages = [("acme/plain", parent), ("acme/own", child)];
+    let files = |theme| -> Vec<String> {
+        let told = told_of_lists(&items, &packages, Some(theme));
+        told.into_iter().map(|(file, _)| file).collect()
+    };
+    assert_eq!(files("acme/plain"), ["acme/plain/extension.toml"]);
+    assert_eq!(files("acme/own"), [""; 0]);
 }
