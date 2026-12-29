@@ -2342,7 +2342,7 @@ and is told later what came of it. Only an endpoint can wait for an answer, for 
 Five things to know first:
 
 - **A plugin reaches only the hosts that it declares, and that the site grants.** Everything else is refused, and nothing leaves the server.
-- **A call can be lost.** Calls that wait to be made are kept in memory only. When the server stops, they are gone, and the log says how many. Don't let anything depend on a call that must
+- **A call can be lost.** Calls that wait to be made are kept in memory only. When the server stops, or a change of the configuration brings a new instance, they are gone, and the log says how many. Don't let anything depend on a call that must
   not be missed.
 - **A service can get a call more than once.** A call that failed is [repeated](#repeats-and-pauses). Where that would do harm, send the service something by which it knows the call again,
   such as an `Idempotency-Key`, which many services understand.

@@ -110,12 +110,14 @@ Concepts are described by mechanism. Technology selections are recorded in secti
     - A derived store is rebuilt atomically: the new contents replace the old in one commit, so a failed or interrupted rebuild leaves the previous store readable, and a reader keeps the snapshot it opened.
     - A derived store's schema changes by rebuilding, never by migration: the store records its schema version, and a store of another version, or one that cannot be read, is reported as needing a rebuild and then replaced whole.
     - Equivalence is defined by queries: two indexes are equivalent when every query of the `ContentIndex` port gives the same answer (an index snapshot), so the test holds whatever the engine stores inside.
-  - **Authoritative stores:** hold data that cannot be rebuilt from Git; backed up and restore-tested. The operational store, held by each server, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The extension data store holds host-provided per-extension data, written only through change proposals decided by policy. The secrets store holds one instance's credentials; it belongs to the instance rather than the site, so each instance keeps its own and it is backed up with its protection key kept apart (AD-047).
+  - **Authoritative stores:** hold data that cannot be rebuilt from Git; backed up and restore-tested. The operational store, held by servers, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The extension data store holds host-provided per-extension data, written only through change proposals decided by policy. The secrets store holds one instance's credentials; it belongs to the instance rather than the site, so each instance keeps its own and it is backed up with its protection key kept apart (AD-047).
 
 - **Store Rules:**
   - Each store is owned by one adapter crate and reached only through ports; its engine never leaks into inner crates.
   - Engines are embedded — never a separately operated database service — and chosen per store according to its access pattern.
   - No cross-store queries or transactions.
+  - An authoritative store holds data of the site, in one environment, or of one server, never both ([7](07_deployment_view.md#all-stored-data-and-to-whom-it-belongs), AD-175).
+  - The core prescribes nothing about how several servers share or replicate stores (AD-174).
   - Authoritative stores use versioned, forward-only migrations and crash-safe durability; a derived store may apply a schema change by rebuilding from Git.
   - Data derivable from Git is never the source of truth in an authoritative store.
 

@@ -32,10 +32,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Indexed Item** | A post or page in the content index, with its body, as checked from the commit the index was built from. |
 | **Index Schema Version** | The version of the content index's layout, recorded in each index; an index of another version must be rebuilt, never migrated. |
 | **Index Snapshot** | The answers of every query of a content index, used to decide that two indexes are equivalent. |
-| **Operational Store** | The authoritative store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
+| **Operational Store** | The authoritative store of the site, held by servers, for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
 | **Extension Data Store** | The authoritative store for host-provided per-extension data. Extensions write to it only through change proposals decided by policy. |
 | **Visitor Personal Data** | Names, email addresses, and IP addresses of site visitors. Held only in the operational store and never committed to Git. |
-| **Primary Instance** | The one server instance of a site that owns its authoritative stores and runs its background work; other instances forward submissions to it and read replicas (AD-033). |
+| **Data of the Site, Data of One Server** | The two owners that data in an authoritative store can have. Servers may share the first, if the operator arranges it; the second says what one server did or holds, and is never shared (AD-175). |
 | **Pseudonymous Identifier** | An identifier that stands in for a visitor in Git; resolvable to personal data only through the operational store, so erasure needs no history rewrite. |
 | **Content Item** | A post, a page, or an item of a content type: a Markdown file under `content/posts/`, `content/pages/`, or `content/<type slug>/` whose front matter is valid for its kind (AD-050, AD-054). |
 | **Content Type** | A kind of content a site declares in `site.toml`, such as `recipes`, named by its slug, which is also its folder; posts and pages are content types too (AD-054). |

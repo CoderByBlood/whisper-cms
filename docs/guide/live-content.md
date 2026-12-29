@@ -148,4 +148,5 @@ The server remembers up to where it told its plugins, in `<site directory>/ops/t
 
 - Copy the folder `ops/` when you make a backup of the site directory, and put it back while no server runs.
 - Without them nothing breaks. Plugins are then not told what changed before the next start, and a start cannot come back to the commit that was served last.
+- If the server cannot work out what changed, for example as an index cannot be read, it says so in the log and goes on. Plugins are not told of those changes later.
 - Each server of a site has its own, and tells its plugins for itself. With three servers a service hears everything three times, unless the plugin is granted what it needs on one of them only.

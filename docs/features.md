@@ -478,6 +478,16 @@ Apply a pulled commit that changes configuration, extensions, or policies by sta
 instance on that commit and switching traffic to it once it is ready. If the new instance fails to
 become ready, the old one keeps serving and the failure is reported. *(XI)*
 
+### 82. Nothing leaves an instance out of turn
+
+**Status:** Planned
+
+Close the gaps around the exchange of a blue-green swap (40). What plugins of a new instance hand
+over for services waits until that instance serves the site, and is dropped if it never does
+(AD-177). The old instance gets a short time to finish the calls that wait, except those that the
+new policy no longer allows. A server that stops before the exchange does not note the new commit
+as served, nor count the swap as done. Plugins need no change. *(IX, XI)*
+
 ---
 
 ## Phase 3 — Administration
@@ -625,8 +635,32 @@ out of core scope. *(IX)*
 Introduce the authoritative operational store, owned by `adapter-ops`, for change proposals, their
 decisions, the audit log, visitor personal data, and operational settings. It is reached only
 through ports and comes with backups, tested restores, forward-only migrations, and crash-safe
-durability, and a blue-green swap (40) hands it over to the new instance. The plan chooses an
-embedded engine and records why. *(IV)*
+durability. The plan chooses an embedded engine, most likely SQLite, and records why. *(IV)*
+
+The plan also has to meet these requirements:
+
+- The server opens the store once, when it starts, and migrates it only then. Both instances of a
+  blue-green swap (40) use the same open store.
+- It holds data of the site only. The notes `ops/told.toml` and `ops/served.toml` belong to one
+  server and stay files (AD-175).
+- It does not open for another environment than its own, such as a copy of staging in production.
+- Related records are saved together or not at all, and no transaction stays open during network
+  calls, Git work, or extension code.
+- IDs are stable: the same request again gives the first result, and other content under the same ID
+  is refused.
+- Failures are told apart: busy, full disk, damaged, too new, wrong environment. Half-migrated data
+  is never served.
+- Crashes, interrupted migrations, and restores are tested. A backup is not a copy of the live file.
+- At shutdown, saved work is finished or left safely in the store before the store closes.
+
+### 83. Calls that must arrive
+
+**Status:** Planned
+
+Calls to services (28) stay best effort unless the plugin says that one must arrive. Such a call is
+saved in the operational store, survives restarts, is retried for longer, and ends as delivered,
+failed, or unknown. The rights in force are checked before each attempt (AD-177). It can still
+arrive twice after a crash, so the plugin sends the service something to know it by. *(IV, IX, XIII)*
 
 ### 58. Change proposals and policy decisions
 
@@ -638,6 +672,16 @@ policies then decide: apply automatically as an attributed commit, require human
 reject. A proposal that no policy covers waits for a human. Every decision is recorded in the audit
 log with the policy that made it. *(V, X)*
 
+Applying an approved change has to survive a crash at any step (AD-176):
+
+- The commit of an applied change carries the ID of its proposal, and the server looks for it in Git
+  before it tries again.
+- Each step is recorded before and after it. Committed and pushed are separate states.
+- What no longer applies as it was approved goes back to a person, and is never merged silently.
+- Permission is checked again when the change is applied.
+- What a new instance's plugins propose before it serves the site follows the rule of feature 82.
+- Tests end the server at each step and show that nothing is applied twice or lost.
+
 ### 59. Review branch and human approval
 
 **Status:** Planned
@@ -645,7 +689,9 @@ log with the policy that made it. *(V, X)*
 Push change proposals that wait for a human, without visitor personal data, to the review branch.
 Administrators approve or reject them in the admin client by committing their decisions to that
 branch; the server applies approved changes and records each decision with the person who made it.
-Conflicting decisions are detected and reported (R-18). *(V, X, XII)*
+Conflicting decisions are detected and reported (R-18). The review branch is cleared regularly of
+proposals that are decided, so that rejected text, which may hold personal details, does not stay in
+Git; the spec says how (AD-176). *(V, X, XII)*
 
 ### 60. Extension data storage
 
@@ -690,17 +736,65 @@ automatically.
 **Status:** Planned
 
 Export and erase a visitor's personal data on request, with an audit trail. Because personal data
-lives only in the operational store, erasure never rewrites Git history. This is the equivalent of
-WordPress's privacy export and erase tools. *(X)*
+lives only in the operational store, erasure never rewrites Git history. The guide says plainly that
+approved text stays in Git, also what a visitor wrote about themselves in it. This is the equivalent
+of WordPress's privacy export and erase tools. *(X)*
 
-### 65. Multi-instance deployments
+### 65. Several servers for one site
 
 **Status:** Planned
 
-Run one site on several server instances. One primary instance owns the authoritative stores and
-is their only writer; other instances forward change proposals and visitor submissions to it over
-an internal, mutually authenticated channel and read a replica of the data they need to render.
-If the primary is unavailable, other instances keep serving and queue submissions. *(IV, XI)*
+A guide page for operators who run one site on several servers, and no code for it: scaling out is
+their concern (AD-174). It says what WhisperCMS does and does not do: each server builds its own index
+from Git; which data belongs to the site and which to one server; that nothing is forwarded or
+replicated; and that each server emits its own events and runs its own agents. It also tells authors
+of plugins how to deal with an event that comes on more than one server. A test shows that servers on
+one commit give the same answers. *(IV, XI)*
+
+---
+
+## Before the first public launch
+
+What a site on the open internet needs besides its features. The findings come from the architecture
+review of 2026-12-29.
+
+### 84. Limits under load
+
+**Status:** Planned
+
+A request that waits for a free place to make a page gives up after a fixed time, about 10 seconds,
+with 503 and `Retry-After`, as requests to plugin endpoints do already. A media file may have at
+most 100 MiB: `whisper validate` reports a larger one, and the server does not read it into memory.
+Larger media belong with a media-provider extension (37). *(VII, XI)*
+
+### 85. Health on the command line
+
+**Status:** Planned
+
+`whisper health` says on the server's own machine which commit is served, which is the newest known
+one, and why they differ, for people and as JSON, with an exit status for scripts. It also shows a
+trusted proxy that does not say who the visitor is, as visitors are then not limited. The health
+address stays as it is: a commit that is refused is no reason to restart a server that works.
+Feature 76 adds further checks and the admin client. *(XI, XIII)*
+
+### 86. Releases
+
+**Status:** Planned
+
+For each version, CI builds the server program for Linux, macOS, and Windows, tests what it built,
+and publishes it with checksums and a signed proof of its origin. A guide page covers updates, going
+back a version, backups, and restoring them. How servers are hosted stays the operator's concern, so
+there are no templates for particular hosts. *(III, XVIII)*
+
+### 87. Trial on a small server
+
+**Status:** Planned
+
+One measured trial, not a CI job: a production and a staging server side by side on one small Linux
+machine, with visitors, swaps, a full disk, and a restore. A limit gets a setting only if the
+trial shows that one is missing. Guide pages say how to give each server its share of a machine
+with systemd or containers, and how to keep staging apart: its own folders, users, secrets, and
+service accounts, and a real barrier, as keeping search engines out keeps nobody out. *(XIII)*
 
 ---
 
@@ -710,9 +804,10 @@ If the primary is unavailable, other instances keep serving and queue submission
 
 **Status:** Planned
 
-Emit time-based system events that extensions can subscribe to outside the request path, on the
-primary instance only. Use cases include digests, cleanup, and reindexing. Events run under budgets
-and are traced. This covers what WP-Cron does, without being triggered by visitor requests.
+Emit time-based system events that extensions can subscribe to outside the request path, on a
+server. Use cases include digests, cleanup, and reindexing. Events run under budgets and are traced.
+This covers what WP-Cron does, without being triggered by visitor requests. With several servers,
+each emits them (AD-174), and the guide tells authors of plugins what that means.
 *(VI, XI)*
 
 ### 67. Agent runtime
@@ -720,8 +815,8 @@ and are traced. This covers what WP-Cron does, without being triggered by visito
 **Status:** Planned
 
 Host agentic extensions: agents are declared in manifests and run as tasks outside the request
-path, on the primary instance, with execution budgets and full traces. Agent output is a change
-proposal like any other. *(V, VI)*
+path, with execution budgets and full traces. Agent output is a change proposal like any other. With
+several servers, which of them run agents is the operator's to arrange (AD-174). *(V, VI)*
 
 ### 68. Model gateway
 
@@ -790,7 +885,7 @@ remote embed data while serving a request. *(VI)*
 
 Show health checks for configuration, repository integrity, index freshness, operational-store
 backup status, quarantined extensions, refused commits, pending configuration swaps, and budget
-overruns. Results are available in the admin client and through `whisper health`. This is the
+overruns. Results are available in the admin client and through `whisper health` (85). This is the
 equivalent of WordPress Site Health.
 
 ### 77. Configuration versioning and migration
@@ -874,7 +969,7 @@ Cross-site orchestration is out of scope.
 | Automatic background updates | **Not provided.** Every update is reviewed and confirmed (XII) |
 | Plugin and theme directory | 79 |
 | Multisite (isolated sites) | 80 |
-| Scale-out, high availability | 65 |
+| Scale-out, high availability | The operator's concern, with tools of their choice; 65 is the guide |
 | AI features (via plugins) | 67–69 |
 | SEO plugins | Extension, using 26, 29, 38 |
 | Contact forms | Extension, using 61, 27, 60 |
@@ -894,12 +989,11 @@ Cross-site orchestration is out of scope.
 
 This point is still open. Resolve it with `/speckit-clarify` in the first spec that touches it.
 
-- **Whether agent tasks may also run in admin clients (67).** On servers they run only on the
-  site's primary instance.
+- **Whether agent tasks may also run in admin clients (67).**
 
-Earlier open points are decided and recorded in the constitution and in arc42 section 09: the site's
-primary server instance holds its operational store, other instances forward to it, and it exchanges
-change proposals with admin clients through a review branch (57, 59, 65); visitor personal data
+Earlier open points are decided and recorded in the constitution and in arc42 section 09: servers
+hold the operational store and exchange change proposals with admin clients through a review branch
+(57, 59); how a site runs on several servers is the operator's concern (65); visitor personal data
 stays out of Git (61–64); media is handled by media-provider extensions (37, 51); content changes
 are applied live while configuration changes use a blue-green swap (39, 40); and servers verify
 commit signers before serving (08).
