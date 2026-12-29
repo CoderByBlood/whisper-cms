@@ -173,6 +173,39 @@ fn one_part_of_a_quarter_is_tested_and_leaves_its_results() -> Result<(), String
     Ok(())
 }
 
+/// [`SOURCES`] with the npm project whose packages tests build plugins with.
+fn with_npm(name: &str) -> Result<std::path::PathBuf, String> {
+    let lock = "crates/whisper/tests/fixtures/sdk/assemblyscript/package-lock.json";
+    let files: Vec<(&str, &[u8])> = SOURCES
+        .into_iter()
+        .chain([(lock, b"{}".as_slice())])
+        .collect();
+    temp_workspace(name, &files)
+}
+
+#[test]
+fn the_packages_that_tests_need_are_installed_first() -> Result<(), String> {
+    let root = with_npm("mutants-npm")?;
+    let (quarter, part): (Quarter, Part) = ("1".parse()?, "1/1".parse()?);
+    let works = Fake::new(|_, _| out(0, "tested"));
+    assert!(mutants_command(&root, quarter, part, &works).is_ok());
+    let calls = works.calls();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(calls[0][0].starts_with("npm"), "{calls:?}");
+    assert_eq!(calls[0][1], "ci");
+    // Without them, nothing is tested.
+    let fails = Fake::new(|program, _| out(i32::from(program.starts_with("npm")), ""));
+    let error = mutants_command(&root, quarter, part, &fails)
+        .err()
+        .unwrap_or_default();
+    assert!(
+        error.contains("ci --no-audit") && error.contains("boom"),
+        "{error}"
+    );
+    assert_eq!(fails.calls().len(), 1);
+    Ok(())
+}
+
 fn missing(program: &str, _: &[&str]) -> Result<ToolOutput, ToolError> {
     Err(ToolError::NotFound {
         program: program.into(),

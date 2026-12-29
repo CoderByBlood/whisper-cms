@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::part::Part;
-use crate::report::Finding;
+use crate::report::{Finding, GuardrailName};
 use crate::runner::ToolRunner;
-use crate::tools::failure_message;
+use crate::tools::{failure_message, install_fixtures};
 use crate::workspace::read_workspace;
 
 /// What is left out, by the start of its path, each for its reason:
@@ -139,6 +139,14 @@ pub fn mutants_command<R: ToolRunner>(
     let folder = folder.to_string_lossy();
     let shard = part.shard();
     let target = format!("--target-dir={}", root.join(TARGET).display());
+    // The tests are those of the guardrail `tests`, and need what it installs. The copy that `cargo mutants`
+    // tests has it too.
+    if let Some(finding) = install_fixtures(root, runner, GuardrailName::Tests) {
+        return Err(format!(
+            "`{}` failed:\n{}",
+            finding.location, finding.message
+        ));
+    }
     // Some of the SDK's tests run `whisper`, which `cargo mutants` does not build, as it changes nothing in it.
     let whisper = [
         "build",

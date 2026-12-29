@@ -86,7 +86,7 @@ when a change could affect speed on a platform that CI does not time.
   (TD-16).
 - `tests` needs the programs `git` and `ssh-keygen` (OpenSSH 8.1 or later), with which publishers sign extension
   packages; macOS, Windows, and most Linux distributions have both.
-- `tests` and `timing` first run `npm ci` in `crates/whisper/tests/fixtures/sdk/assemblyscript/`, which installs the
+- `tests`, `timing`, and `cargo xtask mutants` first run `npm ci` in `crates/whisper/tests/fixtures/sdk/assemblyscript/`, which installs the
   AssemblyScript compiler for the SDK's fixtures, so no test pays for it; the tests build the fixture plugins themselves.
   `audit` also runs `npm audit --audit-level=low` there.
 - `benchmarks` compares what the benchmarks cost with the commit the branch started from (below). It
