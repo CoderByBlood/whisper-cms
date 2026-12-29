@@ -41,6 +41,10 @@ pub fn writer(index: &Index, memory: usize) -> Result<IndexWriter, TantivyError>
     index.writer_with_options(options.build())
 }
 
+/// How many bytes of small records wait to be written next to each other. Bodies between them would have to be unpacked
+/// too by who reads all of them, as an update and a sitemap do.
+const TOGETHER: usize = 1024 * 1024;
+
 /// What an item adds to its record: nothing for any other record.
 #[derive(Default)]
 struct Lookups {
@@ -96,6 +100,10 @@ pub struct SiteRebuild {
     layout: Layout,
     types: ContentTypes,
     folder: PathBuf,
+    /// The small records, with their keys, that are to be written together.
+    waiting: Vec<(Vec<u8>, Vec<u8>)>,
+    /// How many bytes those have.
+    waits: usize,
     /// The keys put, so that a later record replaces an earlier one.
     keys: HashSet<Vec<u8>>,
     /// After how many records a segment ends, for an index that is left in several.
@@ -192,6 +200,8 @@ impl SiteRebuild {
                 layout: Layout::new().1,
                 types,
                 folder,
+                waiting: Vec::new(),
+                waits: 0,
                 keys: HashSet::new(),
                 each,
                 update,
@@ -257,6 +267,23 @@ impl SiteRebuild {
     fn write_plain(&mut self, record: Record, key: &[u8], value: &[u8]) -> Result<(), IndexError> {
         self.write(record_key(record, key), value, &Lookups::default(), None)
     }
+
+    /// Writes the small `record` with its `key` together with others of its sort.
+    fn write_together(&mut self, key: Vec<u8>, record: Vec<u8>) -> Result<(), IndexError> {
+        self.waits += key.len() + record.len();
+        self.waiting.push((key, record));
+        if self.waits < TOGETHER {
+            return Ok(());
+        }
+        self.write_waiting()
+    }
+
+    /// Writes the records that wait, in the order in which they came.
+    fn write_waiting(&mut self) -> Result<(), IndexError> {
+        self.waits = 0;
+        let mut waiting = std::mem::take(&mut self.waiting).into_iter();
+        waiting.try_for_each(|(key, record)| self.write(key, &record, &Lookups::default(), None))
+    }
 }
 
 /// An index that cannot be created or written in `folder`.
@@ -274,7 +301,13 @@ impl IndexRebuild for SiteRebuild {
         let lookups = lookups(item, &self.types);
         let words = words.filter(|_| item.visible_from != VisibleFrom::Never);
         let words = words.map(|words| (item, words));
+        let facts = IndexedItem {
+            body: String::new(),
+            ..item.clone()
+        };
+        let of = record_key(Record::Facts, &item_key(&item.item.id()));
         self.write(key, &encode_item(item), &lookups, words)
+            .and_then(|()| self.write_together(of, encode_item(&facts)))
     }
 
     fn put_content(&mut self, id: &ContentId, content: &StoredContent) -> Result<(), IndexError> {
@@ -309,8 +342,7 @@ impl IndexRebuild for SiteRebuild {
     }
 
     fn put_state(&mut self, name: &RecordName, state: &RecordState) -> Result<(), IndexError> {
-        let record = encode_state(name, state);
-        self.write(state_key(name), &record, &Lookups::default(), None)
+        self.write_together(state_key(name), encode_state(name, state))
     }
 
     fn put_asked(&mut self, id: &ContentId, asked: &BTreeSet<Asked>) -> Result<(), IndexError> {
@@ -334,7 +366,8 @@ impl IndexRebuild for SiteRebuild {
 
     fn commit(mut self, build: &IndexBuild) -> Result<(), IndexError> {
         let failed = unwritable(&self.folder);
-        self.write_plain(Record::Build, &[], &encode_build(build))
+        self.write_waiting()
+            .and_then(|()| self.write_plain(Record::Build, &[], &encode_build(build)))
             .and_then(|()| self.writer.commit().map(drop).map_err(failed))
             .map(|()| {
                 // The new index is whole from here on, so what follows only makes it quicker and
@@ -350,9 +383,11 @@ impl IndexRebuild for SiteRebuild {
 
 impl IndexUpdate for SiteRebuild {
     fn remove(&mut self, name: &RecordName) -> Result<(), IndexError> {
-        let keys = named_keys(name).into_iter().chain([state_key(name)]);
-        keys.for_each(|key| self.delete(&key));
-        Ok(())
+        // One that waits would be written after it was removed.
+        self.write_waiting().map(|()| {
+            let keys = named_keys(name).into_iter().chain([state_key(name)]);
+            keys.for_each(|key| self.delete(&key));
+        })
     }
 }
 

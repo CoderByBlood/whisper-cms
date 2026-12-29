@@ -5,6 +5,12 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::process::Command;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::thread;
 
 use adapter_git::{GixRepositories, GixRepository};
 use application::configuration::RepositoryInitializer;
@@ -426,4 +432,35 @@ fn git_adds_every_file_unchanged_whatever_its_settings() {
         let blob = added.get(&format!("extensions/acme/gallery/{path}"));
         assert_eq!(blob.map(String::as_str), Some(plain.trim()), "{path}");
     }
+}
+
+/// A program that another thread starts has the lock too until it begins, which must not look like another install.
+#[cfg(unix)]
+#[test]
+fn programs_that_start_meanwhile_do_not_look_like_an_install() {
+    use std::os::unix::fs::MetadataExt as _;
+    use std::os::unix::process::CommandExt as _;
+
+    let site = Site::new();
+    let user = fs::metadata(site.top()).unwrap().uid();
+    let is_done = AtomicBool::new(false);
+    let failed: Vec<_> = thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !is_done.load(Ordering::SeqCst) {
+                    // To set the user, even to the same, the system has to make a copy of this process first.
+                    let status = Command::new("true").uid(user).status();
+                    assert!(status.unwrap().success());
+                }
+            });
+        }
+        let repository = site.repository();
+        let placed = place(&repository, &new(), true);
+        // Each has the lock, for a short time.
+        let after = (0..5_000).map(|_| repository.recover().map(drop));
+        let failed = { after.chain([placed]) }.filter_map(Result::err).collect();
+        is_done.store(true, Ordering::SeqCst);
+        failed
+    });
+    assert_eq!(failed, []);
 }

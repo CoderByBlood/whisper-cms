@@ -205,7 +205,8 @@ fn a_value_leads_to_the_present_address_from_the_moment_that_there_is_one() {
             let soon = post(1, "Soon", "slug: then\n", "Text\n").replace("published", "scheduled");
             let soon = soon.replace("2025-12-01T00:00:00Z", &moment.to_string());
             site.commit("main", &[("content/pages/soon.md", soon.as_bytes())]);
-            Serving::start(&site, &[])
+            // A second try has a repository already, to which the new commit is to come.
+            Serving::pulled(&site, &[])
         },
         |server| server.get("/2025/12/28/one/").text(),
         |page, come| {

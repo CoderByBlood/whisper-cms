@@ -66,9 +66,9 @@ checks = ["check (linux)", "check (macos)", "check (windows)", "coverage"]
 
 | Attribute | Value |
 | --------- | ----- |
-| Identity | The label `scheduled-audit` or `scheduled-mutants`; at most one open issue per label. |
-| Title | `Scheduled audit found advisories` or `Mutation testing found surviving mutants`. |
-| Body | The run's link and one list item per finding (`rule — location — message`). |
+| Identity | The label `scheduled-audit`, or `scheduled-mutants-1` to `-4`, one for each quarter; at most one open issue per label. |
+| Title | `Scheduled audit found advisories` or `Mutation testing found surviving mutants (quarter <q> of 4)`. |
+| Body | The run's link and an item for each finding: its rule, location, and message; mutants are grouped by file. A list longer than 60,000 characters is cut, and says how many findings the run's log lists besides. |
 
 State transitions per run:
 

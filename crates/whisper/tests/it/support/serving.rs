@@ -6,7 +6,7 @@ use std::io::{BufRead as _, BufReader, Read as _};
 use std::net::SocketAddr;
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use domain::extension::Ending;
@@ -98,6 +98,8 @@ pub struct Serving {
     output: BufReader<ChildStdout>,
     /// What it logged so far.
     log: Arc<Mutex<String>>,
+    /// What reads the log, until the server ends.
+    reading: Option<JoinHandle<()>>,
 }
 
 impl Serving {
@@ -148,10 +150,13 @@ impl Serving {
                 shared.lock().unwrap().extend([line.as_str(), "\n"]);
             }
         });
-        if address.is_none() {
+        let reading = if address.is_none() {
             reading.join().unwrap();
             child.wait().unwrap();
-        }
+            None
+        } else {
+            Some(reading)
+        };
         let errors = log.lock().unwrap().clone();
         assert!(address.is_some(), "it did not start: {line}{errors}");
         Self {
@@ -160,6 +165,7 @@ impl Serving {
             report,
             output,
             log,
+            reading,
         }
     }
 
@@ -242,6 +248,16 @@ impl Serving {
     pub fn stop(self) {
         let asked = self.ask_to_stop();
         self.stopped(&asked);
+    }
+
+    /// Asks it to stop, waits until it has, and gives all that it logged. [`log`](Self::log) may not have yet what
+    /// the server logged just before something else that a test sees.
+    pub fn whole_log(mut self) -> String {
+        let (log, reading) = (Arc::clone(&self.log), self.reading.take());
+        self.stop();
+        reading.unwrap().join().unwrap();
+        let log = log.lock().unwrap();
+        log.clone()
     }
 
     /// Asks it to stop, and gives what became of asking.

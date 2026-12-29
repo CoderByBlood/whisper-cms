@@ -293,6 +293,11 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
         self.index.get(id).map(|found| self.visible(found))
     }
 
+    /// [`Self::item`] with an empty body, for who reads many.
+    pub(crate) fn described(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        self.index.described(id).map(|found| self.visible(found))
+    }
+
     /// The custom fields of `item`, each field it does not give with its default.
     pub(crate) fn completed(&self, item: &IndexedItem) -> Fields {
         let given = &item.item.details().fields;

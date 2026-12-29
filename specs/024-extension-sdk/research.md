@@ -521,7 +521,8 @@ server keeps calling `invoke`, whose behaviour does not change.
 - **`crates/sdk-test`**: its tests run the real `whisper` binary of the same build, found next to the test executable, so its
   coverage and `whisper`'s come from those runs.
 - **Miri**: the `miri` gate now applies, as `sdk` has the first `[[unsafe]]` entry. It runs the crate's native tests. The `wasm32`
-  module cannot run under Miri, which has no WebAssembly host.
+  module cannot run under Miri, which has no WebAssembly host. Since 2026-12-28 the entry says so in `no_miri`, and Miri leaves the
+  crate out: its native tests hold no `unsafe` block.
 
 **Alternatives considered**:
 

@@ -282,6 +282,16 @@ fn npm<R: ToolRunner>(
     })
 }
 
+/// Installs the packages of the AssemblyScript fixtures, which tests build plugins with: a finding of
+/// `name` unless that succeeds.
+pub(crate) fn install_fixtures<R: ToolRunner>(
+    root: &Path,
+    runner: &R,
+    name: GuardrailName,
+) -> Option<Finding> {
+    npm(root, runner, name, &["ci", "--no-audit", "--no-fund"])
+}
+
 /// `timing`: the timing tests, one at a time in a release build, where their bounds are the
 /// specifications' own. Like `tests`, it first installs the packages of the AssemblyScript fixtures.
 pub(crate) fn timing<R: ToolRunner>(root: &Path, part: Option<Part>, runner: &R) -> Outcome {
@@ -310,7 +320,7 @@ fn run_tests<R: ToolRunner>(
 ) -> Outcome {
     let part = part.map(Part::argument);
     let args: Vec<&str> = args.iter().copied().chain(part.as_deref()).collect();
-    if let Some(finding) = npm(root, runner, name, &["ci", "--no-audit", "--no-fund"]) {
+    if let Some(finding) = install_fixtures(root, runner, name) {
         return Outcome::failed(finding);
     }
     require_all(root, runner, name, tools)

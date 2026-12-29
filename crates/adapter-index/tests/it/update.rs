@@ -13,8 +13,9 @@ use std::time::Duration;
 use adapter_index::SiteIndex;
 use application::index::{
     Asked, ContentIndex as _, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild as _,
-    IndexStore, IndexedItem, ItemState, RecordName, RecordState, Used, snapshot,
+    IndexStore, IndexUpdate as _, IndexedItem, ItemState, RecordName, RecordState, Used, snapshot,
 };
+use domain::address::Address;
 use domain::configuration::Fingerprint;
 use domain::content::{ContentId, ContentTypes};
 use domain::repository::{CommitId, RepositoryPath};
@@ -216,4 +217,39 @@ fn the_state_of_an_item_of_an_unknown_kind_is_damage() {
         matches!(asking, Err(IndexError::Damaged { .. })),
         "{asking:?}"
     );
+}
+
+/// Small records are written many at a time: the last one of an item is there, and none of an item that was removed
+/// while its record waited.
+#[test]
+fn records_that_wait_are_written_in_their_order() {
+    let scratch = tempfile::tempdir().unwrap();
+    let index = SiteIndex::new(scratch.path().to_path_buf());
+    let build = numbered(0);
+    let at = |number: u32| {
+        let address = Address::new([format!("{}{number}", "a".repeat(200))]).unwrap();
+        changed(0).with_address(Some(address))
+    };
+    // More than two times what waits at most.
+    let last = 8_000;
+    let mut rebuild = index.rebuild(&build.types).unwrap();
+    for number in 0..=last {
+        rebuild.put(&at(number), None).unwrap();
+    }
+    rebuild.commit(&build).unwrap();
+    let id = changed(0).item.id();
+    let described = |item: IndexedItem| IndexedItem {
+        body: String::new(),
+        ..item
+    };
+    let found = index.open().unwrap();
+    assert_eq!(found.get(&id), Ok(Some(at(last))));
+    assert_eq!(found.described(&id), Ok(Some(described(at(last)))));
+
+    let mut update = index.update(&build.types).unwrap();
+    update.put(&at(1), None).unwrap();
+    update.remove(&RecordName::Item(id.clone())).unwrap();
+    update.commit(&build).unwrap();
+    let found = index.open().unwrap();
+    assert_eq!((found.get(&id), found.described(&id)), (Ok(None), Ok(None)));
 }

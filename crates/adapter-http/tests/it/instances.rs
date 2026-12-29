@@ -252,7 +252,8 @@ fn no_instance_follows_once_the_server_stops() {
     stopper.stop();
     running.join().unwrap();
     assert!(instances.exchange(Arc::clone(&first)).is_none());
-    assert_eq!(phases.driven().last(), Some(&Driven::Closing));
+    // It is told while the last requests are finalized, so either may come first.
+    assert!(phases.driven().contains(&Driven::Closing));
     assert!(!first.phases().driven().contains(&Driven::Closing));
     assert!(Arc::ptr_eq(&first.answers().now(), first.answers()));
 }

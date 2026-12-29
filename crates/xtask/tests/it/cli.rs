@@ -128,7 +128,8 @@ fn without_only_every_guardrail_runs_and_reports() -> Result<(), String> {
             "coverage",
             "timing",
             "benchmarks",
-            "mobile",
+            "mobile-android",
+            "mobile-ios",
             "dependency-graph",
             "allowlist",
             "source-rules",
@@ -241,17 +242,29 @@ fn coverage_merge_exits_zero_when_complete_and_one_otherwise() -> Result<(), Str
 fn scheduled_jobs_report_findings_and_failures_with_exit_one() -> Result<(), String> {
     let dir = scratch("scheduled")?;
     let workspace = dir.to_str().ok_or("temporary path is not UTF-8")?;
-    for job in ["audit", "mutants"] {
-        let output = xtask(&["scheduled", job, "--dry-run", "--workspace", workspace])?;
+    for job in [
+        &["scheduled", "audit", "--dry-run"][..],
+        &["scheduled", "mutants", "--quarter", "1", "--parts", "2"],
+        &["mutants", "--quarter", "1", "--part", "1/2"],
+    ] {
+        let output = xtask(&[job, &["--workspace", workspace]].concat())?;
         assert_eq!(
             output.status.code(),
             Some(1),
-            "{job}: {}",
+            "{job:?}: {}",
             text(&output.stdout)
         );
-        assert!(!output.stderr.is_empty(), "{job}");
+        assert!(!output.stderr.is_empty(), "{job:?}");
     }
-    assert_eq!(xtask(&["scheduled", "nightly"])?.status.code(), Some(2));
+    for wrong in [
+        &["scheduled", "nightly"][..],
+        &["scheduled", "mutants", "--quarter", "1"],
+        &["scheduled", "mutants", "--quarter", "1", "--parts", "0"],
+        &["mutants", "--quarter", "5", "--part", "1/2"],
+        &["mutants", "--quarter", "1"],
+    ] {
+        assert_eq!(xtask(wrong)?.status.code(), Some(2), "{wrong:?}");
+    }
     Ok(())
 }
 

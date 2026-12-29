@@ -15,7 +15,7 @@ use domain::redirect::StoredRedirect;
 use domain::repository::{CommitId, RepositoryPath};
 use jiff::Timestamp;
 
-use super::index_store::{FIRST, build};
+use super::index_store::{FIRST, build, describes};
 use super::verdict;
 use crate::content::{indexed_terms, sample_redirects};
 
@@ -213,7 +213,7 @@ impl Records {
             && index.former().as_ref() == Ok(&self.former)
             && index.redirects(None, u64::MAX).map(count) == Ok(self.redirects.len());
         for (id, item) in &self.items {
-            same &= index.get(id) == Ok(Some(item.clone()));
+            same &= index.get(id) == Ok(Some(item.clone())) && describes(index, item);
             same &= index.content(id) == Ok(Some(content(self.text)));
             same &= index.asked_for(&Asked::Item(id.clone())) == Ok([id.clone()].into());
         }
@@ -257,6 +257,7 @@ impl Records {
                 RecordName::Item(id) => {
                     let asking = index.asked_for(&Asked::Item(id.clone()));
                     index.get(id) == Ok(None)
+                        && index.described(id) == Ok(None)
                         && index.content(id) == Ok(None)
                         && asking == Ok(BTreeSet::new())
                 }

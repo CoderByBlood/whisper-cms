@@ -154,8 +154,8 @@ Before the first run, install the tools:
 
 1. [rustup](https://rustup.rs/). The repository's `rust-toolchain.toml` selects
    the pinned Rust release, with `rustfmt`, `clippy`, `llvm-tools-preview`, and
-   the Android and iOS targets the `mobile` guardrail builds for, the first time
-   you build.
+   the Android and iOS targets the guardrails `mobile-android` and `mobile-ios`
+   build for, the first time you build.
 2. The guardrail tools:
 
    ```sh
@@ -257,12 +257,16 @@ Pushing again to a pull request cancels the checks still running for the older
 commit.
 
 Two scheduled jobs watch `main`: a daily dependency audit and weekly mutation
-testing. Each keeps one issue, labelled `scheduled-audit` or
-`scheduled-mutants`, open while it finds something. A maintainer can start them
+testing, which changes a quarter of the code on purpose, one small change at a
+time, and lists the changes that no test notices. The audit keeps one issue,
+labelled `scheduled-audit`, and each quarter one, labelled
+`scheduled-mutants-1` to `-4`, open while it finds something. A maintainer can start them
 from the repository's Actions tab (**Scheduled** → **Run workflow**), or preview
-them locally with `cargo xtask scheduled audit --dry-run` or
-`cargo xtask scheduled mutants --dry-run` (the second needs
-`cargo install --locked cargo-mutants`).
+the audit locally with `cargo xtask scheduled audit --dry-run`. A quarter takes
+many hours on one machine, so try a sample of it:
+`cargo xtask mutants --quarter 1 --part 1/500` (this needs
+`cargo install --locked cargo-mutants`) leaves its results in
+`mutants.out.parts/`.
 
 The required checks are listed in `.github/required-checks.toml`. After changing
 that file, a maintainer with administrator rights applies it with

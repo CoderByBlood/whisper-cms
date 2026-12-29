@@ -134,7 +134,7 @@ impl Instances {
             calling,
             sitemap,
         } = first;
-        sitemap.keep();
+        sitemap.keep(indexes.clone());
         metrics.set(&catalogue::INSTANCE_PRESENT, 1.0, &[]);
         Self {
             count: Arc::new(Count {
@@ -171,7 +171,7 @@ impl Instances {
         self.count.change(1);
         // Whoever looks after the site of that one sees that there is another.
         former.answers().end();
-        next.sitemap.keep();
+        next.sitemap.keep(self.indexes.clone());
         let mut duties = self.duties.lock().unwrap_or_else(PoisonError::into_inner);
         let calling = duties.calling.replace(next.calling);
         duties.former.retain(|(_, thread)| !thread.is_finished());

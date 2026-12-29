@@ -279,6 +279,13 @@ impl ContentIndex for PostsForPages {
         self.0.get(&post(id.path().as_str()))
     }
 
+    fn described(
+        &self,
+        id: &ContentId,
+    ) -> Result<Option<IndexedItem>, application::index::IndexError> {
+        self.0.described(&post(id.path().as_str()))
+    }
+
     fn content(
         &self,
         id: &domain::content::ContentId,
@@ -322,6 +329,14 @@ impl ContentIndex for PostsForPages {
         limit: u64,
     ) -> Result<Vec<ContentId>, application::index::IndexError> {
         self.0.visible(moment, kind, which, offset, limit)
+    }
+
+    fn visible_count(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+    ) -> Result<u64, application::index::IndexError> {
+        self.0.visible_count(moment, kind)
     }
 
     fn next_change(

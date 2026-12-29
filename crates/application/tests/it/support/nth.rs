@@ -102,6 +102,10 @@ impl<I: ContentIndex> ContentIndex for Nth<I> {
         self.read()?.get(id)
     }
 
+    fn described(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        self.read()?.described(id)
+    }
+
     fn content(
         &self,
         id: &domain::content::ContentId,
@@ -153,6 +157,10 @@ impl<I: ContentIndex> ContentIndex for Nth<I> {
             gate.wait();
         }
         self.read()?.search(moment, search, offset, limit)
+    }
+
+    fn visible_count(&self, moment: Timestamp, kind: ContentKind) -> Result<u64, IndexError> {
+        self.read()?.visible_count(moment, kind)
     }
 
     fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {

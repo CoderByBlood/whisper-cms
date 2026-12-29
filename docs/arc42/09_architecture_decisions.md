@@ -838,7 +838,7 @@ CI runs on GitHub Actions, and every merge gate is a required status check on `m
 **Consequences:**  
 - The CI feature (02) is achievable without mobile test infrastructure.  
 - Until feature 41, a mobile-only defect in shared crates can be caught only by building, not by tests (R-24).  
-- It is implemented as six required checks (`check` on each desktop platform, `timing` and, since AD-063, `benchmarks` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the `mobile` guardrail of the local check, which compiles libraries without linking and so runs on every runner.  
+- It is implemented as six required checks (`check` on each desktop platform, `timing` and, since AD-063, `benchmarks` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the guardrails `mobile-android` and `mobile-ios` of the local check, which compile libraries without linking and so run on every machine; CI runs the first on Linux and the second on macOS, as what they build does not depend on the machine.  
 
 ## 9.41 AD-040 — Name Tools in Engineering Standards, Not the Constitution
 **Context:**  
@@ -949,7 +949,7 @@ Every privileged action is authorized by policy versioned in the site repository
 - Hand-written evaluation would need its own proof of correctness; OPA/Rego needs a Go or WebAssembly runtime.
 
 **Consequences:**  
-- `cedar-policy` needs `stacker`, which compiles assembly with each target's C toolchain, so `adapter-policy` is not yet in the `mobile` guardrail (TD-15).  
+- `cedar-policy` needs `stacker`, which compiles assembly with each target's C toolchain, so `adapter-policy` is not yet in the guardrails `mobile-android` and `mobile-ios` (TD-15).  
 - Cedar's extension functions are refused, and an owner's Cedar `permit` cannot allow an identity kind an action outside its set.  
 - Only `adapter-policy` depends on Cedar; the `policy-engine` banned category keeps it out of `domain` and `application`.
 
@@ -2896,6 +2896,7 @@ A running server must take up new content without a restart (feature 39), within
 
 **Consequences:**  
 - The index has schema version 17. TD-24, TD-25, and TD-29 are paid.  
+- *Since 2026-12-28 (schema version 19)*: each item is also in the index without its body, in records that lie next to each other. An update and the sitemap read all items but no body, and had to unpack all of them.  
 - Each commit compares all items with each other (TD-69).  
 - If more than half of the items must be made again, an update is a rebuild.  
 - After changes the index has more pieces, which a server merges once it is quiet.
@@ -3018,7 +3019,7 @@ The server is one process, which owns ports, connections, the certificate, what 
 The present instance must stay untouched when the new one fails, and may still read its index minutes after the swap.
 
 **Decision (2026-12-28):**  
-`index/` has numbered folders, each a whole index with its sitemap, and the file `present`, which names the one to begin with and is written at the exchange. Whoever uses a folder holds a shared lock on a file in it. One that nobody holds and that is not present is removed, after a swap and at a start. Specification: `specs/040-blue-green-swaps/`, research R3.
+`index/` has numbered folders, each a whole index with its sitemap, and the file `present`, which names the one to begin with and is written at the exchange. Whoever uses a folder holds a shared lock on a file in it. One that nobody holds and that is not present is removed: at a start, after a swap, and when the thread that writes the sitemap of a former instance ends, as an extension that it asks may outlast the swap. Specification: `specs/040-blue-green-swaps/`, research R3.
 
 **Rationale:**  
 - The system frees locks however a process ends, so nothing has to be cleaned up by who was killed.  

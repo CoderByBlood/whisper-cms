@@ -9,6 +9,7 @@ mod branches;
 mod changes;
 mod files;
 mod history;
+mod locked;
 mod package;
 mod references;
 mod remote;

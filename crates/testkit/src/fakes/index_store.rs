@@ -606,6 +606,15 @@ impl ContentIndex for FakeIndex {
         Ok(self.0.items.get(id).cloned())
     }
 
+    fn described(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        self.get(id).map(|found| {
+            found.map(|item| IndexedItem {
+                body: String::new(),
+                ..item
+            })
+        })
+    }
+
     fn content(&self, id: &ContentId) -> Result<Option<StoredContent>, IndexError> {
         if self.0.unreadable_content.as_ref() == Some(id) {
             return Err(IndexError::Damaged {
@@ -706,6 +715,11 @@ impl ContentIndex for FakeIndex {
             offset,
             limit,
         ))
+    }
+
+    fn visible_count(&self, moment: Timestamp, kind: ContentKind) -> Result<u64, IndexError> {
+        self.visible(moment, kind, Sticky::Any, 0, u64::MAX)
+            .map(|items| u64::try_from(items.len()).unwrap_or(u64::MAX))
     }
 
     fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {

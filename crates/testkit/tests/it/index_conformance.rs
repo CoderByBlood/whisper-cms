@@ -117,6 +117,8 @@ enum Fault {
     NoMissing,
     /// `get` finds nothing.
     Forgets,
+    /// `described` gives the body too.
+    DescribedWithBody,
     /// `children` comes in reverse slug order.
     ChildrenReversed,
     /// `children` has hidden ones at a moment.
@@ -137,6 +139,8 @@ enum Fault {
     LosesLast,
     /// `visible` lists items visible at any moment, ignoring the one asked about.
     IgnoresMoment,
+    /// `visible_count` counts items visible at any moment.
+    CountsHidden,
     /// `visible` mixes sticky items into `Sticky::Not`.
     StickyInNot,
     /// `around` gives items visible at any moment.
@@ -421,6 +425,14 @@ impl ContentIndex for BrokenIndex<'_> {
         }
     }
 
+    fn described(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        if self.store.fault == Fault::DescribedWithBody {
+            self.current().get(id)
+        } else {
+            self.current().described(id)
+        }
+    }
+
     fn by_slug(
         &self,
         kind: ContentKind,
@@ -480,6 +492,14 @@ impl ContentIndex for BrokenIndex<'_> {
                 .map(|top| window(top, offset, limit));
         }
         self.current().visible(moment, kind, which, offset, limit)
+    }
+
+    fn visible_count(&self, moment: jiff::Timestamp, kind: ContentKind) -> Result<u64, IndexError> {
+        let moment = match self.store.fault {
+            Fault::CountsHidden => jiff::Timestamp::MAX,
+            _ => moment,
+        };
+        self.current().visible_count(moment, kind)
     }
 
     fn next_change(&self, after: jiff::Timestamp) -> Result<Option<jiff::Timestamp>, IndexError> {
@@ -872,6 +892,7 @@ fn the_suite_catches_every_broken_rule() {
     for (fault, rule) in [
         (Fault::NoMissing, "open must fail with Missing"),
         (Fault::Forgets, ANSWER_RULE),
+        (Fault::DescribedWithBody, ANSWER_RULE),
         (Fault::ChildrenReversed, ANSWER_RULE),
         (Fault::ChildrenHidden, ANSWER_RULE),
         (
@@ -904,6 +925,10 @@ fn the_suite_catches_every_broken_rule() {
         ),
         (
             Fault::IgnoresMoment,
+            "visible must list the items of a dated kind visible at the moment",
+        ),
+        (
+            Fault::CountsHidden,
             "visible must list the items of a dated kind visible at the moment",
         ),
         (

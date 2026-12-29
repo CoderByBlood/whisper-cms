@@ -317,11 +317,21 @@ fn newest_first(items: &[IndexedItem], kind: ContentKind) -> Vec<ContentId> {
     posts.into_iter().map(|item| item.item.id()).collect()
 }
 
+/// Whether `described` of `index` gives `item` without its body.
+pub(super) fn describes(index: &impl ContentIndex, item: &IndexedItem) -> bool {
+    let described = IndexedItem {
+        body: String::new(),
+        ..item.clone()
+    };
+    index.described(&item.item.id()) == Ok(Some(described))
+}
+
 /// Whether every query of `index` answers as `items` say it should, for every kind.
 fn answers(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
     let every_item = items
         .iter()
-        .all(|item| index.get(&item.item.id()).as_ref() == Ok(&Some(item.clone())));
+        .all(|item| index.get(&item.item.id()).as_ref() == Ok(&Some(item.clone())))
+        && items.iter().all(|item| describes(index, item));
     let slugs = items.iter().all(|item| {
         let slug = &item.item.details().slug;
         let parent = match &item.item {
@@ -401,18 +411,22 @@ pub(super) fn moments(items: &[IndexedItem]) -> Vec<Timestamp> {
 }
 
 /// Whether `visible` lists, at every moment worth asking about, for each kind and each filter,
-/// the items of the kind visible then, whole and in consecutive windows without repeats or gaps.
+/// the items of the kind visible then, whole and in consecutive windows without repeats or gaps, and
+/// `visible_count` says how many there are.
 fn lists_visible(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
     moments(items).into_iter().all(|moment| {
         kinds(index).into_iter().all(|kind| {
-            [Sticky::Any, Sticky::Only, Sticky::Not]
-                .into_iter()
-                .all(|which| {
-                    let expected = visible_at(items, moment, kind, which);
-                    pages(&expected, &[1, 2, 7], |offset, limit| {
-                        index.visible(moment, kind, which, offset, limit)
+            let all = visible_at(items, moment, kind, Sticky::Any).len();
+            let counted = index.visible_count(moment, kind);
+            counted == Ok(u64::try_from(all).unwrap_or(u64::MAX))
+                && [Sticky::Any, Sticky::Only, Sticky::Not]
+                    .into_iter()
+                    .all(|which| {
+                        let expected = visible_at(items, moment, kind, which);
+                        pages(&expected, &[1, 2, 7], |offset, limit| {
+                            index.visible(moment, kind, which, offset, limit)
+                        })
                     })
-                })
         })
     })
 }

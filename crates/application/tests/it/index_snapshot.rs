@@ -714,6 +714,18 @@ impl ContentIndex for Failing {
         self.index.get(id)
     }
 
+    fn described(
+        &self,
+        id: &domain::content::ContentId,
+    ) -> Result<Option<IndexedItem>, application::index::IndexError> {
+        self.get(id).map(|found| {
+            found.map(|item| IndexedItem {
+                body: String::new(),
+                ..item
+            })
+        })
+    }
+
     fn content(
         &self,
         id: &domain::content::ContentId,
@@ -776,6 +788,17 @@ impl ContentIndex for Failing {
             return Err(failure());
         }
         self.index.visible(moment, kind, which, offset, limit)
+    }
+
+    fn visible_count(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+    ) -> Result<u64, application::index::IndexError> {
+        if self.fails == Fails::Visible(domain::content::Sticky::Any) {
+            return Err(failure());
+        }
+        self.index.visible_count(moment, kind)
     }
 
     fn next_change(

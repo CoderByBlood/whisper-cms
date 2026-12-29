@@ -1,12 +1,13 @@
 //! The scheduled jobs on `main` and their tracking issues (research R7, data-model.md "Tracking
 //! issue").
 
-use std::fs;
+use std::num::NonZeroU16;
 use std::path::Path;
 
 use serde::Deserialize;
 
 use crate::check;
+use crate::mutants::{Quarter, quarter_findings};
 use crate::report::{Finding, GuardrailName, Outcome};
 use crate::runner::{ToolError, ToolOutput, ToolRunner};
 use crate::tools::failure_message;
@@ -16,36 +17,43 @@ use crate::tools::failure_message;
 pub enum ScheduledJob {
     /// The dependency audit: the `deny` and `audit` guardrails.
     Audit,
-    /// Mutation testing with `cargo mutants`.
-    Mutants,
+    /// Mutation testing: what the parts of a quarter's run found (`cargo xtask mutants`).
+    Mutants {
+        /// The quarter that was tested, which has a tracking issue of its own.
+        quarter: Quarter,
+        /// How many parts it was tested in.
+        parts: NonZeroU16,
+    },
 }
 
 impl ScheduledJob {
     /// The label that identifies the job's tracking issue.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Audit => "scheduled-audit",
-            Self::Mutants => "scheduled-mutants",
+            Self::Audit => "scheduled-audit".to_owned(),
+            Self::Mutants { quarter, .. } => format!("scheduled-mutants-{quarter}"),
         }
     }
 
     /// The title of the job's tracking issue.
     #[must_use]
-    pub const fn title(self) -> &'static str {
+    pub fn title(self) -> String {
         match self {
-            Self::Audit => "Scheduled audit found advisories",
-            Self::Mutants => "Mutation testing found surviving mutants",
+            Self::Audit => "Scheduled audit found advisories".to_owned(),
+            Self::Mutants { quarter, .. } => {
+                format!("Mutation testing found surviving mutants (quarter {quarter} of 4)")
+            }
         }
     }
 }
 
-/// Runs the job in `root` and returns its findings, empty when clean.
+/// Runs the job in `root` and returns its findings, empty when clean. Mutation testing takes hours on several
+/// machines, so its job reads what they found.
 ///
 /// # Errors
 ///
-/// A message when `cargo mutants` fails in a way that is not a finding (exit status other than
-/// 0, 2, or 3) or cannot be run.
+/// A message when the results of a part of the mutation testing are missing.
 pub fn run_scheduled<R: ToolRunner>(
     job: ScheduledJob,
     root: &Path,
@@ -55,10 +63,7 @@ pub fn run_scheduled<R: ToolRunner>(
         ScheduledJob::Audit => Ok(audit_findings(
             check(root, &[GuardrailName::Deny, GuardrailName::Audit], runner).results(),
         )),
-        ScheduledJob::Mutants => mutants_result(
-            root,
-            runner.run("cargo", &["mutants", "--workspace", "--no-shuffle"], root),
-        ),
+        ScheduledJob::Mutants { quarter, parts } => quarter_findings(root, quarter, parts),
     }
 }
 
@@ -69,42 +74,6 @@ fn audit_findings(results: &[crate::GuardrailResult]) -> Vec<Finding> {
             Outcome::Failed(findings) => findings.iter().cloned().collect(),
             Outcome::Passed | Outcome::PassedWith(_) | Outcome::NotApplicable(_) => Vec::new(),
         })
-        .collect()
-}
-
-fn mutants_result(root: &Path, run: Result<ToolOutput, ToolError>) -> Result<Vec<Finding>, String> {
-    let output = run.map_err(|error| error.to_string())?;
-    if [0, 2, 3].contains(&output.status) {
-        let read = |name: &str| fs::read_to_string(root.join("mutants.out").join(name));
-        Ok(mutant_findings(
-            &read("missed.txt").unwrap_or_default(),
-            &read("timeout.txt").unwrap_or_default(),
-        ))
-    } else {
-        Err(format!(
-            "`cargo mutants --workspace --no-shuffle` failed:\n{}",
-            failure_message(&output)
-        ))
-    }
-}
-
-/// One finding per line of `cargo mutants`' `missed.txt` and `timeout.txt`, such as
-/// `crates/x/src/lib.rs:3:5: replace f -> bool with true`.
-#[must_use]
-pub fn mutant_findings(missed: &str, timed_out: &str) -> Vec<Finding> {
-    let parse = |rule: &'static str, text: &str| -> Vec<Finding> {
-        text.lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(|line| {
-                let (location, change) = line.split_once(": ").unwrap_or((line, ""));
-                Finding::new(rule, location, change)
-            })
-            .collect()
-    };
-    parse("mutants: missed", missed)
-        .into_iter()
-        .chain(parse("mutants: timeout", timed_out))
         .collect()
 }
 
@@ -173,7 +142,7 @@ pub fn issue_action(
     match (oldest, findings.is_empty()) {
         (None, true) => IssueAction::Nothing,
         (None, false) => IssueAction::Open {
-            title: job.title().to_owned(),
+            title: job.title(),
             body: issue_body(job, findings, run_url),
         },
         (Some(number), false) => IssueAction::Update {
@@ -188,23 +157,61 @@ pub fn issue_action(
     }
 }
 
+/// How long the list of findings in an issue may be: GitHub takes 65,536 characters in all.
+const LONGEST_LIST: usize = 60_000;
+
 fn issue_body(job: ScheduledJob, findings: &[Finding], run_url: &str) -> String {
-    let items = findings
+    let items = match job {
+        ScheduledJob::Audit => findings.iter().map(section).collect(),
+        ScheduledJob::Mutants { .. } => mutant_lines(findings),
+    };
+    let fitting: Vec<&str> = items
         .iter()
-        .map(|f| {
-            format!(
-                "\n### {} — `{}`\n\n```text\n{}\n```\n",
-                f.rule, f.location, f.message
-            )
+        .scan(0, |length, item| {
+            *length += item.chars().count();
+            (*length <= LONGEST_LIST).then_some(item.as_str())
         })
-        .collect::<Vec<_>>()
-        .concat();
+        .collect();
+    let rest = match items.len() - fitting.len() {
+        0 => String::new(),
+        more => format!("\nThis list is full. The run's log lists {more} more.\n"),
+    };
     format!(
         "{}.\n\nFound by the scheduled run {run_url}. This issue is updated by each run and \
-         closed when a run finds nothing (label `{}`).\n{items}",
+         closed when a run finds nothing (label `{}`).\n{}{rest}",
         job.title(),
-        job.label()
+        job.label(),
+        fitting.concat()
     )
+}
+
+fn section(finding: &Finding) -> String {
+    format!(
+        "\n### {} — `{}`\n\n```text\n{}\n```\n",
+        finding.rule, finding.location, finding.message
+    )
+}
+
+/// A line for each mutant, the first of each file under the file's name.
+fn mutant_lines(findings: &[Finding]) -> Vec<String> {
+    let mut last = "";
+    findings
+        .iter()
+        .map(|finding| {
+            let (file, place) = finding
+                .location
+                .split_once(':')
+                .unwrap_or((&finding.location, ""));
+            let heading = if file == last {
+                String::new()
+            } else {
+                format!("\n### `{file}`\n\n")
+            };
+            last = file;
+            let rule = finding.rule.trim_start_matches("mutants: ");
+            format!("{heading}- {place} {rule}: `{}`\n", finding.message)
+        })
+        .collect()
 }
 
 /// Lists the open issues with the job's label, decides the action, and applies it with `gh`.
@@ -225,7 +232,7 @@ pub fn sync_issue<R: ToolRunner>(
             "issue",
             "list",
             "--label",
-            job.label(),
+            &job.label(),
             "--state",
             "open",
             "--json",
@@ -275,7 +282,7 @@ fn gh_commands(job: ScheduledJob, action: &IssueAction) -> Vec<Vec<String>> {
             owned(&[
                 "label",
                 "create",
-                job.label(),
+                &job.label(),
                 "--force",
                 "--color",
                 "B60205",
@@ -290,7 +297,7 @@ fn gh_commands(job: ScheduledJob, action: &IssueAction) -> Vec<Vec<String>> {
                 "--body",
                 body,
                 "--label",
-                job.label(),
+                &job.label(),
             ]),
         ],
         IssueAction::Update {

@@ -56,7 +56,7 @@ same rule is fine, dropping the check is not. Decisions recorded here are explai
 ## Local check
 
 `cargo xtask check` runs every guardrail below and reports each as `PASS`, `FAIL`, or `N/A`:
-`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `timing`, `benchmarks`, `mobile`,
+`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `timing`, `benchmarks`, `mobile-android`, `mobile-ios`,
 `dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`, `miri`, and `accessibility`. It runs all of them even when one fails,
 and exits with status 1 if any failed. `--only <guardrail>...` runs a subset. CI calls the same
 command, so local and CI results agree. The `xtask` crate implements it
@@ -76,17 +76,17 @@ when a change could affect speed on a platform that CI does not time.
   A and AA, and none may be wider than its screen. One more page is wrong on purpose, and the guardrail fails unless
   that is found. It takes seconds after the build, applies on macOS and Linux, and is not applicable on Windows. What it
   cannot judge, such as reading order and use with a screen reader, is checked by hand.
-- `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
+- `mobile-android` and `mobile-ios` build the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
   in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, `adapter-secrets`, `adapter-signing`,
-  `adapter-index`, `adapter-markup`, `adapter-wasm`, `adapter-sandbox`, and `adapter-templates`) for every Android and iOS
-  target pinned in `rust-toolchain.toml`; other pinned targets, such as `wasm32-unknown-unknown`, are not mobile platforms. Libraries are not linked, so no Android or Apple SDK is needed and it
-  runs on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
+  `adapter-index`, `adapter-markup`, `adapter-wasm`, `adapter-sandbox`, and `adapter-templates`) for every Android
+  and every iOS target pinned in `rust-toolchain.toml`; other pinned targets, such as `wasm32-unknown-unknown`, are not mobile platforms. Libraries are not linked, so no Android or Apple SDK is needed and both
+  run on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
   `adapter-secrets` builds for Android, but has no platform key source there until feature 41
   (TD-16).
 - `tests` needs the programs `git` and `ssh-keygen` (OpenSSH 8.1 or later), with which publishers sign extension
   packages; macOS, Windows, and most Linux distributions have both.
-- `tests` and `timing` first run `npm ci` in `crates/whisper/tests/fixtures/sdk/assemblyscript/`, which installs the
+- `tests`, `timing`, and `cargo xtask mutants` first run `npm ci` in `crates/whisper/tests/fixtures/sdk/assemblyscript/`, which installs the
   AssemblyScript compiler for the SDK's fixtures, so no test pays for it; the tests build the fixture plugins themselves.
   `audit` also runs `npm audit --audit-level=low` there.
 - `benchmarks` compares what the benchmarks cost with the commit the branch started from (below). It
@@ -94,7 +94,7 @@ when a change could affect speed on a platform that CI does not time.
   macOS and Windows, where a Linux container or CI answers it.
 - `miri` runs the tests of each crate with an `[[unsafe]]` allowlist entry under Miri on the
   pinned nightly; it is not applicable while there are none. An entry whose module Miri cannot check, as it
-  calls a C library, says why in `no_miri`. A crate of which each entry does is left out, and the report names it.
+  calls a C library or is compiled for WebAssembly only, says why in `no_miri`. A crate of which each entry does is left out, and the report names it.
 - `source-rules` also requires every `uses:` in `.github/workflows/*.yml` and
   `.github/actions/**/action.yml` to name a full 40-character commit (`pinned-action`).
 - `source-rules` also enforces the conventions of [observability.md](observability.md) in library
@@ -394,7 +394,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 | Performance regressions | `cargo xtask check` (`benchmarks`): instructions counted by Valgrind, against the merge base | VII, VIII |
 | Coverage | `cargo-llvm-cov`: lines, regions, and functions at 100 %, merged across the platform matrix | XVII |
 | No coverage exclusions | `cargo xtask check` (`source-rules`): exclusion attributes and `ignore-filename-regex` | XVII.3 |
-| Mutation testing | `cargo-mutants`, weekly on `main`; surviving mutants are filed as defects | XVII |
+| Mutation testing | `cargo-mutants`, a quarter of the code each week on `main`; surviving mutants are filed as defects | XVII |
 | Accessibility of the default theme | `cargo xtask check` (`accessibility`): `axe-core` in a pinned Chromium, on macOS and Linux; and without a browser, on every platform, the test module `accessibility` of `whisper` | — |
 | Undefined behavior | Miri on allowlisted `unsafe` crates, through `cargo xtask check` (`miri`) | XIV.5 |
 | No shared mutable state in the core: no locks, cells, atomics, `static mut`, or `thread_local!`; values that are filled once are allowed | `cargo xtask check` (`source-rules`), parsing `src/` of `domain` and `application` | XV.3 |
@@ -408,9 +408,9 @@ commands, so a failing check is reproduced locally with the same command.
 
 | Check | Runner | What runs |
 | ----- | ------ | --------- |
-| `check (linux)` | `ubuntu-latest` | every guardrail but `timing` and `benchmarks`, including the mobile builds and Miri, on several runners at once: the tests in 2 parts (`--only tests --part 1/2`), and the others |
-| `check (macos)` | `macos-latest` | the same but for `accessibility`, with the tests in 3 parts |
-| `check (windows)` | `windows-latest` | the same, with the tests in 5 parts |
+| `check (linux)` | `ubuntu-latest` | every guardrail but `timing` and `benchmarks`, including Miri and the builds for Android, on several runners at once: the tests in 2 parts (`--only tests --part 1/2`), and the others |
+| `check (macos)` | `macos-latest` | the same but for `accessibility`, and with the builds for iOS in place of those for Android; the tests in 3 parts |
+| `check (windows)` | `windows-latest` | the same without builds for phones, with the tests in 5 parts |
 | `timing (linux)` | `ubuntu-latest` | `cargo xtask check --only timing` in 5 parts, at the same time as `check` |
 | `benchmarks (linux)` | `ubuntu-latest` | `cargo xtask check --only benchmarks`, at the same time as `check`, with the whole history and `valgrind` from the runner's packages |
 | `coverage` | `ubuntu-latest` | `cargo xtask coverage merge` of the three platforms' exports; fails if any `check` failed |
@@ -421,8 +421,8 @@ commands, so a failing check is reproduced locally with the same command.
   platform's parts are merged and must reach 100 % on that platform alone; the
   `coverage` job then merges the three platforms and requires 100 % of lines, regions, and functions. A region counts as
   covered when any platform ran it (AD-042).
-- Android and iOS/iPadOS: the `mobile` guardrail builds the admin-client crates for their targets on
-  every runner; tests on an emulator or simulator start with feature 41.
+- Android and iOS/iPadOS: `mobile-android` builds the admin-client crates for its targets on Linux, and `mobile-ios`
+  on macOS, as what is built does not depend on the machine; tests on an emulator or simulator start with feature 41.
 - The platform-key tests of `adapter-secrets` use each runner's real credential store: the
   Keychain on macOS and Credential Manager on Windows. On Linux, the `check` job installs
   `gnome-keyring` and runs `cargo xtask check` inside `dbus-run-session` with a GNOME Keyring
@@ -442,8 +442,16 @@ can be started by hand from the Actions tab or locally with `cargo xtask schedul
 | Job | When | What runs |
 | --- | ---- | --------- |
 | `audit` | daily, 06:00 UTC | the `deny` and `audit` guardrails |
-| `mutants` | Mondays, 07:00 UTC | `cargo mutants --workspace`; each surviving or timed-out mutant is a finding |
+| `mutants` | Mondays, 07:00 UTC | `cargo xtask mutants` for a quarter of the source files, on ten machines; each surviving or timed-out mutant is a finding |
 
-Each job keeps one tracking issue, labelled `scheduled-audit` or `scheduled-mutants`: it opens the
+Mutation testing changes the code on purpose, one small change (a *mutant*) at a time, and lists the
+changes that no test notices. A file's path decides its quarter, so every file is tested every four weeks.
+Three parts are left out (`crates/xtask/src/mutants.rs`): `testkit`, which only helps the tests; `whisper`,
+where one mutant takes minutes; and the SDK's `wasm` module, which is compiled for WebAssembly alone. A
+survivor is not always a defect: some changes make no difference, code for Windows or macOS alone is not
+compiled where the mutants are tested, and doctests are not run.
+
+The audit keeps one tracking issue, labelled `scheduled-audit`, and mutation testing one for each quarter,
+labelled `scheduled-mutants-1` to `-4`. A job opens the
 issue on the first finding, updates it while findings remain, and closes it when a run finds
 nothing. These jobs alone get `issues: write`.

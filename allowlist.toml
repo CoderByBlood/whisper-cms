@@ -22,6 +22,7 @@ crate = "sdk"
 module = "wasm"
 reason = "A plugin calls the host's functions, which are WebAssembly imports reachable only through FFI (`unsafe extern` and the calls of its functions)"
 plan = "specs/024-extension-sdk/plan.md"
+no_miri = "It is compiled for WebAssembly only, and Miri cannot call what a WebAssembly host provides"
 
 [[unsafe]]
 crate = "whisper"

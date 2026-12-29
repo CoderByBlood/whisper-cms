@@ -6,13 +6,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use adapter_index::SiteSitemap;
+use adapter_index::{SiteIndexes, SiteSitemap};
 use adapter_telemetry::OtelMetrics;
 use application::discovery::{KeptSitemap, SiteFilters, resting};
 use application::serving::{Current as _, ReadApart};
 use jiff::Timestamp;
 
 use crate::follow::LiveSite;
+use crate::instances::tidy;
 use crate::make::{Bus, Site};
 use crate::memory::give_back;
 
@@ -54,8 +55,8 @@ impl Sitemap {
         })
     }
 
-    /// Keeps it right on a thread of its own, until the site ends.
-    pub fn keep(self) {
+    /// Keeps it right on a thread of its own, until the site ends. Its index is one of `indexes`.
+    pub fn keep(self, indexes: SiteIndexes) {
         let Some(mut keeper) = self.0 else {
             return;
         };
@@ -66,6 +67,9 @@ impl Sitemap {
                 give_back();
                 keeper.site.wait(&present, Instant::now() + pause);
             }
+            // It may have been the last that used the index of a former instance, as extensions may take long to decide.
+            drop(keeper);
+            tidy(&indexes);
         });
     }
 }

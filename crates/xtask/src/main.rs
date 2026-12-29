@@ -2,14 +2,16 @@
 //! (specs/001-workspace-guardrails/contracts/xtask-cli.md, specs/002-ci-pipeline/contracts/xtask-cli.md).
 
 use std::io::Write;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use xtask::{
-    BANNED_CORE_CRATES, BenchmarksError, DefaultTheme, GuardrailName, Part, ProcessRunner,
+    BANNED_CORE_CRATES, BenchmarksError, DefaultTheme, GuardrailName, Part, ProcessRunner, Quarter,
     REQUIRED_CHECKS_FILE, ScheduledJob, benchmarks_command, check_with, coverage_export_command,
-    coverage_merge_command, default_theme_command, required_checks_command, scheduled_command,
+    coverage_merge_command, default_theme_command, mutants_command, required_checks_command,
+    scheduled_command,
 };
 
 /// WhisperCMS development tasks.
@@ -63,14 +65,27 @@ enum Command {
     /// Run a scheduled job against this checkout and keep its tracking issue.
     Scheduled {
         /// The job to run.
-        #[arg(value_enum)]
+        #[command(subcommand)]
         job: Job,
         /// The link written to the tracking issue.
-        #[arg(long, default_value = "a run started by hand")]
+        #[arg(long, global = true, default_value = "a run started by hand")]
         run_url: String,
         /// Print what would be done to the tracking issue instead of calling `gh`.
-        #[arg(long)]
+        #[arg(long, global = true)]
         dry_run: bool,
+        /// The workspace; defaults to this repository.
+        #[arg(long, global = true)]
+        workspace: Option<PathBuf>,
+    },
+    /// Change the code on purpose, one small change at a time, and list the changes that no test notices.
+    /// It takes hours: `--part 1/500` gives a sample.
+    Mutants {
+        /// The quarter of the source files to change, from 1 to 4.
+        #[arg(long)]
+        quarter: Quarter,
+        /// The part of the quarter to test, such as `2/5`.
+        #[arg(long)]
+        part: Part,
         /// The workspace; defaults to this repository.
         #[arg(long)]
         workspace: Option<PathBuf>,
@@ -95,10 +110,19 @@ enum ThemeAction {
     Check,
 }
 
-#[derive(Clone, Copy, clap::ValueEnum)]
+#[derive(Clone, Copy, Subcommand)]
 enum Job {
+    /// Audit the dependencies.
     Audit,
-    Mutants,
+    /// Report what the parts of `cargo xtask mutants` found.
+    Mutants {
+        /// The quarter that was tested.
+        #[arg(long)]
+        quarter: Quarter,
+        /// How many parts it was tested in; the results of each must be there.
+        #[arg(long)]
+        parts: NonZeroU16,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -160,11 +184,21 @@ fn main() -> ExitCode {
         } => finish(scheduled_command(
             match job {
                 Job::Audit => ScheduledJob::Audit,
-                Job::Mutants => ScheduledJob::Mutants,
+                Job::Mutants { quarter, parts } => ScheduledJob::Mutants { quarter, parts },
             },
             &workspace.unwrap_or_else(repository_root),
             &run_url,
             dry_run,
+            &ProcessRunner,
+        )),
+        Command::Mutants {
+            quarter,
+            part,
+            workspace,
+        } => finish(mutants_command(
+            &workspace.unwrap_or_else(repository_root),
+            quarter,
+            part,
             &ProcessRunner,
         )),
         Command::DefaultTheme { action, workspace } => {
