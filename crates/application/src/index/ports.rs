@@ -529,6 +529,14 @@ pub trait ContentIndex {
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError>;
 
+    /// How many items [`visible`](Self::visible) lists at `moment` for `kind`, sticky or not, without having them
+    /// all in memory.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn visible_count(&self, moment: Timestamp, kind: ContentKind) -> Result<u64, IndexError>;
+
     /// The earliest instant `t` of an item, post or page, visible `From(t)` with `t` after
     /// `after`; `None` when no item becomes visible later.
     ///

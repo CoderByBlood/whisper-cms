@@ -324,6 +324,14 @@ impl ContentIndex for PostsForPages {
         self.0.visible(moment, kind, which, offset, limit)
     }
 
+    fn visible_count(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+    ) -> Result<u64, application::index::IndexError> {
+        self.0.visible_count(moment, kind)
+    }
+
     fn next_change(
         &self,
         after: jiff::Timestamp,

@@ -137,6 +137,8 @@ enum Fault {
     LosesLast,
     /// `visible` lists items visible at any moment, ignoring the one asked about.
     IgnoresMoment,
+    /// `visible_count` counts items visible at any moment.
+    CountsHidden,
     /// `visible` mixes sticky items into `Sticky::Not`.
     StickyInNot,
     /// `around` gives items visible at any moment.
@@ -480,6 +482,14 @@ impl ContentIndex for BrokenIndex<'_> {
                 .map(|top| window(top, offset, limit));
         }
         self.current().visible(moment, kind, which, offset, limit)
+    }
+
+    fn visible_count(&self, moment: jiff::Timestamp, kind: ContentKind) -> Result<u64, IndexError> {
+        let moment = match self.store.fault {
+            Fault::CountsHidden => jiff::Timestamp::MAX,
+            _ => moment,
+        };
+        self.current().visible_count(moment, kind)
     }
 
     fn next_change(&self, after: jiff::Timestamp) -> Result<Option<jiff::Timestamp>, IndexError> {
@@ -904,6 +914,10 @@ fn the_suite_catches_every_broken_rule() {
         ),
         (
             Fault::IgnoresMoment,
+            "visible must list the items of a dated kind visible at the moment",
+        ),
+        (
+            Fault::CountsHidden,
             "visible must list the items of a dated kind visible at the moment",
         ),
         (

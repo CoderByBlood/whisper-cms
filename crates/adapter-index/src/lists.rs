@@ -325,22 +325,47 @@ impl Lists {
         window: Window,
     ) -> Result<Vec<Vec<u8>>, IndexError> {
         self.page(window, |_, segment, page| {
-            scan(segment, self.layout.list, range, |entry, info, index| {
-                let seen = entry_parts(entry).1 <= by;
-                // Without deleted documents, there is nothing to look up.
-                let held = if seen && segment.has_deletes() {
-                    documents(segment, index, info).map(|mut documents| documents.next().is_some())
-                } else {
-                    Ok(seen)
-                };
-                held.map(|held| {
-                    let more = !page.full();
-                    if more && held {
-                        page.offer(entry);
-                    }
-                    more
-                })
+            self.scan_seen(segment, range, by, |entry| {
+                let more = !page.full();
+                if let Some(entry) = entry.filter(|_| more) {
+                    page.offer(entry);
+                }
+                more
             })
+        })
+    }
+
+    /// How many entries [`listed`](Self::listed) has in all.
+    pub fn counted(&self, range: &Range, by: u128) -> Result<u64, IndexError> {
+        let mut count = 0;
+        let mut segments = self.segments.iter();
+        let counted = segments.try_for_each(|segment| {
+            self.scan_seen(segment, range, by, |entry| {
+                count += u64::from(entry.is_some());
+                true
+            })
+        });
+        counted.map(|()| count)
+    }
+
+    /// Shows `visit` each entry of `segment` in `range`, or `None` in its place if visitors do not see its item at the
+    /// instant `by`, until it answers `false`.
+    fn scan_seen(
+        &self,
+        segment: &SegmentReader,
+        range: &Range,
+        by: u128,
+        mut visit: impl FnMut(Option<&[u8]>) -> bool,
+    ) -> Result<(), IndexError> {
+        scan(segment, self.layout.list, range, |entry, info, index| {
+            let seen = entry_parts(entry).1 <= by;
+            // Without deleted documents, there is nothing to look up.
+            let held = if seen && segment.has_deletes() {
+                documents(segment, index, info).map(|mut documents| documents.next().is_some())
+            } else {
+                Ok(seen)
+            };
+            held.map(|held| visit(held.then_some(entry)))
         })
     }
 

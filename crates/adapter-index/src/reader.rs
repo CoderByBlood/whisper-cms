@@ -234,6 +234,15 @@ impl ContentIndex for SiteReader {
         self.listed(kind, &range, ascending(moment), Window::new(offset, limit))
     }
 
+    fn visible_count(&self, moment: Timestamp, kind: ContentKind) -> Result<u64, IndexError> {
+        if self.dated(kind) {
+            let range = seen(all_range(kind), moment);
+            self.lists.counted(&range, ascending(moment))
+        } else {
+            Ok(0)
+        }
+    }
+
     fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {
         self.lists
             .first(&schedule_after(after))

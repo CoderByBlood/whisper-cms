@@ -155,6 +155,10 @@ impl<I: ContentIndex> ContentIndex for Nth<I> {
         self.read()?.search(moment, search, offset, limit)
     }
 
+    fn visible_count(&self, moment: Timestamp, kind: ContentKind) -> Result<u64, IndexError> {
+        self.read()?.visible_count(moment, kind)
+    }
+
     fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {
         self.read()?.next_change(after)
     }

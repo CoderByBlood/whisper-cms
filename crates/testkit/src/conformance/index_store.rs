@@ -401,18 +401,22 @@ pub(super) fn moments(items: &[IndexedItem]) -> Vec<Timestamp> {
 }
 
 /// Whether `visible` lists, at every moment worth asking about, for each kind and each filter,
-/// the items of the kind visible then, whole and in consecutive windows without repeats or gaps.
+/// the items of the kind visible then, whole and in consecutive windows without repeats or gaps, and
+/// `visible_count` says how many there are.
 fn lists_visible(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
     moments(items).into_iter().all(|moment| {
         kinds(index).into_iter().all(|kind| {
-            [Sticky::Any, Sticky::Only, Sticky::Not]
-                .into_iter()
-                .all(|which| {
-                    let expected = visible_at(items, moment, kind, which);
-                    pages(&expected, &[1, 2, 7], |offset, limit| {
-                        index.visible(moment, kind, which, offset, limit)
+            let all = visible_at(items, moment, kind, Sticky::Any).len();
+            let counted = index.visible_count(moment, kind);
+            counted == Ok(u64::try_from(all).unwrap_or(u64::MAX))
+                && [Sticky::Any, Sticky::Only, Sticky::Not]
+                    .into_iter()
+                    .all(|which| {
+                        let expected = visible_at(items, moment, kind, which);
+                        pages(&expected, &[1, 2, 7], |offset, limit| {
+                            index.visible(moment, kind, which, offset, limit)
+                        })
                     })
-                })
         })
     })
 }

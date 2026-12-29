@@ -204,7 +204,8 @@ fn a_body_whose_links_change_keeps_the_sizes_of_its_pictures() {
             let soon = post(3, "Soon", "", "Text\n").replace("published", "scheduled");
             let soon = soon.replace("2025-12-03T00:00:00Z", &moment.to_string());
             site.commit("main", &[("content/posts/soon.md", soon.as_bytes())]);
-            Serving::start(&site, &[])
+            // A second try has a repository already, to which the new commit is to come.
+            Serving::pulled(&site, &[])
         },
         |server| server.get("/2025/12/02/soup/").text(),
         |page, come| {

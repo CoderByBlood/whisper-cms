@@ -57,7 +57,7 @@ If the index is locked by a rebuild, or the disk is full, it tries again after 1
 
 **Decision**: One pass over what visitors see, in this order: the front page and listings; items by type, oldest first; terms by taxonomy; authors; what extensions add. Entries are taken in groups of 20, shown to the filters, and written into a file until it has 2,000 addresses or 1 MiB. A finished file goes into the open commit at once, so memory does not grow with the site. A file is stored in pieces of 16 KiB and sent piece by piece: sent whole, 50 crawlers made the server grow by some 60 MB on Linux, where the C library keeps freed memory for each thread. When another sitemap comes between finding a file and opening it, the crawler is asked to come back, as while one is written.
 
-- Items: `visible` in windows of 2,000, and `children` for types with a hierarchy. Nothing new in the index is needed.
+- Items: `visible` in windows of 2,000, and `children` for types with a hierarchy. *Changed on 2026-12-28*: `visible_count` says how many there are. Finding that out from `visible` read the list some 25 times for each writing, which was a fifth of a swap of configurations on a site with 10,000 posts.
 - Terms and authors, with the number of their visible items: counted while passing the items.
 - Up to 2,000 addresses in all: only `sitemap.xml`. More: that is an index of `sitemap-items-<type>-<n>.xml`, `sitemap-terms-<taxonomy>-<n>.xml`, `sitemap-authors-<n>.xml`, and `sitemap-site-<n>.xml`. The entries are kept until there are more than 2,000, as only then it is known.
 - An address of 2,048 characters or more is left out, as the protocol forbids it. The log has their number.

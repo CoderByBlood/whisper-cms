@@ -778,6 +778,17 @@ impl ContentIndex for Failing {
         self.index.visible(moment, kind, which, offset, limit)
     }
 
+    fn visible_count(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+    ) -> Result<u64, application::index::IndexError> {
+        if self.fails == Fails::Visible(domain::content::Sticky::Any) {
+            return Err(failure());
+        }
+        self.index.visible_count(moment, kind)
+    }
+
     fn next_change(
         &self,
         after: jiff::Timestamp,

@@ -164,22 +164,10 @@ impl<'a, I: ContentIndex> Pass<'a, I> {
         index.visible(moment, kind, Sticky::Any, offset, limit)
     }
 
-    /// How many visible items the dated `kind` has, without having them all in memory.
+    /// How many visible items the dated `kind` has.
     fn count(&self, kind: ContentKind) -> Result<u64, IndexError> {
-        let there = |position| self.dated(kind, position, 1).map(|found| !found.is_empty());
-        let (mut least, mut most) = (0, WINDOW);
-        while there(most)? {
-            (least, most) = (most + 1, most * 2);
-        }
-        while least < most {
-            let middle = least.midpoint(most);
-            if there(middle)? {
-                least = middle + 1;
-            } else {
-                most = middle;
-            }
-        }
-        Ok(least)
+        let moment = self.visitors.moment();
+        self.visitors.index().visible_count(moment, kind)
     }
 
     /// The items of `kind`: the oldest first, so that a new one changes only the last file, or each

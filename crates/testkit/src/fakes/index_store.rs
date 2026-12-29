@@ -708,6 +708,11 @@ impl ContentIndex for FakeIndex {
         ))
     }
 
+    fn visible_count(&self, moment: Timestamp, kind: ContentKind) -> Result<u64, IndexError> {
+        self.visible(moment, kind, Sticky::Any, 0, u64::MAX)
+            .map(|items| u64::try_from(items.len()).unwrap_or(u64::MAX))
+    }
+
     fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {
         Ok(self
             .items()

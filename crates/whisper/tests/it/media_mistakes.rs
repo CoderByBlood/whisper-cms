@@ -122,9 +122,8 @@ fn no_server_starts_with_a_mistake_and_one_that_runs_goes_on() {
     let server = Serving::start(&site, &[]);
     assert_eq!(server.get("/2025/12/01/fine/").status, 200);
     assert_eq!(server.get("/2025/12/09/bad/").status, 404);
-    let log = server.log().replace('\\', "/");
+    let log = server.whole_log().replace('\\', "/");
     assert!(log.contains("content/posts/bad.md:7:1"), "{log}");
-    drop(server);
     site.forget_served();
     let output = site.whisper(&["serve"], &[], None);
     assert_status(&output, 78);
