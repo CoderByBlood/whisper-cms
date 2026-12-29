@@ -152,8 +152,11 @@ fn leads_to(reply: &Reply) -> Vec<String> {
         .collect()
 }
 
+/// Addresses, each with what a server answers there.
+type Answered = Vec<(String, Reply)>;
+
 /// What `server` answers at each of `addresses` and wherever its pages lead from there.
-pub fn everything(server: &Serving, addresses: &BTreeSet<String>) -> Vec<(String, Reply)> {
+pub fn everything(server: &Serving, addresses: &BTreeSet<String>) -> Answered {
     let mut known = addresses.clone();
     let mut waiting: Vec<String> = known.iter().cloned().collect();
     let mut all = Vec::new();
@@ -171,6 +174,18 @@ pub fn everything(server: &Serving, addresses: &BTreeSet<String>) -> Vec<(String
     all
 }
 
+/// [`everything`] of `server` and of `other`, which are asked at the same time.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+fn of_both(
+    (server, other): (&Serving, &Serving),
+    addresses: &BTreeSet<String>,
+) -> (Answered, Answered) {
+    thread::scope(|scope| {
+        let theirs = scope.spawn(|| everything(other, addresses));
+        (everything(server, addresses), theirs.join().unwrap())
+    })
+}
+
 /// That `server`, which has gone along with the commits, gives the answers of a server that was started on the last
 /// one, at every address that either has now, and at all that were `known`; these are then all of them. Also that a
 /// browser that kept what `before` has is told what changed, and only that.
@@ -178,12 +193,13 @@ pub fn same(
     (server, other): (&Serving, &Serving),
     known: &mut BTreeSet<String>,
     before: &[(String, Reply)],
-) -> Vec<(String, Reply)> {
-    for one in [server, other] {
-        let all = everything(one, known).into_iter();
-        known.extend(all.map(|(address, _)| address));
+) -> Answered {
+    let (mut ours, mut theirs) = of_both((server, other), known);
+    known.extend({ ours.iter().chain(&theirs) }.map(|(address, _)| address.clone()));
+    // One of them led to an address that the other was not asked for.
+    if ours.len() < known.len() || theirs.len() < known.len() {
+        (ours, theirs) = of_both((server, other), known);
     }
-    let (ours, theirs) = (everything(server, known), everything(other, known));
     assert_eq!(ours.len(), theirs.len());
     for ((address, ours), (_, theirs)) in ours.iter().zip(&theirs) {
         let of = |reply: &Reply| {
