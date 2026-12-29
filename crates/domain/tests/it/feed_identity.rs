@@ -39,6 +39,18 @@ fn the_names_are_fixed() -> TestResult {
     Ok(())
 }
 
+/// A set of names can be asked for one that is written somewhere.
+#[test]
+fn a_name_is_found_by_its_text() -> TestResult {
+    let base = BaseAddress::parse("https://example.com/")?;
+    let name = Identity::of_feed(&base, &FeedOf::Posts);
+    let text = name.to_string();
+    let names = BTreeSet::from([name]);
+    assert!(names.contains(text.as_str()));
+    assert!(!names.contains("urn:uuid:another"));
+    Ok(())
+}
+
 #[test]
 fn a_name_is_a_uuid_of_version_8() -> TestResult {
     for path in ["a", "b", "c/d", "long-name-of-a-post"] {

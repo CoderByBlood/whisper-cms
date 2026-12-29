@@ -138,3 +138,38 @@ fn a_second_stop_does_not_wait() {
     assert!(started.elapsed() < Duration::from_secs(10));
     gate.open();
 }
+
+/// A process of its own is asked to stop, as a service manager does it.
+#[cfg(unix)]
+#[test]
+fn a_signal_stops_the_server() {
+    use std::process::Command;
+
+    const SERVING: &str = "WHISPER_TEST_STOPS_AT_A_SIGNAL";
+    if std::env::var_os(SERVING).is_some() {
+        let site = Running::new(FakeAnswers::default());
+        let process = std::process::id().to_string();
+        let asked = Command::new("kill").args(["-TERM", &process]).status();
+        assert!(asked.unwrap().success());
+        assert_eq!(site.stopped().closed, 0);
+        return;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "stopping::a_signal_stops_the_server"])
+        .env(SERVING, "1")
+        .spawn()
+        .unwrap();
+    let began = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if began.elapsed() > Duration::from_secs(30) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.unwrap().success());
+}

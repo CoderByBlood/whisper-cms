@@ -366,6 +366,25 @@ fn every_problem_of_granted_services_is_reported_where_it_is() {
     let both = ["call-services", "wait-for-services"];
     assert_eq!(of(&both, Some(good())), [problem(all, 11, value)]);
     let list = "grants.a/b.services";
+    // Of an entry with another mistake, the host is not judged.
+    let both = table(vec![
+        entry(13, "host", text("localhost")),
+        entry(13, "colour", text("red")),
+    ]);
+    let colour = problem(&format!("{list}.colour"), 13, ProblemCode::UnknownSetting);
+    assert_eq!(of(&call, Some(services(12, vec![both]))), [colour]);
+    let text_for_list = entry(
+        10,
+        "a/b",
+        table(vec![entry(12, "services", text("a.example"))]),
+    );
+    let told = problems(vec![grants("g.toml", vec![text_for_list])]);
+    let told = told.iter().find(|one| one.code == wrong).unwrap();
+    assert!(
+        told.message.contains("must be an array"),
+        "{}",
+        told.message
+    );
     let many = (0..21).map(|n| text(&format!("s{n}.example"))).collect();
     for (what, given, line, code) in [
         ("", services(12, Vec::new()), 12, value),

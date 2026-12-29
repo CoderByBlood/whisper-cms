@@ -157,14 +157,14 @@ pub(crate) fn scan(html: &str) -> Scan {
             Some('!') if rest.starts_with("<!--") => {
                 after(html, start + 2, "-->").map(|end| end + 3)
             }
-            Some('!' | '?') => after(html, start, ">").map(|end| end + 1),
+            Some('!' | '?') => after(html, start, ">"),
             Some('/') if next.next().is_some_and(|c| c.is_ascii_alphabetic()) => {
                 let end = tag(html, start + 2, &mut found);
                 found.tags.extend(end.map(|_| (start, false)));
                 end
             }
             Some(c) if c.is_ascii_alphabetic() => {
-                let end = tag(html, start + 1, &mut found);
+                let end = tag(html, start, &mut found);
                 if end.is_some() && name_of(rest.get(1..).unwrap_or_default()) != "plaintext" {
                     found.tags.push((start, true));
                 }
@@ -194,8 +194,8 @@ fn after(html: &str, from: usize, part: &str) -> Option<usize> {
     rest.find(part).map(|found| from + found)
 }
 
-/// Reads the name and attributes of the tag whose name starts at `from`, and gives the offset
-/// after its `>`; `None` when it has none.
+/// Reads the name and attributes of the tag whose name starts at `from`, or that starts there with its `<`, and
+/// gives the offset after its `>`; `None` when it has none.
 fn tag(html: &str, from: usize, found: &mut Scan) -> Option<usize> {
     let mut attributes = 0;
     let (end, _) = attributes_of(html, from, |_| attributes += 1)?;
@@ -203,8 +203,8 @@ fn tag(html: &str, from: usize, found: &mut Scan) -> Option<usize> {
     Some(end)
 }
 
-/// Gives `found` the place of the name of each attribute of the tag whose name starts at `from`, and gives the
-/// offset after its `>`, and whether a `/` that is no part of a value is before that; `None` when it has none.
+/// Gives `found` the place of the name of each attribute of the tag whose name starts at `from`, or that starts
+/// there with its `<`, and gives the offset after its `>`, and whether a `/` that is no part of a value is before that; `None` when it has none.
 fn attributes_of(
     html: &str,
     from: usize,
@@ -213,7 +213,7 @@ fn attributes_of(
     let bytes = html.as_bytes();
     let is = |at: usize, stops: &[u8]| bytes.get(at).is_some_and(|byte| stops.contains(byte));
     let until = |mut at: usize, stops: &[u8]| {
-        while at < bytes.len() && !is(at, stops) {
+        while bytes.get(at).is_some_and(|byte| !stops.contains(byte)) {
             at += 1;
         }
         at
@@ -253,7 +253,7 @@ fn attributes_of(
 pub(crate) fn repeated(html: &str, start: usize) -> (Vec<String>, bool) {
     let mut names = BTreeSet::new();
     let mut again = Vec::new();
-    let end = attributes_of(html, start + 1, |place| {
+    let end = attributes_of(html, start, |place| {
         let name = html.get(place).unwrap_or_default().to_ascii_lowercase();
         if !names.insert(name.clone()) {
             again.push(name);
@@ -264,7 +264,7 @@ pub(crate) fn repeated(html: &str, start: usize) -> (Vec<String>, bool) {
 
 /// The offset after the `>` of the tag whose `<` is at `start`; `None` when it has none.
 pub(crate) fn tag_end(html: &str, start: usize) -> Option<usize> {
-    tag(html, start + 1, &mut Scan::default())
+    tag(html, start, &mut Scan::default())
 }
 
 /// Where reading goes on after the start tag at `start`, which ends at `end`: there, or at the end

@@ -58,6 +58,27 @@ fn a_snippet_with_anything_that_is_not_permitted_is_refused() {
 }
 
 #[test]
+fn a_tag_of_a_snippet_has_at_most_a_hundred_attributes() {
+    let tag = |count: usize| snippet(&format!("<b{}>a</b>", " title=x".repeat(count)));
+    assert_eq!(tag(100).as_deref(), Some("<b title=\"x\">a</b>"));
+    assert_eq!(tag(101), None);
+}
+
+/// In `<svg>` a style has elements, and after it, or beside one that is closed at once, it has text.
+#[test]
+fn a_page_ends_where_a_browser_sees_the_end() {
+    let end = |page: &str| Insertions.places(page).body_end;
+    let page = "<head></head><body><svg><style></svg>";
+    assert_eq!(end(&format!("{page}</body>")), Some(page.len()));
+    for page in [
+        "<head></head><body><svg/><script>'</body>'</script>",
+        "<head></head><body><svg></svg><script>'</body>'</script>",
+    ] {
+        assert_eq!(end(page), None, "{page}");
+    }
+}
+
+#[test]
 fn a_style_that_a_site_permits_sets_only_the_properties_of_content() {
     let everywhere = AttributeName::parse("style").into_iter().collect();
     let permitted = PermittedHtml::built_in().with(everywhere, BTreeMap::new());

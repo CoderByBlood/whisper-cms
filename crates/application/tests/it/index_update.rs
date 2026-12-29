@@ -314,6 +314,44 @@ fn a_store_that_lost_its_index_gets_a_new_one() {
 const LIBRARY: &str = "[library.photos]\nplugin = \"acme/photocloud\"\n";
 const VARIANTS: &str = "[media]\nvariants = \"photos\"\n";
 
+/// Each record that goes is counted as one that is written.
+#[test]
+fn a_record_that_goes_is_counted() {
+    let mut site = Site::new();
+    let third = "content/patterns/third.md";
+    let there = site.change(&[(third, "Used by none.\n")]);
+    assert_eq!((there.written, there.rebuilt), (1, false));
+    let gone = site.change(&[(third, "")]);
+    assert_eq!((gone.written, gone.rebuilt), (1, false));
+}
+
+/// Two indexes that answer searches or updates in another way are not the same, though every page looks the same.
+#[test]
+fn what_a_text_asks_for_and_its_words_are_in_the_digest() {
+    let digest = |more: &str, name: &str| {
+        let settings = format!("{SITE}{more}");
+        let shows = published(
+            "slug = \"a\"\ndate = 2025-01-02T00:00:00Z\n[fields]\nnote = \"Tide\"",
+            &format!("<use-pattern name=\"{name}\" />\n"),
+        );
+        let files = [
+            ("site.toml", settings.as_str()),
+            ("content/posts/a.md", shows.as_str()),
+            ("content/patterns/one.md", "Same.\n"),
+            ("content/patterns/two.md", "Same.\n"),
+        ];
+        let history = History::of(&[&files]);
+        let index = history.index(&settings).0.open().unwrap();
+        index.build().digest
+    };
+    let note = "[fields.posts.note]\ntype = \"text\"\n";
+    let searched = format!("{note}searchable = true\n");
+    let plain = digest(note, "one");
+    assert_eq!(digest(note, "one"), plain);
+    assert_ne!(digest(note, "two"), plain);
+    assert_ne!(digest(&searched, "one"), plain);
+}
+
 /// The settings that shape an index are compared, and not the files (specs/040-blue-green-swaps research R4).
 #[test]
 fn a_setting_that_shapes_the_index_builds_it_again_and_no_other_does() {

@@ -185,6 +185,8 @@ pub fn mutants_command<R: ToolRunner>(
         &target,
         &no_lines,
         "--minimum-test-timeout=60",
+        // The compiler works out constants, and a mutant can make that endless. Others are built within minutes.
+        "--build-timeout=600",
         // Neighbors take about as long as each other, so the parts do too.
         "--sharding=round-robin",
         "--colors=never",

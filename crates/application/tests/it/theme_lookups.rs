@@ -25,7 +25,7 @@ use testkit::fakes::{FakeMetrics, FakeRenderedItems};
 
 use crate::history::{SITE, published};
 use crate::served::{Sample, Served, ask, id};
-use crate::themed::{asking, now, post, site, site_with};
+use crate::themed::{asking, now, post, site, site_at, site_with};
 
 /// What each of `lookups` gives on `served`.
 fn replies(served: Served, lookups: &[&str]) -> Vec<Result<String, LookupRefusal>> {
@@ -340,6 +340,36 @@ fn the_listings_are_those_that_visitors_see() {
     let shown = listings(recipes());
     assert!(shown.starts_with(&format!("[{posts},{{")), "{shown}");
     assert!(shown.contains(r#"{"address":"/recipes/","#), "{shown}");
+    // The posts have the name of the page where they are, and nothing else has it.
+    let soup = post("Soup", 2, "", "Hi\n");
+    let page = |title: &str| published("", "Hi\n").replace("\"T\"", &format!("\"{title}\""));
+    let files = [
+        ("content/recipes/soup.md", soup),
+        ("content/pages/welcome.md", page("Welcome")),
+        ("content/pages/news.md", page("The news")),
+    ];
+    let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
+    let front = "[front_page]\npage = \"welcome\"\nposts = \"news\"\n";
+    let shown = listings(site_with(SITE, front, &files));
+    assert_eq!(named(&shown, "address"), ["/news/", "/recipes/"]);
+    assert_eq!(named(&shown, "name"), ["The news", "Recipes"]);
+}
+
+/// The top is the home address, and `/` also where the site is below its host.
+#[test]
+fn the_top_is_there_wherever_the_site_is() {
+    let about = published("", "Us\n");
+    for top in ["/", "/blog/"] {
+        let served = site_at(
+            "https://example.com/blog/",
+            &[("content/pages/about.md", &about)],
+        );
+        let lookup = format!(r#"{{"items":"page","below":"{top}"}}"#);
+        let served = asking(served, &[&lookup]);
+        assert!(ask(&served, "/blog/nothing/", now()).is_ok());
+        let found = served.themes.sandbox.replies().remove(0).unwrap();
+        assert_eq!(slugs(&found), ["about"], "{top}");
+    }
 }
 
 #[test]
@@ -681,4 +711,20 @@ fn an_index_that_cannot_be_searched_is_not_the_theme_s_fault() {
         })
         .count();
     assert!((3..20).contains(&failed), "{failed}");
+}
+
+/// A theme may ask for the item of the page, as a plugin may, and there is none where the page lists some.
+#[test]
+fn a_theme_asks_for_the_item_that_the_page_shows() {
+    let served = asking(recipes(), &[r#"{"shown":{}}"#]);
+    for request in ["/recipes/a/", "/recipes/"] {
+        let answer = ask(&served, request, now()).unwrap();
+        assert!(matches!(answer, Answer::Page(_)), "{request}: {answer:?}");
+    }
+    let replies = served.themes.sandbox.replies();
+    let [Ok(item), Ok(none)] = replies.as_slice() else {
+        panic!("{replies:?}");
+    };
+    assert_eq!(titles(item), ["A"]);
+    assert_eq!(none, "null");
 }

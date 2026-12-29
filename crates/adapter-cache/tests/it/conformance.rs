@@ -8,6 +8,7 @@ use std::sync::Arc;
 use adapter_cache::{MemoryItems, MemorySnippets};
 use application::proposals::KeptSnippets as _;
 use application::serving::{Kept, RenderedItems as _, Validity};
+use domain::address::Target;
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::html::RenderedContent;
 use jiff::Timestamp;
@@ -88,4 +89,99 @@ fn a_snippet_that_is_used_stays_and_a_large_one_pushes_nothing_out() {
     assert!(!kept(&format!("{:010000}", 0)));
     assert!(make(&"x".repeat(60_000)).is_some());
     assert!(!kept(&"x".repeat(60_000)) && kept("used"));
+}
+
+/// The bytes that a post with this `name` and an empty content takes: the content, what is kept beside it, and its
+/// identity twice.
+fn taken(name: &str) -> usize {
+    let kept = Kept {
+        content: Arc::default(),
+        validity: Validity::default(),
+    };
+    let id = id(name);
+    let names = 2 * (size_of_val(&id) + id.path().to_string().len());
+    kept.size() + size_of::<(Kept, usize, u64)>() + names
+}
+
+/// One takes an eighth of all at most, and eight that take so much are all there.
+#[test]
+fn the_limit_is_kept_to_the_byte() {
+    for name in ["item-0", "a-longer-name-0"] {
+        let limit = 8 * taken(name);
+        let items = MemoryItems::new(limit - 1);
+        assert!(made(&items, name, 0) && made(&items, name, 0), "{name}");
+        let items = MemoryItems::new(limit);
+        let named = |number: usize| name.replace('0', &number.to_string());
+        for number in 0..8 {
+            assert!(made(&items, &named(number), 0), "{name}");
+        }
+        for number in 0..8 {
+            assert!(!made(&items, &named(number), 0), "{name} {number}");
+        }
+        assert!(made(&items, &named(8), 0));
+        assert!(!made(&items, &named(1), 0));
+        assert!(made(&items, &named(0), 0));
+    }
+}
+
+/// Whether somebody makes the content of `name`, or waits for it, as far as `items` knows.
+fn has_turn(items: &MemoryItems, name: &str) -> bool {
+    let shown = format!("{items:?}");
+    let (_, turns) = shown.split_once("turns: {").unwrap();
+    let (turns, _) = turns.split_once("}, ").unwrap_or((turns, ""));
+    turns.contains(&format!("\"{name}\""))
+}
+
+/// Asks `items` for the content of `name`, which `make` makes if it is not there.
+fn ask(items: &MemoryItems, name: &str, make: impl FnOnce() -> Result<Kept, ()>) -> Result<(), ()> {
+    let answer = items.get_or_make(&id(name), Timestamp::UNIX_EPOCH, make);
+    answer.map(|_| ())
+}
+
+/// Who makes a content is known until nobody waits for it, and no longer.
+#[test]
+fn a_turn_is_forgotten_when_nobody_waits_for_it() {
+    let items = MemoryItems::new(100_000);
+    let kept = || Kept {
+        content: Arc::default(),
+        validity: Validity::default(),
+    };
+    let first = |waits: &std::sync::Barrier| {
+        // Another that is made meanwhile takes only its own turn along.
+        assert_eq!(ask(&items, "other", || Ok(kept())), Ok(()));
+        assert!(has_turn(&items, "one") && !has_turn(&items, "other"));
+        waits.wait();
+        // Time for the second to begin to wait. With too little, less is checked, and nothing fails.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        Err(())
+    };
+    let waits = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let _ = scope.spawn(|| assert_eq!(ask(&items, "one", || first(&waits)), Err(())));
+        waits.wait();
+        let second = || {
+            assert!(has_turn(&items, "one"));
+            Ok(kept())
+        };
+        assert_eq!(ask(&items, "one", second), Ok(()));
+    });
+    assert!(!has_turn(&items, "one"));
+}
+
+/// The size of a listing is counted once, whatever else is counted.
+#[test]
+fn sizes_are_kept_beside_each_other() {
+    let items = MemoryItems::new(0);
+    let counted = |kind: ContentKind| {
+        let mut count = 0;
+        let size = items.get_or_count(&Target::Listing(kind), kind, Timestamp::UNIX_EPOCH, || {
+            count += 1;
+            Ok::<_, ()>((7, Validity::default()))
+        });
+        assert_eq!(size, Ok(7));
+        count
+    };
+    let kinds = [ContentKind::Post, ContentKind::Page];
+    assert_eq!(kinds.map(counted), [1, 1]);
+    assert_eq!(kinds.map(counted), [0, 0]);
 }

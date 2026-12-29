@@ -3,7 +3,7 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use domain::address::{Address, ArchiveDate, Target};
+use domain::address::{Address, ArchiveDate, MAX_REQUEST, Target};
 use domain::configuration::{BaseAddress, Fingerprint, InvalidValue};
 use domain::content::{ContentId, ContentKind, ContentPath, TaxonomySlug, TermId, TermPath};
 use domain::policy::IdentityName;
@@ -89,6 +89,15 @@ fn a_destination_elsewhere_is_https() {
     for text in ["/shop/", "http://example.net/", "https://ana@example.net/"] {
         assert!(Destination::elsewhere(text).is_err(), "{text}");
     }
+}
+
+#[test]
+fn a_destination_elsewhere_has_a_longest_address() {
+    let start = "https://example.org/";
+    let long = |length: usize| start.to_owned() + &"a".repeat(length - start.len());
+    let root = base(ROOT);
+    assert!(Destination::parse(&long(MAX_REQUEST), &root).is_ok());
+    assert!(Destination::parse(&long(MAX_REQUEST + 1), &root).is_err());
 }
 
 #[test]
@@ -228,6 +237,14 @@ fn the_nearest_redirect_covers_an_address() {
     assert_eq!(covering(&deep).as_deref(), Some("/a/"));
     assert_eq!(redirects.declared().len(), 4);
     assert!(redirects.automatic());
+    let below = |segments: &[&str]| redirects.covers_below(&address(segments).key());
+    for covered in [&["a"][..], &["a", "b"], &["a", "b", "x"], &["A", "x", "y"]] {
+        assert!(below(covered), "{covered:?}");
+    }
+    for not in [&["d"][..], &["d", "e"], &["x"], &[]] {
+        assert!(!below(not), "{not:?}");
+    }
+    assert!(!Redirects::new(false, Vec::new()).unwrap().automatic());
 }
 
 #[test]

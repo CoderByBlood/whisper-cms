@@ -739,3 +739,30 @@ fn a_test_can_keep_search_engines_out() {
         assert!(report.passed(), "{report:?}");
     }
 }
+
+/// What only the child has is there in its tests: its templates, and its assets for the code of its parent.
+#[test]
+fn a_test_has_the_templates_and_the_assets_of_a_child() {
+    let child = Package::child(CHILD, "0.1.0", (PLAIN, "^1"))
+        .with("templates/own.html", b"own")
+        .with("assets/own.css", b"own");
+    let parent = package(&["GET fallback"]).with("assets/theirs.css", b"theirs");
+    let served = example();
+    let answers = started([says(r#"{"template":"own","context":{}}"#)]);
+    let sandbox = FakeSandbox::default()
+        .running(&theme_module(), answers)
+        .placing(&theme_module(), &["own.css", "theirs.css"]);
+    let expects = ExpectedAnswer {
+        template: Some("own".to_owned()),
+        theme: Some(CHILD.to_owned()),
+        ..ExpectedAnswer::default()
+    };
+    let steps = [get("/about/", expects)];
+    let trial = with_settings(&steps, &[], None);
+    let report = run_of((Some(&child), &parent), &sandbox, &served, trial);
+    assert!(report.passed(), "{report:?}");
+    let placed = sandbox.placed();
+    // At the start there are none.
+    let there: Vec<_> = placed.iter().map(Option::is_some).collect();
+    assert_eq!(there, [false, false, true, true], "{placed:?}");
+}

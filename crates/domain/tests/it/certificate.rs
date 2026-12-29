@@ -61,6 +61,11 @@ fn a_certificate_is_renewed_from_a_third_of_its_lifetime_before_its_end() {
 }
 
 #[test]
+fn a_certificate_and_its_key_have_a_largest_size() {
+    assert_eq!((MAX_CHAIN, MAX_KEY), (49_152, 8_192));
+}
+
+#[test]
 fn a_certificate_ends_after_it_begins() {
     let refused = CertificateFacts::new(vec![], String::new(), second(5), second(5));
     assert!(matches!(refused, Err(InvalidValue::Malformed { .. })));
@@ -120,6 +125,7 @@ fn waits(has_certificate: bool) -> Vec<i64> {
 
 #[test]
 fn each_failure_is_followed_by_a_longer_wait() {
+    assert_eq!(Attempts::default().failures(), 0);
     assert_eq!(waits(true), [1, 10, 100, 1440, 1440]);
     assert_eq!(waits(false), [1, 10, 60, 60, 60]);
     let told = Attempts::default().failed(second(0), true, Some(second(5 * DAY)));

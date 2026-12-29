@@ -160,3 +160,23 @@ fn what_the_child_says_of_templates_and_plugins_counts() {
     assert_eq!(offers.keys().collect::<Vec<_>>(), [&name("wide")]);
     assert!(theme.templates_said().hierarchy);
 }
+
+/// The code is told where the assets of both themes are, each at the address of its bytes.
+#[test]
+fn a_handler_gets_the_addresses_of_assets() {
+    let own = child("").with("assets/new.css", b"new");
+    let theirs = choosing().with("assets/old.css", b"old");
+    let mut served = site_of(own, theirs, &[]);
+    let names = ["new.css", "old.css", "none.css"];
+    themes(&mut served).sandbox = FakeSandbox::default()
+        .running(&theme_module(), [says("{\"template\":\"index\"}")])
+        .placing(&theme_module(), &names);
+    let answer = ask(&served, "/own/", now()).unwrap();
+    assert!(matches!(answer, Answer::Page(_)), "{answer:?}");
+    let placed = served.themes.sandbox.placed();
+    let [Some(new), Some(old), None] = placed.as_slice() else {
+        panic!("{placed:?}");
+    };
+    assert!(new.starts_with("/assets/new.css"), "{new}");
+    assert!(old.starts_with("/assets/old.css"), "{old}");
+}

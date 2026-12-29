@@ -110,6 +110,18 @@ fn a_file_of_a_sitemap_that_was_replaced_is_asked_for_again() {
     assert_eq!(reply.header("etag"), None);
 }
 
+/// Who does not want its text is answered without it: the file is not opened.
+#[test]
+fn a_file_is_not_opened_for_who_does_not_want_it() {
+    let site = site();
+    let head = site.ask("HEAD", "/gone.xml", &[]);
+    assert_eq!(head.status, 200);
+    let known = format!("If-None-Match: {}", head.header("etag").unwrap());
+    for method in ["GET", "HEAD"] {
+        assert_eq!(site.ask(method, "/gone.xml", &[&known]).status, 304);
+    }
+}
+
 /// There is always a sitemap when one takes the place of another, so no crawler is sent away for it: neither one
 /// whose file was replaced before it was opened, nor one who asked before the moment of the new one.
 #[test]

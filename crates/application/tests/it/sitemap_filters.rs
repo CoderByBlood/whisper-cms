@@ -671,3 +671,51 @@ fn only_a_single_processor_rests_for_as_long_as_a_call_took() {
         assert_eq!(slept.get(), Some(expected), "{processors}");
     }
 }
+
+/// One that has given as many as it may is not asked for more, though it has more.
+#[test]
+fn an_extension_with_ten_thousand_is_not_asked_again() {
+    let names: Vec<String> = (0..10_000).map(|n| format!("/a{n}/")).collect();
+    let filter = names
+        .chunks(1_000)
+        .fold(FakeFilter::default(), |filter, part| {
+            let part: Vec<_> = part.iter().map(String::as_str).collect();
+            filter.adding(&part, true)
+        });
+    let site = pages(0, FakeFilters::default().with("acme/many", filter));
+    let written = site.write(now());
+    assert_eq!(written.decided[&extension("acme/many")].added, 10_000);
+    assert_eq!(asked(&site, "acme/many"), 10);
+}
+
+/// The first of what was added can be left out as any other.
+#[test]
+fn the_first_that_is_added_can_be_left_out() {
+    let first = FakeFilter::default().adding(&["/shop/", "/own/"], false);
+    let filters = FakeFilters::default()
+        .with("acme/one", first)
+        .with("acme/two", leaving(&["/shop/"]));
+    assert_eq!(added(filters).1, ["/", "/own/"]);
+}
+
+/// Whoever decides is told how many items an archive has.
+#[test]
+fn an_archive_has_the_number_of_its_items() {
+    let tagged = |name: &str| {
+        let text = post(name, 1, "tags = [\"rust\"]", "x\n");
+        file(&format!("posts/{name}"), text)
+    };
+    let mut site = Site::new("", &[tagged("one"), tagged("two")]);
+    site.filters = FakeFilters::default().with("acme/one", leaving(&[]));
+    site.write(now());
+    let told: String = { site.filters.questions().into_iter() }
+        .map(|(_, event, _)| event.data().to_owned())
+        .collect();
+    for address in ["/tag/rust/", "/author/ana/"] {
+        let (_, entry) = told
+            .split_once(&format!("\"address\":\"{address}\""))
+            .unwrap();
+        let (entry, _) = entry.split_once('}').unwrap();
+        assert!(entry.contains("\"items\":2"), "{entry}");
+    }
+}

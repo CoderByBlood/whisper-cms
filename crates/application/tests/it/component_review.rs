@@ -147,6 +147,11 @@ fn each_mistake_is_told_at_its_place_with_what_is_allowed() {
              `<acme-shop-facts>`?",
         ),
         (
+            // Only what follows the name of the plugin counts: `data` is not like `day`.
+            "<acme-shop-data />",
+            "unknown-component the plugin `acme/shop` has no component `<acme-shop-data>` | it has ",
+        ),
+        (
             "<acme-shop-timetable />",
             "unknown-component the plugin `acme/shop` has no component `<acme-shop-timetable>` | it has \
              `<acme-shop-button>`, `<acme-shop-day>`, `<acme-shop-facts>`, `<acme-shop-key>`, `<acme-shop-notice>`, \

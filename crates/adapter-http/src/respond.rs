@@ -74,7 +74,7 @@ pub(crate) struct Site<I, C, M> {
 }
 
 /// More requests than can be unfinished at the same moment.
-const REQUESTS: u32 = u32::MAX >> 3;
+const REQUESTS: u32 = 500_000_000;
 
 /// The most pages that are made at the same moment, on whatever machine: as many as there are threads for.
 const MOST_PAGES: u16 = 64;

@@ -9,7 +9,7 @@ use super::feeds::feeds_base;
 use super::front_page::front_page;
 use super::search::search_base;
 use super::walk::{Layer, Leaf, Walk, take};
-use super::{Position, Problem, ProblemCode, SourceFile, TAXONOMY_SCHEMA, TYPE_SCHEMA};
+use super::{Position, Problem, ProblemCode, SourceFile, TYPE_SCHEMA};
 
 /// The help of a structure the settings refuse.
 const STRUCTURE_HELP: &str = "write `/`, then segments each followed by `/`: tokens such as \
@@ -137,11 +137,6 @@ fn position(walk: &Walk<'_>, setting: &str) -> Option<Position> {
     let parts: Vec<&str> = setting.split('.').collect();
     match parts.as_slice() {
         [table, slug, _] => {
-            let schema = if *table == "types" {
-                TYPE_SCHEMA
-            } else {
-                TAXONOMY_SCHEMA
-            };
             walk.leaf(table)
                 .and_then(|leaf| leaf.table().ok())
                 .and_then(|entries| entries.iter().find(|(key, _)| key.name == *slug))
@@ -150,7 +145,8 @@ fn position(walk: &Walk<'_>, setting: &str) -> Option<Position> {
                         path: walk.file_path().to_path_buf(),
                         root: node.clone(),
                     };
-                    let nested = Walk::new(&file, schema, Layer::Site, &[]);
+                    // A taxonomy has a `base` as a type has one.
+                    let nested = Walk::new(&file, TYPE_SCHEMA, Layer::Site, &[]);
                     nested
                         .leaf("base")
                         .map_or(key.position, |leaf| leaf.node.position)

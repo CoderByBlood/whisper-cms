@@ -236,6 +236,7 @@ fn a_group_has_fields_of_different_names_and_1_to_1000_entries() -> TestResult {
         rates((Some(1), Some(1_000)), vec![], None)?,
         single(SettingType::Text, FieldRules::default(), None)?,
     ])?;
+    assert_eq!(declared.names(), ["rates", "one"]);
     assert_eq!(declared.fields_of("rates"), ["country"]);
     // One that is no group, and one that is not there.
     assert_eq!(declared.fields_of("one"), Vec::<&str>::new());

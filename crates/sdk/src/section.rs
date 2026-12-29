@@ -397,29 +397,22 @@ const fn put_all<'a>(section: &'a mut [u8], begins: &str, text: &str) -> &'a mut
 }
 
 /// How many digits `number` has.
-const fn digits(mut number: usize) -> usize {
-    let mut count = 1;
-    while number > 9 {
-        number /= 10;
-        count += 1;
+const fn digits(number: usize) -> usize {
+    if number > 9 {
+        digits(number / 10) + 1
+    } else {
+        1
     }
-    count
 }
 
 /// Writes the digits of `number`, and gives the rest.
-const fn put_number(mut section: &mut [u8], number: usize) -> &mut [u8] {
-    let mut left = digits(number);
-    while left > 0 {
-        left -= 1;
-        let mut digit = number;
-        let mut shift = left;
-        while shift > 0 {
-            digit /= 10;
-            shift -= 1;
-        }
-        section = put(section, digit_text(digit % 10));
-    }
-    section
+const fn put_number(section: &mut [u8], number: usize) -> &mut [u8] {
+    let section = if number > 9 {
+        put_number(section, number / 10)
+    } else {
+        section
+    };
+    put(section, digit_text(number % 10))
 }
 
 /// The digit `digit` as text.

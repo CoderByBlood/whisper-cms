@@ -1,7 +1,9 @@
 //! What a developer is shown of a request in development mode (specs/026-plugin-response-proposals
 //! US6, contracts/http.md, *Development mode*).
 
-use application::extensions::{Invocation, NoReading, RequestPhases, TraceHeaders};
+use std::time::Duration;
+
+use application::extensions::{Invocation, NoReading, RequestPhases, Spent, TraceHeaders};
 use application::proposals::{Made, Mode, Proposing};
 use application::themes::{Chosen, SitePage};
 use domain::extension::{Ending, HostCall};
@@ -107,7 +109,14 @@ fn the_time_of_a_handler_is_told_and_that_it_failed() {
         reason: "SECRET".to_owned(),
     };
     let sandbox = making(FakeSandbox::default(), "acme/a", &[&text("body-end", "x")]);
-    let sandbox = sandbox.running(&module("acme/a"), [Invocation::ended(ending)]);
+    let failed = Invocation {
+        spent: Spent {
+            clock: Duration::from_micros(5_250),
+            ..Spent::default()
+        },
+        ..Invocation::ended(ending)
+    };
+    let sandbox = sandbox.running(&module("acme/a"), [failed]);
     let bus = traced(&[("acme/a", &RECEIVED)], sandbox, TRACED);
     let (page, _, trace) = visit(&bus, PAGE);
     assert_eq!(page.html, PAGE);
@@ -115,9 +124,8 @@ fn the_time_of_a_handler_is_told_and_that_it_failed() {
         panic!("only the route and the handlers: {trace:?}");
     };
     assert_eq!(*name, "x-whisper-handlers");
-    let time = handlers.strip_prefix("acme/a request.received failed ");
-    let time = time.and_then(|time| time.strip_suffix("ms")).unwrap();
-    assert!(time.parse::<f64>().unwrap() < 1_000.0, "{handlers}");
+    let told = "acme/a request.received failed 5.2ms";
+    assert_eq!(handlers, told);
 }
 
 #[test]
@@ -330,4 +338,26 @@ fn entries_and_widgets_are_told_with_their_place_and_what_became_of_them() {
             }
         }
     }
+}
+
+/// A header has each entry for which there is room, to the last byte.
+#[test]
+fn an_entry_that_just_fits_is_in_the_header() {
+    let ending = " html body-end applied";
+    // 7 plugins with 16 proposals each, whose entries all have so many bytes, and how many of those are shown.
+    let shown = |bytes: usize| {
+        let name = "p".repeat(bytes - ending.len() - "acme/".len() - 1);
+        let ids: Vec<_> = (1..=7).map(|n| format!("acme/{name}{n}")).collect();
+        let proposals = vec![r#"{"insert":"body-end","html":"x"}"#; 16];
+        let sandbox = ids.iter().fold(FakeSandbox::default(), |sandbox, id| {
+            making(sandbox, id, &proposals)
+        });
+        let plugins: Vec<_> = ids.iter().map(|id| (id.as_str(), &RECEIVED[..])).collect();
+        let (_, _, trace) = visit(&traced(&plugins, sandbox, TRACED), PAGE);
+        let (_, value) = trace.last().unwrap();
+        value.matches(ending).count()
+    };
+    // Beside `, +112 more` there is room for 4,085 bytes, and between two entries there are 2.
+    assert_eq!(shown(59), 67, "67 * 59 + 66 * 2 is 4,085");
+    assert_eq!(shown(54), 72, "73 * 54 + 72 * 2 is 4,086");
 }

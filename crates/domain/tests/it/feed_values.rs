@@ -1,6 +1,8 @@
 //! Contract tests of the values in a feed (specs/031-feeds contracts/host-interface.md, *What is
 //! checked*).
 
+use std::borrow::Cow;
+
 use domain::feed::{FeedFormat, escape_xml, in_xml, is_whole, is_xml, xml_length};
 
 #[test]
@@ -101,6 +103,10 @@ fn characters_that_xml_cannot_hold_are_left_out() {
         "ab"
     );
     assert!(is_xml('\u{20}') && !is_xml('\u{1f}'));
+    // What XML can hold is not copied.
+    for text in ["plain", "\u{fffd}é"] {
+        assert!(matches!(in_xml(text), Cow::Borrowed(_)), "{text}");
+    }
 }
 
 /// Lengths and escapes are found for many bytes at once, so each place in such a part, and between two, counts.

@@ -57,6 +57,10 @@ fn plain_values_have_the_same_types_as_toml() {
         ("a: on", string("on")),
         ("a: True", string("True")),
         ("a: .inf", string(".inf")),
+        ("a: inf", string("inf")),
+        ("a: -nan", string("-nan")),
+        ("a: abc12", string("abc12")),
+        ("a: 12:x5", string("12:x5")),
         ("a: 1.2.3", string("1.2.3")),
         ("a: 12abc", string("12abc")),
         ("a: 0x1F", string("0x1F")),
@@ -264,4 +268,12 @@ fn an_alias_as_a_key_is_refused_and_keys_are_quoted_cut_and_escaped() {
             "duplicate key `a\\u{7}`".to_owned(),
         ]
     );
+}
+
+/// A time has no zone, as it has no date.
+#[test]
+fn a_time_with_a_zone_is_refused() {
+    for time in ["09:30:00Z", "09:30:00+01:00", "09:61:00"] {
+        assert!(parse_yaml(&format!("a: {time}")).is_err(), "{time}");
+    }
 }

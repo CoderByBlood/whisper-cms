@@ -157,6 +157,9 @@ Decisions for feature 02. Versions were checked on 2026-12-16.
   - **With at most 3 GB of memory for each program.** Some mutants make a loop endless that collects something. The
     first trials lost most of their machines to one in `adapter-markup`, which took 10 GB within a minute. Now
     such a test fails, and has caught its mutant. The log says each minute how much memory and disk there is.
+  - **With at most ten minutes for a build** (added on 2026-12-29). The compiler works out constants, and a mutant in
+    the SDK's `section.rs` made that endless, so that one machine of the first whole trial did not finish. Any
+    other mutant was built within 83 seconds, and the unchanged code within 220.
   - **Without line tables**, which take a fifth of the disk: 8 instead of 10 GB for a build.
   - **Without** `testkit` (no part of the product), `whisper` (a mutant takes minutes, as its tests start
     servers and compile plugins), and the SDK's `wasm` module (compiled for WebAssembly alone). The few

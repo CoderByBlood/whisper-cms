@@ -41,16 +41,20 @@ fn an_item_that_was_replaced_changes_nothing_at_its_old_moment() {
         panic!("the samples have two posts")
     };
     let build = build(INDEX_SCHEMA_VERSION);
-    let mut rebuild = index.rebuild(&build.types).unwrap();
-    for item in [from(replaced, 1), from(other, 3), from(replaced, 2)] {
-        rebuild.put(&item, None).unwrap();
-    }
-    rebuild.commit(&build).unwrap();
-    let reader = index.open().unwrap();
     let at = |hours| Timestamp::UNIX_EPOCH + SignedDuration::from_hours(hours);
-    assert_eq!(reader.next_change(at(0)), Ok(Some(at(2))));
-    assert_eq!(reader.next_change(at(2)), Ok(Some(at(3))));
-    assert_eq!(reader.next_change(at(3)), Ok(None));
+    // The new moment is before that of the other post, or after it.
+    for (moment, changes) in [(2, [2, 3]), (4, [3, 4])] {
+        let mut rebuild = index.rebuild(&build.types).unwrap();
+        for item in [from(replaced, 1), from(other, 3), from(replaced, moment)] {
+            rebuild.put(&item, None).unwrap();
+        }
+        rebuild.commit(&build).unwrap();
+        let reader = index.open().unwrap();
+        let [first, second] = changes;
+        assert_eq!(reader.next_change(at(0)), Ok(Some(at(first))));
+        assert_eq!(reader.next_change(at(first)), Ok(Some(at(second))));
+        assert_eq!(reader.next_change(at(second)), Ok(None));
+    }
 }
 
 #[test]

@@ -659,11 +659,12 @@ impl Subscriptions {
                     observes,
                 };
                 let all = self.of_plugins.entry(event.clone()).or_default();
-                let place = (order.rank(id), id);
-                let before =
-                    |one: &Subscriber| (order.rank(&one.extension), &one.extension) < place;
-                let at = all.partition_point(before);
-                all.insert(at, subscriber);
+                all.push(subscriber);
+                let rank = |of: &Subscriber| order.rank(&of.extension);
+                all.sort_by(|one, other| {
+                    let by_name = || one.extension.cmp(&other.extension);
+                    rank(one).cmp(&rank(other)).then_with(by_name)
+                });
             }
         }
         self

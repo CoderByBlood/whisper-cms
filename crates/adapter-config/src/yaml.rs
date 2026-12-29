@@ -231,7 +231,7 @@ impl Builder {
                 }
                 (Some((key, keep)), _) => {
                     let node = match node.value {
-                        Value::Nothing if node.position >= key.position => Node {
+                        Value::Nothing => Node {
                             position: key.position,
                             value: Value::Nothing,
                         },
@@ -298,12 +298,8 @@ fn position(marker: &Marker) -> Position {
 /// A whole or decimal number, if `text` is one.
 fn number(text: &str) -> Option<Value> {
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    let numeric = !unsigned.is_empty()
-        && unsigned.bytes().any(|b| b.is_ascii_digit())
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b));
-    if !numeric {
+    // `inf` and `nan` are words here.
+    if !unsigned.bytes().any(|b| b.is_ascii_digit()) {
         return None;
     }
     let float = text.parse::<f64>().ok().map(Value::Float);

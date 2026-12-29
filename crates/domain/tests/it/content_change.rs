@@ -88,6 +88,20 @@ fn fifty_are_told_at_once() {
     }
 }
 
+/// A part leaves 80 bytes for what is around its changes.
+#[test]
+fn a_part_is_as_full_as_it_can_be() {
+    let change = |length: usize| {
+        let change = ContentChange::published(ContentKind::Post, at(&"a".repeat(length)));
+        let written = r#"{"change":"published","kind":"post","address":"//"}"#.len() + length;
+        (change, written)
+    };
+    let (one, written) = change(5_000);
+    let left = EventLimits::EVENT - 80 - 1 - 2 * written + 5_000;
+    let parts = |length| Event::changed(&[one.clone(), change(length).0]).len();
+    assert_eq!((parts(left), parts(left + 1)), (1, 2));
+}
+
 proptest! {
     /// Whatever their addresses, all are told, each once and in their order.
     #[test]

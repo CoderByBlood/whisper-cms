@@ -91,6 +91,8 @@ mod media_reference;
 mod menu;
 #[cfg(debug_assertions)]
 mod notice;
+#[cfg(debug_assertions)]
+mod outbound_proxy;
 mod path_pattern;
 #[cfg(debug_assertions)]
 mod plain_text;
@@ -189,6 +191,8 @@ mod theme_inheritance;
 mod theme_json;
 #[cfg(debug_assertions)]
 mod theme_lookup;
+#[cfg(debug_assertions)]
+mod theme_request;
 #[cfg(debug_assertions)]
 mod theme_routes;
 #[cfg(debug_assertions)]

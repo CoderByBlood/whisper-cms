@@ -261,6 +261,8 @@ struct Declares {
     schema: &'static [Field],
     /// The types that one can have, without `group`.
     types: &'static [SettingType],
+    /// Whether one can be a `group` too.
+    groups: bool,
     /// The help of a problem inside a declaration that has none of its own.
     help: &'static str,
 }
@@ -269,13 +271,21 @@ struct Declares {
 const SETTINGS: Declares = Declares {
     schema: SETTING_SCHEMA,
     types: &SettingType::ALL,
+    groups: true,
     help: HELP,
+};
+
+/// The fields of a group.
+const FIELDS: Declares = Declares {
+    groups: false,
+    ..SETTINGS
 };
 
 /// The values of a component.
 const VALUES: Declares = Declares {
     schema: VALUE_SCHEMA,
     types: &ComponentValue::TYPES,
+    groups: false,
     help: "a value has a `type`, and optionally `description`, `required` or `default`, and the rules of its \
            type (docs/guide/components.md#values)",
 };
@@ -483,16 +493,13 @@ fn setting_type(declares: &Declares, leaf: &Leaf<'_>) -> Result<SettingType, Vec
     leaf.string().and_then(|text| {
         let of = SettingType::parse(text).filter(|of| declares.types.contains(of));
         of.ok_or_else(|| {
-            let groups = declares.schema.iter().any(|field| field.name == "fields");
             let types = declares.types.iter().map(|one| one.as_str());
-            let types: Vec<_> = types.chain(groups.then_some(GROUP)).collect();
-            let message = if text == GROUP && groups {
-                format!(
-                    "`{}` is `group`, and a group has no groups in it",
-                    leaf.setting
-                )
+            let types: Vec<_> = types.chain(declares.groups.then_some(GROUP)).collect();
+            let setting = &leaf.setting;
+            let message = if text == GROUP {
+                format!("`{setting}` is `group`, which only a setting can be: a group has no groups in it")
             } else {
-                format!("`{}` names no type: `{}`", leaf.setting, shown(text))
+                format!("`{setting}` names no type: `{}`", shown(text))
             };
             vec![
                 Problem::new(ProblemCode::InvalidValue, leaf.file, message)
@@ -576,10 +583,10 @@ fn group(
     let fields = leaves.get("fields").map(|leaf| {
         all(&leaf, |setting, key, node| {
             with_leaves(
-                &SETTINGS,
+                &FIELDS,
                 &leaf,
                 (setting, key, node),
-                |leaves, name, problems| single(&SETTINGS, leaves, key, name, dates, problems),
+                |leaves, name, problems| single(&FIELDS, leaves, key, name, dates, problems),
             )
         })
     });

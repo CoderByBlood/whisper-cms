@@ -145,6 +145,24 @@ fn an_address_has_its_places_and_is_kept_as_written() {
 }
 
 #[test]
+fn an_address_says_its_host_and_what_it_needs() {
+    let read = |text: &str| AddressForm::parse(text, AddressOf::Medium, &names(&["account"]));
+    let form = read("https://{account}.photos.example/a/{name}").unwrap();
+    assert_eq!(form.host(), "{account}.photos.example");
+    // What ends a host may stand behind it.
+    assert!(read("https://photos.example/@a:b/{name}").is_ok());
+    let needs = |of: AddressOf| of.names().collect::<Vec<_>>();
+    assert_eq!(needs(AddressOf::Medium), ["name"]);
+    assert_eq!(needs(AddressOf::Variant), ["name", "width"]);
+    assert_eq!(needs(AddressOf::Local), ["address", "width"]);
+    let start = "https://photos.example/{name}";
+    let long = |length: usize| start.to_owned() + &"a".repeat(length - start.len());
+    assert!(read(&long(AddressForm::MAX)).is_ok());
+    let problem = read(&long(AddressForm::MAX + 1)).unwrap_err();
+    assert_eq!(problem.fault, AddressFault::TooLong);
+}
+
+#[test]
 fn each_mistake_in_an_address_has_its_place() {
     let long = format!(
         "https://media.example/{}{{name}}",

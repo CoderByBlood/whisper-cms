@@ -237,3 +237,30 @@ fn a_server_that_cannot_accept_waits_and_still_stops() {
     // It gave its socket back.
     drop(UdpSocket::bind(address).unwrap());
 }
+
+/// Half as many as the machine can do things at once, but `most`.
+fn half(most: usize) -> usize {
+    let machine = std::thread::available_parallelism().map_or(1, usize::from);
+    (machine / 2).clamp(1, most)
+}
+
+#[test]
+fn half_of_the_machine_is_for_handlers_of_endpoints() {
+    assert_eq!(usize::from(Limits::default().endpoint_places), half(8));
+}
+
+#[test]
+fn half_of_the_machine_finalizes_requests() {
+    let gate = Gate::default();
+    let site = site(limits());
+    site.phases.hold(&gate);
+    let places = half(16);
+    for _ in 0..places + 2 {
+        assert_eq!(site.get("/").status, 200);
+    }
+    gate.reached(places);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(gate.count(), places, "the others wait");
+    gate.open();
+    gate.reached(places + 2);
+}

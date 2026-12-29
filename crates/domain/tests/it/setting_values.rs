@@ -516,7 +516,11 @@ fn every_mistake_in_a_file_is_told_with_its_place() -> TestResult {
     assert_eq!(of_rates(four)?, ["`rates` must list at most 3 values"]);
     let wrong = Written::List(vec![
         Written::Integer(1),
-        rate(&[("cuntry", text("AT")), ("price", text("4"))]),
+        rate(&[
+            ("cuntry", text("AT")),
+            ("price", text("4")),
+            ("tags", Written::List(vec![text("a"), Written::Integer(1)])),
+        ]),
         rate(&[
             ("country", text("AT")),
             ("tags", Written::List(vec![text("a"), text("")])),
@@ -529,6 +533,7 @@ fn every_mistake_in_a_file_is_told_with_its_place() -> TestResult {
             "`rates[2].cuntry` is not a field of this group",
             "`rates[2].country` is required",
             "`rates[2].price` must be a number, but is a string",
+            "`rates[2].tags[2]` must be a string, but is an integer",
             "`rates[3].tags[2]` must not be empty",
         ]
     );
@@ -726,5 +731,32 @@ fn an_example_of_a_list_has_as_many_values_as_it_needs() -> Result<(), InvalidVa
             format!("[settings]\none = {expected}\n")
         );
     }
+    Ok(())
+}
+
+/// Each value of a list that is of another type is named by its place.
+#[test]
+fn a_wrong_value_of_a_list_is_told_at_its_place() -> TestResult {
+    let mixed = Written::List(vec![Written::Integer(1), text("x"), Written::Boolean(true)]);
+    let told = given(SettingType::Integer, true, &mixed)?;
+    for place in ["`one[2]`", "`one[3]`"] {
+        assert!(told.contains(place), "{told}");
+    }
+    assert!(!told.contains("`one[1]`"), "{told}");
+    Ok(())
+}
+
+/// So is each that breaks a rule.
+#[test]
+fn a_value_of_a_list_that_breaks_a_rule_is_told_at_its_place() -> TestResult {
+    let rules = FieldRules {
+        max: Some(FieldValue::Integer(5)),
+        ..FieldRules::default()
+    };
+    let list = Written::List([6, 5, 7].map(Written::Integer).to_vec());
+    let checked = declare(SettingType::Integer, true, rules)?.check(&list);
+    let problems = checked.unwrap_err();
+    let entries: Vec<_> = problems.iter().map(|problem| problem.entry).collect();
+    assert_eq!(entries, [Some(0), Some(2)]);
     Ok(())
 }

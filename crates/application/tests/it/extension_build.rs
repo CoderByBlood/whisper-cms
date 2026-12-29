@@ -577,6 +577,25 @@ fn a_theme_has_no_more_files_and_bytes_than_a_package_may() {
         all.with_file(&path, vec![b'x'; file])
     });
     assert_eq!(refused(large).as_deref(), Some("too-large"));
+    // The module and the manifest are in the package too: together with them, the files that would just fit do not.
+    let full = (0..needed).fold(FakePackageFiles::default(), |all, number| {
+        let path = Path::new(PROJECT).join(format!("assets/{number}.css"));
+        all.with_file(&path, vec![b'x'; file])
+    });
+    assert_eq!(refused(full).as_deref(), Some("too-large"));
+    // Files with names that a package cannot have are listed too, until there are too many.
+    let unusable = |count: usize| {
+        let files: Vec<_> = (0..count).map(|n| format!("assets/.x{n}")).collect();
+        holding(&files.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    assert_eq!(
+        refused(unusable(PackageLimits::FILES)).as_deref(),
+        Some("bad-file-name")
+    );
+    assert_eq!(
+        refused(unusable(PackageLimits::FILES + 1)).as_deref(),
+        Some("too-many-files")
+    );
 }
 
 /// specs/026-plugin-response-proposals/contracts/sdk.md, *Build*.

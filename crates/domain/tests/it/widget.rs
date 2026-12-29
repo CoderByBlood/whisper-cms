@@ -158,6 +158,7 @@ fn numbers_and_html_have_limits() {
     for number in [i64::MIN, -1, 0, 121, 256, 257, i64::MAX] {
         assert_eq!(Count::<120>::new(number), refused, "{number}");
     }
+    assert_eq!(WidgetHtml::MAX, 16_384);
     let longest = "a".repeat(WidgetHtml::MAX);
     assert_eq!(WidgetHtml::new(&longest).unwrap().as_str(), longest);
     assert!(WidgetHtml::new(&format!("{longest}a")).is_err());

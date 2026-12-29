@@ -19,8 +19,9 @@ use application::extensions::{
     check_settings, review_media,
 };
 use application::media::review_library;
+use domain::content::Written;
 use domain::extension::Manifest;
-use domain::setting::{FileValues, Reading, Settings, Source};
+use domain::setting::{FileValues, Reading, SettingType, Settings, Source};
 use testkit::fakes::FakePackageFiles;
 use testkit::packages::Package;
 
@@ -756,4 +757,56 @@ fn a_library_that_the_site_does_not_name_is_told_at_the_setting() {
     let notices = review_library(Path::new("site.toml"), &library, &content, &installed);
     let codes: Vec<_> = notices.iter().map(|one| one.code).collect();
     assert_eq!(codes, [NoticeCode::LibraryNotUsable; 2]);
+}
+
+/// What is told of a needed value that is missing names what it must be, in each form.
+#[test]
+fn a_missing_value_is_told_with_what_it_is() {
+    let expected = |rules: &str| {
+        let checked = check(&format!("[settings.x]\nrequired = true\n{rules}"), &[]);
+        checked.problems[0].0.expected.clone().unwrap()
+    };
+    let text = SettingType::Text.expected();
+    assert_eq!(expected("type = \"text\"\n"), text);
+    assert_eq!(
+        expected("type = \"text\"\nlist = true\n"),
+        format!("an array of {text}")
+    );
+    assert_eq!(
+        expected("type = \"group\"\n[settings.x.fields.a]\ntype = \"text\"\n"),
+        "an array of tables"
+    );
+}
+
+/// contracts/test-file.md: the settings of a test are judged as those of a site, and what is told is one line.
+#[test]
+fn the_settings_of_a_test_are_judged_as_those_of_a_site() {
+    let declared = manifest(SHOP).settings;
+    let given = |lines: &str| {
+        let root = testkit::packages::document(lines);
+        let application::configuration::Value::Table(entries) = root.value else {
+            panic!("{lines}");
+        };
+        application::extensions::trial_settings(&declared, &entries)
+    };
+    let good = given("currency = \"EUR\"\ndays = 3\n");
+    assert_eq!(good.refused, []);
+    let expected = declared.read(&[
+        ("currency", Written::Text("EUR")),
+        ("days", Written::Integer(3)),
+    ]);
+    assert_eq!(good.values, expected.0);
+    let bad = given("currency = \"EUR\"\ndays = \"x\"\nlogos = 1\n");
+    let told: Vec<_> = { bad.refused.iter() }
+        .map(|one| (one.setting.as_str(), one.message.as_str()))
+        .collect();
+    let unknown = "`logos` is not a setting of this extension; expected one of `currency`, `days`, `logo`, `rates`; \
+        did you mean `logo`?";
+    assert_eq!(
+        told,
+        [
+            ("days", "`days` must be an integer, but is a string"),
+            ("logos", unknown),
+        ]
+    );
 }

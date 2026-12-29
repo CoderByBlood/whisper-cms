@@ -101,3 +101,21 @@ fn a_refused_commit_is_one_problem_whatever_follows_it() {
     assert!(!told(held("production", None, 2)));
     assert!(told(held("production", None, 3)));
 }
+
+/// Each is counted by what became of the commit; without the working copy, the site is served.
+#[test]
+fn each_problem_has_the_outcome_that_is_counted() {
+    assert_eq!(waiting(Why::Behind).outcome(), Some("behind"));
+    assert_eq!(waiting(Why::Missing).outcome(), Some("missing"));
+    assert_eq!(failed("full").outcome(), Some("failed"));
+    assert_eq!(Report::WorkingCopy("x".to_owned()).outcome(), None);
+    let held = Report::Held(Box::new(BranchUpdate {
+        environment: EnvironmentName::new("production").unwrap(),
+        branch: BranchName::new("main").unwrap(),
+        status: UpdateStatus::Missing { local: None },
+        remote: None,
+        verified: 0,
+        refusal: None,
+    }));
+    assert_eq!(held.outcome(), Some("refused"));
+}

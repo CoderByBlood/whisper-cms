@@ -178,6 +178,26 @@ fn text_is_escaped_as_json() {
 }
 
 #[test]
+fn what_json_can_hold_is_written_as_it_is() {
+    let event = Event::request("GET", "/a b\u{1f}", None, None, &[]);
+    assert!(event.data().contains(r#""path":"/a b\u001f""#));
+}
+
+#[test]
+fn a_value_may_be_as_long_as_the_limit_says() {
+    // With its quotes.
+    let path = "a".repeat(EventLimits::VALUE - 2);
+    let cut = |path: &str| Event::request("GET", path, None, None, &[]).cut().len();
+    assert_eq!((cut(&path), cut(&format!("{path}a"))), (0, 1));
+}
+
+#[test]
+fn every_event_says_what_it_shows() {
+    let shown: BTreeSet<_> = EventName::ALL.iter().map(|one| one.shows()).collect();
+    assert_eq!(shown.len(), EventName::ALL.len());
+}
+
+#[test]
 fn a_header_with_bytes_that_are_not_visible_is_changed_and_named() {
     let headers: Vec<(&str, &[u8])> = vec![("user-agent", b"a\xffb\x00c d\te")];
     let event = Event::request("GET", "/", None, None, &headers);
@@ -575,6 +595,12 @@ fn a_plugin_event_has_its_subscribers_in_the_order_of_the_site() {
         subscriptions.text(),
         "system.started acme/a\nacme/shop:paid acme/b\nacme/shop:viewed beta/c acme/a acme/b\n"
     );
+    // Whatever order the plugins come in.
+    let turned = without.clone().with_plugin_events(
+        &order,
+        [(c, &of_c, true), (a, &of_a, false), (b, &of_b, true)],
+    );
+    assert_eq!(turned, subscriptions);
     // Without any, nothing changes.
     let same = without.clone().with_plugin_events(&order, []);
     assert_eq!((same.text(), &same), (without.text(), &without));

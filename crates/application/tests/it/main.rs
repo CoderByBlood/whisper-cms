@@ -67,6 +67,8 @@ mod content_split;
 #[cfg(debug_assertions)]
 mod content_validate;
 #[cfg(debug_assertions)]
+mod content_write;
+#[cfg(debug_assertions)]
 mod costly_places;
 #[cfg(debug_assertions)]
 mod crawler_files;

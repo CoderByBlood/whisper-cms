@@ -24,6 +24,7 @@ pub struct FakeSandbox {
     services: BTreeMap<Vec<u8>, Vec<HandedOver>>,
     waits: BTreeMap<Vec<u8>, Vec<HandedOver>>,
     settings: BTreeMap<Vec<u8>, Vec<String>>,
+    assets: BTreeMap<Vec<u8>, Vec<String>>,
     // Interior mutability: the port works through `&self`, and tests inspect the calls afterwards.
     // A `Mutex` keeps the fake `Sync`.
     state: Mutex<State>,
@@ -44,6 +45,7 @@ struct State {
     messages: Vec<Vec<u8>>,
     waited: Vec<Result<(String, Vec<u8>), CallRefusal>>,
     read: Vec<(String, Option<String>)>,
+    placed: Vec<Option<String>>,
 }
 
 impl FakeSandbox {
@@ -126,6 +128,20 @@ impl FakeSandbox {
     #[must_use]
     pub fn read(&self) -> Vec<(String, Option<String>)> {
         self.lock().read.clone()
+    }
+
+    /// A fake in which every run of `module` asks where the assets `names` are, one after the other.
+    #[must_use]
+    pub fn placing(mut self, module: &[u8], names: &[&str]) -> Self {
+        let names = names.iter().map(|one| (*one).to_owned()).collect();
+        self.assets.insert(module.to_vec(), names);
+        self
+    }
+
+    /// Where the assets are that every run asked for, in order, each if it is there.
+    #[must_use]
+    pub fn placed(&self) -> Vec<Option<String>> {
+        self.lock().placed.clone()
     }
 
     /// Reads the settings of `module` as `access` allows, and counts in `result` what is denied.
@@ -334,7 +350,12 @@ impl Sandbox for FakeSandbox {
             .filter(|_| call.event.is_some())
             .map(|(call, proposal)| surroundings.propose(*call, proposal.as_bytes()))
             .collect();
+        let assets = self.assets.get(module).into_iter().flatten();
+        let placed: Vec<_> = assets
+            .map(|name| surroundings.asset(name).map(str::to_owned))
+            .collect();
         let mut state = self.lock();
+        state.placed.extend(placed);
         state.runs.push((module.clone(), access.clone()));
         state.calls.push(call.clone());
         state.clocks.push(surroundings.clock());

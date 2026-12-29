@@ -999,3 +999,24 @@ fn other_tools_show_what_stands_inside() {
         assert!(passed_on || !html.contains("warning"), "{html}");
     }
 }
+
+/// A `/` ends a tag only where it is no part of a value.
+#[test]
+fn only_a_slash_of_its_own_ends_a_tag() {
+    for (body, problems) in [
+        ("a <acme-shop-key >b</acme-shop-key> c", vec![]),
+        (
+            "a <acme-shop-key kind=x/>b</acme-shop-key> c",
+            vec!["1:3 <acme-shop-key> kind: is not a value of this component"],
+        ),
+        (
+            "a <acme-shop-key kind=x />b</acme-shop-key> c",
+            vec![
+                "1:3 <acme-shop-key> kind: is not a value of this component",
+                "1:28 <acme-shop-key> Unopened",
+            ],
+        ),
+    ] {
+        assert_eq!(mistaken(body).1, problems as Vec<&str>, "{body}");
+    }
+}

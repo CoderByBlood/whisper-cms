@@ -105,7 +105,16 @@ fn a_question_has_at_most_20_entries_and_16_kib() {
         .rev()
         .find(|length| fits(*length).1 == 20);
     let (full, _) = fits(last.unwrap());
-    assert!(EventLimits::EVENT - full.data().len() < 20);
+    let left = EventLimits::EVENT - full.data().len();
+    assert!(left < 20);
+    let with_last = |more: usize| {
+        let mut entries = many(19, last.unwrap());
+        entries.extend(many(1, last.unwrap() + more));
+        Event::entries(&entries, ORIGIN)
+    };
+    let (full, count) = with_last(left);
+    assert_eq!((full.data().len(), count), (EventLimits::EVENT, 20));
+    assert_eq!(with_last(left + 1).1, 19);
 }
 
 #[test]

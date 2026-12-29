@@ -96,6 +96,8 @@ impl Site {
     }
 }
 
+const NO_CATEGORIES: &str = "[sitemap]\nwithout_taxonomies = [\"categories\"]\n";
+
 /// The index in `store`, of which everything can be read.
 fn whole(store: &FakeIndexStore) -> Nth<FakeIndex> {
     Nth::failing(store.open().unwrap(), usize::MAX)
@@ -318,11 +320,19 @@ fn two_thousand_addresses_are_one_file_and_one_more_makes_several() {
     assert_eq!(posts[0], "/2000/01/01/p0000/ 2000-01-01");
 }
 
+/// Each is there once, however many times the index is read for them.
+#[test]
+fn no_post_is_listed_twice() {
+    let files = Site::new(NO_CATEGORIES, &posts(4_010)).files(now());
+    let of_posts = { files.iter() }.filter(|(name, _)| name.contains("items-posts"));
+    let counts: Vec<_> = of_posts.map(|(_, text)| listed(text).len()).collect();
+    assert_eq!(counts, [2_000, 2_000, 10]);
+}
+
 #[test]
 fn a_new_post_changes_only_the_last_file_of_its_type() {
-    let more = "[sitemap]\nwithout_taxonomies = [\"categories\"]\n";
-    let before = Site::new(more, &posts(2_050)).files(now());
-    let after = Site::new(more, &posts(2_051)).files(now());
+    let before = Site::new(NO_CATEGORIES, &posts(2_050)).files(now());
+    let after = Site::new(NO_CATEGORIES, &posts(2_051)).files(now());
     let names = [
         "sitemap-authors-1.xml",
         "sitemap-items-posts-1.xml",

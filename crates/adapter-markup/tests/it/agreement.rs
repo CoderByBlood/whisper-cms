@@ -65,9 +65,10 @@ fn every_kind_is_reported() {
             Refused::Attribute(None)
         ]
     );
+    // The second of them is.
     assert_eq!(
-        of("<p id=\"a\">x</p><p id=\"a\">x</p>"),
-        [Refused::Attribute(Some("id"))]
+        refused("<p id=\"a\">x</p><p id=\"a\">x</p>", &built_in),
+        [(Refused::Attribute(Some("id")), 1, 16)]
     );
     assert_eq!(
         of("<input type=\"text\">"),
@@ -261,4 +262,82 @@ proptest! {
         let complete = kept(&content.html) == kept(&body);
         prop_assert_eq!(complete, refused.is_empty(), "{}\n{}\n{:?}", body, content.html, refused);
     }
+}
+
+/// What only looks like a tag, or stands in a comment, is no tag, and what follows it is read.
+#[test]
+fn what_is_no_tag_hides_nothing() {
+    let unfinished = |body: &str| {
+        let found = refused(body, &more());
+        let what: Vec<_> = found.into_iter().map(|(what, ..)| what).collect();
+        assert!(
+            matches!(what.as_slice(), [] | [Refused::Unfinished]),
+            "{body}: {what:?}"
+        );
+        !what.is_empty()
+    };
+    for before in [
+        "",
+        "a long text <!-- x -->",
+        "<!x>",
+        "<?x>",
+        "</>",
+        "<!>",
+        "<textarea></x></textarea>",
+    ] {
+        assert!(
+            unfinished(&format!("<div>{before}<b title=\"x")),
+            "{before}"
+        );
+        assert!(
+            !unfinished(&format!("<div>{before}<b title=\"x\">")),
+            "{before}"
+        );
+    }
+    for inside in [
+        "<!-- > <a title=\" -->",
+        "<! <a title=\" >",
+        "</3 title=\" >",
+        "<3 title=\" >",
+    ] {
+        assert!(!unfinished(&format!("<div>{inside}</div>")), "{inside}");
+    }
+}
+
+/// Of an element without its end, only one that the site permits is told, as the other is told already.
+#[test]
+fn each_unclosed_element_is_judged_by_its_own_name() {
+    let only = |name: &str| {
+        let element = (ElementName::parse(name).unwrap(), [].into());
+        PermittedHtml::built_in()
+            .with([].into(), [element].into())
+            .unwrap()
+    };
+    for (name, other) in [("iframe", "textarea"), ("textarea", "iframe")] {
+        let body = format!("<{name}>a");
+        assert_eq!(refused(&body, &only(name)), [(Refused::Unfinished, 1, 1)]);
+        let element = Refused::Element(Some(name));
+        assert_eq!(refused(&body, &only(other)), [(element, 1, 1)]);
+    }
+}
+
+/// A tag with too many attributes makes the whole body too much, and is not looked at.
+#[test]
+fn a_tag_with_as_many_attributes_as_may_be_is_looked_at() {
+    let built_in = PermittedHtml::built_in();
+    let of = |count: usize| {
+        let body = format!("<b onclick=x{}>a</b>", " title=x".repeat(count - 1));
+        refused(&body, &built_in).len()
+    };
+    assert_eq!([99, 100, 101].map(of), [1, 1, 0]);
+}
+
+/// What follows `<plaintext>` is told at its own place.
+#[test]
+fn an_element_after_plain_text_is_told_at_its_place() {
+    let found = refused(
+        "<div><plaintext><button>a</button></div>",
+        &PermittedHtml::built_in(),
+    );
+    assert_eq!(found, [(Refused::Element(Some("button")), 1, 17)]);
 }

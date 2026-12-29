@@ -13,7 +13,8 @@ use domain::content::{
     ContentDate, ContentId, ContentItem, ContentKind, ContentPath, Details, Page, Slug, WrittenDate,
 };
 use domain::html::{Anchor, OutlineEntry, RenderedContent};
-use domain::repository::CommitId;
+use domain::media::{LocalFacts, PictureSize};
+use domain::repository::{CommitId, RepositoryPath};
 use jiff::Timestamp;
 use testkit::content::{SAMPLE_ZONE, sample_indexed_items, sample_permalinks};
 use testkit::fakes::{FakeIndexStore, FakeMarkup};
@@ -438,4 +439,31 @@ fn an_index_that_is_not_of_the_site_is_refused() {
         refused(commit, rules),
         RenderError::List(ListError::OtherConfiguration)
     );
+}
+
+/// specs/037-media-references: the width and the height of a picture of the site are those that the index has.
+#[test]
+fn a_picture_has_its_size() {
+    let sample = Sample::new(Sample::plain());
+    let index = sample.store().open().unwrap();
+    let hello = id(ContentKind::Post, "2026/hello");
+    let html = |pixels| {
+        let facts = LocalFacts {
+            path: RepositoryPath::new("media/cup.png").unwrap(),
+            bytes: 9,
+            pixels,
+        };
+        let item = IndexedItem {
+            body: "![A cup](../../../media/cup.png)\n".to_owned(),
+            media: vec![facts],
+            ..sample.item(&hello)
+        };
+        let visitors = Visitors::new(&index, at("2027-06-01"));
+        let rendered = visitors.render(&FakeMarkup, sample.rules(), &item);
+        rendered.unwrap().unwrap().html
+    };
+    let sized = html(PictureSize::new(800, 600));
+    assert!(sized.contains("width=\"800\" height=\"600\""), "{sized}");
+    let unknown = html(None);
+    assert!(!unknown.contains("width"), "{unknown}");
 }

@@ -147,6 +147,26 @@ fn a_request_is_read_as_the_host_writes_it_and_what_is_not_known_is_ignored() {
     );
 }
 
+/// It is a whole request, as a handler may look at any of it.
+#[test]
+fn an_example_is_a_request_for_a_page_of_a_site() {
+    let request = Request::example("/projects/boat/");
+    assert_eq!(
+        [
+            &request.route,
+            &request.method,
+            &request.path,
+            &request.moment
+        ],
+        ["fallback", "GET", "/projects/boat/", "2026-12-21T09:00:00Z"]
+    );
+    let site = request.site;
+    assert_eq!(
+        [&site.title, &site.address, &site.home, &site.time_zone],
+        ["Example", "https://example.com/", "/", "UTC"]
+    );
+}
+
 #[test]
 fn the_section_has_the_routes_in_their_order() {
     const ROUTES: &[(&str, &str)] = &[

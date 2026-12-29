@@ -187,7 +187,7 @@ fn an_explanation_that_breaks_a_rule_is_refused() {
         ),
         (
             entry("benchmark = \"a/b\"\nremoved = false\nreason = \"r\""),
-            "`removed`",
+            "`removed` can only be true",
         ),
         (
             entry("benchmark = \"a/b\"\nallow = 0\nreason = \"r\""),
@@ -648,6 +648,8 @@ fn message(outcome: &Outcome) -> String {
             .iter()
             .map(|finding| finding.message.clone())
             .collect(),
+        // Not what it says, which could be what the test looks for.
+        Outcome::PassedWith(_) => "not a failure".to_owned(),
         other => format!("not a failure: {other:?}"),
     }
 }
@@ -831,6 +833,15 @@ fn a_base_without_the_program_makes_every_benchmark_new() -> Result<(), String> 
     let notes = notes(&outcome);
     assert_eq!(notes.matches("  new").count(), 2, "{notes}");
     assert!(machine.place("worktree").is_none());
+    assert!(machine.place("git show").is_none());
+    Ok(())
+}
+
+#[test]
+fn a_base_without_the_explanations_explained_nothing() -> Result<(), String> {
+    let program = ok("crates/whisper/tests/benchmarks/main.rs\n");
+    let (machine, outcome) = guarded("no-explanations", "", vec![("ls-tree", program)])?;
+    assert_eq!(notes(&outcome).matches("unchanged").count(), 2);
     assert!(machine.place("git show").is_none());
     Ok(())
 }

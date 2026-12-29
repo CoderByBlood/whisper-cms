@@ -306,7 +306,6 @@ impl Group {
             match self.entry(name, entry) {
                 Ok(fields) => kept.push(fields),
                 Err(found) => problems.extend(found.into_iter().map(|problem| SettingProblem {
-                    setting: name.to_owned(),
                     entry: Some(at),
                     ..problem
                 })),
@@ -319,7 +318,7 @@ impl Group {
         }
     }
 
-    /// Checks one entry. Problems name its fields; their entry is not set.
+    /// Checks one entry. Problems name its fields; their entry is for the caller to set.
     fn entry(
         &self,
         name: &str,
@@ -337,7 +336,6 @@ impl Group {
         let in_field = |field: &str, problem: SettingProblem| SettingProblem {
             field: Some(field.to_owned()),
             item: problem.entry,
-            entry: None,
             ..problem
         };
         let known = |name: &str| self.fields.iter().any(|field| field.name.as_str() == name);
