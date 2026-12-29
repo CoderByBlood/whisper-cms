@@ -1,6 +1,5 @@
 //! Contract tests of the limits for visitors (specs/018-server-runtime FR-020, research R10).
 
-use std::io::ErrorKind;
 use std::net::{TcpListener, UdpSocket};
 use std::time::{Duration, Instant};
 
@@ -235,8 +234,6 @@ fn a_server_that_cannot_accept_waits_and_still_stops() {
     std::thread::sleep(SHORT);
     running.stopper.stop();
     assert_eq!(running.stopped().closed, 0);
-    assert_eq!(
-        Connection::open(address).unwrap_err().kind(),
-        ErrorKind::ConnectionRefused
-    );
+    // It gave its socket back.
+    drop(UdpSocket::bind(address).unwrap());
 }
