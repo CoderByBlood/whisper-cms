@@ -94,11 +94,12 @@ fn an_unresponsive_collector_delays_the_exit_by_at_most_two_seconds() -> Result<
     let with = started.elapsed();
 
     assert_eq!(output.status.code(), plain.status.code());
+    let stderr = text(&output.stderr);
+    // The times in what it logged show whether it lost them before its work or after.
     assert!(
         with < without + Duration::from_secs(2),
-        "{with:?} against {without:?}"
+        "{with:?} against {without:?}: {stderr}"
     );
-    let stderr = text(&output.stderr);
     // The request timeout (1 s) usually ends the export before the flush deadline (1.5 s).
     assert!(
         stderr.contains("telemetry export failed")

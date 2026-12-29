@@ -48,8 +48,7 @@ key_file = "/run/secrets/whisper.key"
 ```
 
 `whisper secret new-key <PATH>` writes a new random key to a new file, readable by its owner only.
-It never replaces an existing file. Android has no platform store until the admin client arrives
-(feature 41), so use a key file there.
+It never replaces an existing file. Android has no platform store, so use a key file there.
 
 ## Commands
 

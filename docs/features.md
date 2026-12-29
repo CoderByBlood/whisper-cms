@@ -502,6 +502,25 @@ workspace coverage gate. Until this feature, those crates only build for the mob
 Confirm that coverage can be collected for mobile platform-specific code, or record how the gap is
 closed (R-24). *(XVII, XVIII)*
 
+### 88. One key file for secrets
+
+**Status:** Planned
+
+Keep the protection key of the secrets store (06) in the same way on every system: in a file outside
+the site directory, which is made with the first secret and readable by its owner only. WhisperCMS
+says where it is when it is made, as nothing opens the store without it. A key in the environment
+variable stays possible. Each store gets a permanent ID, so that its key is found again after the
+site directory was moved. The keys in the Keychain, the Credential Manager, and the Secret Service
+go, with their packages and their part of CI, once existing stores can be moved to a key file by one
+command. The encryption stays as it is.
+
+There is no passphrase: admin clients rely on what their devices bring, such as disk encryption, the
+screen lock, the separation of apps, and the device's own backup, which may hold the key as well.
+Where a server's key is backed up is up to the operator; the guide says that a backup with both the
+store and its key is as secret as what is in the store. The key file does not protect a server
+process that was taken over; features 59, 85, and 87 limit what such a process could give away. The
+plan replaces what AD-047 says of the key. *(III, IV, IX, XVIII)*
+
 ### 42. Admin client shell on desktop
 
 **Status:** Planned
@@ -693,6 +712,9 @@ Conflicting decisions are detected and reported (R-18). The review branch is cle
 proposals that are decided, so that rejected text, which may hold personal details, does not stay in
 Git; the spec says how (AD-176). *(V, X, XII)*
 
+A server signs what it pushes with a key of its own, which policy allows for that and nothing else.
+The signing key of an administrator is never kept on a server. *(IX, X)*
+
 ### 60. Extension data storage
 
 **Status:** Planned
@@ -773,9 +795,10 @@ Larger media belong with a media-provider extension (37). *(VII, XI)*
 
 `whisper health` says on the server's own machine which commit is served, which is the newest known
 one, and why they differ, for people and as JSON, with an exit status for scripts. It also shows a
-trusted proxy that does not say who the visitor is, as visitors are then not limited. The health
-address stays as it is: a commit that is refused is no reason to restart a server that works.
-Feature 76 adds further checks and the admin client. *(XI, XIII)*
+trusted proxy that does not say who the visitor is, as visitors are then not limited, and warns of a
+server that runs as root, and of a protection key that comes from the environment variable or lies
+in the site directory. The health address stays as it is: a commit that is refused is no reason to
+restart a server that works. Feature 76 adds further checks and the admin client. *(XI, XIII)*
 
 ### 86. Releases
 
@@ -794,7 +817,12 @@ One measured trial, not a CI job: a production and a staging server side by side
 machine, with visitors, swaps, a full disk, and a restore. A limit gets a setting only if the
 trial shows that one is missing. Guide pages say how to give each server its share of a machine
 with systemd or containers, and how to keep staging apart: its own folders, users, secrets, and
-service accounts, and a real barrier, as keeping search engines out keeps nobody out. *(XIII)*
+service accounts, and a real barrier, as keeping search engines out keeps nobody out.
+
+Another guide page says how to limit what an attacker gets who takes over the server: a user of its
+own, no crash dumps, a system that it can only read but for its own folders, a Git token for this one
+repository that can only read, a key file rather than the variable, and what to replace after a
+break-in. *(IX, XIII)*
 
 ---
 

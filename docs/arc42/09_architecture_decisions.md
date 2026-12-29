@@ -978,7 +978,7 @@ Each instance needs credentials, such as a Git remote token, a commit signing ke
 **Consequences:**  
 - Only `adapter-secrets` encrypts or reaches a credential store. No adapter may depend on another, so the extension host can never reach it; only a binary composes it (FR-016).  
 - Without the key the store cannot be recovered. The store and its key are backed up separately, and a copy opens anywhere with the same key.  
-- Android has no platform key store until the admin client in feature 41; a key file is used meanwhile (TD-16).  
+- Android has no platform key store; a key file is used there (TD-16), as on every system from feature 88 on.  
 - Linux CI runs the check inside a D-Bus session with an unlocked GNOME Keyring so the platform-key tests reach a real Secret Service, and Linux contributors need a running Secret Service.  
 - A wrong key exits with the new status 77 (`EX_NOPERM`).
 
