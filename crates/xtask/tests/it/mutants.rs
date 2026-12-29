@@ -146,7 +146,10 @@ fn one_part_of_a_quarter_is_tested_and_leaves_its_results() -> Result<(), String
         assert_eq!(build[..4], ["cargo", "build", "--package=whisper", &target]);
         assert_eq!(call[..3], ["cargo", "mutants", "--workspace"]);
         assert!(call.contains(&format!("--cargo-arg={target}")), "{call:?}");
+        // Both build the same, or the second would build all of it anew.
+        assert!(build.contains(&"--config=profile.dev.debug=false".to_owned()));
         for expected in [
+            "--cargo-arg=--config=profile.dev.debug=false",
             "--test-tool=nextest",
             "--cargo-test-arg=--fail-fast",
             "--cap-lints=true",

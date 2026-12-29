@@ -154,6 +154,8 @@ Decisions for feature 02. Versions were checked on 2026-12-16.
     doctests, so a mutant that only a doctest would catch is listed.
   - **With the lints as warnings.** They refused many mutants, such as those that no longer use a
     parameter, and no test was asked about them.
+  - **Without line tables**, which take a fifth of the disk (8 instead of 10 GB for a build), and with a line in the
+    log each minute that says how much disk and memory there is.
   - **Without** `testkit` (no part of the product), `whisper` (a mutant takes minutes, as its tests start
     servers and compile plugins), and the SDK's `wasm` module (compiled for WebAssembly alone). The few
     functions that are compiled for Windows or macOS alone are tested, and always listed.

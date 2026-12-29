@@ -30,6 +30,10 @@ const RESULTS: &str = "mutants.out.parts";
 /// would have built anew each time.
 const TARGET: &str = "target/mutants";
 
+/// Mutants are built without line tables: nobody reads a backtrace of one, and a fifth of the disk that all takes is
+/// theirs. GitHub's machines have little.
+const NO_LINES: &str = "--config=profile.dev.debug=false";
+
 /// The exit statuses of `cargo mutants` that are results: every mutant caught, some missed, some timed out.
 const RESULT_STATUSES: [i32; 3] = [0, 2, 3];
 
@@ -152,6 +156,7 @@ pub fn mutants_command<R: ToolRunner>(
         "build",
         "--package=whisper",
         &target,
+        NO_LINES,
         "--config=build.rustflags=['--cap-lints=warn']",
     ];
     let built = runner
@@ -164,6 +169,7 @@ pub fn mutants_command<R: ToolRunner>(
         ));
     }
     let target = format!("--cargo-arg={target}");
+    let no_lines = format!("--cargo-arg={NO_LINES}");
     let args: Vec<&str> = [
         "mutants",
         "--workspace",
@@ -177,6 +183,7 @@ pub fn mutants_command<R: ToolRunner>(
         // Some of this crate's tests ask Git which files there are.
         "--copy-vcs=true",
         &target,
+        &no_lines,
         "--minimum-test-timeout=60",
         // Neighbors take about as long as each other, so the parts do too.
         "--sharding=round-robin",

@@ -109,9 +109,18 @@ jobs:
         env:
           QUARTER: ${{ needs.mutants-quarter.outputs.quarter }}
           PART: ${{ matrix.part }}/${{ strategy.job-total }}
-        run: >-
-          dbus-run-session -- sh -c
-          'printf whisper | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask mutants --quarter "$QUARTER" --part "$PART"'
+        # A machine that runs out of disk or memory is stopped without a word of why, and its files are lost with
+        # it. So the log says each minute how much there is, and what runs.
+        run: |
+          (while sleep 60; do
+            echo "$(date -u +%T) disk: $(df -h --output=used,avail . | tail -1), memory: $(free -m | awk '/^Mem/ {print $3 " MB used, " $7 " MB available"}')"
+            ps -eo rss=,comm= --sort=-rss | head -3 | awk '{printf "  %d MB %s\n", $1 / 1024, $2}'
+            latest=$(ls -t mutants.out.parts/*/*/mutants.out/log/*.log 2> /dev/null | head -1)
+            if [ -n "$latest" ]; then echo "  $(basename "$latest"): $(tail -c 2000 "$latest" | tail -1 | cut -c1-200)"; fi
+          done) &
+          trap "kill $!" EXIT
+          dbus-run-session -- sh -c \
+            'printf whisper | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask mutants --quarter "$QUARTER" --part "$PART"'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
