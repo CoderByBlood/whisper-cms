@@ -32,7 +32,7 @@ pub fn answers(server: &Serving) -> Vec<Answered> {
 }
 
 /// The numbers of the folders with an index that `site` has.
-fn indexes(site: &Site) -> usize {
+pub fn indexes(site: &Site) -> usize {
     let folder = site.work.join("site/index");
     let entries = fs::read_dir(folder).unwrap();
     entries

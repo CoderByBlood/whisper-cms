@@ -3018,7 +3018,7 @@ The server is one process, which owns ports, connections, the certificate, what 
 The present instance must stay untouched when the new one fails, and may still read its index minutes after the swap.
 
 **Decision (2026-12-28):**  
-`index/` has numbered folders, each a whole index with its sitemap, and the file `present`, which names the one to begin with and is written at the exchange. Whoever uses a folder holds a shared lock on a file in it. One that nobody holds and that is not present is removed, after a swap and at a start. Specification: `specs/040-blue-green-swaps/`, research R3.
+`index/` has numbered folders, each a whole index with its sitemap, and the file `present`, which names the one to begin with and is written at the exchange. Whoever uses a folder holds a shared lock on a file in it. One that nobody holds and that is not present is removed: at a start, after a swap, and when the thread that writes the sitemap of a former instance ends, as an extension that it asks may outlast the swap. Specification: `specs/040-blue-green-swaps/`, research R3.
 
 **Rationale:**  
 - The system frees locks however a process ends, so nothing has to be cleaned up by who was killed.  

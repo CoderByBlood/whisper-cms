@@ -6,8 +6,8 @@
 use std::fs;
 
 use domain::extension::{Capability, Need};
-use testkit::packages::Package;
 use testkit::packages::services::Calling;
+use testkit::packages::{Package, modules};
 use testkit::service::Answering;
 
 use crate::broken::{Files, brought, installed_as};
@@ -19,6 +19,7 @@ use crate::sdk_serve::site_with;
 use crate::services::{SENT, declared, head, plugin as calls, received, service};
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site, site_toml};
+use crate::swap_failures::indexes;
 use crate::themes::shown;
 
 /// The plugin `id` that writes what it is told of to the log.
@@ -93,6 +94,54 @@ fn each_instance_starts_before_its_first_visitor_and_stops_after_its_last() {
         "{log}"
     );
     assert_eq!(log.matches(stopping).count(), 1, "{log}");
+    server.stop();
+}
+
+/// Who still asks plugins about the sitemap of the former instance is the last to use its index, which goes then.
+#[test]
+fn an_index_goes_also_when_plugins_hold_up_its_sitemap() {
+    // Each root waits for the one before, so little work takes long.
+    let roots = "(f64.sqrt ".repeat(100) + "(local.get $x)" + &")".repeat(100);
+    let slow = format!(
+        r#"(module (memory (export "memory") 1)
+            (func (export "whispercms_event") (param i32 i32) (local $left i32) (local $x f64)
+                (local.set $left (i32.const 150000))
+                (local.set $x (f64.const 1e300))
+                (loop
+                    (local.set $x (f64.add (f64.const 1e300) {roots}))
+                    (br_if 0 (local.tee $left (i32.sub (local.get $left) (i32.const 1)))))
+                (f64.store (i32.const 0) (local.get $x))))"#
+    );
+    let ids: Vec<String> = (0..16).map(|n| format!("fixtures/slow-{n}")).collect();
+    let packages: Vec<_> = { ids.iter() }
+        .map(|id| {
+            let plugin = Package::plugin(id, "1.0.0")
+                .subscribing(&["sitemap.entries"])
+                .manifest_with("\"^0.3\"", "\"^0.3.15\"")
+                .requesting(Capability::GuideCrawlers, Need::Required)
+                .with("module.wasm", &modules::text(&slow));
+            (id.clone(), plugin.signed(&acme()).unwrap())
+        })
+        .collect();
+    let granted: Vec<(String, &[&str])> = { ids.iter() }
+        .map(|id| (id.clone(), &["guide-crawlers"][..]))
+        .collect();
+    let site = site_with(&packages, &granted);
+    // Each is asked about a hundred at a time, so they are busy for longer than the swap takes.
+    let post =
+        "---\ntitle: P\nauthor: ana\nstatus: published\ndate: 2026-01-02T00:00:00Z\n---\nHi\n";
+    let paths: Vec<String> = (0..400).map(|n| format!("content/posts/p{n}.md")).collect();
+    let posts: Vec<_> = { paths.iter() }
+        .map(|path| (path.as_str(), post.as_bytes()))
+        .collect();
+    site.commit("main", &posts);
+    // They are asked once the site is served, and the next instance is without them.
+    let server = living(&site);
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let commit = brought(&site, &text(&[("policy/grants.toml", grants(&ids))]));
+    swapped(&server, &commit);
+    server.log_when(|_| indexes(&site) == 1);
+    assert_eq!(indexes(&site), 1);
     server.stop();
 }
 
