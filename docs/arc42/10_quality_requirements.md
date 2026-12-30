@@ -51,8 +51,8 @@ Quality
 |  | Load only authentic extensions. | 0 unsigned or mismatched extension packages loaded. | Signature verification on install and every load + negative tests. |
 |  | Maintain deterministic startup. | Identical checksum of configuration → identical runtime state; a configuration change is never applied to a running instance. After 1,000 random sequences of commits a running server answers as one that is started on the last of them. | Integration tests with hash verification + blue-green update tests (`random_swaps_timing`). |
 |  | Keep model interaction out of the request/response cycle. | 0 model requests from the core and from handlers of page requests; 100 % of such attempts denied. | Invariant tests + audit of model gateway traces. |
-|  | Contain agent actions. | 100 % of agent-originated changes arrive as change proposals recorded in the operational store and are applied only once approved — automatically by policy or by an administrator — as Git commits attributed to the extension identity. | Integration tests + Git history and audit-log review. |
-|  | Decide every change proposal by policy, failing closed. | 100 % of change proposals no policy covers are held for human approval; 100 % of decisions recorded with the policy or person that made them. | Policy-engine tests + audit-log review. |
+|  | Contain agent actions. | 100 % of agent-originated changes to content or configuration are committed by an administrator; on a server, agents change only operational data that an approved automation names. | Integration tests + Git history and audit-log review. |
+|  | Run only approved automations. | 0 automations run that are not declared and approved; a server has no way to write to Git. | Policy-engine tests + a test that a server's repository port has no push. |
 |  | Keep visitor personal data out of Git. | 0 items of visitor personal data in Git; erasure completes without rewriting history. | Check that rejects visitor personal data in committed content + erasure tests. |
 |  | Keep derived data recoverable. | A `rebuild-index` from Git matches the incrementally maintained content index. | CI equivalence test. |
 |  | Protect irreplaceable operational data. | Operational store backed up; every restore procedure tested. | Scheduled restore tests. |
@@ -72,10 +72,10 @@ Quality
 |  | Verify every line through contracts. | 100 % line, region, and function coverage reached only through contract tests; no exclusions. | Merged CI coverage across the platform matrix + scheduled mutation testing. |
 |  | Keep code idiomatic and total. | 0 Clippy findings under `all` and `pedantic`; 0 `unwrap`/`expect`/`panic!` in non-test code. | Workspace lint table in CI. |
 |  | Keep the server portable. | Server builds and passes its test suite on macOS, Windows, and Linux. | CI platform matrix. |
-|  | Make agent work traceable. | 100 % of agent tasks record trigger, model interactions, change proposals, and outcome. | Integration tests on agent traces. |
+|  | Make agent work traceable. | 100 % of agent tasks record trigger, model interactions, changes, and outcome. | Integration tests on agent traces. |
 
 ## 10.4 Quality Scenarios
-Scenarios about agents, models, change proposals, and updates while a server runs are for planned parts ([5.1](05_building_block_view.md#planned-parts)), and are met with their features.
+Scenarios about agents, models, automations, and updates while a server runs are for planned parts ([5.1](05_building_block_view.md#planned-parts)), and are met with their features.
 
 ### 10.4.1 Safety Scenarios
 | ID | Scenario | Response / Mechanism |
@@ -86,12 +86,12 @@ Scenarios about agents, models, change proposals, and updates while a server run
 | **S-04** | Unauthorized theme attempts privileged API. | It has only the functions of the capabilities that its manifest requests and the policy grants. Any other call is denied, counted in `whisper.extension.denials`, and logged (AD-079). |
 | **S-05** | Request-path handler attempts a model request. | Model gateway is not available on the request path; request denied and logged; response completes without model interaction. |
 | **S-06** | Agent requests a model without a granted model capability. | Model gateway denies the request; incident recorded; no credentials exposed. |
-| **S-07** | Model output leads an agent to propose a change outside its extension's capabilities. | Model output treated as untrusted; core rejects the change proposal on schema, capability, and policy checks; nothing is applied; failure logged. |
-| **S-08** | An agent attempts to approve its own change proposal or widen its permissions. | Denied — agents hold no approval or policy capability; incident recorded; the change proposal stays pending under the policy engine's decision. |
-| **S-09** | A change proposal arrives that no approval policy covers. | Policy engine fails closed: the change proposal is held for human approval and pushed to the review branch; nothing is applied until an administrator decides. |
+| **S-07** | Model output leads an agent to propose a change outside its extension's capabilities. | Model output treated as untrusted; core refuses the change on schema, capability, and policy checks; nothing is kept; failure logged. |
+| **S-08** | An agent attempts to approve its own automation or widen its permissions. | Denied: approvals are in the signed policy, which no extension can change; incident recorded. |
+| **S-09** | A new version of a plugin declares more in an automation than was approved. | What was approved goes on; the rest stays off, and the log and `whisper validate` say so, until an administrator approves it. |
 | **S-10** | Someone pushes a commit directly to the Git remote with a key not authorized for the paths it changes. | Server refuses the commit and reports it; it keeps serving the last verified commit. |
 | **S-11** | A tampered or unsigned extension package is placed in the repository. | Every start checks every package; this one is not loaded, whichever file, name, list, or signature was changed; the server warns with the reason, counts it, and serves the site without it (AD-073; a test for each way to change a package, and a million damaged ones in the timing test). |
-| **S-12** | A visitor submits a comment with name, email, and IP address. | Personal data stored only in the operational store; any committed comment carries only the approved text and a pseudonymous submitter identifier; an erasure request deletes the data without rewriting Git history. |
+| **S-12** | A visitor submits a comment with name, email, and IP address. | All of it, the text too, is stored only in the operational store, and none of it in Git; an erasure request deletes it there. |
 | **S-13** | Content holds script, a hostile address, HTML that closes the theme's elements, or a pattern made to exhaust the parser. | `whisper validate` refuses it with its line; rendered anyway, the HTML holds only what the site permits, or the body is refused as over a limit; the time stays in step with its size (AD-060; the attack catalogue and the complexity timing test). |
 | **S-14** | Settings would let other machines ask for the site in plain text. | `whisper validate` reports it and the server does not start; a test goes through every combination of the settings (AD-070). |
 | **S-15** | The certificate authority is unreachable, or refuses, for weeks before a certificate ends. | The certificate in use stays, the server asks again at growing intervals and says why, and warnings become errors in the last seven days (AD-072). |
@@ -156,7 +156,7 @@ Scenarios about agents, models, change proposals, and updates while a server run
 | **U-05** | Admin enables an agentic extension. | Requested capabilities, including model access for its agents, presented for review; applied only after confirmation and Git commit. |
 | **U-06** | Site runs with no model configured. | Content delivery and administration work unchanged; agent tasks do not complete and the failure is logged. |
 | **U-07** | Author edits a post on an iPad while offline. | Same workflow as on desktop; edits stored locally, committed, and pushed on reconnection. |
-| **U-08** | Agent proposes a content change that policy holds for human approval. | The change proposal reaches the admin client through the review branch and is shown with its reasoning, diff, and trace; applied only after the administrator commits an approval. |
+| **U-08** | An agent in the admin client prepares a content change. | It is shown among the administrator's changes with its reasoning, diff, and trace, and becomes durable only when the administrator commits it. |
 | **U-09** | Administrator uses the admin client with a screen reader in a right-to-left locale. | All operations are reachable and announced correctly; layout mirrors; WCAG 2.2 AA met. |
 | **U-10** | Somebody makes a site with `whisper init`, writes a post, and starts the server. | The site has a finished look on every page: archives, search, feeds, and what is not found, usable with a keyboard and a screen reader, in light and in dark (AD-132, AD-134; the tests `default_theme_*` and `accessibility`, and checks by hand in `docs/guide/default-theme.md`). |
 | **U-11** | The owner names a page as the front page, and that page is hidden again later. | The home address shows the page only while visitors see it, and otherwise the latest posts. Nothing tells of a hidden page (AD-130; `front_page`, `random_hierarchy_timing`). |

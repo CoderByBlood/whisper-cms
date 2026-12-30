@@ -32,11 +32,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Indexed Item** | A post or page in the content index, with its body, as checked from the commit the index was built from. |
 | **Index Schema Version** | The version of the content index's layout, recorded in each index; an index of another version must be rebuilt, never migrated. |
 | **Index Snapshot** | The answers of every query of a content index, used to decide that two indexes are equivalent. |
-| **Operational Store** | The authoritative store of the site, held by servers, for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
-| **Extension Data Store** | The authoritative store for host-provided per-extension data. Extensions write to it only through change proposals decided by policy. |
+| **Operational Store** | The authoritative store of the site, held by servers, for operational data: the data of extensions, isolated per extension, what visitors send, visitor personal data, the audit log, and operational settings. |
+| **Operational Data** | What a server creates and cannot derive from Git. It is never content, and never enters Git (AD-178). |
 | **Visitor Personal Data** | Names, email addresses, and IP addresses of site visitors. Held only in the operational store and never committed to Git. |
 | **Data of the Site, Data of One Server** | The two owners that data in an authoritative store can have. Servers may share the first, if the operator arranges it; the second says what one server did or holds, and is never shared (AD-175). |
-| **Pseudonymous Identifier** | An identifier that stands in for a visitor in Git; resolvable to personal data only through the operational store, so erasure needs no history rewrite. |
 | **Content Item** | A post, a page, or an item of a content type: a Markdown file under `content/posts/`, `content/pages/`, or `content/<type slug>/` whose front matter is valid for its kind (AD-050, AD-054). |
 | **Content Type** | A kind of content a site declares in `site.toml`, such as `recipes`, named by its slug, which is also its folder; posts and pages are content types too (AD-054). |
 | **Kind** | What an item is: a post, a page, or an item of a declared type. It is part of the item's identity. |
@@ -93,7 +92,6 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Environment Branch** | The branch `site.toml`'s `[environments]` maps an environment to, such as `production = "main"`; what that environment serves. |
 | **Fast-Forward** | Moving a branch to a commit whose history contains the branch's current commit. Pulls only fast-forward, so a rewritten remote history is refused. |
 | **Working-Copy Record** | `.git/whisper/checkout`, written before WhisperCMS changes any file of the working copy and removed after; if it remains, the update was interrupted and the next pull finishes it. |
-| **Review Branch** | A dedicated branch in the site repository, never served, on which servers push pending change proposals (without visitor personal data) and administrators commit their approve or reject decisions. |
 | **Commit Signer Verification** | The server check, before serving a commit, that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. |
 | **Trusted Commit** | The commit the operator names in an instance's settings. It and its history are trusted; every later commit is verified. |
 | **Verified Record** | The instance's own note, inside `.git`, of the last verified commit of each environment branch. |
@@ -110,7 +108,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | Term | Definition |
 | ---- | ---------- |
 | **Server Runtime** | The deployed instance that hosts the ingress controller, web server, and extension sandboxes to serve public content. |
-| **Admin Client Runtime** | The native admin application on macOS, Windows, Linux, Android, iOS, or iPadOS for local-first authoring, configuration, change-proposal review, and publishing via Git. |
+| **Admin Client Runtime** | The native admin application on macOS, Windows, Linux, Android, iOS, or iPadOS for local-first authoring, configuration, and publishing via Git. |
 | **CLI** | Command-line interface for administration, initialization, and maintenance tasks. |
 | **Ingress Controller** | Edge layer validating HTTP requests before they reach the web server; enforces rate limits, allowed methods, and safety checks. Nothing else can make a request that the web server answers (AD-068). |
 | **Visitor** | For limits, an IPv4 address or a 64-bit network of IPv6 that requests come from (AD-069). |
@@ -138,7 +136,8 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | ---- | ---------- |
 | **Extension** | External module extending or modifying system behavior — either a Plugin (behavior) or Theme (presentation). Delivered as a publisher-signed package containing a WebAssembly module and a manifest. |
 | **Plugin** | An extension that changes behavior by answering structured events with response proposals, and that may declare endpoint routes of its own. Plugins do not write page responses or modify presentation. |
-| **Theme** | An extension that owns the site's page routes, request handling (including form submissions), and presentation. It may turn validated visitor input into change proposals but never writes directly. |
+| **Theme** | An extension that owns the site's page routes, request handling (including form submissions), and presentation. It may hand validated visitor input to plugins. |
+| **Management Theme** | The theme of the online area. It is not the site's theme; WhisperCMS provides one, and a child theme can adapt it (AD-180). |
 | **Active Theme** | The one theme that `site.theme` names. It shows the site; other installed themes are checked and never run. |
 | **Page Kind** | What the host found at an address: `home`, `post`, `page`, an item or the listing of a declared type, an archive, or *not found* (AD-091). |
 | **Route** | A line of a theme's manifest that binds a handler to a page kind or to an address of the theme's own, such as `GET post` or `GET /projects/{name}/`. |
@@ -209,8 +208,9 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Insertion** | A response proposal that puts an entry of the head, HTML, or a script at one of four places of a page, or an element or HTML into a feed (AD-128), perhaps only under conditions (AD-097). |
 | **Acceptance Rules** | The table `accepts` of a theme's manifest, which says what the theme refuses of plugins' response proposals (AD-098). |
 | **Development Mode** | `whisper serve --development`: answers show in headers which plugins ran and what became of their proposals; with `--dry-run`, none is applied. |
-| **Change Proposal** | A request to change content, configuration, or stored data, submitted to the core by extension code — a plugin, a theme handling visitor input, or an agent. The core validates and records it in the operational store, and the policy engine decides it. |
-| **Approval Policy** | A declarative rule, versioned in Git and created or changed only by humans, by which the policy engine decides change proposals: apply automatically, require human approval, or reject. A change proposal that no policy covers requires human approval. Every decision is recorded with the policy or person that made it. |
+| **Automation** | What extension code on a server changes by itself: declared in the manifest with its trigger and what it changes, approved by an administrator in the signed policy, and limited to operational data (AD-178). |
+| **Prepared Change** | A change to content or configuration that an extension or an agent suggests in an admin client. It becomes durable only in a commit that the administrator makes. |
+| **Online Area** | An area of a server in which signed-in people work with the data that plugins keep there, under a host name of its own and off by default. Nothing else can be administered online (AD-180). |
 | **SDK** | The extension SDK: the library and tools an author writes, tests, and packages a plugin with. The guest libraries are `whispercms` for Rust and `@whispercms/sdk` for AssemblyScript, with the same events and commands; the tools are `whisper extension new`, `build`, and `test` (AD-087). |
 | **Harness** | `whisper extension test`: it runs a built plugin through the server's own package check, sandbox, invocation, and budgets, with the grants each test gives, and compares what happened with what is expected. Rust tests reach it through `whispercms-test` (AD-089). |
 | **Test File** | A TOML file, the same for every language, that describes tests of a plugin without code: the grants, the events to send with their inputs, and the outcomes, lines, and denials expected. |
@@ -220,7 +220,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 
 | Term | Definition |
 | ---- | ---------- |
-| **Agent** | Extension logic that carries out a task by interacting with a model and then submitting change proposals. It has no write access of its own. |
+| **Agent** | Extension logic that carries out a task by interacting with a model and then acting through the capabilities of its extension. In an admin client it prepares changes; on a server it changes only operational data. |
 | **Agentic Extension** | An extension whose manifest declares one or more agents. It is subject to the same isolation and capability rules as any other extension. |
 | **Agent Task** | A single execution of an agent, run by the core outside the request/response cycle. |
 | **Agent Runtime** | The runtime adapter that schedules and supervises agent tasks. |
@@ -232,7 +232,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 
 | Term | Definition |
 | ---- | ---------- |
-| **Policy Engine** | Outbound adapter providing declarative authorization evaluation (policy-as-code) and deciding every change proposal. |
+| **Policy Engine** | Outbound adapter providing declarative authorization evaluation (policy-as-code), and holding which automations are approved. |
 | **Secrets Store** | An instance's encrypted, authoritative store of credentials, one file in `secrets/` in the site directory, never in Git. Each secret belongs to one environment, and only trusted readers read values. |
 | **Protection Key** | The 256-bit key that seals the secrets store, kept apart from it in the platform's credential store, a key file, or the `WHISPER_SECRETS_KEY` variable. |
 | **Key Check** | A SHA-256 hash of a fixed label and the protection key, kept in the secrets store's header, that tells a wrong key from an altered store. |
@@ -253,9 +253,9 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 
 | Term | Definition |
 | ---- | ---------- |
-| **Administrator** | Trusted user managing content, configuration, themes, plugins, and change proposals through an admin client. |
+| **Administrator** | Trusted user managing content, configuration, themes, and plugins through an admin client. |
 | **Site Visitor** | End-user accessing published web content from the server. |
-| **Admin Console** | Admin client UI providing configuration, plugin management, theme control, and change-proposal review. It meets WCAG 2.2 AA and is localizable, including right-to-left layouts. |
+| **Admin Console** | Admin client UI providing configuration, plugin management, and theme control. It meets WCAG 2.2 AA and is localizable, including right-to-left layouts. |
 | **Marketplace** | Optional external Git repository indexing publicly available extensions. |
 | **Local-First** | Design approach prioritizing offline functionality with deferred Git synchronization. |
 | **Preview Branch** | Temporary Git branch used to test configuration before publishing to main. |
@@ -275,7 +275,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 
 | Boundary | Description |
 | -------- | ----------- |
-| **Git Boundary** | Separates admin and server runtimes; all synchronization, including change-proposal review, occurs through Git commits, never direct API calls. |
+| **Git Boundary** | Separates admin and server runtimes; all synchronization occurs through Git commits, never direct API calls. |
 | **Ingress Boundary** | Separates external HTTP world from the trusted server runtime. |
 | **Extension Boundary** | Isolates untrusted plugin and theme execution in WebAssembly sandboxes. |
 | **Model Boundary** | Separates models from the system; crossed by agent tasks only through the model gateway, and by plugins only as calls to a granted service. |

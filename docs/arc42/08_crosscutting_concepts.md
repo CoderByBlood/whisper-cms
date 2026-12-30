@@ -13,7 +13,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Sandboxed Extensions:**
   - All plugins and themes execute as WebAssembly modules inside sandboxes run by the extension host, a runtime adapter.
   - A module has no ambient authority: no filesystem, network, or environment access without a declared and granted capability. Network access goes only through the outbound network service: time-bounded, circuit-broken, outside the request path unless explicitly granted with a strict time budget, and only to the services that are granted, whatever they are (AD-112).
-  - No extension writes anything directly; persistent changes are change proposals decided by policy (8.5).
+  - A server creates only operational data, and extensions there change only data of their own, with an approval (8.5).
   - Each instance has isolated, bounded memory and a bounded execution time.
   - Capabilities validated at load time and logged for audit.
 
@@ -49,7 +49,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Policy Enforcement:**
   - The policy engine, an outbound adapter, evaluates authorization policies declaratively: for every path that a commit changes, before a server takes the commit. Commands that change only the user's own machine or working copy ask no policy ([5.8](05_building_block_view.md#58-cli-subsystem)).
-  - From feature 58 on, it decides every change proposal: apply automatically, require human approval, or reject. A change proposal no policy covers requires human approval.
+  - From feature 58 on, it holds which automations of extensions an administrator approved. What is not approved does not run.
   - Fine-grained roles for admin, system, and extension identities, including which signers may change which paths.
 
 - **Secret Management:**
@@ -105,12 +105,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 **Summary:** Git provides immutability for content and configuration; classified embedded stores provide performance and operational state.
 
 - **Layered Persistence Model:**
-  - **Git:** canonical system-of-record for content, configuration, and extension state; audit trail and deployment channel. A review branch carries pending change proposals and their decisions and is never served.
+  - **Git:** canonical system-of-record for content, configuration, and extension state; audit trail and deployment channel. Servers only read from the remote.
   - **Derived stores:** fully rebuildable from Git, never backed up, deletable at any time. The content index is derived, and CI verifies that a `rebuild-index` from Git matches the incrementally maintained index.
     - A derived store is rebuilt atomically: the new contents replace the old in one commit, so a failed or interrupted rebuild leaves the previous store readable, and a reader keeps the snapshot it opened.
     - A derived store's schema changes by rebuilding, never by migration: the store records its schema version, and a store of another version, or one that cannot be read, is reported as needing a rebuild and then replaced whole.
     - Equivalence is defined by queries: two indexes are equivalent when every query of the `ContentIndex` port gives the same answer (an index snapshot), so the test holds whatever the engine stores inside.
-  - **Authoritative stores:** hold data that cannot be rebuilt from Git; backed up and restore-tested. The operational store, held by servers, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The extension data store holds host-provided per-extension data, written only through change proposals decided by policy. The secrets store holds one instance's credentials; it belongs to the instance rather than the site, so each instance keeps its own and it is backed up with its protection key kept apart (AD-047).
+  - **Authoritative stores:** hold data that cannot be rebuilt from Git; backed up and restore-tested. The operational store, held by servers, holds the data of extensions, isolated per extension, what visitors send, visitor personal data, the audit log, and operational settings. The secrets store holds one instance's credentials; it belongs to the instance rather than the site, so each instance keeps its own and it is backed up with its protection key kept apart (AD-047).
 
 - **Store Rules:**
   - Each store is owned by one adapter crate and reached only through ports; its engine never leaks into inner crates.
@@ -123,7 +123,6 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Synchronization:**
   - Admin commits changes locally → pushed to remote Git → server pulls, verifies commit signers, and re-ingests content-only commits; a commit that changes configuration, extensions, or policies is served by a new instance (blue-green).
-  - Change proposals that require human approval travel server → review branch → admin client, and decisions travel back the same way.
   - No direct remote database writes.
 
 - **Data Validation:**
@@ -183,10 +182,9 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Git commits atomic and cryptographically signed.
   - Authoritative stores are crash-safe and backed up; derived stores are recoverable by rebuilding from Git.
 
-- **Visitor Personal Data:**
-  - Names, email addresses, and IP addresses of visitors are never committed to Git. They are held only in the operational store and referenced from Git by pseudonymous identifiers.
-  - Erasure deletes them from the operational store without rewriting Git history.
-  - Approved comments are committed with only their approved text and a pseudonymous submitter identifier; display data is joined from the operational store when rendering.
+- **What Visitors Send:**
+  - Comments, form entries, names, email addresses, and IP addresses are never committed to Git. They are held only in the operational store (AD-179).
+  - An entry can say which person it belongs to, so that all about a person can be exported or erased across plugins (feature 64). Backups keep what was erased until they expire.
 
 - **Discovery:**
   - What is hidden changes nothing: neither the entries of the sitemap, nor their number, their dates, or its version. It passes the same `Visitors` as every page.
@@ -201,9 +199,9 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - A library that cannot be used costs its media, never a page. It is told of when a server starts, and by `whisper validate`.
 
 - **Extension-Originated Changes (including agents):**
-  - Arrive only as change proposals, validated by the core and recorded in the operational store.
-  - Decided by the policy engine — applied automatically, held for human approval, or rejected — with uncovered change proposals held for human approval; durable only once recorded in Git (or, for extension data, in the extension data store).
-  - Every decision recorded with the policy or person that made it; changes attributed to the extension identity that produced them.
+  - On a server: only operational data of the extension, through the host, within limits; by itself only through approved automations.
+  - In an admin client: prepared, validated by the core, shown with their origin, and durable only once the administrator commits them.
+  - Recorded with the extension identity that made or prepared them ([5.5](05_building_block_view.md#changes-by-extensions)).
 
 ## 8.6 Eventing and Messaging
 **Summary:** Event-driven communication decouples core, plugins, and themes.
@@ -218,7 +216,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Core emits typed events.
   - Extensions declare their subscriptions in their manifests (`events`); subscriptions are registered at startup. Those to requests' events need `observe-requests` (AD-083).
   - The extension host invokes each subscribed handler inside its sandbox.
-  - Plugins answer with response proposals, which the theme accepts or discards and which never persist; themes answer with render and write commands. Either may submit change proposals.
+  - Plugins answer with response proposals, which the theme accepts or discards and which never persist; themes answer with render and write commands.
 - **Two Execution Contexts:**
   - Request, content, and response events dispatched for a visitor request are handled on the request path.
   - Agent tasks are triggered by events and commands outside the request path.
@@ -233,7 +231,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Extension Types:**
   - **Plugins:** change behavior: answer events with response proposals and may declare endpoints of their own (for example webhooks and callbacks) in a fixed place outside the theme's page routes (AD-105). These answer with data of listed types, which browsers never run (AD-108).
-  - **Themes:** own page routes, request handling (including form submissions), and presentation; may turn validated visitor input into change proposals.
+  - **Themes:** own page routes, request handling (including form submissions), and presentation; may hand validated visitor input to plugins.
 
 - **Packaging:** Each extension is a package containing a manifest, a WebAssembly module, and, for themes, templates and static assets, signed by its publisher. It is a folder, installed as it is in the site repository ([docs/guide/extensions.md](../guide/extensions.md)).
 
@@ -300,7 +298,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - What crawlers may not read.
   - From feature 67 on, agents.
 
-- **Host Services:** Capability-gated services the extension host offers: content queries; plugin endpoint routes registered at startup; an outbound network service (time-bounded, circuit-broken, outside the request path by default); and extension points for media providers. Planned are the submission of change proposals (feature 58); per-extension data storage in the extension data store (60; an authoritative store; writes only through change proposals decided by policy); and translatable strings in the SDK (53). Features such as email and media handling are extensions built on these services, not core functions.
+- **Host Services:** Capability-gated services the extension host offers: content queries; plugin endpoint routes registered at startup; an outbound network service (time-bounded, circuit-broken, outside the request path by default); and extension points for media providers. Planned are data of the extension in the operational store (60); forms and pages of plugins (61, 103); and translatable strings in the SDK (53). Features such as email and media handling are extensions built on these services, not core functions.
 - **Settings:** An extension reads the checked values of its own settings, by name, in every phase; there is no function that writes or that names another extension (AD-116). The templates of a theme have them as `settings`, and the filter `css` shows a colour or a number in a style (AD-117).
 
 - **Lifecycle:**
@@ -333,10 +331,10 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Requires a model capability, declared per agent and granted explicitly.
   - Subject to policy, usage limits, and credentials the extension never sees.
 - **Results:**
-  - Agents act only by submitting change proposals, which the core validates against schema and policy and records in the operational store.
-  - The policy engine decides each change proposal like any other extension's: apply automatically, require human approval, or reject; a change proposal no policy covers requires human approval. Agents cannot approve change proposals, change approval policy, or widen their own permissions.
-  - Durable results are recorded in Git and reach the request path through normal ingestion.
-- **Determinism:** Model output is not deterministic. Delivery stays deterministic because it depends only on committed state: an agent result affects the served site only after it has been recorded in Git.
+  - In an admin client, agents prepare changes, which the administrator reviews and commits. On a server, they change only operational data of their extension, and by themselves only through approved automations (AD-178).
+  - Agents cannot approve anything, change policies, or widen their own permissions.
+  - Changes to content are recorded in Git by the administrator's commit and reach the request path through normal ingestion.
+- **Determinism:** Model output is not deterministic. Delivery stays deterministic because no request waits for a model: a result of an agent affects a page only once it is committed or stored.
 - **Budgets:** Agent tasks run under their own limits on execution and model usage, separate from request-path budgets.
 - **Optionality:** No model is required to run WhisperCMS. Without one, agent tasks cannot complete and everything else works unchanged.
 
@@ -348,16 +346,16 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 | **System Identity** | Internal processes (server, CLI) using local credentials. |
 | **Admin Identity** | Admin client users on desktop or mobile, authenticated via local OS or device credentials or Git credentials. Their commits are signed, and policy defines which signers may change which paths. |
 | **Extension Identity** | Capability-scoped, non-persistent identities within sandbox. Agents act under the identity of their extension. Packages are signed by their publisher. |
+| **Program Identity** | Planned (feature 105): a program outside WhisperCMS, such as a CI job or an AI tool, with a signing key of its own and a person who is responsible for it. It can never change the policy. |
 
 Identities are written `admin:<name>`, `system:<name>`, and `extension:<publisher>/<name>`. Admins have a display name, shown to people only and never recorded with a decision.
-| **Pseudonymous Visitor Identifier** | Not an identity that can act: an identifier that stands in for a visitor in Git, resolvable only through the operational store. |
 
-- **Authorization Engine:** The policy engine decides whether the signer of a commit may change each path in it, and from features 58 and 68 on about change proposals and access to models. Commands that change only the user's own machine ask no policy ([5.8](05_building_block_view.md#58-cli-subsystem)).
-- **Action Catalogue:** Every privileged action has a name (`content.publish`), a scope (the site or one item), and the identity kinds that may ever be allowed it: extensions only `proposal.submit`, system identities only `proposal.record` and `proposal.apply`, and everything else only admins. Later features add actions to the catalogue.
+- **Authorization Engine:** The policy engine decides whether the signer of a commit may change each path in it, and from features 58, 63, and 68 on about automations, the online area, and access to models. Commands that change only the user's own machine ask no policy ([5.8](05_building_block_view.md#58-cli-subsystem)).
+- **Action Catalogue:** Every privileged action has a name (`content.publish`), a scope (the site or one item), and the identity kinds that may ever be allowed it: extensions only `proposal.submit`, system identities only `proposal.record` and `proposal.apply`, and everything else only admins. Nothing uses the actions `proposal.*`, and feature 58 takes them out (AD-178). Later features add actions to the catalogue.
 - **Roles and Policy:** Policy is versioned in `policy/` in the site repository. Roles grant actions, optionally only on owned items and on some kinds and statuses, and may include other roles; nothing is allowed unless a grant allows it. Roles are TOML, translated to Cedar; Cedar files add what roles cannot express, and a `forbid` always wins (AD-046). Default roles match WordPress's Administrator, Editor, Author, and Contributor.
 - **Invariants:** Whatever the policy says, unknown and disabled identities are denied everything, no identity is allowed an action outside its kind's set, and a valid policy always lets an enabled admin change policy.
 - **Decisions:** Each decision names the identity, the action, the outcome and reason, the deciding rule, and the policy fingerprint, which comments, formatting, and order never change. The reference is [docs/guide/policy.md](../guide/policy.md).
-- **Attribution:** Every commit and every model interaction is attributable to an identity, and every change-proposal decision to the policy or person that made it.
+- **Attribution:** Every commit and every model interaction is attributable to an identity, as is every action in the online area.
 
 ## 8.10 Observability, Logging, and Telemetry
 **Summary:** Observability is built into the core runtime via tracing. The conventions every crate follows are in `docs/contributing/observability.md` (AD-043).
@@ -373,7 +371,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Tracing Layers:** Correlate spans across ingress, event, extension, and persistence layers.
 - **Structured Logs:** Every operation emits structured logs for analysis.
 - **Metrics:** Built-in counters for request latency, event processing time, sandbox invocations, and more; `docs/contributing/observability.md` lists them. Those of agent tasks and model usage come with features 67 and 68.
-- **Agent Traces:** From feature 67 on, each agent task records its trigger, model interactions, change proposals submitted, and outcome.
+- **Agent Traces:** From feature 67 on, each agent task records its trigger, model interactions, changes made or prepared, and outcome.
 - **For Developers:** `--log` shows more diagnostics, of all targets or of one, and `whisper serve --development` shows in headers what plugins did with each page.
 - **Crash Safety:** A panic while a request is answered ends only that request. The log has an error with a reference, which the visitor's page shows too.
 
@@ -394,8 +392,8 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Git Commits:** Represent atomic state transitions.
 - **Schema Stability:** Content models versioned through migrations, never implicit changes.
 - **Extension Compatibility:** Semantic versioning enforced at load time, including the version of the host interface an extension requires, a range as Cargo writes it. A refusal says whether WhisperCMS or the extension has to be updated.
-- **Upgrade Path:** `whisper validate` checks the configuration against its schema. Upgrading it to a newer schema comes with feature 77.
-- **Backward Compatibility:** Kept at the host interface: an extension that asks for `^0.3` is loaded by every version `0.3`. Nothing translates between an extension and a version outside its range; it is refused.
+- **Upgrade Path:** `whisper validate` checks the configuration against its schema. Its `schema` names the version of the format, and one that this program does not read is refused with the reason. Upgrading to a newer one comes with feature 77, before the launch; from then on a program also reads the format before its own.
+- **Backward Compatibility:** Kept at the host interface: an extension that asks for `^0.3` is loaded by every version `0.3`. Nothing translates between an extension and a version outside its range; it is refused. From 1.0 on, the host interface only grows (AD-184).
 
 ## 8.13 Internationalization (L10N/I18N)
 **Summary:** WhisperCMS is locale-neutral at its core.
@@ -423,7 +421,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Integration Tests:** Simulate full startup + delivery flows in isolated environments.
 - **Property-Based Tests:** Verify determinism of content serialization and Git commits.
 - **Security Tests:** Sandboxing boundaries fuzz-tested for isolation regressions.
-- **Invariant Tests:** Verify that request-path handlers cannot reach the model gateway, that every write path other than change-proposal submission rejects extension identities, that a change proposal no policy covers is held for human approval, that a configuration change is never applied to a running instance, and that committed content contains no visitor personal data.
+- **Invariant Tests:** Verify that request-path handlers cannot reach the model gateway, that extensions reach no data but their own, that no automation runs without an approval, that a server has no way to write to Git, that a configuration change is never applied to a running instance, and that nothing that visitors send is committed.
 - **Benchmark Suite:** Compares the cost of each hot path with the commit a change starts from (section 8.3, AD-063). Each feature adds the benchmarks of its own hot paths, such as the cost of the sandbox boundary.
 - **Unsafe Verification:** Allowlisted `unsafe` crates run under Miri, unless their entry says why Miri cannot check the module. Both present ones do: `sdk`'s bridge is compiled for WebAssembly only, whose host Miri cannot be, and is reached by tests of built modules; `memory` of `whisper` calls only functions of a C library, which Miri does not run.
 - **Accessibility Tests:** Every page of the default theme's two test sites is checked without a browser on each platform, for names, order, and languages, and in a pinned Chromium with `axe-core` on Linux in CI and on macOS and Linux locally, on a small and a large screen, in light and in dark (AD-134).
@@ -444,7 +442,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 ## 8.16 Platform Portability
 **Summary:** One portable core serves every supported platform.
 
-- **Supported Platforms:** the server on macOS, Windows, and Linux; administration and authoring on macOS, Windows, Linux, Android, iOS, and iPadOS.
+- **Supported Platforms:** the server on macOS, Windows, and Linux; administration and authoring on macOS, Windows, Linux, Android, iOS, and iPadOS, on the last three after the first public launch. How the admin client is shown may differ between them (AD-181).
 - **Portable Core:** `domain` and `application` compile for every target and contain no target-specific code. Platform differences live only in adapters and binaries.
 - **Platform Rules:** Components honor each platform's execution rules; on iOS and iPadOS the extension sandbox runs without JIT compilation.
 - **Verification:** A platform is supported only when CI builds and tests every component that runs on it, using devices, emulators, or simulators for mobile.
@@ -454,7 +452,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 | ------- | -------------- |
 | **Safety** | WebAssembly sandbox + policy engine |
 | **Performance** | Async I/O + zero-cost abstractions + model-free request path |
-| **Persistence** | Git + classified embedded stores (derived content index, authoritative operational store and extension data store); visitor personal data outside Git |
+| **Persistence** | Git + classified embedded stores (derived content index, authoritative operational store); what visitors send outside Git |
 | **Eventing** | Typed event bus |
 | **Extensibility** | Capability-based contracts, manifests, WebAssembly modules |
 | **Agents** | Agent tasks outside the request path + model gateway |
@@ -463,7 +461,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 | **Resilience** | Circuit breaking + retry |
 | **Configuration** | Declarative, versioned in Git |
 | **Security** | Secrets store + authorization policies + signed packages and signer-verified commits |
-| **Change Control** | Change proposals decided by policy; human approval when policy requires or no policy applies |
+| **Change Control** | Signed commits of people for all that makes up the site; approved automations for operational data |
 | **Code** | Safe Rust, functional style, static dispatch |
 | **Testing** | Contract tests with 100 % coverage |
 | **Portability** | Platform-independent core + platform adapters |

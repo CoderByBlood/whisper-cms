@@ -1,7 +1,12 @@
 # WhisperCMS
 
-A Rust-based content engine with whispers of WordPress — built to be **the safest and fastest
-CMS, full stop.**
+A Rust-based content engine with whispers of WordPress.
+
+**Nobody can change your site over the internet.** Every change is a signed commit, and your server
+checks who made it and whether they may. Plugins run locked in, with only the rights you gave them.
+
+This holds as long as the keys of those who may sign, and the server's own machine, are in safe hands.
+Whoever can write to your Git repository, but has no such key, cannot change what the server shows.
 
 A site is a Git repository of Markdown files, settings, and signed extensions. One program, `whisper`,
 checks it and serves it. WhisperCMS is being built, feature by feature, and is not ready for production.
@@ -17,8 +22,9 @@ checks it and serves it. WhisperCMS is being built, feature by feature, and is n
 - **Show it with a theme** that comes with WhisperCMS, or with one of your own, with search and feeds.
 - **Build and test extensions** in Rust or AssemblyScript.
 
-An editor and comments are among what is still to come: the [roadmap](docs/features.md) has every feature, in order,
-with its status. For now, content is written in files and committed with Git.
+An app to write and administer with, and comments, are among what is still to come: the
+[roadmap](docs/features.md) has every feature, in order, with its status. For now, content is
+written in files and committed with Git.
 
 ## Try it
 
@@ -167,3 +173,5 @@ and Python 3.
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE).
+
+The whole program is free under this license and stays so. No safety function will ever cost extra.

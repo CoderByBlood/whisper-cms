@@ -3,7 +3,7 @@
 Extensibility is central to WhisperCMS, but never at the expense of security. It organizes add-ons into the category of extensions, which come in two types: plugins and themes. Extensions are architected with enforced boundaries that prevent them from compromising security or system integrity.
 - Plugins extend and modify functionality without altering how content is presented.
 - Themes own the site's page routes, request handling, and presentation. Exactly one theme, named in `site.toml`, shows a site. Without one, or while it fails, visitors get the same content on built-in pages of WhisperCMS (AD-096). WhisperCMS comes with one, `whispercms/default`, which a new site is shown with unless its owner says otherwise (AD-132).
-- Boundaries are enforced so that extensions cannot bleed across responsibilities. Plugins do not take over presentation, and no extension writes anything directly: persistent changes are change proposals that the core decides.
+- Boundaries are enforced so that extensions cannot bleed across responsibilities. Plugins do not take over presentation, and on a server they change only operational data of their own, through the core and with an approval.
 
 This separation is central to keeping the system predictable and safe, while still giving developers powerful ways to extend behavior.
 
@@ -16,7 +16,7 @@ A server speaks to few others, and each can fail without taking the site away fr
 | **Services that call** (optional) | Messages to endpoints of plugins, such as that an order was paid, each with a proof that the server checks (AD-107), and requests for data, such as a calendar. | The site is as before; most services send again later. |
 | **Services that plugins call** (optional) | Calls of plugins to hosts that the policy grants, such as to send an email or to ask a model, with a key that only WhisperCMS has (AD-109, AD-112). | Calls are repeated or fail, and the plugin is told. Pages do not wait for them; an endpoint that waits for one answers later, by at most 3 seconds. |
 | **Proxy in front of the server** (optional) | The visitors' requests with their addresses, in plain text inside the operator's own network. | Visitors get no answer. |
-| **Git remote** | Content, configuration, and change proposals. | The server stays at its last verified commit. |
+| **Git remote** | Content, configuration, and extensions. A server only reads from it. | The server stays at its last verified commit. |
 | **Certificate authority** (optional) | By default Let's Encrypt, through the ACME protocol: the site's host names, proofs that they lead to this server, and certificates (AD-072). Every certificate is entered in public lists. | The certificate in use stays until it ends, after a third of its life with attempts; only a first start needs the authority. |
 | **Git host** (optional) | New commits, fetched by `whisper pull` or after a notice, and at a start the question whether there are any. The host may send notices of a push, each with a proof that the server checks; nothing else in them is read (AD-162). | The site is served as it is. After a notice the server tries again for about an hour. |
 | **Proxy on the way out** (optional) | The names of the hosts that the server asks for: services of plugins and the certificate authority, encrypted from the server to them (AD-113). | Calls and new certificates fail; nothing goes around it. |

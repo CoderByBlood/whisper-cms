@@ -30,7 +30,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-015 | Templating | Safe, familiar rendering |
 | AD-016 | Agents hosted as extension code | AI capability without a trusted AI core |
 | AD-017 | Model-free request path | Predictable response time |
-| AD-018 | Gateway-mediated model access; agents propose, the core decides | Containment and auditability of agent work |
+| AD-018 | Gateway-mediated model access; what agents may change is in AD-178 | Containment and auditability of agent work |
 | AD-019 | Static dispatch by default | No hidden dispatch cost |
 | AD-020 | Proven crates over rewrites | Maturity and reduced supply-chain risk |
 | AD-021 | Safe Rust only | Compiler-guaranteed memory safety |
@@ -38,10 +38,10 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-023 | Contract tests with complete coverage | Refactor-safe, fully verified code |
 | AD-024 | Supported platforms | Administration wherever authors work |
 | AD-025 | Runtime services as adapters behind ports | A pure core and replaceable runtimes |
-| AD-026 | Policy-decided change proposals; human approval when policy requires | The core always in the loop without approval fatigue |
+| AD-026 | Policy-decided change proposals — replaced by AD-178 | — |
 | AD-027 | Content re-ingest; configuration by blue-green swap | Fresh content without ever mutating a running configuration |
-| AD-028 | Review branch and server-held operational store | Change-proposal review without a remote admin API |
-| AD-029 | Visitor personal data outside Git | Erasure without rewriting history |
+| AD-028 | Review branch and server-held operational store — replaced by AD-178 | — |
+| AD-029 | Visitor personal data outside Git; since AD-179, all that visitors send | Erasure without rewriting history |
 | AD-030 | Server-side commit signer verification | Roles that direct pushes cannot bypass |
 | AD-031 | Signed extension packages | Tamper-evident extension supply chain |
 | AD-032 | Media with services through extensions | A small core with pluggable media services; files in the repository need none |
@@ -188,8 +188,15 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-173 | Withdrawing a right or the trust in a publisher always takes effect | An extension that cannot be without it stops, also the theme |
 | AD-174 | Scaling out is the operator's concern | No cluster of our own, and no rule that decides for operators |
 | AD-175 | Data of one server is never kept in a store of the site | Servers that share a store cannot overwrite each other's notes |
-| AD-176 | Git says whether a change proposal was applied, and the review branch is cleared | Nothing is applied twice, and rejected text does not stay |
+| AD-176 | Git says whether a change proposal was applied — replaced by AD-178 | — |
 | AD-177 | What leaves the server needs the rights of that moment, from an instance that serves | Nothing goes out for a state that never was, or against a right just withdrawn |
+| AD-178 | The server creates only operational data | A server that was broken into cannot change the site |
+| AD-179 | Comments are a matter of plugins | A site chooses, and nothing that visitors send is in Git |
+| AD-180 | Data of plugins is administered online, the core never | Moderation from anywhere, with the site out of reach |
+| AD-181 | The interface of the admin client is chosen by trial, for each system | Good on every system, with evidence |
+| AD-182 | Every item has an ID, its path unless the file names another | Nothing loses track of a renamed file |
+| AD-183 | A site can accept merges made by a hosting service | Pull requests can be merged where they are reviewed |
+| AD-184 | From 1.0 on, the host interface only grows | A site can be updated without losing its plugins or its theme |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -257,12 +264,12 @@ Use **Git repositories as the primary persistence and synchronization mechanism*
 
 ## 9.5 AD-004 — Classify Data Stores as Derived or Authoritative; Choose Engines per Store
 **Context:**  
-Git is excellent for durability but inefficient for query-heavy workloads, and some operational data — change proposals, decisions, the audit log — cannot be derived from Git. An earlier version of this decision fixed SQLite/LibSQL as the single runtime cache; that proved too prescriptive, because the content index and operational data have different access patterns.
+Git is excellent for durability but inefficient for query-heavy workloads, and some operational data — data of extensions, what visitors send, the audit log — cannot be derived from Git. An earlier version of this decision fixed SQLite/LibSQL as the single runtime cache; that proved too prescriptive, because the content index and operational data have different access patterns.
 
 **Decision:**  
 Keep embedded data stores alongside Git, each classified as exactly one of:
 - **Derived:** fully rebuildable from Git; never backed up. The **content index** is derived.  
-- **Authoritative:** holds data that cannot be rebuilt; backed up with tested restores. The **operational store** is authoritative, and so is the **extension data store** that holds host-provided per-extension data.  
+- **Authoritative:** holds data that cannot be rebuilt; backed up with tested restores. The **operational store** is authoritative. It holds the data of extensions too (AD-179).  
 
 Each store is owned by one adapter crate and reached only through ports. Engines are embedded and chosen per store, in the plan of the feature that introduces the store.
 
@@ -313,6 +320,7 @@ Provide **local-first** administration and authoring through native admin client
 - Requires installation of an admin client on each device used for administration.  
 - Admin clients must be built and tested for six platforms.  
 - Limits remote collaborative editing without Git integration.  
+- What plugins keep on a server is administered there, not in admin clients (AD-180).  
 - Gains strong security posture and consistent UX.
 
 ## 9.8 AD-007 — Prioritize Zero-Cost Abstractions
@@ -355,7 +363,7 @@ Strictly separate **plugins (behavior)** from **themes (presentation)**. Themes 
 Typical headless CMSs synchronize admin and delivery through APIs or message queues, which introduce latency and complexity.
 
 **Decision:**  
-Synchronize admin clients and servers exclusively through **Git push/pull operations**, including change-proposal review on the review branch (AD-028).
+Synchronize admin clients and servers exclusively through **Git push/pull operations**. Servers only pull (AD-178).
 
 **Rationale:**  
 - Eliminates runtime network APIs between admin and server.  
@@ -400,7 +408,7 @@ Implement **declarative authorization** through a policy engine.
 - Enables policy-as-code lifecycle with versioning.  
 
 **Consequences:**  
-- Policies also decide change proposals (AD-026) and which commit signers may change which paths (AD-030).  
+- Policies also hold which automations of extensions are approved (AD-178) and which commit signers may change which paths (AD-030).  
 - Requires learning syntax for policy authors.  
 - Adds runtime policy evaluation step (minimal cost).  
 - Gains consistency, traceability, and compliance readiness.
@@ -510,6 +518,8 @@ Allow **no model interaction inside the request/response cycle**. Agents run as 
 - A page cannot contain output generated by a model during its request.
 
 ## 9.19 AD-018 — Mediate Model Access Through the Model Gateway; Agents Propose, the Core Decides
+**Changed by AD-178 on 2026-12-29:** what follows about change proposals no longer holds. Agents prepare changes in admin clients, and change only operational data on servers. What it says of the model gateway stands.
+
 **Context:**  
 An agent combines untrusted extension code with untrusted model output. Direct access to models or direct write access to content would bypass capability checks, the audit trail, and the site owner's control.
 
@@ -642,6 +652,8 @@ Implement the extension host, the template engine, and the agent runtime as **ru
 - Each runtime adapter needs a port conformance suite.
 
 ## 9.27 AD-026 — Extensions Propose; the Core Decides; Humans Approve When Policy Requires
+**Replaced by AD-178 on 2026-12-29.** Nothing of it was built. It is kept for its reasons.
+
 **Context:**  
 AD-018 originally required human approval for every agent change proposal unless a narrowly scoped policy approved it. Requiring a human for every routine change creates approval fatigue (R-16), and the same containment problem applies to all extension code — plugins, themes handling visitor input, and agents alike.
 
@@ -676,6 +688,8 @@ A server **loads configuration once, at startup**. A pulled commit that changes 
 - Replaces the "safe reload protocol" once planned under TD-01.
 
 ## 9.29 AD-028 — Exchange Change Proposals on a Review Branch; Servers Hold the Operational Store
+**Replaced by AD-178 on 2026-12-29.** Nothing of it was built. It is kept for its reasons. That servers hold the operational store stands.
+
 **Context:**  
 Change proposals arise on servers (visitor submissions, server-side agents, plugins), but human approval happens in local-first admin clients, and there is no remote admin API (AD-006, AD-009). Where the operational store lived, and how change proposals reached administrators, was open (formerly TD-13).
 
@@ -694,6 +708,8 @@ Each **server holds its own operational store** — authoritative and backed up.
 - The review branch is cleared of what is decided (AD-176).
 
 ## 9.30 AD-029 — Keep Visitor Personal Data Out of Git
+**Extended by AD-179 on 2026-12-29:** nothing that visitors send enters Git, the text of comments included, so Git needs no pseudonymous identifiers either.
+
 **Context:**  
 Visitor submissions such as comments carry personal data. Git history is immutable and replicated, so personal data committed to it cannot be erased without rewriting history on every clone.
 
@@ -3131,6 +3147,8 @@ Authoritative data belongs to the site, in one environment, or to one server, an
 - `adapter-ops` has two sorts of storage. Backups of a server include `ops/` beside those of the store.
 
 ## 9.177 AD-176 — Git Says Whether a Change Proposal Was Applied, and the Review Branch Is Cleared
+**Replaced by AD-178 on 2026-12-29.** Nothing of it was built. It is kept for its reasons.
+
 **Context:**  
 An approved change is written in Git and in the operational store, which cannot be done in one step. A crash in between could apply it twice, or leave it waiting though it is published. Besides, a comment that waits for approval is on the review branch, and visitors can write anything into it, so rejected text with personal details would stay in Git for good.
 
@@ -3151,7 +3169,7 @@ The commit of an applied change carries the ID of its proposal, and after a cras
 Plugins of a new instance are told `system.started` before it is certain that it will serve the site, and can call services at once. The old instance keeps the rights that it was made with while it finishes its requests, for up to 10 minutes, though AD-173 has a withdrawn right take effect always.
 
 **Decision (the user's, 2026-12-29):**  
-Before anything leaves the server or is saved, the rights in force at that moment are checked, not those from when the work began. What plugins of a new instance hand over waits until it serves the site, and is dropped if it never does. The old instance gets a short time to finish calls that wait and are still allowed. Feature 82 builds this for calls to services; features 57 to 64 and 83 keep to it for changes and saved calls.
+Before anything leaves the server or is saved, the rights in force at that moment are checked, not those from when the work began. What plugins of a new instance hand over waits until it serves the site, and is dropped if it never does. The old instance gets a short time to finish calls that wait and are still allowed. Feature 82 builds this for calls to services; features 57 to 64, 83, and 103 keep to it for changes and saved calls.
 
 **Rationale:**  
 - Calls wait in a queue anyway, and their time counts from the first attempt, so plugins notice nothing.  
@@ -3160,3 +3178,132 @@ Before anything leaves the server or is saved, the rights in force at that momen
 **Consequences:**  
 - The promise is that nothing goes out from an instance that never served, not that it goes out exactly once: a restart, or another server, tells plugins of a start again.  
 - Pages that were already asked for are finished with the old rights. A call that was sent cannot be taken back.
+
+## 9.179 AD-178 — The Server Creates Only Operational Data
+**Context:**  
+Until now, whatever extensions wanted to change on a server became a change proposal, which policy or an administrator decided, and which the server then committed to Git (AD-018, AD-026, AD-028, AD-176). For that, a server exposed to the internet needs the right to write to the repository, a branch for reviews, and a way to keep Git and its store in step.
+
+**Decision (the user's, 2026-12-29):**  
+A server never creates or changes anything that makes up the site, and never writes to the Git remote.
+- **On a server**, extensions, agents included, change only operational data of their own. What they do by themselves is an **automation**, which they declare and an administrator approves in the signed policy. There is always an approval, of the single step or of the automation.
+- **In an admin client**, extensions and agents prepare changes. The administrator commits them to a branch, which is then merged.
+- **A program outside**, such as a CI job or an AI tool, publishes through Git, with a key and an identity of its own and a role in the policy.
+
+This replaces AD-026, AD-028, and AD-176, and the part of AD-018 about results of agents. Features 53, 58, 60, 95, and 105 build it; feature 59 is dropped.
+
+**Rationale:**  
+- A server that was broken into cannot change the site, as it has neither a key to sign with nor the right to write.  
+- Everything in Git has one sort of origin: a commit that somebody signed, whom the policy allows it.  
+- The review branch, the matching of store and Git after a crash, and text of visitors in Git all go.  
+- Rejected: servers that commit what an automation was approved for, as then a server creates content.
+
+**Consequences:**  
+- A plugin on a server cannot write a post. It can show its own data as a page, if it was granted that (feature 103), or the work is done outside and goes through Git.  
+- Agents work in admin clients first. This settles where they run.  
+- The actions `proposal.*` in the policy's catalog have no use, and feature 58 takes them out.
+
+## 9.180 AD-179 — Comments Are a Matter of Plugins
+**Context:**  
+Comments were planned for the core, with approved text in Git. There are services for comments, and many ways to handle them. Text of visitors in Git cannot be erased without rewriting history.
+
+**Decision (the user's, 2026-12-29):**  
+The core has no comments. WhisperCMS provides a comments plugin of its own that does what WordPress does, offered but not installed unasked, as the default theme is (feature 62). It uses only what every plugin can use: data of its own in the operational store (60), forms (61), and the online area (63). Nothing that visitors send enters Git. The operational store holds the data of all extensions, isolated from each other, so there is no separate store for them.
+
+**Rationale:**  
+- A site takes the plugin, a service, or nothing.  
+- Whatever our own plugin needs, others can use as well, and it shows whether that is enough.  
+- What a person sent is in one place, so one command can export or erase it across all plugins (feature 64).
+
+**Consequences:**  
+- What the host offers to plugins has to be enough for a whole moderation before the launch.  
+- If the operational store is lost, comments are lost with it, so backups matter more (R-15).  
+- Backups keep what was erased until they expire, and the guide says so.
+
+## 9.181 AD-180 — Data of Plugins Is Administered Online, the Core Never
+**Context:**  
+Administration is local-first, and there is no remote admin API (AD-006). Comments and form entries arise on the server, though, never enter Git, and somebody has to work with them, also from a phone.
+
+**Decision (the user's, 2026-12-29):**  
+A server can offer an **online area** in which people work with the data that plugins keep there. It is off by default, encrypted, and reached only under a host name of its own. The settings of a plugin can be seen there and not changed: they go through Git as before. The core signs people in with passkeys, whose public half is in the policy, and checks each action against the policy. How the area looks is decided by a **management theme**, which is not the site's theme; WhisperCMS provides one, which a child theme can adapt. Plugins bring their screens in a plain form, as with components.
+
+**Rationale:**  
+- What can change the site stays out of reach of the network.  
+- A passkey is no secret that a server could lose, and the policy stays the only place that says who may do what.  
+- Themes do online what they do anyway, so there is no second way to draw pages.  
+- Under a host name of its own, script on the site cannot reach the area.  
+- Rejected: the data of servers in admin clients, which needs a channel between them; screens that each plugin draws alone.
+
+**Consequences:**  
+- A server with the area on has a sign-in that can be attacked. It needs limits, an audit log, and tests of its own (R-54).  
+- The forms, the management theme, and the plain form of screens become part of what the host offers to extensions.
+
+## 9.182 AD-181 — The Interface of the Admin Client Is Chosen by Trial, for Each System
+**Context:**  
+The admin client is for six systems. Which technology shows it was open, and documentation does not tell what goes wrong in daily use. Stores for phones may refuse apps that run extensions.
+
+**Decision (the user's, 2026-12-29):**  
+- Requirements first, then reports of real faults, then the same small piece on the real core, tried on real devices. Each system needs a good solution, not necessarily the same one, so native interfaces and mixes count in full. macOS, Windows, and Linux are decided before feature 42, in feature 100, and phones before feature 43.  
+- As much as possible is in the shared core, and one list of expected behaviors is tested against every interface. An interface may be in another language than Rust.  
+- Running extensions is a part of its own. The app works without it, and CI checks that. The preview is strictly separate from the administration.  
+- Phones and tablets follow after the first public launch. Shared code is built for them all along, and screens are designed for small sizes from the start.  
+- The app creates its signing key, and pushes over HTTPS itself, with an installed `git` in reserve on desktop systems.
+
+**Rationale:**  
+- People administer with this tool every day, so the limits of one technology on one system are no small matter.  
+- Extensions run as they do in a browser, and do not change what the app is for. If a store refuses them all the same, only the preview moves to a preview server.  
+- Rejected: deciding from documentation; a web server on the machine for administration; one technology for all as a requirement.
+
+**Consequences:**  
+- There may be several interfaces to maintain, which is why so much belongs in the core.  
+- Until phones follow, a phone can be used for the online area only (AD-180).
+
+## 9.183 AD-182 — Every Item Has an ID, Which Is Its Path Unless the File Names Another
+**Context:**  
+Items are known by the path of their file (feature 31, research R4). If a file is renamed and edited in one commit, redirects, entries of feeds, and what plugins keep about it lose track.
+
+**Decision (the user's, 2026-12-29):**  
+Every item always has an ID. By default it is the path of its file, and the file can name another. Redirects, feeds, revisions, and data of plugins follow the ID. The same ID twice is an error. Tools of WhisperCMS that rename a file write the old ID into it. Feature 97 builds it, before the admin client.
+
+**Rationale:**  
+- Nobody has to write or invent an ID, and nothing has to be added to files that exist.  
+- Rejected: IDs only for those who want them; random ones in every file.
+
+**Consequences:**  
+- Who renames a file by hand and wants to keep its history names the old path in it.
+
+## 9.184 AD-183 — A Site Can Accept Merges Made by a Hosting Service
+**Context:**  
+A merge made with the button of a hosting service is signed by the service, whose key belongs to no admin, so servers refuse it (TD-21).
+
+**Decision (the user's, 2026-12-29):**  
+A site can turn on that such merges are accepted, if every commit in them is signed and allowed, they change only content and media, and each file comes unchanged from one of the two sides. The signature of the service counts for nothing. Feature 101 builds it.
+
+**Rationale:**  
+- Everything in such a merge was signed by somebody who may change it, and the merge adds nothing.  
+- Rejected: trusting the key of the service, with which it could sign anything.
+
+**Consequences:**  
+- Whoever may merge at the service decides when signed content goes live, and which of two signed versions of a file is taken. The guide says so.  
+- Edits made on the service's website and squashed commits stay refused, as does every such merge that changes settings, extensions, or the policy.
+
+## 9.185 AD-184 — From 1.0 On, the Host Interface Only Grows
+**Context:**  
+An extension names the versions of the host interface that it works with, and is not loaded outside of them. The host offers exactly one version. With the next breaking one, every extension made before would stop at once, and a site whose theme is among them would show the built-in pages. In WordPress, old plugins usually go on for many years, so people who come from there expect the same.
+
+**Decision (the user's, 2026-12-29):**  
+- During the preview (feature 106) the interface may break, and each break is announced.  
+- With the first public launch it becomes 1.0 (feature 110). From then on it only grows: outdated parts keep working, and the build tells authors what to use in their place.  
+- A breaking version is a rare exception, for what cannot be made safe or cannot work in another way, and never for tidying. The version before it is then supported for at least 24 months, unless keeping it would put sites at risk.  
+- Packages built for 1.0 are loaded and run in every later version, as a merge gate.  
+- Formats of settings: a program also reads the one before its own (feature 77). Data of plugins carries a version, and both versions of a plugin can read it during a swap (feature 60).  
+- Both SDKs are published with the preview, with version tags (feature 106, AD-090).
+
+**Rationale:**  
+- Whoever fears an update does not update, and stays with known holes.  
+- Extensions use a small, defined interface and cannot reach into the core, so the promise can be kept.  
+- An extension that does not fit is still not loaded, with the reason, and never crashes the site.  
+- Rejected: support for a fixed time only, such as 12 months, after which working plugins stop; loading an extension outside its range and hoping.
+
+**Consequences:**  
+- A mistake in 1.0 stays for long. The preview is the time to find it.  
+- After a breaking version, two versions of the interface are kept and tested side by side. Nothing is built for that before it is needed.

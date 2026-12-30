@@ -17,16 +17,16 @@ references such as *(I, IV)* point to the constitution.
   architectural building block, usually in one to three user stories, so its spec, plan, and pull
   request can each be reviewed in one sitting. A feature that grows beyond that during
   `/speckit-plan` is split, and this file is updated in the same change.
-- **Build what is needed, when it is needed.** A feature adds the ports, adapters, CLI commands,
-  and merge gates its own behavior needs, not those of later features. Gates that verify
-  something not yet built switch on in the feature that builds it.
+- **Build what is needed, when it is needed.** A feature adds the ports, adapters, CLI commands, and
+  merge gates its own behavior needs, not those of later features. Gates that verify something not
+  yet built switch on in the feature that builds it.
 - **Later features extend earlier ones.** A feature that adds an extension-facing capability also
-  adds it to the extension SDK (24), and a feature with visible site output also renders it in
-  the default theme (32) once those exist. The `whisper` command line (01) gains each command in
-  the feature that needs it.
+  adds it to the extension SDK (24), and a feature with visible site output also renders it in the
+  default theme (32) once those exist. The `whisper` command line (01) gains each command in the
+  feature that needs it.
 - **Vertical before broad.** Each phase ends with something that can be run and demonstrated:
   content ingested and rendered (Phase 1), a site served with themes and plugins (Phase 2), a site
-  edited and published from the admin client (Phase 3).
+  edited and published from the admin client (Phase 3), and visitors taking part (Phase 4).
 
 ## Tracking progress
 
@@ -40,16 +40,17 @@ Each feature carries one status line, which is the only record of its progress:
 
 The next feature to build is the first one in this file that is not Implemented. Features are built
 in the order they are listed. A feature added later takes the next free number and is placed where
-it belongs, so a number can be out of sequence: feature 81 comes after 26. Each feature's branch and
-spec folder use its number from this file (feature 14 → `014-short-name`), so the two always match.
-The status is updated in the feature's own pull request, so it merges together with the feature.
-It is set to Implemented before the pull request is pushed, once every task is done and the fast
-local checks pass (*Local check* in `docs/contributing/engineering-standards.md`); the required CI checks, which
-run every merge gate on every platform, must then pass before the pull request merges, so the status
-reaches `main` only with CI's confirmation. A failing check is fixed on the same branch.
-Within a feature, `specs/0NN-short-name/progress.md` records each finished SDD step and the user's
-approvals of the spec and plan. Run `/next-feature` to start the next feature, or to resume one
-in progress at the step where it stopped.
+it belongs, so a number can be out of sequence: feature 81 comes after 26. A number that was given
+up is not used again: 59 was a review branch for proposals of servers (AD-178). Each feature's
+branch and spec folder use its number from this file (feature 14 → `014-short-name`), so the two
+always match. The status is updated in the feature's own pull request, so it merges together with
+the feature. It is set to Implemented before the pull request is pushed, once every task is done and
+the fast local checks pass (*Local check* in `docs/contributing/engineering-standards.md`); the
+required CI checks, which run every merge gate on every platform, must then pass before the pull
+request merges, so the status reaches `main` only with CI's confirmation. A failing check is fixed
+on the same branch. Within a feature, `specs/0NN-short-name/progress.md` records each finished SDD
+step and the user's approvals of the spec and plan. Run `/next-feature` to start the next feature,
+or to resume one in progress at the step where it stopped.
 
 ## How WordPress parity is reached
 
@@ -57,10 +58,11 @@ WhisperCMS reaches feature parity with WordPress in two ways:
 
 1. **Core features:** what WordPress core does, the WhisperCMS core does too. Examples are posts,
    pages, taxonomies, menus, themes, plugins, revisions, feeds, and search.
-2. **Extension capabilities:** what WordPress sites usually get from plugins (SEO, forms,
-   commerce, multilingual, page builders), WhisperCMS supports through the extension model.
-   The core provides the typed primitives, and the feature itself ships as a sandboxed extension.
-   The constitution keeps these out of core scope.
+2. **Extension capabilities:** what WordPress sites usually get from plugins (SEO, forms, comments,
+   commerce, multilingual, page builders), WhisperCMS supports through the extension model. The core
+   provides the typed primitives, and the feature itself ships as a sandboxed extension. For
+   comments, which WordPress has in its core, WhisperCMS provides such an extension itself. The
+   constitution keeps these out of core scope.
 
 Some WordPress behaviors are deliberately **not** replicated because they conflict with the
 constitution. Examples are a remote admin API, runtime code loading, and visitor accounts in core.
@@ -356,9 +358,8 @@ offer each other. *(IX, XI)*
 
 Let plugins declare endpoint routes of their own in their manifest, such as webhooks, payment
 callbacks, and media URLs, outside the active theme's page routes. Endpoints are registered at
-startup, validated by ingress, dispatched through the event bus to the plugin's sandbox, and
-answer within a budget. Persisting what they receive becomes possible with change proposals (58).
-*(V, IX)*
+startup, validated by ingress, dispatched through the event bus to the plugin's sandbox, and answer
+within a budget. Keeping what they receive becomes possible with the data of plugins (60). *(V, IX)*
 
 ### 28. Outbound network capability
 
@@ -478,6 +479,86 @@ Apply a pulled commit that changes configuration, extensions, or policies by sta
 instance on that commit and switching traffic to it once it is ready. If the new instance fails to
 become ready, the old one keeps serving and the failure is reported. *(XI)*
 
+### 89. Repairs to pages and feeds
+
+**Status:** Planned
+
+Close the gaps in the guard of theme templates (23), with each case as a test: names of tags that
+are split by a comment or `set` or put together by an `if`, `super()` in a nested block, a
+`<script>` that a comment keeps open, `<script/>` inside `<svg>` and `<math>`, addresses in two
+parts, and `<meta http-equiv="refresh">`. Cleaning of HTML (16) knows the comment end `--!>` and the
+exact end of `<style>` and its like, and refuses an insertion whose comment never ends. The index is
+built once after each update of WhisperCMS, as cleaning may have changed. A feed of content with
+parents reads the full text only of the entries that it shows. *(VII, IX)*
+
+### 90. Slow and greedy visitors
+
+**Status:** Planned
+
+No visitor can keep the others out. What one visitor has not read yet takes at most a quarter of the
+memory for pages, a connection without real progress ends after 30 seconds, and over HTTP/2 the
+server hands over only as much as the visitor can receive. A request that waits for a free place to
+make a page gives up after about 10 seconds with 503 and `Retry-After`. A visitor's place stays
+taken until the page is finished, also when they cancel. There are 4,000 connections in place of
+1,000; once half are taken, 25 for each visitor. The log names a proxy that is not trusted, and
+reminds daily of visitors whom a proxy does not name. The plan measures the memory first and
+compares slow readers with Pingora (AD-071).
+
+A trusted proxy may keep a connection without requests open for longer than the 15 seconds of today,
+as some load balancers use one again after a minute, and would answer with 502. The test of attacks
+over HTTP/2 gets one that mixes cancelled requests with requests for the health address, and what it
+shows is fixed. With `behind_proxy = true`, the base address must begin with `https://`, also when
+the proxy is on the same machine. *(VII, XIII)*
+
+### 91. Repairs for plugins
+
+**Status:** Planned
+
+A plugin that waits for a service takes its place back in an order that cannot block the others.
+Only the part that fails is paused, such as one endpoint, route, or event handler, and the whole
+extension only when several parts fail (IX.8; this changes AD-080). Extensions are translated when
+an instance is prepared, not at the first call. One lookup runs for each name of a host, a plugin
+has at most four at a time, and some places stay free for other plugins. Behind an outgoing proxy, a
+plugin cannot tell which ports are open. The AssemblyScript SDK puts long JSON texts together
+without running out of memory, and `assert` stops a plugin as the guide says. The guide shows how to
+answer when there is no room to wait. *(IX, XIII)*
+
+### 92. Publishing does not get stuck
+
+**Status:** Planned
+
+A mistake in one place no longer holds up the rest:
+
+- A missing branch of another environment is a warning, and `whisper pull` can always fetch a
+  repair, also when `site.toml` in the working copy is faulty.
+- A faulty draft is left out with a warning. A mistake in what is published blocks as before.
+- A file that was edited on the server is a warning, and a configuration change checks only the
+  objects that are new since the running version.
+- A swap that failed is not tried again once its commit was taken back.
+- A policy is valid only if an active administrator with a key may change `policy/`.
+- A commit with names that some systems take for the same, such as `Post.md` and `post.md`, is
+  refused.
+- The Git token goes only to the configured server, never to where that one redirects.
+- Notices of new commits (39) cannot be blocked: 32 places in place of 4, two for each visitor, and
+  10 seconds to arrive, and HTTP/2 lets in no more than really arrives. A server with notices set up
+  also asks its remote every 15 minutes whether there is something new. This changes AD-162 and
+  R-49.
+
+The guide explains how to repair a reversed merge, how several people work together, and what to do
+with `trusted_commit` after somebody was removed. *(IX, X, XI)*
+
+### 93. Certificates, index files, and the log
+
+**Status:** Planned
+
+A server whose certificate is still valid for the site's main address starts with it at once, and
+gets one with the missing names meanwhile; the log names the hosts that do not work yet. It asks for
+a new one only if a name is missing, keeps the old one, and notes a commit as served only once it
+can answer. Folders that others on the machine can read give a warning, lock files are opened in a
+way that network drives accept, and failures while tidying the index are logged, counted, and tried
+again. `whisper serve` logs its important events without any setting, but not every request. *(XI,
+XIII)*
+
 ### 82. Nothing leaves an instance out of turn
 
 **Status:** Planned
@@ -485,22 +566,187 @@ become ready, the old one keeps serving and the failure is reported. *(XI)*
 Close the gaps around the exchange of a blue-green swap (40). What plugins of a new instance hand
 over for services waits until that instance serves the site, and is dropped if it never does
 (AD-177). The old instance gets a short time to finish the calls that wait, except those that the
-new policy no longer allows. A server that stops before the exchange does not note the new commit
-as served, nor count the swap as done. Plugins need no change. *(IX, XI)*
+new policy no longer allows. A server that stops before the exchange does not note the new commit as
+served, nor count the swap as done. Plugins need no change.
+
+A new instance must also show a sample page without an error status that the present one does not
+have, and a listing with content, so a theme cannot take a whole site down with "503".
+`ops/told.toml` moves on only once telling the plugins worked, or the old state is gone. If what
+follows the branch crashes, that is an error in the log, and it looks again a minute later. A
+preparation that was given up stops at its next step, and `serve.lock` is kept until the program has
+ended. *(IX, XI)*
+
+### 94. Allowed hosts of scripts
+
+**Status:** Planned
+
+Pages run script files only, from the site itself and from hosts that an administrator allowed by
+name. Scripts written into templates do not run. This changes FR-016 of feature 25, and is what
+plugins need that bring in an outside service, such as one for comments. *(IX)*
+
+### 95. Roles for each commit
+
+**Status:** Planned
+
+For content and media, a server compares each file before and after a commit, and checks whether the
+signer's role allows to create, edit, publish, or delete it. The rules for paths stay as an outer
+limit, and a rule that names a person works whatever their roles. New sites let contributors,
+authors, and editors sign for content only with this. *(IX, X)*
+
+### 105. Working with agents and other programs
+
+**Status:** Planned
+
+Make it easy and safe for a program from outside, such as an AI tool or a CI job, to work on a site
+through Git (V.8). Much of it helps people too.
+
+- **A check before pushing.** A command says whether a server would accept the commits that are not
+  pushed yet, and if not, which commit, file, and rule are the reason, for people and as JSON. It
+  uses the same code as the server.
+- **An identity of its own.** The policy gets a kind of identity for programs, with a signing key,
+  roles, and the person who is responsible for it. It can be told from people in the history, and
+  can never change the policy, whatever its roles say. A command writes the entry for a new program,
+  which an administrator commits.
+- **Instructions in the site.** `whisper init` and `whisper extension new` write an `AGENTS.md`,
+  which many coding agents read by themselves: where things are, which commands to run, and to write
+  drafts on a branch. It is a help only; what protects the site is the check of the server.
+- **Content types for programs.** `whisper type list` says as JSON all that is needed to write a
+  valid item without trying.
+
+A guide page shows how to set up an agent that may write drafts on a branch of its own and not
+publish, and tests show that its commits which publish or change settings are refused. There is no
+MCP server: agents that work with files and Git need none, and one on a server could not write
+content anyway (V.2). *(V, IX, X)*
+
+### 96. Repositories with SHA-256
+
+**Status:** Planned
+
+WhisperCMS works with Git repositories in the newer object format, which new repositories will have
+by default from Git 3.0 on. IDs of commits and objects hold both lengths, and until everything
+works, the message says what is wrong in place of "cannot reach the repository". *(X)*
+
+### 97. Lasting IDs of content
+
+**Status:** Planned
+
+Every item has an ID. It is the path of its file, unless the file names another one, so nobody has
+to write it. Automatic redirects, the identity of feed entries, revisions, and what plugins keep
+about an item follow the ID, also when a file is renamed and edited in one commit. Two items with
+the same ID are an error. Where WhisperCMS renames a file, it writes the old ID into it. Entries of
+feeds stay the same for readers (AD-182). *(X)*
+
+### 98. Author profiles
+
+**Status:** Planned
+
+A site lists its authors with a name and, if wanted, a short text, a picture, and the admin they
+belong to. Guests need no admin in the policy. Pages, feeds, and archives show the name; without a
+profile, the name of the admin as today. *(X)*
+
+### 99. One bundle of ports
+
+**Status:** Planned
+
+Use cases take one type that names all ports, by a trait with associated types, in place of up to 12
+type parameters. Behavior does not change, and dispatch stays static. The check that no document
+names the former engine of the index goes, as it has done its work. *(I, II)*
+
+### 70. WordPress import: content
+
+**Status:** Planned
+
+`whisper import` turns a WordPress export (WXR) into files of a site: posts, pages, custom post
+types, taxonomies with their parents, authors (98), media with their descriptions, and menus. It
+writes files only; the owner checks, commits, and signs them.
+
+- A dry run reports what comes over and what does not fit, such as shortcodes, missing pictures, or
+  files that are too large. Nothing is left out silently, and what an export never holds, such as
+  groups of translations, is named too.
+- Each item keeps its WordPress number. An import can be run again: what came over before is found
+  by that number, nothing is there twice, and files that the owner has changed since are not
+  overwritten.
+- Scheduled posts keep their dates, with the right time zone.
+- E-mail addresses are never taken over. Private and password-protected posts are left out unless
+  the owner asks for them, as everybody with access to the repository could read them.
+
+The export is untrusted input. Comments follow with feature 71. *(IX, X)*
+
+### 111. WordPress import: old addresses
+
+**Status:** Planned
+
+Visitors and search engines still find what they knew. The import (70) writes redirects (15) from
+the old permalinks, and links inside the content lead to the new addresses. `/?p=123` and
+`/?page_id=45` lead to the item with that WordPress number. The dry run shows which old address
+leads where, and lists those that lead nowhere, such as links to categories by number. *(X)*
+
+### 101. Merges made by a hosting service
+
+**Status:** Planned
+
+A site can turn on merges made with the button of its hosting service, such as GitHub. A server
+accepts one only if every commit in it is signed and allowed, it changes only content and media, and
+each file comes unchanged from one of the two sides (X.8, AD-183). Edits made on the service's
+website and squashed commits stay refused. The guide says that whoever may merge there decides when
+signed content goes live. *(X)*
+
+### 108. A plugin for search engines and link previews
+
+**Status:** Planned
+
+Provide a plugin of WhisperCMS's own that gives each page a description, and what social networks
+show for a link: title, text, and picture. An author can keep a page out of search engines and the
+sitemap. It grows out of the example in the tests of the SDK, is offered as the default theme is,
+and no site gets it unasked. *(VII, IX)*
+
+### 112. WordPress import: custom fields and search details
+
+**Status:** Planned
+
+The import (70) takes over custom fields where a content type (13) has a field for them, and titles
+and descriptions for search engines from Yoast SEO and Rank Math, for the plugin of feature 108. The
+dry run names the fields that have no place yet, so that the owner can declare them and import
+again. *(X)*
+
+### 113. Guide for moving a WordPress theme
+
+**Status:** Planned
+
+A guide page shows how to move a WordPress theme: which template becomes which, as the names are the
+same (32), and what takes the place of PHP functions, hooks, and shortcodes. It is written so that
+an AI tool can follow it too (105), and is tried on a real theme. *(IX)*
+
+### 106. Ready-made programs and a preview version
+
+**Status:** Planned
+
+For each version, CI builds the server program for Linux, macOS, and Windows, tests what it built,
+and publishes it with checksums and a signed proof of its origin. The feature settles who signs
+releases and the default theme (TD-60).
+
+Both SDKs are published with it, under version tags that `whisper extension new` uses, and a table
+shows which SDK fits which version of WhisperCMS (AD-090). The guide says plainly that the host
+interface may still break during the preview, and that each break is announced with what to change
+(AD-184).
+
+The first such version is a preview for technical people who work with Git already and need no app.
+It is clearly marked as not ready for production, and says what is missing. Its purpose is to learn
+from them before the app is built. The guide shows the way from the download to a first site and a
+first signed post. `whisper init` offers to make a signing key for who has none, and sets up Git for
+this one site to sign with it. It never changes a key that exists.
+
+- 5 to 10 testers try it, at least three of whom run a WordPress site today. We note how long the
+  first site and the first signed post take, and where they get stuck. They tell us themselves; the
+  program sends nothing home.
+- The import (70, 111, 112) is tried on at least five real WordPress sites. Their owners run it on
+  their own machines and send only the report, as an export holds private data.
+- A public page says what WhisperCMS protects against and what it does not, and `SECURITY.md` how to
+  report a hole in private. *(III, IX, XVIII)*
 
 ---
 
 ## Phase 3 — Administration
-
-### 41. Mobile build and test pipeline
-
-**Status:** Planned
-
-Run the test suites of every crate used by admin clients on Android, iOS, and iPadOS in CI, on
-devices, emulators, or simulators, and merge any coverage of platform-specific code into the
-workspace coverage gate. Until this feature, those crates only build for the mobile targets (02).
-Confirm that coverage can be collected for mobile platform-specific code, or record how the gap is
-closed (R-24). *(XVII, XVIII)*
 
 ### 88. One key file for secrets
 
@@ -518,26 +764,46 @@ There is no passphrase: admin clients rely on what their devices bring, such as 
 screen lock, the separation of apps, and the device's own backup, which may hold the key as well.
 Where a server's key is backed up is up to the operator; the guide says that a backup with both the
 store and its key is as secret as what is in the store. The key file does not protect a server
-process that was taken over; features 59, 85, and 87 limit what such a process could give away. The
-plan replaces what AD-047 says of the key. *(III, IV, IX, XVIII)*
+process that was taken over; that a server cannot write to the repository (V.2), and features 85 and
+87, limit what such a process could give away. The plan replaces what AD-047 says of the key.
+
+Choosing, making, and changing the key happen under the same lock as writing the store, and after a
+crash the pending key is tried too. A key file that belongs to `root` and that its group may only
+read is accepted, as Kubernetes provides it; one that everybody can read is refused, also on
+Windows, where WhisperCMS makes it readable by its owner only (TD-39). A key in the site directory
+gives a warning. *(III, IV, IX, XVIII)*
+
+### 100. Choosing the interface of the admin client
+
+**Status:** Planned
+
+Decide by trial, not from documentation, how the admin client is shown on macOS, Windows, and Linux
+(AD-181). Each system needs a good solution, not necessarily the same one, so native interfaces and
+mixes count as much as one technology for all. The requirements come first: screen readers,
+right-to-left text and Asian input methods, long texts without delay, work without a network, a
+secure link to the Rust core, and automated tests. Reports of real faults rule candidates out. Two
+or three then get the same small piece on the real core: a list of posts, the Markdown editor, a
+form, and a separate preview, tried on real devices. A small test on an iPhone and an Android phone
+shows that the link to the core works there too.
+
+The same trial finds out how to push to a Git remote over HTTPS, which `gix` cannot do yet (TD-78).
+The result is a decision in arc42 section 09; the code is thrown away. *(III, XII, XVIII)*
 
 ### 42. Admin client shell on desktop
 
 **Status:** Planned
 
-Build the native admin client for macOS, Windows, and Linux. A trusted Rust backend (the same
-`domain` and `application` crates as the server) holds all filesystem and Git access, and the UI
-reaches it only through a single bridge. The first-run flow opens or clones a site repository, and
-the app shows a dashboard of the site's state. It works fully offline, meets WCAG 2.2 AA, and has
-automated UI tests for its bridge commands and user-visible behavior. *(XII, XVI, XVIII)*
+Build the admin client for macOS, Windows, and Linux with the interface that feature 100 chose. A
+trusted Rust backend (the same `domain` and `application` crates as the server) holds all filesystem
+and Git access, and the UI reaches it only through a single bridge. As much as possible is in the
+shared core: what a screen shows, which actions there are, checks, and messages. One list of
+expected behaviors is tested against every interface.
 
-### 43. Admin client on mobile
-
-**Status:** Planned
-
-Bring the admin client to Android, iOS, and iPadOS with the same local-first workflow, adapting
-layouts to touch and small screens. Every later admin feature ships on all six platforms. *(XII,
-XVIII)*
+The first-run flow opens or clones a site repository, creates a signing key, and shows its public
+half, which an administrator adds to the policy. The app shows a dashboard of the site's state,
+works fully offline, meets WCAG 2.2 AA, and has layouts for small screens from the start. Running
+extensions is a part of its own, and CI builds and tests the app without it too (XVIII.4). *(XII,
+XVI, XVIII)*
 
 ### 44. Admin client localization
 
@@ -553,7 +819,12 @@ core scope. *(XII)*
 
 Add the write side of `adapter-git`: create signed, attributed commits, and synchronize with the
 remote (pull, merge, and push). Conflicts are detected, explained in plain language, and resolved
-with guidance. Nothing publishes without an explicit commit. *(X, XII)*
+with guidance. Nothing publishes without an explicit commit. The app never makes a reversed merge.
+*(X, XII)*
+
+Administrators commit to a branch, which is then merged into an environment. The push over HTTPS is
+our own, as found in feature 100; where it does not work, an installed `git` takes its place on
+desktop systems.
 
 ### 46. Content lists
 
@@ -574,16 +845,11 @@ field, and local autosave.
 
 **Status:** Planned
 
-Preview the site with unpublished changes inside the admin client, running the site's theme and
-plugins in the extension sandbox. The sandbox runs without a JIT on iOS and iPadOS, and its use is
-checked against the app stores' rules on downloaded code (R-23). *(IX, XII, XVIII)*
-
-### 49. Environment promotion
-
-**Status:** Planned
-
-Promote changes from preview to staging to production along the environment branches mapped in
-site configuration, with a summary of what each promotion publishes. *(X, XII)*
+Preview the site with unpublished changes from the admin client, running the site's theme and
+plugins in the extension sandbox. The preview is strictly separate from the administration: nothing
+that a theme or a plugin puts on a page can reach the functions of the app. Without the sandbox, the
+app shows the text in the default theme, and the exact preview comes from a server that serves a
+preview branch. *(IX, XII, XVIII)*
 
 ### 50. Revisions and history
 
@@ -597,9 +863,17 @@ diff and audit.
 
 **Status:** Planned
 
-Upload and import media through the site's media provider from the admin client, including from
-mobile devices' photo libraries. The app provides a browsable media library that the editor's media
+Upload and import media through the site's media provider from the admin client, and later from the
+photo libraries of phones (43). The app provides a browsable media library that the editor's media
 field uses, alt text and caption metadata, and reports of unused media.
+
+### 102. Packages without code
+
+**Status:** Planned
+
+A theme or a plugin that declares nothing which needs code, such as a plugin with components only,
+is a package without `module.wasm`, as child themes are. Its author needs no compiler (TD-65).
+*(IX)*
 
 ### 52. Extension management
 
@@ -608,16 +882,10 @@ field uses, alt text and caption metadata, and reports of unused media.
 Install extensions from Git sources, then enable, disable, upgrade, and remove them. Before any
 change is committed, the app shows the capabilities the extension requests and the configuration
 changes for review. This is the equivalent of the WordPress Plugins and Themes screens.
-*(IX, XII)*
 
-### 53. Declarative admin UI for extensions
-
-**Status:** Planned
-
-Let extensions contribute settings pages, list views, and forms to the admin client through
-declarative UI descriptors rendered by the host, using translatable strings from the SDK.
-Extensions never run arbitrary code in the admin. This is the safe equivalent of WordPress plugin
-admin pages and meta boxes.
+The settings that an extension declares in its manifest (29) get a form, made by the app from their
+types, labels, and order, so nobody has to write TOML (TD-54). Screens that a plugin designs itself
+come with feature 53. *(IX, XII)*
 
 ### 54. Theme switching and customizer
 
@@ -640,21 +908,26 @@ committed.
 **Status:** Planned
 
 Manage admin identities and role assignments from the admin client, and view commit attribution per
-user. This is the equivalent of WordPress Users for administrative roles. Visitor accounts are
-out of core scope. *(IX)*
+user. Admins who work in the online area (63) add the public half of their passkey here. This is the
+equivalent of WordPress Users for administrative roles. Visitor accounts are out of core scope.
+*(IX)*
 
 ---
 
 ## Phase 4 — Operational Data and Visitor Interaction
 
+What servers create stays on servers and never enters Git (V.2, X.6). The core has no comments;
+plugins have them.
+
 ### 57. Operational store
 
 **Status:** Planned
 
-Introduce the authoritative operational store, owned by `adapter-ops`, for change proposals, their
-decisions, the audit log, visitor personal data, and operational settings. It is reached only
-through ports and comes with backups, tested restores, forward-only migrations, and crash-safe
-durability. The plan chooses an embedded engine, most likely SQLite, and records why. *(IV)*
+Introduce the authoritative operational store, owned by `adapter-ops`, for all that servers create:
+the data of plugins, what visitors send, visitor personal data, the audit log, and operational
+settings. It is reached only through ports and comes with backups, tested restores, forward-only
+migrations, and crash-safe durability. The plan chooses an embedded engine, most likely SQLite, and
+records why. *(IV)*
 
 The plan also has to meet these requirements:
 
@@ -672,6 +945,32 @@ The plan also has to meet these requirements:
 - Crashes, interrupted migrations, and restores are tested. A backup is not a copy of the live file.
 - At shutdown, saved work is finished or left safely in the store before the store closes.
 
+### 60. Data of plugins
+
+**Status:** Planned
+
+Give each plugin a place in the operational store for what is not content, such as comments, form
+entries, subscriber lists, and counters. A plugin reads and writes its own data directly, with a
+capability that an administrator granted, within limits on size and number, and never sees that of
+another (V.3). An entry can say which person it belongs to, so that it is found when that person
+asks for it (64). None of it ever enters Git.
+
+What a plugin keeps carries a version of its own. While a swap (40) runs, the old and the new
+version of a plugin work on the same data, so both must be able to read it. If an update of a plugin
+cannot be undone because of its data, that is said before an administrator approves it (AD-184).
+*(IV, V, IX, X)*
+
+### 58. Approved automations
+
+**Status:** Planned
+
+Whatever a plugin changes on a server by itself, it declares in its manifest as an automation: what
+sets it off and what it changes. An administrator approves automations in the signed policy, and
+reports say in plain words what will happen without asking. What is not declared or approved does
+not run, and what an update adds stays off until it is approved (V.4). An automation can change only
+operational data. The feature also takes the four actions `proposal.*` out of the policy's catalog,
+as a server applies nothing to Git any more (AD-178). *(V, IX)*
+
 ### 83. Calls that must arrive
 
 **Status:** Planned
@@ -681,86 +980,76 @@ saved in the operational store, survives restarts, is retried for longer, and en
 failed, or unknown. The rights in force are checked before each attempt (AD-177). It can still
 arrive twice after a crash, so the plugin sends the service something to know it by. *(IV, IX, XIII)*
 
-### 58. Change proposals and policy decisions
+### 61. Forms of visitors
 
 **Status:** Planned
 
-Build the core change-proposal workflow on the server. Extensions submit change proposals; the
-core validates each one against schema and policy and records its author and reasoning. Approval
-policies then decide: apply automatically as an attributed commit, require human approval, or
-reject. A proposal that no policy covers waits for a human. Every decision is recorded in the audit
-log with the policy that made it. *(V, X)*
+Let themes accept forms and hand the checked input to a plugin, and let plugins offer forms in a
+plain form that a theme can give its own look, as components have it (36). Forms are protected
+against being sent from other sites and against floods. A plugin can judge whether an entry is spam.
+What visitors send is kept as data of the plugin (60). This is what comments, contact forms, and
+similar extensions build on. *(V, IX, X)*
 
-Applying an approved change has to survive a crash at any step (AD-176):
-
-- The commit of an applied change carries the ID of its proposal, and the server looks for it in Git
-  before it tries again.
-- Each step is recorded before and after it. Committed and pushed are separate states.
-- What no longer applies as it was approved goes back to a person, and is never merged silently.
-- Permission is checked again when the change is applied.
-- What a new instance's plugins propose before it serves the site follows the rule of feature 82.
-- Tests end the server at each step and show that nothing is applied twice or lost.
-
-### 59. Review branch and human approval
+### 103. Pages of plugins
 
 **Status:** Planned
 
-Push change proposals that wait for a human, without visitor personal data, to the review branch.
-Administrators approve or reject them in the admin client by committing their decisions to that
-branch; the server applies approved changes and records each decision with the person who made it.
-Conflicting decisions are detected and reported (R-18). The review branch is cleared regularly of
-proposals that are decided, so that rejected text, which may hold personal details, does not stay in
-Git; the spec says how (AD-176). *(V, X, XII)*
+Let a plugin with a capability for it answer an address with a whole page made of its own data, such
+as an event of a calendar. The plugin gives the data and a plain form, and a theme decides how the
+page looks. The plan settles whether such pages can be in the search, in feeds, and in the sitemap,
+as they are not in Git. The screens of the online area (63) work in the same way. *(IX, XI)*
 
-A server signs what it pushes with a key of its own, which policy allows for that and nothing else.
-The signing key of an administrator is never kept on a server. *(IX, X)*
-
-### 60. Extension data storage
+### 63. The online area
 
 **Status:** Planned
 
-Give each extension a host-provided data store for data that is not content, such as counters,
-subscriber lists, and form entries. It is an authoritative store under Principle IV, owned by one
-adapter crate, backed up, and isolated per extension. Extensions read their own data through a
-granted capability and change it only through change proposals, which approval policies usually
-apply automatically. *(IV, V, IX)*
+Offer an area on the server in which people work with the data that plugins keep there, such as
+moderating comments, also from a phone. It is off by default, is reached only under a host name of
+its own and encrypted, and can show the settings of a plugin but not change them (XII.5, AD-180).
 
-### 61. Visitor submissions
+- The core signs people in with passkeys, whose public half is in the policy, and checks each action
+  against the policy. No password is stored.
+- It looks as its **management theme** says, which is not the site's theme. WhisperCMS provides one,
+  and a child theme can adapt it. Plugins bring their screens in a plain form, so they work in any.
+- What people do there is in the audit log.
+- Tests try what went wrong in other systems: what a plugin or a visitor supplies never runs as
+  script there, a plugin cannot act with the session of the person who is signed in, and no other
+  page can show the area inside itself to win a click. *(V, IX, XII, XIII)*
 
-**Status:** Planned
-
-Let theme POST handlers and plugin endpoints turn validated visitor input (for example comments and
-form entries) into change proposals. Visitor personal data is kept in the operational store and
-referenced by a pseudonymous identifier, never committed to Git. Rate limiting applies, and plugins
-can contribute spam verdicts that approval policies use. This is the primitive that comments,
-contact forms, and similar extensions build on. *(V, IX, X)*
-
-### 62. Comments
+### 62. The comments plugin
 
 **Status:** Planned
 
-Provide threaded comments on posts, building on visitor submissions, with discussion settings
-(site-wide defaults and per-post open and closed) and display through the theme. An approved
-comment's text is committed with a pseudonymous submitter identifier and served from the index like
-other content; the commenter's display details are joined from the operational store when
-rendering.
+Provide a comments plugin of WhisperCMS's own, outside the core and offered as the default theme is:
+no site gets it unasked. It does what WordPress does: threaded comments, holding them for approval,
+spam, trash, notifications, and settings for the site and for single posts. People moderate in the
+online area (63). It uses only what every plugin can use, and so shows whether that is enough. A
+site can take a service or another plugin in its place. *(IX, X)*
 
-### 63. Comment moderation
+### 71. WordPress import: comments
 
 **Status:** Planned
 
-Moderate comments in the admin client: approve, mark as spam, or trash them, individually or in
-bulk, through the review workflow (59), with approval policies able to approve trusted commenters
-automatically.
+Import the comments of a WordPress export into the comments plugin (62), with the personal data of
+commenters only in the operational store.
+
+### 109. A contact form plugin
+
+**Status:** Planned
+
+Provide a plugin of WhisperCMS's own with a contact form: an author puts it on a page, entries are
+kept as data of the plugin (60) and read in the online area (63), and somebody can be told of a new
+one through a service. It is protected against spam as forms are (61), is offered as the default
+theme is, and no site gets it unasked. *(IX, X)*
 
 ### 64. Privacy tools
 
 **Status:** Planned
 
-Export and erase a visitor's personal data on request, with an audit trail. Because personal data
-lives only in the operational store, erasure never rewrites Git history. The guide says plainly that
-approved text stays in Git, also what a visitor wrote about themselves in it. This is the equivalent
-of WordPress's privacy export and erase tools. *(X)*
+`whisper privacy` exports or erases on the server all that is kept about a person, across all
+plugins, with an entry in the audit log that does not name them. Plugins that use a service are
+told, so that they can erase it there too (83). The guide says how long backups keep what was
+erased. This is the equivalent of WordPress's privacy export and erase tools. *(IV, X)*
 
 ### 65. Several servers for one site
 
@@ -777,17 +1066,16 @@ one commit give the same answers. *(IV, XI)*
 
 ## Before the first public launch
 
-What a site on the open internet needs besides its features. The findings come from the architecture
-review of 2026-12-29.
+What a site on the open internet needs besides its features. The findings come from the reviews of
+December 2026.
 
-### 84. Limits under load
+### 84. Limits for media
 
 **Status:** Planned
 
-A request that waits for a free place to make a page gives up after a fixed time, about 10 seconds,
-with 503 and `Retry-After`, as requests to plugin endpoints do already. A media file may have at
-most 100 MiB: `whisper validate` reports a larger one, and the server does not read it into memory.
-Larger media belong with a media-provider extension (37). *(VII, XI)*
+A media file may have at most 100 MiB: `whisper validate` reports a larger one, and the server does
+not read it into memory. Larger media belong with a media-provider extension (37). Requests for
+files hold no place meant for pages while they wait. *(VII, XI)*
 
 ### 85. Health on the command line
 
@@ -798,16 +1086,59 @@ one, and why they differ, for people and as JSON, with an exit status for script
 trusted proxy that does not say who the visitor is, as visitors are then not limited, and warns of a
 server that runs as root, and of a protection key that comes from the environment variable or lies
 in the site directory. The health address stays as it is: a commit that is refused is no reason to
-restart a server that works. Feature 76 adds further checks and the admin client. *(XI, XIII)*
+restart a server that works. Feature 76 adds further checks and the admin client.
 
-### 86. Releases
+It also lists addresses that visitors asked for and that were not found, the most frequent first, so
+that missing redirects (15) can be added, above all after a move from WordPress. Only the address
+without its query and a count are kept, nothing about visitors, and only for a limited number of
+addresses, so that nobody can fill the disk. *(XI, XIII)*
+
+### 104. Compression and versioned pictures
 
 **Status:** Planned
 
-For each version, CI builds the server program for Linux, macOS, and Windows, tests what it built,
-and publishes it with checksums and a signed proof of its origin. A guide page covers updates, going
-back a version, backups, and restoring them. How servers are hosted stays the operator's concern, so
-there are no templates for particular hosts. *(III, XVIII)*
+Pages, feeds, sitemaps, and text files are sent compressed. What plugins answer is not, as its size
+could give away secrets. Pictures in posts have a version in their address, as style sheets have, so
+browsers keep them. *(VII)*
+
+### 86. Updates and backups of a server
+
+**Status:** Planned
+
+A guide page covers updates, going back a version, backups, and restoring them. It names every part
+of a backup, and that the first start after an update takes longer, as the index is built again.
+Tests go through an update, a way back, and a restore with the programs that CI built (106). How
+servers are hosted stays the operator's concern, so there are no templates for particular hosts.
+*(III, IV, XVIII)*
+
+Before an update, the guide has the operator run `whisper validate` of the new program on the site:
+it reports extensions that the new version does not load, and warns of those that need a version of
+the host interface, or use a part of it, that is going out (AD-184).
+
+The page also gives advice on where a server runs well: the index on a fast local disk, as a network
+drive that fails can end the program; enough open files; a site directory that outlives a container;
+and no automatic certificate on several servers behind one load balancer, where the balancer should
+encrypt instead. It is advice, not a rule about where data may be (AD-174).
+
+### 77. Configuration versioning and migration
+
+**Status:** Planned
+
+Upgrade a site's configuration to a newer version of its format, which `schema` names, with `whisper
+config upgrade` and from the admin client, as a change that the administrator reviews and commits. A
+program reads the format before its own too, and says that an upgrade is due, so that a server can
+be updated first and the file later. *(X, XI)*
+
+### 110. A host interface that lasts
+
+**Status:** Planned
+
+The host interface becomes version 1.0 with the first public launch, and from then on only grows
+(AD-184). What was learned from the preview (106) is put right before that, as mistakes stay for
+long afterwards. A part that is outdated keeps working, and `whisper extension build` tells the
+author what to use in its place. A set of plugins and themes that were built for 1.0 is kept as
+packages, and a test loads and runs them in every later version, as a merge gate. The guide states
+the promise, and what counts as a break. *(IX, XVI)*
 
 ### 87. Trial on a small server
 
@@ -824,6 +1155,73 @@ own, no crash dumps, a system that it can only read but for its own folders, a G
 repository that can only read, a key file rather than the variable, and what to replace after a
 break-in. *(IX, XIII)*
 
+Before the launch, a person also goes through the five checks of the default theme's accessibility
+that no program can do (32).
+
+### 107. Evidence before the launch
+
+**Status:** Planned
+
+What is said about WhisperCMS in public is backed by what others can check.
+
+- **Speed.** A comparison that anybody can repeat, with WordPress and a cache, Ghost, EmDash, and a
+  static site, made after compression (104). The results are published also where WhisperCMS is
+  slower.
+- **Safety.** An audit by somebody from outside, of the check of templates, the sandbox, the web
+  server, the check of commits, and the online area with its sign-in. What is found is fixed before
+  the launch, and the report is published. If it has to be smaller, it covers the sandbox and the
+  check of commits, and it is said in public what was not looked at.
+- **Use.** WhisperCMS is called "not ready for production" until at least three sites that are not
+  ours have run for 60 days without a serious problem.
+
+Targets for the times of the preview (106) are set only once they were measured. *(VII, IX)*
+
+---
+
+## After the first public launch — phones, tablets, and more of the app
+
+### 41. Mobile build and test pipeline
+
+**Status:** Planned
+
+Run the test suites of every crate used by admin clients on Android, iOS, and iPadOS in CI, on
+devices, emulators, or simulators, and merge any coverage of platform-specific code into the
+workspace coverage gate. Until this feature, those crates only build for the mobile targets (02).
+Confirm that coverage can be collected for mobile platform-specific code, or record how the gap is
+closed (R-24). *(XVII, XVIII)*
+
+### 43. Admin client on mobile
+
+**Status:** Planned
+
+Bring the admin client to Android, iOS, and iPadOS with the same local-first workflow, adapting
+layouts to touch and small screens, and with all that the desktop app can do by then. Its interface
+is chosen by trial as in feature 100. Every later admin feature ships on all six platforms. *(XII,
+XVIII)*
+
+The goal is the full preview with our own interpreter, as on desktop systems. Early in this feature,
+a small test version asks Apple and Google whether their stores permit it (R-23). Where one refuses,
+the app leaves the sandbox out, and the exact preview opens in the browser from a preview server
+(48). New extensions are installed on a desktop system at first.
+
+### 49. Environment promotion
+
+**Status:** Planned
+
+Promote changes from preview to staging to production along the environment branches mapped in
+site configuration, with a summary of what each promotion publishes. *(X, XII)*
+
+### 53. Plugins and agents in the admin client
+
+**Status:** Planned
+
+Let extensions contribute settings pages of their own, beyond the form of feature 52, and forms and
+actions to the admin client through declarative UI descriptors that the host renders, using
+translatable strings from the SDK. They can prepare changes to content and configuration, which the
+app checks and shows among the administrator's own changes, with their origin. Nothing of it is kept
+before the administrator commits it (V.5). What a plugin keeps on a server is administered in the
+online area (63). *(V, IX, XII)*
+
 ---
 
 ## Phase 5 — Automation and Agents
@@ -833,17 +1231,19 @@ break-in. *(IX, XIII)*
 **Status:** Planned
 
 Emit time-based system events that extensions can subscribe to outside the request path, on a
-server. Use cases include digests, cleanup, and reindexing. Events run under budgets and are traced.
-This covers what WP-Cron does, without being triggered by visitor requests. With several servers,
-each emits them (AD-174), and the guide tells authors of plugins what that means.
-*(VI, XI)*
+server. Use cases include digests, cleanup, and reindexing. What they set off is an automation (58).
+Events run under budgets and are traced. This covers what WP-Cron does, without being triggered by
+visitor requests. With several servers, each emits them (AD-174), and the guide tells authors of
+plugins what that means. *(VI, XI)*
 
 ### 67. Agent runtime
 
 **Status:** Planned
 
-Host agentic extensions: agents are declared in manifests and run as tasks outside the request
-path, with execution budgets and full traces. Agent output is a change proposal like any other. With
+Host agentic extensions: agents are declared in manifests and run as tasks outside the request path,
+with execution budgets and full traces. They run in the admin client first, where they prepare
+changes that the administrator reviews and commits (53). On a server they come second, and change
+only operational data that an approved automation names (58), for example to sort out spam. With
 several servers, which of them run agents is the operator's to arrange (AD-174). *(V, VI)*
 
 ### 68. Model gateway
@@ -858,27 +1258,13 @@ acceptance suite that runs with all model access disabled. *(V, VI)*
 
 **Status:** Planned
 
-Show agent change proposals that need a human in the admin client with the agent's trace: trigger,
-model interactions, reasoning, and diff. *(V)*
+Show what agents prepared in the admin client, with the agent's trace: trigger, model interactions,
+reasoning, tokens used, and diff. Show in the online area what agents did with operational data.
+*(V)*
 
 ---
 
 ## Phase 6 — Ecosystem and Operations
-
-### 70. WordPress import: content
-
-**Status:** Planned
-
-Import a WordPress export (WXR) into Markdown content in Git: posts, pages, custom post types,
-taxonomies, authors, media references, and redirects from old permalinks. It is the migration path
-for existing WordPress sites.
-
-### 71. WordPress import: menus and comments
-
-**Status:** Planned
-
-Import menus into site configuration and comments into the comment system, keeping commenters'
-personal data in the operational store.
 
 ### 72. Content export
 
@@ -916,13 +1302,6 @@ backup status, quarantined extensions, refused commits, pending configuration sw
 overruns. Results are available in the admin client and through `whisper health` (85). This is the
 equivalent of WordPress Site Health.
 
-### 77. Configuration versioning and migration
-
-**Status:** Planned
-
-Version the site configuration schema, and upgrade a site's configuration to a newer schema with
-`whisper config upgrade` and from the admin client, as a reviewable commit. *(X, XI)*
-
 ### 78. Updates
 
 **Status:** Planned
@@ -930,6 +1309,9 @@ Version the site configuration schema, and upgrade a site's configuration to a n
 Detect and apply updates to extensions (and notify about core releases) from the admin client. An
 update's publisher signature is verified, it shows its capability and configuration changes, it is
 applied only after confirmation and a commit, and it can be rolled back through Git.
+
+A version is offered only once it is 48 hours old, so that a hijacked one may be noticed first. An
+administrator can change that time, and can take an urgent repair at once.
 
 ### 79. Extension marketplace
 
@@ -971,25 +1353,27 @@ Cross-site orchestration is out of scope.
 | HTTP API for plugins (`wp_remote_*`) | 28 |
 | Plugin data (options, custom tables) | 29, 60 |
 | Plugin and theme integrity | 20, 78 (signed packages) |
-| Settings API, plugin options | 29, 53 |
-| Plugin admin pages | 53 |
+| Settings API, plugin options | 29, 52, 53 |
+| Plugin admin pages | 52 and 53 for settings, 63 for the data that a plugin keeps on the server |
 | Media library | 37, 51 (storage and delivery by media-provider plugins) |
 | Search | 30 |
 | RSS/Atom feeds, sitemaps, robots.txt | 31, 38 |
 | Drafts, scheduled posts, private posts | 11 |
-| Pending review, editorial workflow | Git branches and promotion (49), with roles from 05 |
+| Pending review, editorial workflow | Git branches and promotion (49), with roles from 05 and 95 |
 | Password-protected posts | **Not provided in core.** Extension, using 27 (visitor identity is out of core scope) |
 | Revisions | 50 |
 | Preview | 48 |
 | Users and roles (admin) | 05, 56 |
-| General, reading, discussion, and permalink settings | 55, 62 |
+| General, reading, and permalink settings | 55 |
+| Discussion settings | Settings of the comments plugin (62) |
+| Author names, descriptions, and pictures | 98 |
 | Admin languages, right-to-left layouts | 44 |
 | Accessibility | 32, 42 (WCAG 2.2 AA) |
-| Comments and moderation | 61, 62, 63 |
+| Comments and moderation | Extension provided by WhisperCMS (62), using 60, 61, 63 |
 | Privacy export and erase | 64 |
 | WP-Cron | 66 |
 | WP-CLI | The `whisper` command line (01), extended by each feature |
-| Import and export | 70–73 |
+| Import and export | 70–73, 111, 112 |
 | REST API (read) | 74 |
 | oEmbed | 75 |
 | Site Health | 76 |
@@ -998,30 +1382,29 @@ Cross-site orchestration is out of scope.
 | Plugin and theme directory | 79 |
 | Multisite (isolated sites) | 80 |
 | Scale-out, high availability | The operator's concern, with tools of their choice; 65 is the guide |
-| AI features (via plugins) | 67–69 |
-| SEO plugins | Extension, using 26, 29, 38 |
-| Contact forms | Extension, using 61, 27, 60 |
+| AI features (via plugins) | 67–69; AI tools from outside work through Git (105) |
+| SEO plugins | Extension provided by WhisperCMS for descriptions and link previews (108); more by others, using 26, 29, 38 |
+| Contact forms | Extension provided by WhisperCMS (109), using 60, 61, 63 |
 | Email (`wp_mail`) | Extension, using 28, 66 |
-| E-commerce, membership | Extension, using 61 (out of core scope) |
+| E-commerce, membership | Extension, using 60, 61, 103 (out of core scope) |
 | Multilingual plugins | Extension, using 13, 29 (core is locale-neutral) |
 | Image resizing, thumbnails | Extension (media provider), using 37 |
 | Analytics | External integration (out of core scope) |
 | Page builders, visual block editor | Extension admin UI, using 36, 53 (live editors are out of core scope) |
-| REST API writes, XML-RPC, application passwords | **Not provided.** Administration is local-first through Git (XII) |
+| REST API writes, XML-RPC, application passwords | **Not provided.** Administration is local-first through Git (XII); other programs publish through Git too (105) |
+| Plugins that create posts by themselves | **Not on a server.** In the admin client (53), by a program outside (105), or as pages of the plugin's own data (103) |
 | Visitor registration and login | **Not provided in core.** An extension can integrate an identity provider |
 | Installing plugins at runtime, uploading PHP | **Not provided.** Extensions load only at startup, from Git (IX, XI) |
-| Pingbacks and trackbacks | **Not provided in core.** Possible as an extension, using 61 |
+| Pingbacks and trackbacks | **Not provided in core.** Possible as an extension, using 27, 60 |
 | Network admin (cross-site management) | **Not provided.** Out of core scope |
 
 ## Open decisions to resolve during specification
 
-This point is still open. Resolve it with `/speckit-clarify` in the first spec that touches it.
-
-- **Whether agent tasks may also run in admin clients (67).**
+No point is open. How the admin client is shown is decided by trial (100, 43).
 
 Earlier open points are decided and recorded in the constitution and in arc42 section 09: servers
-hold the operational store and exchange change proposals with admin clients through a review branch
-(57, 59); how a site runs on several servers is the operator's concern (65); visitor personal data
-stays out of Git (61–64); media is handled by media-provider extensions (37, 51); content changes
-are applied live while configuration changes use a blue-green swap (39, 40); and servers verify
-commit signers before serving (08).
+hold the operational store and never write to Git (57, 58); agents run in admin clients first (67);
+how a site runs on several servers is the operator's concern (65); what visitors send stays out of
+Git (60–64); media is handled by media-provider extensions (37, 51); content changes are applied
+live while configuration changes use a blue-green swap (39, 40); and servers verify commit signers
+before serving (08).

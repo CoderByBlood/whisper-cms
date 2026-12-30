@@ -45,7 +45,7 @@ partition "4. Console startup" {
   :Build or update the local content index;
   :Display the admin dashboard
   (core, themes, plugins, configuration,
-  change proposals waiting for review);
+  changes that extensions prepared);
 }
 stop
 

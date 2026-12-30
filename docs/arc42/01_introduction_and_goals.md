@@ -17,12 +17,28 @@ WhisperCMS exists to address these challenges head-on:
 ## Audience & Scope
 WhisperCMS is designed for individuals and organizations who currently rely on WordPress but want a safer and faster option. It is operated by technically oriented people — developers or teams comfortable managing hosting, extensions, and deployment — while authoring and everyday administration stay clear and predictable for non-technical users. It is not a turnkey builder like Weebly or Squarespace; it is a content engine for those who need control, extensibility, and long-term resilience.
 
+The first public launch is aimed at agencies and organizations that want to leave WordPress with sites made mostly of content. Technical teams that work with Git already are the first testers, with a preview version before the admin client exists (feature 106), not the main audience.
+
+It is not yet for shops, paid memberships and newsletters, or editing one text together at the same time. Plugins may cover some of it later.
+
 ## Value Proposition & Mission
 The current CMS landscape forces a tradeoff:
 - WordPress offers reach and flexibility, but safety suffers.
 - Headless frameworks offer control and modern tech stacks, but they bypass entire classes of safety and performance concerns.
 
-WhisperCMS exists to bridge those gaps with a clear mission: **To be the safest and fastest CMS, full stop.**  It provides the workflows users expect while refusing the compromises that have plagued past systems. For site owners, this means fewer updates driven by security crises, faster sites under real-world traffic, and tools that stay stable over time.
+WhisperCMS exists to bridge those gaps:
+
+> **Nobody can change your site over the internet.** Every change is a signed commit, and your server checks who made it and whether they may. Plugins run locked in, with only the rights you gave them.
+
+This holds as long as the keys of those who may sign, and the server's own machine, are in safe hands.
+
+It provides the workflows users expect while refusing the compromises that have plagued past systems. For site owners, this means fewer updates driven by security crises, faster sites under real-world traffic, and tools that stay stable over time.
+
+### Mission and Public Claims
+To be the safest and fastest CMS is the mission of the project, by which it decides (constitution, Mission). It is a goal, not a claim. In public, WhisperCMS says only what others can check:
+- What is said of safety names a property of the architecture, and what it assumes.
+- Nothing is compared with other systems without a published measurement that others can repeat (feature 107).
+- Nothing is promised about AI agents with restricted rights before features 95 and 105 are built. Until then, commits are checked by path only.
 
 ## Content Philosophy
 WhisperCMS is built on the belief that content should outlive technology choices. This means:

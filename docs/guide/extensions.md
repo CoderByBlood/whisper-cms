@@ -1995,7 +1995,7 @@ Three things to know first:
 - **A message can come twice.** Services send again when they get no answer in time, and some send twice by themselves. A handler must do no harm
   then. Many services give each message an identifier, such as `webhook-id`, which can be passed on.
 - **Nothing can be stored yet.** A handler remembers nothing after it has answered. It can write to the log, and
-  [tell other plugins](#events-of-plugins) what it was told. A later version of WhisperCMS lets plugins propose changes to content.
+  [tell other plugins](#events-of-plugins) what it was told. A later version of WhisperCMS gives plugins a place for data of their own.
 
 ### A plugin with endpoints
 

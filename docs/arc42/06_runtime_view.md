@@ -8,7 +8,7 @@ Each runtime flow is statically defined to prevent untrusted code from influenci
 Runtime behavior falls into five categories:
 1. **Server Startup Flow** – initialization and registration of core components.
 2. **Server Content Delivery Flow** – user-facing request handling and theme rendering.
-3. **Admin Client Flow** – authoring, configuration, extension management, change-proposal review, and publishing, on desktop and mobile. Planned (features 41 to 59).
+3. **Admin Client Flow** – authoring, configuration, extension management, and publishing, on desktop and later on mobile. Planned (features 41 to 56).
 4. **Agent Task Flow** – agent work run by the agent runtime, outside the request/response cycle. Planned (features 67 and 68).
 5. **Extension Development Flow** – building and testing a plugin on an author's computer, outside any site or server.
 
@@ -164,7 +164,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
    - The host resolves the address, in a fixed order: the health address, media, the theme's assets, the sitemap, `robots.txt`, and `/favicon.ico` (AD-153), what the content index has, redirects included, the addresses of the theme's own, and *not found* (AD-091). What it finds is a page kind, such as a post or an archive.
    - The page kind chooses the route of the active theme, which its manifest lists; `fallback` answers every kind without a route of its own.
    - Everything below `/_whisper/` is decided before: it is the server's own, an endpoint of a Plugin, or not found, and no theme learns of it (AD-105).
-   - A Theme handling a form submission, which comes with a later feature, validates the visitor input and may turn it into a change proposal; it never writes directly. Visitor personal data in the submission goes only to the operational store.
+   - A Theme handling a form submission, which comes with a later feature, validates the visitor input and hands it to a plugin. What is kept of it goes only to the operational store.
 
 3. **Event Dispatch (Request Stage)**
    - Event Bus emits typed request events.
@@ -183,7 +183,6 @@ Which of the four ways a site is served follows from the settings, and a way tha
    - An address that ends in the word for feeds, `/feed/` unless the site says otherwise, names the feed of the page before it (6.12).
    - Server queries the content index for relevant content, metadata, and taxonomies.
    - Content events are dispatched to the plugins.
-   - Where content refers to visitor data by pseudonymous identifier (for example an approved comment), display data is joined from the operational store.
 
 5. **Rendering**
    - The item's safe HTML is read from the index, where a rebuild put it, once the moment from which it is right has come (AD-123). Before that, or for a moment given in a command, the item's body becomes safe HTML at that moment (AD-060, AD-061): the body is read from the index; its Markdown becomes HTML; limits are checked, each link to a content file is replaced by the item's address or, when visitors do not see the item, by its text alone, and headings get their anchors; the sanitizer comes last. The result is the same for the same commit, item, and moment. `whisper content render` runs this step today. A server keeps the result in memory with the interval in which it is valid, and reuses it for every moment inside (AD-066).
@@ -259,11 +258,9 @@ Which of the four ways a site is served follows from the settings, and a way tha
    - Each action updates local Git repo and triggers configuration parsing. Unlike a server, the admin client may reload its local preview sandbox to reflect the change.
    - Marketplace search integrates remote extension metadata if enabled.
 
-6. **Proposal Review**
-   - The admin client pulls the review branch, to which servers push the change proposals that policy holds for human approval, without visitor personal data.
-   - Pending change proposals — from agents, themes handling visitor submissions, plugins, or other sources — are listed with their author, reasoning, and diff; agent change proposals include the agent task trace.
-   - The administrator approves or rejects each one by committing the decision to the review branch and pushing it.
-   - The server pulls the decisions, applies approved change proposals as Git commits, and records every decision in its operational store's audit log.
+6. **Prepared Changes**
+   - What extensions and agents prepared is listed among the administrator's own changes, with its origin and diff, and for an agent with its trace.
+   - The administrator keeps, changes, or drops each one. What is kept goes into a commit that the administrator signs.
 
 7. **Publishing Flow**
    - Git pull → merge → commit → push.
@@ -271,7 +268,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
    - Ensures all state changes are traceable and reversible.
 
 **Key Properties:**
-- No central API dependency — all actions local-first; change-proposal review travels through Git.
+- No central API dependency — all actions local-first. The data that plugins keep on a server is administered there, in the online area (AD-180).
 - Git ensures versioned configuration and reproducibility.
 - The UI reaches the backend only through the UI-to-backend bridge.
 - The UI is isolated from the backend and has no direct access to the filesystem or Git.
@@ -292,7 +289,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 2. The Event Bus rules determine the subscribed handlers and their order from the registrations made at startup: one after another, those that `site.plugin_order` names first and in its order, then the others in the order of their names (AD-101).
 3. The extension host invokes each handler in its sandbox with bounded memory and execution time: `whispercms_event(event, length)`, within its share of the budget (AD-081).
 4. The handler reads the event data with `read`, as canonical JSON (AD-082), and may call the host interfaces its capabilities and its phase allow.
-5. A Plugin handler makes response proposals with `propose`, and tells other plugins what happened with `emit`; a Theme handler issues render and write commands. Either may submit change proposals, which the core decides through the policy engine (see 6.6, step 6).
+5. A Plugin handler makes response proposals with `propose`, and tells other plugins what happened with `emit`; a Theme handler issues render and write commands. With feature 60, a plugin also reads and writes data of its own ([5.5](05_building_block_view.md#changes-by-extensions)).
 6. The host validates each proposal when it is made, and what a Theme handler returns. Calls outside the granted capabilities are denied and logged.
 7. The core waits for the handlers of that stage to complete, or to exhaust their budget, before proceeding to the next stage.
 8. Before it proceeds, it sends the events that the plugins of this stage emitted: `whispercms_event` with the number 7, and as data only the values that the listener's manifest names (AD-102, AD-103). Their handlers cannot emit.
@@ -333,27 +330,18 @@ Which of the four ways a site is served follows from the settings, and a way tha
    - The gateway checks the agent's model capability and policy, applies usage limits, and attaches credentials that the extension never sees.
    - Model output is returned to the agent as untrusted data.
 
-5. **Propose**
-   - The agent submits change proposals; it has no other way to change anything.
-   - The core validates each change proposal against schema and policy and records it, with its author and reasoning, in the operational store.
+5. **Act**
+   - In an admin client, the agent prepares changes to content and configuration. The core validates them against schema and policy, and the administrator reviews them with the trace, and commits what is to stay (see 6.4).
+   - On a server, the agent changes only operational data of its extension, and by itself only what an approved automation names.
 
-6. **Decide**
-   - The policy engine decides each valid change proposal: apply automatically, require human approval, or reject. Approval policies are declarative, versioned in Git, and created only by humans.
-   - A change proposal that no policy covers requires human approval. The server pushes it, without visitor personal data, to the review branch, where an administrator approves or rejects it from an admin client (see 6.4).
-   - Every decision is recorded with the policy or person that made it.
+6. **Serve**
+   - What was committed is ingested into the content index like any other content.
 
-7. **Apply and Record**
-   - Approved changes are committed to Git under the extension identity.
-   - These commits follow the same branch and promotion rules as any other change.
-
-8. **Serve**
-   - Once the committed changes are ingested into the content index, they are available to the request path like any other content.
-
-9. **Trace**
-   - The trigger, model interactions, change proposals submitted, and outcome are recorded.
+7. **Trace**
+   - The trigger, model interactions, changes made or prepared, and outcome are recorded.
 
 **Failure Handling:**
-- If the model is unavailable, a budget is exhausted, or a change proposal fails validation, the task ends and the failure is logged. Rejected change proposals are never applied.
+- If the model is unavailable, a budget is exhausted, or a change fails validation, the task ends and the failure is logged. Nothing of a refused change is kept.
 - A failed or slow agent task has no effect on content delivery.
 
 **Key Properties:**
@@ -377,7 +365,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 | ----- | --------------------- |
 | **Ingress** | Ingress controller validates request safety (allowance, host, headers, sizes, CORS, method); nothing else can make a request that the web server answers (AD-068). |
 | **Transport** | TLS for every connection from another machine, unless the settings say that a named proxy encrypts; then only that proxy is answered (AD-070). |
-| **Core Execution** | Policy engine evaluates authorization policies before sensitive actions and decides every change proposal; uncovered change proposals require human approval. Unknown and disabled identities, and actions outside an identity kind's allowed set, are denied before the engine is asked. Each decision names the identity, the action, the deciding rule, and the policy fingerprint. |
+| **Core Execution** | Policy engine evaluates authorization policies before sensitive actions. What an extension does by itself needs an approved automation (feature 58). Unknown and disabled identities, and actions outside an identity kind's allowed set, are denied before the engine is asked. Each decision names the identity, the action, the deciding rule, and the policy fingerprint. |
 | **Extension Host** | Package signatures verified on install and every load; WebAssembly sandbox enforces isolation; capability-based access to host interfaces. |
 | **Model Access** | Model gateway is the only route from an agent to a model; denied on the request path; subject to capability, policy, and usage limits. |
 | **Persistence** | Git cryptographically secures commits; a server serves a commit only after verifying its signature and that its signer is authorized for the paths it changes, so direct pushes cannot bypass roles. Pulls only fast-forward, so a rewritten remote history is refused rather than adopted, and every object is checked against its id before it is trusted. Repository operations read no user or system Git configuration and run no hooks, filters, or programs a repository configures. Visitor personal data stays out of Git. |
@@ -531,10 +519,10 @@ The `whisper secret` commands find the instance and load its configuration as `w
 
 - **Startup Flow:** Deterministic initialization, signer and signature verification, and safe registration; content updates re-ingested, configuration updates applied by a blue-green swap within the process.
 - **Delivery Flow:** Event-driven request handling and templated response generation, with no model interaction.
-- **Admin Client Flow:** Local-first authoring, configuration, extension management, and change-proposal review through the review branch on desktop and mobile.
+- **Admin Client Flow:** Local-first authoring, configuration, and extension management, on desktop and later on mobile.
 - **Extension Flow:** Typed, sandboxed event execution with bounded cost.
 - **Service Call Flow:** Calls of plugins to other services, after the handlers that ask for them, bounded in time, number, and memory.
-- **Agent Task Flow:** Agent work and model interaction, outside the request/response cycle, with change proposals decided by policy.
+- **Agent Task Flow:** Agent work and model interaction, outside the request/response cycle.
 - **Extension Development Flow:** Plugins built with a generated manifest, and tested through the server's own checks and sandbox.
 
 **Result:**
