@@ -12,6 +12,8 @@ Branch: `089-page-feed-repairs`
 - [x] implement — 2026-12-30: all 58 tasks; further gaps found on the way are closed within FR-001 to FR-009
 - [x] gates verified — 2026-12-30: toolchain, fmt, clippy, tests, doctests, coverage (100 %), mobile-android, mobile-ios, dependency-graph, allowlist, source-rules, deny, audit, and accessibility passed locally, miri has nothing to check, and the 22 timing tests of quickstart.md 6 passed in a release build. The required CI checks run every merge gate on every platform before the merge; SC-006 is for the pull request to show
 
+**SC-006 was not met as written**: in five runs of CI, categories and tags added 11.7 to 16.9 % to building the index (goal 16 %, limit 20 %); feeds stayed within their goal. The user saw the numbers and decided to merge (2026-12-30, research.md R15).
+
 Changes to tests that existed before, each with its reason:
 
 - `adapter-templates`, `language.rs`: `<svg><![CDATA[ a ]]>{{ x }}</svg>` was accepted and is now refused, as CDATA in a drawing is read in two ways (contracts/templates.md, FR-005).

@@ -231,3 +231,15 @@ The 89 pages of the default theme are the same, byte for byte.
 **The pages of before** (T056, SC-003): the 89 pages of the default theme are the same, byte for byte. Of the 133 templates of the default theme, the examples, and the guide, each gives the same rewritten template. Of the known cases of T008, 9 are still accepted, and Chromium runs none of their values (5 ran before); the others are refused with a message.
 
 What this lets expect of CI, if the parts have the same shares there: the runs that failed needed 51.5 and 58 ms and 20.2 %, and would need about 44 and 49 ms and 13.5 %. Those were the slowest runs. What an ordinary run needs is not known yet (R13), so whether five in a row stay within 40 ms (SC-006) only the pull request shows.
+
+**In CI** (SC-006), the first five runs of the pull request that showed their times, on 2026-12-30:
+
+| Commit | A feed that a plugin adds to (goal 40 ms, limit 50 ms) | Categories and tags add (goal 16 %, limit 20 %) |
+| --- | --- | --- |
+| `7e7fec2b` | 35.3 ms | 11.7 % |
+| `01e5257b` | 33.1 ms | 15.2 % |
+| `f46cb977` | 32.5 ms | 15.1 % |
+| `7af7f20c` | 28.9 ms | 11.9 % |
+| `dcff69a1` | 26.7 ms | 16.9 % |
+
+**What came of it**: Both limits held in all five. The goal for categories and tags was missed once, by 0.9 points, so SC-006 is not met as written. The code that builds the index was the same in all five. The user got these numbers and decided on 2026-12-30 to merge all the same. Times are to be checked on a reference machine from now on, not on those of CI (constitution, *Types of tests*).
