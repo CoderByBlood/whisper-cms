@@ -667,8 +667,9 @@ writes files only; the owner checks, commits, and signs them.
   by that number, nothing is there twice, and files that the owner has changed since are not
   overwritten.
 - Scheduled posts keep their dates, with the right time zone.
-- E-mail addresses are never taken over. Private and password-protected posts are left out unless
-  the owner asks for them, as everybody with access to the repository could read them.
+- E-mail addresses are never written into the site's files. Private and password-protected posts are
+  left out unless the owner asks for them, as everybody with access to the repository could read
+  them.
 
 The export is untrusted input. Comments follow with feature 71. *(IX, X)*
 
@@ -697,7 +698,7 @@ signed content goes live. *(X)*
 
 Provide a plugin of WhisperCMS's own that gives each page a description, and what social networks
 show for a link: title, text, and picture. An author can keep a page out of search engines and the
-sitemap. It grows out of the example in the tests of the SDK, is offered as the default theme is,
+sitemap. It grows out of the example in the tests of the SDK, is signed and offered by the project,
 and no site gets it unasked. *(VII, IX)*
 
 ### 112. WordPress import: custom fields and search details
@@ -769,9 +770,9 @@ process that was taken over; that a server cannot write to the repository (V.2),
 
 Choosing, making, and changing the key happen under the same lock as writing the store, and after a
 crash the pending key is tried too. A key file that belongs to `root` and that its group may only
-read is accepted, as Kubernetes provides it; one that everybody can read is refused, also on
-Windows, where WhisperCMS makes it readable by its owner only (TD-39). A key in the site directory
-gives a warning. *(III, IV, IX, XVIII)*
+read is accepted, as Kubernetes provides it; one that everybody can read is refused. On Windows,
+WhisperCMS makes the key file readable by its owner only, and warns if others can read it (TD-39). A
+key in the site directory gives a warning. *(III, IV, IX, XVIII)*
 
 ### 100. Choosing the interface of the admin client
 
@@ -839,7 +840,8 @@ including moving to and restoring from trash.
 
 Create and edit posts, pages, and custom types. Front matter forms are generated from content type
 schemas, alongside Markdown editing with a rendered preview, taxonomy pickers, a media reference
-field, and local autosave.
+field, and local autosave. The policy gets actions for each content type, so that an editor can be
+let to change recipes but not pages (TD-27).
 
 ### 48. Local preview
 
@@ -848,8 +850,8 @@ field, and local autosave.
 Preview the site with unpublished changes from the admin client, running the site's theme and
 plugins in the extension sandbox. The preview is strictly separate from the administration: nothing
 that a theme or a plugin puts on a page can reach the functions of the app. Without the sandbox, the
-app shows the text in the default theme, and the exact preview comes from a server that serves a
-preview branch. *(IX, XII, XVIII)*
+app shows the text on the built-in pages (AD-096), and the exact preview comes from a server that
+serves a preview branch. *(IX, XII, XVIII)*
 
 ### 50. Revisions and history
 
@@ -863,9 +865,10 @@ diff and audit.
 
 **Status:** Planned
 
-Upload and import media through the site's media provider from the admin client, and later from the
-photo libraries of phones (43). The app provides a browsable media library that the editor's media
-field uses, alt text and caption metadata, and reports of unused media.
+Add media to the site's `media/` folder from the admin client or, where a media-provider plugin
+offers it, to its service, and later from the photo libraries of phones (43). The app provides a
+browsable media library that the editor's media field uses, alt text and caption metadata, and
+reports of unused media.
 
 ### 102. Packages without code
 
@@ -908,8 +911,7 @@ committed.
 **Status:** Planned
 
 Manage admin identities and role assignments from the admin client, and view commit attribution per
-user. Admins who work in the online area (63) add the public half of their passkey here. This is the
-equivalent of WordPress Users for administrative roles. Visitor accounts are out of core scope.
+user. This is the equivalent of WordPress Users for administrative roles. Visitor accounts are out of core scope.
 *(IX)*
 
 ---
@@ -953,7 +955,8 @@ Give each plugin a place in the operational store for what is not content, such 
 entries, subscriber lists, and counters. A plugin reads and writes its own data directly, with a
 capability that an administrator granted, within limits on size and number, and never sees that of
 another (V.3). An entry can say which person it belongs to, so that it is found when that person
-asks for it (64). None of it ever enters Git.
+asks for it (64). None of it ever enters Git. Until automations can be approved (58), a plugin
+changes its data only while it answers a request, never by itself (V.4).
 
 What a plugin keeps carries a version of its own. While a swap (40) runs, the old and the new
 version of a plugin work on the same data, so both must be able to read it. If an update of a plugin
@@ -1008,7 +1011,8 @@ moderating comments, also from a phone. It is off by default, is reached only un
 its own and encrypted, and can show the settings of a plugin but not change them (XII.5, AD-180).
 
 - The core signs people in with passkeys, whose public half is in the policy, and checks each action
-  against the policy. No password is stored.
+  against the policy. Admins add that half in the user management of the admin client (56). No
+  password is stored.
 - It looks as its **management theme** says, which is not the site's theme. WhisperCMS provides one,
   and a child theme can adapt it. Plugins bring their screens in a plain form, so they work in any.
 - What people do there is in the audit log.
@@ -1020,7 +1024,7 @@ its own and encrypted, and can show the settings of a plugin but not change them
 
 **Status:** Planned
 
-Provide a comments plugin of WhisperCMS's own, outside the core and offered as the default theme is:
+Provide a comments plugin of WhisperCMS's own, outside the core, signed and offered by the project:
 no site gets it unasked. It does what WordPress does: threaded comments, holding them for approval,
 spam, trash, notifications, and settings for the site and for single posts. People moderate in the
 online area (63). It uses only what every plugin can use, and so shows whether that is enough. A
@@ -1058,8 +1062,9 @@ erased. This is the equivalent of WordPress's privacy export and erase tools. *(
 A guide page for operators who run one site on several servers, and no code for it: scaling out is
 their concern (AD-174). It says what WhisperCMS does and does not do: each server builds its own index
 from Git; which data belongs to the site and which to one server; that nothing is forwarded or
-replicated; and that each server emits its own events and runs its own agents. It also tells authors
-of plugins how to deal with an event that comes on more than one server. A test shows that servers on
+replicated; and that each server emits its own events. It also tells authors of plugins how to deal
+with an event that comes on more than one server. Scheduled events (66) and agents (67) add their
+part to the page when they are built. A test shows that servers on
 one commit give the same answers. *(IV, XI)*
 
 ---
@@ -1086,7 +1091,7 @@ one, and why they differ, for people and as JSON, with an exit status for script
 trusted proxy that does not say who the visitor is, as visitors are then not limited, and warns of a
 server that runs as root, and of a protection key that comes from the environment variable or lies
 in the site directory. The health address stays as it is: a commit that is refused is no reason to
-restart a server that works. Feature 76 adds further checks and the admin client.
+restart a server that works. Feature 76 adds further checks.
 
 It also lists addresses that visitors asked for and that were not found, the most frequent first, so
 that missing redirects (15) can be added, above all after a move from WordPress. Only the address
@@ -1112,8 +1117,7 @@ servers are hosted stays the operator's concern, so there are no templates for p
 *(III, IV, XVIII)*
 
 Before an update, the guide has the operator run `whisper validate` of the new program on the site:
-it reports extensions that the new version does not load, and warns of those that need a version of
-the host interface, or use a part of it, that is going out (AD-184).
+it reports extensions that the new version does not load (AD-184).
 
 The page also gives advice on where a server runs well: the index on a fast local disk, as a network
 drive that fails can end the program; enough open files; a site directory that outlives a container;
@@ -1136,7 +1140,8 @@ be updated first and the file later. *(X, XI)*
 The host interface becomes version 1.0 with the first public launch, and from then on only grows
 (AD-184). What was learned from the preview (106) is put right before that, as mistakes stay for
 long afterwards. A part that is outdated keeps working, and `whisper extension build` tells the
-author what to use in its place. A set of plugins and themes that were built for 1.0 is kept as
+author what to use in its place. `whisper validate` warns of extensions that need a version of the
+interface, or use a part of it, that is going out. A set of plugins and themes that were built for 1.0 is kept as
 packages, and a test loads and runs them in every later version, as a merge gate. The guide states
 the promise, and what counts as a break. *(IX, XVI)*
 
@@ -1289,8 +1294,8 @@ is the equivalent of the read side of the WordPress REST API. It has no write en
 
 **Status:** Planned
 
-Resolve external embeds (oEmbed providers such as video and social posts) through an extension
-outside the request path, and store the results as committed artefacts. Pages never fetch
+Resolve external embeds (oEmbed providers such as video and social posts) through an extension in
+the admin client (53), whose results the administrator commits with the content. Pages never fetch
 remote embed data while serving a request. *(VI)*
 
 ### 76. Site health and diagnostics
@@ -1299,7 +1304,8 @@ remote embed data while serving a request. *(VI)*
 
 Show health checks for configuration, repository integrity, index freshness, operational-store
 backup status, quarantined extensions, refused commits, pending configuration swaps, and budget
-overruns. Results are available in the admin client and through `whisper health` (85). This is the
+overruns. `whisper health` (85) shows the state of a server on its machine; the admin client shows
+what can be checked in the repository, as it reaches servers only through Git (XII.1). This is the
 equivalent of WordPress Site Health.
 
 ### 78. Updates
@@ -1377,7 +1383,7 @@ Cross-site orchestration is out of scope.
 | REST API (read) | 74 |
 | oEmbed | 75 |
 | Site Health | 76 |
-| Plugin and theme updates | 77, 78 |
+| Plugin and theme updates | 52, 78 |
 | Automatic background updates | **Not provided.** Every update is reviewed and confirmed (XII) |
 | Plugin and theme directory | 79 |
 | Multisite (isolated sites) | 80 |

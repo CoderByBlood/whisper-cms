@@ -82,8 +82,8 @@ when a change could affect speed on a platform that CI does not time.
   and every iOS target pinned in `rust-toolchain.toml`; other pinned targets, such as `wasm32-unknown-unknown`, are not mobile platforms. Libraries are not linked, so no Android or Apple SDK is needed and both
   run on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
-  `adapter-secrets` builds for Android, but has no platform key source there until feature 41
-  (TD-16).
+  `adapter-secrets` builds for Android, but has no platform key source there; feature 88 makes a
+  key file the way on every system (TD-16).
 - `tests` needs the programs `git` and `ssh-keygen` (OpenSSH 8.1 or later), with which publishers sign extension
   packages; macOS, Windows, and most Linux distributions have both.
 - `tests`, `timing`, and `cargo xtask mutants` first run `npm ci` in `crates/whisper/tests/fixtures/sdk/assemblyscript/`, which installs the

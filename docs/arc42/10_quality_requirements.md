@@ -53,7 +53,7 @@ Quality
 |  | Keep model interaction out of the request/response cycle. | 0 model requests from the core and from handlers of page requests; 100 % of such attempts denied. | Invariant tests + audit of model gateway traces. |
 |  | Contain agent actions. | 100 % of agent-originated changes to content or configuration are committed by an administrator; on a server, agents change only operational data that an approved automation names. | Integration tests + Git history and audit-log review. |
 |  | Run only approved automations. | 0 automations run that are not declared and approved; a server has no way to write to Git. | Policy-engine tests + a test that a server's repository port has no push. |
-|  | Keep visitor personal data out of Git. | 0 items of visitor personal data in Git; erasure completes without rewriting history. | Check that rejects visitor personal data in committed content + erasure tests. |
+|  | Keep visitor personal data out of Git. | 0 items of what visitors send, and of visitor personal data, in Git; erasure is complete in the store and names how long backups keep the data. | Check that rejects visitor personal data in committed content + erasure tests. |
 |  | Keep derived data recoverable. | A `rebuild-index` from Git matches the incrementally maintained content index. | CI equivalence test. |
 |  | Protect irreplaceable operational data. | Operational store backed up; every restore procedure tested. | Scheduled restore tests. |
 |  | Preserve memory safety. | 0 `unsafe` outside allowlisted crates; every allowlisted use documented and Miri-tested. | Workspace lints + `unsafe` allowlist check + Miri in CI. |
@@ -75,7 +75,7 @@ Quality
 |  | Make agent work traceable. | 100 % of agent tasks record trigger, model interactions, changes, and outcome. | Integration tests on agent traces. |
 
 ## 10.4 Quality Scenarios
-Scenarios about agents, models, automations, and updates while a server runs are for planned parts ([5.1](05_building_block_view.md#planned-parts)), and are met with their features.
+Scenarios about the admin client, agents, models, automations, and what visitors send are for planned parts ([5.1](05_building_block_view.md#planned-parts)), and are met with their features.
 
 ### 10.4.1 Safety Scenarios
 | ID | Scenario | Response / Mechanism |
@@ -209,7 +209,7 @@ Scenarios about agents, models, automations, and updates while a server runs are
 **Summary:**  
 WhisperCMS defines measurable quality attributes that reinforce its architectural principles.
 
-- **Safety:** safe Rust, sandboxing, extensions that only propose with policy deciding and failing closed, signed packages and signer-verified commits, visitor personal data outside Git, deterministic startup, verifiable state.  
+- **Safety:** safe Rust, sandboxing, extensions that change only their own operational data, and only as approved, with a policy that fails closed, signed packages and signer-verified commits, what visitors send outside Git, deterministic startup, verifiable state.  
 - **Performance:** async, zero-cost abstractions, a model-free request path, and minimal latency.  
 - **UX:** predictable, local-first, accessible, and localizable workflows with transparent errors.  
 - **DX:** explicit APIs, strong typing, contract tests with complete coverage, and traceable changes.

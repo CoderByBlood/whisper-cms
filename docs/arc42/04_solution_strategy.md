@@ -63,7 +63,7 @@ WhisperCMS uses a deliberate subset of Rust so that the language's guarantees ho
 ## Git: Distributed Version Control
 WhisperCMS uses Git as its canonical source of truth for all configuration, content, and versioned state. Every site instance is backed by a dedicated Git repository that serves as the synchronization and audit boundary between administrators, extensions, and runtime components. Within this context, Git provides immutable version history, branch-based isolation (e.g., main for production, staging for pre-production review, preview for draft changes), and a uniform transport for configuration changes.
 
-The system leverages Git not merely as a developer tool but as a distributed content ledger: each commit represents a deterministic snapshot of the system’s state, ensuring traceability, reversibility, and verifiability across environments. Git therefore defines the outer boundary of the system’s persistence domain—no data mutation is considered durable until it is persisted to and verifiably recorded in the corresponding Git branch.
+The system leverages Git not merely as a developer tool but as a distributed content ledger: each commit represents a deterministic snapshot of the system’s state, ensuring traceability, reversibility, and verifiability across environments. Git therefore defines the outer boundary of the system’s persistence domain—no change to content, configuration, or extension state is considered durable until it is persisted to and verifiably recorded in the corresponding Git branch.
 
 ## Embedded Data Stores: Local Performant Persistence
 Alongside Git, WhisperCMS keeps embedded data stores — never a separately operated database service. Every store is classified as exactly one of:

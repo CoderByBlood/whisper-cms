@@ -32,7 +32,7 @@ WhisperCMS exists to bridge those gaps:
 
 This holds as long as the keys of those who may sign, and the server's own machine, are in safe hands.
 
-It provides the workflows users expect while refusing the compromises that have plagued past systems. For site owners, this means fewer updates driven by security crises, faster sites under real-world traffic, and tools that stay stable over time.
+It provides the workflows users expect while refusing the compromises that have plagued past systems. For site owners, this is meant to bring fewer updates driven by security crises, faster sites under real-world traffic, and tools that stay stable over time.
 
 ### Mission and Public Claims
 To be the safest and fastest CMS is the mission of the project, by which it decides (constitution, Mission). It is a goal, not a claim. In public, WhisperCMS says only what others can check:

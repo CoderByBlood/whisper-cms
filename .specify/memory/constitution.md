@@ -479,7 +479,7 @@ tests that cover code without asserting on it.
    the sandbox can be left out where a platform or its store does not permit it.
 5. A platform counts as supported only when CI builds and tests every component that runs on it,
    on a device, emulator, or simulator for mobile platforms. Mobile testing applies from the
-   feature that sets it up for the first admin client; until then, crates used by admin clients
+   feature that sets it up for the first admin client on phones or tablets; until then, crates used by admin clients
    MUST build for every mobile target.
 
 **Rationale:** Site owners administer and write from wherever they work; consistent support
@@ -527,7 +527,7 @@ Specifications and plans MUST state which targets they affect and how they are v
 | Area | Target |
 | ---- | ------ |
 | Extension isolation | 100 % of plugin actions run inside the sandbox; 0 privilege violations in penetration tests |
-| Content integrity | All writes are signed Git commits; SHA validated per commit; integrity checked at startup |
+| Content integrity | All changes to content and configuration are signed Git commits (except merges under X.8); SHA validated per commit; integrity checked at startup |
 | Determinism | Identical configuration checksum → identical runtime state |
 | Model-free request path | 0 model requests from the core and from handlers of page requests; full suite passes with model access disabled |
 | Agent containment | 100 % of agent-originated changes to content or configuration are committed by an administrator; on a server, agents change only operational data that an approved automation names |

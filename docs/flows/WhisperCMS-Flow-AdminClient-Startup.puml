@@ -36,10 +36,10 @@ partition "3. Repository setup (adapter-git)" {
 partition "4. Console startup" {
   :Load themes and plugins from the local repository;
   while (Another extension to check?) is (yes)
-    if (Manifest valid and version compatible?) then (yes)
+    if (Signature and manifest valid,\nand version compatible?) then (yes)
       :Make the extension available;
     else (no)
-      :Flag the extension as incompatible;
+      :Flag the extension as refused;
     endif
   endwhile (no)
   :Build or update the local content index;

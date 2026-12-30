@@ -12,7 +12,7 @@ workspace {
         WhisperCMS = softwareSystem WhisperCMS "Rust-based content engine that hosts untrusted extensions in WebAssembly sandboxes, with Git as the system-of-record" "WhisperCMS,System" {
 
             # ===== Authoring & Administration =====
-            AdminClient = container AdminClient "Planned (features 41 to 56): native, local-first admin and authoring app for macOS, Windows, Linux, Android, iOS, and iPadOS: content editing, configuration, extension management, and publishing; on phones and tablets after the first public launch. The UI reaches the trusted backend only through a mediated bridge." "Rust" "Container,AdminClient" {
+            AdminClient = container AdminClient "Planned (features 41 to 56): native, local-first admin and authoring app for macOS, Windows, Linux, Android, iOS, and iPadOS: content editing, configuration, extension management, publishing, and later agent tasks; on phones and tablets after the first public launch. The UI reaches the trusted backend only through a mediated bridge." "Rust" "Container,AdminClient" {
                 # Clean Architecture circles (constitution Principle I): dependencies point inward
                 group "Inbound adapters" {
                     Admin_UI = component Admin_UI "Admin UI (admin console; chosen for each system; cannot perform privileged operations)" "" "Component,Adapter,Inbound"
@@ -43,7 +43,7 @@ workspace {
             }
 
             # ===== Publishing & Delivery =====
-            Server = container Server "Serves content on macOS, Windows, or Linux, hosts plugins and themes in WebAssembly sandboxes, and runs agent tasks outside the request/response cycle" "Rust" "Container,Server" {
+            Server = container Server "Serves content on macOS, Windows, or Linux, hosts plugins and themes in WebAssembly sandboxes, and, planned (feature 67), runs agent tasks outside the request/response cycle" "Rust" "Container,Server" {
                 # Clean Architecture circles (constitution Principle I): dependencies point inward,
                 # except from binaries, which are composition roots and may depend on adapters
                 group "Binaries (composition roots)" {
@@ -81,7 +81,7 @@ workspace {
                     RenderedCache = component RenderedCache "Rendered Content Cache (adapter-cache; in memory, for as long as a result is valid)" "Rust" "Component,Adapter,Outbound"
                     MarkupAdapter = component MarkupAdapter "Content Markup Adapter (adapter-markup; turns Markdown and permitted HTML into safe HTML; sanitizes last; checks finished feeds)" "Rust" "Component,Adapter,Outbound,Security"
                     OutboundNetwork = component OutboundNetwork "Outbound Network Service (adapter-outbound; capability-gated, host-restricted, time-bounded, circuit-broken calls to the external services that are granted)" "Rust" "Component,Adapter,Outbound,Security"
-                    OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; up to where plugins were told of changed content; planned, features 57 and 60: data of extensions, what visitors send, visitor personal data, audit log, operational settings)" "Embedded store" "Component,Adapter,Outbound"
+                    OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; which commit was served last, and up to where plugins were told of changed content; planned, features 57 and 60: data of extensions, what visitors send, visitor personal data, audit log, operational settings)" "Embedded store" "Component,Adapter,Outbound"
                     PolicyEngine = component PolicyEngine "Policy Engine (declarative authorization)" "Rust" "Component,Adapter,Outbound,Security"
                     Secrets = component Secrets "Secrets Store (credentials, keys; never exposed to extensions)" "Rust" "Component,Adapter,Outbound,Security"
                     SignatureVerifier = component SignatureVerifier "Signature Verifier (adapter-signing; says which SSH key signed a commit or an extension package)" "Rust" "Component,Adapter,Outbound,Security"

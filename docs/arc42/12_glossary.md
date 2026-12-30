@@ -86,6 +86,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Public Environment** | The one environment of a site that search engines may list (AD-154). |
 | **Canonical Address** | The one complete address of a page, by which search engines know it, whatever address led there. |
 | **Filter of the Sitemap** | A function of a theme or a plugin that is asked about each entry before the sitemap is written, and that can add addresses (AD-155). |
+| **Extension State** | Which extensions a site has, in which version, and their settings. It lives in Git. What plugins keep while a server runs is operational data instead. |
 | **System-of-Record** | The authoritative data source. For content, configuration, and extension state it is always Git, and changes are durable only once committed. Operational data that cannot live in Git is held in the authoritative operational store. |
 | **Commit** | A verifiable change recorded in Git that captures a snapshot of content and configuration state. |
 | **Branch** | A named timeline of commits (e.g., *main*, *staging*, *preview*) representing different environments or lifecycles. |

@@ -57,12 +57,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - The store is one file sealed with XChaCha20-Poly1305 under a 256-bit protection key, with a new random nonce for every write. Its header, including a key check, is authenticated with the contents, so a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file.
   - The protection key comes from the platform's credential store on desktops, or from a key file or the `WHISPER_SECRETS_KEY` variable on servers and containers, as the `[secrets]` instance settings choose. Settings and site configuration never hold a key.
   - Changes are written atomically under a lock, and a re-key is crash-safe. Re-keying replaces the key, so the old key no longer opens the store.
-  - Only trusted components read values, through `read_secret` with a trusted reader. There are seven: the **Git remote**; the **certificate keeper**, for the automatic certificate; the **check of messages** to endpoints of plugins; the **keys of services** that plugins call; the **outbound proxy**, for its password; and, once they exist, the **commit signer** (feature 45) and the **model gateway** (feature 68). Secrets never reach extension contexts, including model credentials: no adapter may depend on another, so the extension host cannot reach the store's adapter.
+  - Only trusted components read values, through `read_secret` with a trusted reader. There are eight: the **Git remote**; the **check of notices** of new commits (AD-162); the **certificate keeper**, for the automatic certificate; the **check of messages** to endpoints of plugins; the **keys of services** that plugins call; the **outbound proxy**, for its password; and, once they exist, the **commit signer** (feature 45) and the **model gateway** (feature 68). Secrets never reach extension contexts, including model credentials: no adapter may depend on another, so the extension host cannot reach the store's adapter.
   - A value is `Sensitive`, cannot be compared, cloned, or serialized, and is wiped from memory when dropped. No command prints a value, and no log, metric, trace, or error contains one. The reference is [docs/guide/secrets.md](../guide/secrets.md).
 
 - **Deterministic Execution:**
   - No native dynamic linking or runtime reflection; a server loads extension modules only at startup. Admin clients may reload their preview sandbox.
-  - All request-handling paths reproducible from versioned configuration and content.
+  - All request-handling paths reproducible from versioned configuration and content, and from the operational data that plugins show.
 
 ## 8.3 Performance and Zero-Cost Abstractions
 **Summary:** Every abstraction must add negligible runtime, memory, or security overhead.
@@ -106,7 +106,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Layered Persistence Model:**
   - **Git:** canonical system-of-record for content, configuration, and extension state; audit trail and deployment channel. Servers only read from the remote.
-  - **Derived stores:** fully rebuildable from Git, never backed up, deletable at any time. The content index is derived, and CI verifies that a `rebuild-index` from Git matches the incrementally maintained index.
+  - **Derived stores:** fully rebuildable from Git, never backed up, deletable whenever no running program uses them. The content index is derived, and CI verifies that a `rebuild-index` from Git matches the incrementally maintained index.
     - A derived store is rebuilt atomically: the new contents replace the old in one commit, so a failed or interrupted rebuild leaves the previous store readable, and a reader keeps the snapshot it opened.
     - A derived store's schema changes by rebuilding, never by migration: the store records its schema version, and a store of another version, or one that cannot be read, is reported as needing a rebuild and then replaced whole.
     - Equivalence is defined by queries: two indexes are equivalent when every query of the `ContentIndex` port gives the same answer (an index snapshot), so the test holds whatever the engine stores inside.
@@ -461,7 +461,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 | **Resilience** | Circuit breaking + retry |
 | **Configuration** | Declarative, versioned in Git |
 | **Security** | Secrets store + authorization policies + signed packages and signer-verified commits |
-| **Change Control** | Signed commits of people for all that makes up the site; approved automations for operational data |
+| **Change Control** | Signed commits of people, and of programs that the policy names, for all that makes up the site; approved automations for operational data |
 | **Code** | Safe Rust, functional style, static dispatch |
 | **Testing** | Contract tests with 100 % coverage |
 | **Portability** | Platform-independent core + platform adapters |

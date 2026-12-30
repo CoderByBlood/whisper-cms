@@ -39,7 +39,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 
 2. **Repository Initialization**
    - If no local Git repo: clone from remote (a local path or an `https://` address; SSH is refused, TD-17).
-   - If existing: verify integrity and update, as `whisper pull` and `whisper integrity` do (see Pull below).
+   - If existing: use it as it is and verify its integrity, as `whisper integrity` does. A start does not pull (see Pull below).
    - Verify that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the server starts on the last verified commit: the use case `verify_environments` checks each environment branch without contacting the remote and moves one at a refused commit back.
 
 3. **Configuration Validation**
@@ -79,8 +79,9 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 
 7. **Web Server Bootstrapping**
    - Give the web server the active theme with its routes, and the table of the Plugins' endpoints, with the secrets that their proofs need. A missing secret is a warning, and that endpoint answers 503 (AD-107). A route of the theme at a fixed address that content has is a warning: content wins (AD-091).
-   - Start the event bus and tracing layers. The handlers of `system.started` run, each within the limits of one invocation, before the server announces that it is ready and answers anyone.
-   - Bind network ports and start the ingress controller. This comes last: until then nothing listens, so a server that cannot start never answers.
+   - Start the event bus and tracing layers.
+   - Bind network ports and start the ingress controller. All checks come before, so a server that cannot start never answers.
+   - The handlers of `system.started` run, each within the limits of one invocation. Only then does the server announce that it is ready, and answer anyone.
 
 `whisper serve` runs this sequence today, but for registering agents (steps 6 and 7): it clones the repository if there is none yet, and never pulls; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; checks, prepares, and tries the extensions; builds the event bus from their subscriptions; opens the index, updates it when it is of an earlier commit with the same configuration, or else rebuilds it; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. Only a clone needs the remote. A first start that was ended before its first pull was complete is gone on with by the next one. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, the loaded extensions with what they are granted, and the content of the index, so two servers can show that they give the same answers.
 
@@ -368,7 +369,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 | **Core Execution** | Policy engine evaluates authorization policies before sensitive actions. What an extension does by itself needs an approved automation (feature 58). Unknown and disabled identities, and actions outside an identity kind's allowed set, are denied before the engine is asked. Each decision names the identity, the action, the deciding rule, and the policy fingerprint. |
 | **Extension Host** | Package signatures verified on install and every load; WebAssembly sandbox enforces isolation; capability-based access to host interfaces. |
 | **Model Access** | Model gateway is the only route from an agent to a model; denied on the request path; subject to capability, policy, and usage limits. |
-| **Persistence** | Git cryptographically secures commits; a server serves a commit only after verifying its signature and that its signer is authorized for the paths it changes, so direct pushes cannot bypass roles. Pulls only fast-forward, so a rewritten remote history is refused rather than adopted, and every object is checked against its id before it is trusted. Repository operations read no user or system Git configuration and run no hooks, filters, or programs a repository configures. Visitor personal data stays out of Git. |
+| **Persistence** | Git cryptographically secures commits; a server serves a commit only after verifying its signature and that its signer is authorized for the paths it changes, so direct pushes cannot bypass roles. Pulls only fast-forward, so a rewritten remote history is refused rather than adopted, and every object is checked against its id before it is trusted. Repository operations read no user or system Git configuration and run no hooks, filters, or programs a repository configures. What visitors send, and their personal data, stay out of Git. |
 | **Secrets** | Each instance's secrets store is one authenticated, encrypted file; a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file. Values are read only through `read_secret` by a trusted reader ([8.2](08_crosscutting_concepts.md#82-safety-and-isolation) lists them); no adapter, including the extension host, can depend on the store's adapter. No output, log, metric, trace, or error contains a value. |
 
 These guarantees ensure no untrusted code can alter system behavior outside its declared scope.

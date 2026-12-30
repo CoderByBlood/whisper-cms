@@ -186,7 +186,7 @@ Implements:
 ## 5.3 Level 2: Server Runtime
 **Summary:** The server runtime orchestrates ingress, routing, extension dispatch, and response generation.
 
-The server's components are shown in views drawn from the same model, one per runtime path, plus an operations view for the CLI (see 5.8). All three group components by Clean Architecture circle — binaries (composition roots), inbound adapters, the core (domain and application), runtime adapters, the WebAssembly sandbox, and outbound adapters — so every dependency can be checked to point inward, or outward only from a binary.
+The server's components are shown in views drawn from the same model, one per runtime path, plus an operations view for the CLI (see 5.8) and one for the development of extensions (see 5.9). All of them group components by Clean Architecture circle — binaries (composition roots), inbound adapters, the core (domain and application), runtime adapters, the WebAssembly sandbox, and outbound adapters — so every dependency can be checked to point inward, or outward only from a binary.
 
 **Request path** (see 6.3). The agent runtime, agents, and model gateway do not appear: no model interaction takes place on this path.
 
@@ -266,7 +266,7 @@ A request to an endpoint of a plugin passes the same ingress validation, and the
 | **Extension Host** | Runtime adapter that manages extension loading, sandbox lifecycle, host services, and communication. |
 | **Package Validator** | The use case `check_package` in `application::extensions`, not part of the host (AD-073). On install and on every load it checks a package's files, the list of their digests, the publisher's signature over the list, the trust that the policy gives the key, the manifest, the host interface it requires, and the module. An unsigned or mismatched package is not loaded. The manifest also names what the extension needs and offers, such as capabilities, events, routes, endpoints, services, settings, widgets, and components. Agents join it with feature 67; until then a manifest that names them is refused. |
 | **WebAssembly Sandbox** | Executes extension modules with isolated memory, bounded resources, and only the host interfaces their capabilities allow. |
-| **Event Interface** | Eight events of WhisperCMS: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, `system.stopping`, and, for themes as well as plugins, `sitemap.entries` and `sitemap.additions` (AD-155). Plugins can declare events of their own (AD-102). A handler reads the data of its event as canonical JSON through the host call `read` (AD-082). |
+| **Event Interface** | Nine events of WhisperCMS: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `content.changed` (AD-164), `system.started`, `system.stopping`, and, for themes as well as plugins, `sitemap.entries` and `sitemap.additions` (AD-155). Plugins can declare events of their own (AD-102). A handler reads the data of its event as canonical JSON through the host call `read` (AD-082). |
 | **Theme Interface** | The entry point `whispercms_route` and the host functions of `whispercms:theme` (the request, what was found, an asset's address, the answer) and `whispercms:content` (lookups). `application::themes` turns an answer into a rendered page. |
 | **Plugin Adapter** | Delivers events to plugin handlers, collects their response proposals, and invokes their endpoints. The event bus does this today. |
 | **Agent Runtime** | Planned (feature 67): runtime adapter that schedules and supervises agent tasks outside the request path. |
@@ -382,7 +382,7 @@ Extension code therefore runs in one of two contexts:
 
 **Model-free request path.** This is an architectural invariant:
 - The model gateway is not available to request-path handlers. A model request made from the request path is denied.
-- The request path never waits for an agent task. It reads only content and metadata already present in the content index.
+- The request path never waits for an agent task. It reads only content and metadata already present in the content index and, once features 60 and 103 are built, data that plugins keep.
 - With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
 
 **Agent results.**
@@ -400,7 +400,7 @@ Every invocation runs under host-enforced limits on work, memory, and execution 
 The handlers of one request share a budget of 40 million units and 50 ms of processor time before its answer is sent, in equal, fixed shares, each at most what one invocation may take; those of `response.sent` have a budget of the same size of their own, and those of system events the limits of one invocation (AD-081). By the clock, all plugins that a request calls have 1 s together, and a delay is only reported (AD-158). A share that is not used, because its extension is in quarantine or no place is free, goes to no one.
 
 ### Capability Manifests
-There are twelve capabilities:
+There are thirteen capabilities:
 
 | Capability | What it permits |
 | ---------- | --------------- |
@@ -411,6 +411,7 @@ There are twelve capabilities:
 | `propose-responses` | Propose changes to answers (AD-097) |
 | `add-scripts` | Propose scripts (AD-099) |
 | `emit-events` | Tell other plugins what happened (AD-102) |
+| `follow-content` | Hear which published content appears, changes, or goes (AD-164) |
 | `serve-endpoints` | Answer at addresses of its own (AD-105) |
 | `call-services` | Call external services (AD-110) |
 | `wait-for-services` | Wait for their answers in an endpoint (AD-111) |

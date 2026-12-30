@@ -93,6 +93,7 @@ a specification, becomes a plan, then tasks, then code.
 | `adapter-http` | The web server. |
 | `adapter-index` | The content index. |
 | `adapter-markup` | Turns Markdown into safe HTML. |
+| `adapter-ops` | Remembers what a server served and told its plugins last. |
 | `adapter-outbound` | Calls services for plugins, through a proxy if there is one. |
 | `adapter-policy` | Evaluates policy with Cedar. |
 | `adapter-sandbox` | Runs extensions in WebAssembly sandboxes. |
