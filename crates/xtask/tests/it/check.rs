@@ -465,7 +465,8 @@ fn passing_tests_report_the_slowest_of_them_slowest_first() {
     }
 }
 
-/// Under the profile `timing`, `cargo nextest` tells of each test that passed once more at the end, with what it printed.
+/// Under the profile `timing`, `cargo nextest` tells of each test that passed once more at the end, with what it printed,
+/// and there says `SLOW` of one that took over a minute.
 #[test]
 fn passing_tests_report_what_they_measured_and_each_of_them_once() {
     fn measured(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
@@ -475,9 +476,11 @@ fn passing_tests_report_what_they_measured_and_each_of_them_once() {
                 "",
                 "    Finished `release` profile\n\
                  \x20       PASS [   2.000s] (1/2) a::it feeds\n\
-                 \x20       PASS [   1.000s] (2/2) a::it silent\n\
+                 \x20       PASS [   1.000s] (2/3) a::it silent\n\
+                 \x20       SLOW [> 60.000s] (───) a::it slow\n\
+                 \x20       PASS [  71.000s] (3/3) a::it slow\n\
                  ────────────\n\
-                 \x20    Summary [   3.000s] 2 tests run: 2 passed\n\
+                 \x20    Summary [  74.000s] 3 tests run: 3 passed (1 slow)\n\
                  \x20       PASS [   2.000s] (1/2) a::it feeds\n\
                  \x20 stdout ───\n\
                  \n\
@@ -494,7 +497,14 @@ fn passing_tests_report_what_they_measured_and_each_of_them_once() {
                  \x20   running 1 test\n\
                  \x20   test silent ... ok\n\
                  \n\
-                 \x20   test result: ok. 1 passed; 0 failed\n",
+                 \x20   test result: ok. 1 passed; 0 failed\n\
+                 \n\
+                 \x20       SLOW [  71.000s] (3/3) a::it slow\n\
+                 \x20 stdout ───\n\
+                 \n\
+                 \x20   running 1 test\n\
+                 \x20   rebuilt in 2 s\n\
+                 \x20   test slow ... ok\n",
             ),
             _ => healthy(program, args),
         }
@@ -507,11 +517,13 @@ fn passing_tests_report_what_they_measured_and_each_of_them_once() {
         lines,
         [
             "      slowest tests:",
+            "          71.0s  a::it slow",
             "           2.0s  a::it feeds",
             "           1.0s  a::it silent",
             "      measured:",
             "        a::it feeds: 95 % within 3 ms",
             "        a::it feeds: 6.1 % longer",
+            "        a::it slow: rebuilt in 2 s",
             "1 passed, 0 failed, 0 not applicable",
         ]
     );

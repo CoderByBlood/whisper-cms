@@ -307,6 +307,8 @@ pub(crate) fn timing<R: ToolRunner>(root: &Path, part: Option<Part>, runner: &R)
 
 /// How `cargo nextest` starts the line of a test that passed.
 const PASSED_TEST: &str = "PASS [";
+/// How it starts the line of one that took long.
+const SLOW_TEST: &str = "SLOW [";
 
 /// Runs tests through `cargo nextest`, after installing the packages of the AssemblyScript
 /// fixtures: a pass reports the slowest of them and what they measured, and a failure leaves out the tests that passed.
@@ -343,10 +345,12 @@ fn run_tests<R: ToolRunner>(
 }
 
 /// The seconds and the name of the test that `line` of `cargo nextest` says has passed. It reads
-/// `PASS [   1.234s] (1/2) package::binary test`, the count being absent in some versions.
+/// `PASS [   1.234s] (1/2) package::binary test`, the count being absent in some versions, or begins with `SLOW` at the
+/// end of a run. A test that still runs has no such time: `SLOW [> 60.000s]`.
 fn passed_test(line: &str) -> Option<(f64, &str)> {
-    line.trim_start()
-        .strip_prefix(PASSED_TEST)
+    [PASSED_TEST, SLOW_TEST]
+        .iter()
+        .find_map(|start| line.trim_start().strip_prefix(start))
         .and_then(|line| line.split_once("s] "))
         .and_then(|(seconds, test)| {
             let name = test.split_once(") ").map_or(test, |(_, name)| name);
