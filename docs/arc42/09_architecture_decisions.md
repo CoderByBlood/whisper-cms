@@ -198,6 +198,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-183 | A site can accept merges made by a hosting service | Pull requests can be merged where they are reviewed |
 | AD-184 | From 1.0 on, the host interface only grows | A site can be updated without losing its plugins or its theme |
 | AD-185 | Frameworks run in the browser; templates make the page | Themes with HTMX or Svelte, without a JavaScript engine on the server |
+| AD-186 | An extension receives and sets each header only with a permission | Headers are treated as everything else, and no fixed list stands in the way |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1651,6 +1652,8 @@ A request says much about a visitor: their address, cookies, credentials, and wh
 - `referer` and `user-agent` still say something about a visitor (R-27).  
 - An extension that needs another header needs a new version of the host interface.  
 - A million random requests are tested: none passes anything outside the list.
+
+**To be changed by feature 115 (AD-186, 2026-12-29):** an extension names each header that it wants, and the site grants it or does not. The fixed list goes.
 
 ## 9.85 AD-084 — Themes' Templates Are in a Language the Host Owns
 **Context:**  
@@ -3324,12 +3327,29 @@ An extension names the versions of the host interface that it works with, and is
 Theme authors know HTMX, Svelte, and similar frameworks. Their scripts can be assets of a theme already, but themes and plugins see only nine request headers and set only listed ones in answers, and frameworks have headers of their own. Svelte renders on a server with JavaScript, which the sandbox does not have.
 
 **Decision (2026-12-29, by the owner of the project):**  
-A template makes every page, and a framework adds to it in the browser. Themes and plugins declare which families of framework headers they use, from a list that WhisperCMS knows; every other header stays hidden. Feature 114 builds it. Feature 89 refuses values in attributes that HTMX runs as code.
+A template makes every page, and a framework adds to it in the browser. The headers of a framework need a permission, as all others (AD-186). Feature 114 builds it. Feature 89 refuses values in attributes that HTMX runs as code.
 
 **Rationale:**  
 - A page can be read without scripts, by people and by search engines.  
-- Rejected: passing on every header but forbidden ones (proxies add headers that name the visitor or carry credentials, and no list of those is complete); a JavaScript engine on the server; a framework as part of WhisperCMS; permitting `eval` in pages.
+- Rejected: a JavaScript engine on the server; a framework as part of WhisperCMS; permitting `eval` in pages.
 
 **Consequences:**  
 - Themes cannot render Svelte components on the server, and SvelteKit sites that need a server do not work as themes.  
-- Another framework's headers need a new version of WhisperCMS. Until then, a theme can use an address of its own or a value in the query.
+- A new framework needs no new version of WhisperCMS, only grants.
+
+## 9.187 AD-186 — Headers Need a Permission, as Everything Else
+**Context:**  
+What extensions see and set of headers is in fixed lists of the program. A framework or a service with headers of its own does not work until a new version. Themes get the listed ones without anybody's grant, and endpoints get what they declare.
+
+**Decision (2026-12-29, by the owner of the project):**  
+An extension requests in its manifest each header that it wants to receive or to set, and the site's policy grants or denies it by name. This holds for themes, plugins, and endpoints. A few can never be granted: to receive what signs a visitor in, proves something, or names the visitor's address, and to set cookies or what the server itself answers for. Feature 115 builds it.
+
+**Rationale:**  
+- One rule for all that an extension can reach, and an administrator sees each header in a signed commit.  
+- What nobody requested and granted stays hidden, also a header that a proxy adds and nobody thought of.  
+- Rejected: fixed lists (each new header needs a new version); families of known frameworks (the same, and more than an extension needs); all headers but forbidden ones, without a grant (a new one would pass unseen).
+
+**Consequences:**  
+- Existing extensions must name their headers. This comes before the preview, when nothing is promised yet (AD-184).  
+- An administrator can grant a header that says more about visitors than it seems (R-27). What it tells is said before the grant.  
+- A new header that carries a credential must be added to those that can never be granted. Until then, the request and the grant are what guard it.

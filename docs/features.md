@@ -586,6 +586,26 @@ Pages run script files only, from the site itself and from hosts that an adminis
 name. Scripts written into templates do not run, and neither does text as code (`eval`). This changes FR-016 of feature 25, and is what
 plugins need that bring in an outside service, such as one for comments. *(IX)*
 
+### 115. Permissions for headers
+
+**Status:** Planned
+
+An extension receives and sets a header only with a permission, as for everything else (AD-186).
+
+- Its manifest names each header that it wants to receive from a request, and each that it wants to
+  set in an answer, as required or optional and with what it is for. The site's policy grants them by
+  name, or does not. One that is not granted is not passed on or not sent, and the log and
+  `whisper validate` say so.
+- This holds for themes, for plugins that hear of requests or propose headers, and for endpoints
+  (27). It takes the place of today's fixed lists, and so comes before the preview (106).
+  `whisper init` grants the default theme what it needs.
+- Some can never be granted, as already for endpoints: to receive what signs a visitor in, proves
+  something, or names the visitor's address, and to set cookies or what the server itself answers
+  for, such as the type and the length. A content policy can still only become stricter, and a header
+  that leads elsewhere stays on the site, as redirects do.
+- Before a grant, `whisper extension install` says in plain words what a header tells about visitors
+  or can change for them. An answer that depends on a header says so to caches by itself. *(V, IX)*
+
 ### 114. Interactive themes
 
 **Status:** Planned
@@ -593,12 +613,9 @@ plugins need that bring in an outside service, such as one for comments. *(IX)*
 Let themes be built with HTMX, with Svelte, and with similar frameworks for the browser. A template
 still makes each page, so that it can be read without scripts (AD-185).
 
-- A theme or a plugin can declare that it reads the request headers of a framework, such as
-  `HX-Request-Type`, and a theme that it sets those of its answers, such as `HX-Trigger`. WhisperCMS
-  knows the families of common frameworks; the plan settles the list. Every other header stays
-  hidden, above all cookies, credentials, and what names the visitor's address. An answer header
-  that leads elsewhere, such as `HX-Redirect`, stays on the site, as redirects do.
-- Caches keep a fragment and the whole page of one address apart, without the theme's doing.
+- Themes and plugins get the headers of a framework, such as `HX-Request-Type`, and set those of its
+  answers, such as `HX-Trigger`, with the permissions of feature 115. So caches keep a fragment and
+  the whole page of one address apart, without the theme's doing.
 - What plugins insert into whole pages does not get into fragments by mistake.
 - A guide page and two small example themes, one with HTMX and one with Svelte, which are tested in
   a browser under the rules for scripts (94). Neither library is part of WhisperCMS, and authors run
