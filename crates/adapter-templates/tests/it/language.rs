@@ -355,6 +355,11 @@ fn filters_and_tests_take_the_kinds_of_values_they_name() {
             "{{ body|upper }}|{{ body|length }}",
             text("&lt;B&gt;CLEANED&lt;/B&gt;|14"),
         ),
+        // Letters of every script, also where a capital is two letters.
+        (
+            "{{ \"Straße élan\"|upper }}|{{ \"ÉLAN Ж\"|lower }}|{{ n|upper }}|{{ \"Ab\"|lower }}",
+            text("STRASSE ÉLAN|élan ж|7|ab"),
+        ),
         ("{{ n|length }}", wrong(1, 6)),
         ("{{ n|first }}", wrong(1, 6)),
         ("{{ xs|date(\"%Y\") }}", wrong(1, 7)),

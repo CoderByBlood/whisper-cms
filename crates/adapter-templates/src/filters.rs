@@ -19,10 +19,14 @@ pub(crate) fn register(environment: &mut Environment<'_>) {
     environment.add_filter("default", default);
     environment.add_filter("length", length);
     environment.add_filter("lower", |state: &State<'_, '_>, value: &Value| {
-        changed(state, value, str::to_lowercase)
+        changed(state, value, |text| {
+            in_place(text, str::make_ascii_lowercase, str::to_lowercase)
+        })
     });
     environment.add_filter("upper", |state: &State<'_, '_>, value: &Value| {
-        changed(state, value, str::to_uppercase)
+        changed(state, value, |text| {
+            in_place(text, str::make_ascii_uppercase, str::to_uppercase)
+        })
     });
     environment.add_filter("trim", |state: &State<'_, '_>, value: &Value| {
         changed(state, value, |text| text.trim().to_owned())
@@ -41,7 +45,7 @@ pub(crate) fn register(environment: &mut Environment<'_>) {
     });
     environment.add_filter("number", number);
     environment.add_filter("urlencode", |state: &State<'_, '_>, value: &Value| {
-        changed(state, value, |text| percent(text, b"-._~"))
+        changed(state, value, |text| percent(&text, b"-._~"))
     });
     environment.add_filter("css", css);
     environment.add_filter("picture", picture);
@@ -111,16 +115,27 @@ fn length(value: &Value) -> Result<Value, Error> {
 fn changed(
     state: &State<'_, '_>,
     value: &Value,
-    change: impl Fn(&str) -> String,
+    change: impl Fn(Cow<'_, str>) -> String,
 ) -> Result<Value, Error> {
-    let changed = change(&textual(value)?);
+    let changed = change(textual(value)?);
     charge(state, changed.len()).map(|()| Value::from(changed))
+}
+
+/// `text` changed by `ascii` where it is, if it has only ASCII, and else a new one by `any`.
+fn in_place(text: Cow<'_, str>, ascii: impl Fn(&mut str), any: impl Fn(&str) -> String) -> String {
+    if text.is_ascii() {
+        let mut text = text.into_owned();
+        ascii(&mut text);
+        text
+    } else {
+        any(&text)
+    }
 }
 
 fn truncate(state: &State<'_, '_>, value: &Value, most: usize) -> Result<Value, Error> {
     changed(state, value, |text| {
         if text.chars().count() <= most {
-            text.to_owned()
+            text.into_owned()
         } else {
             let kept: String = text.chars().take(most.saturating_sub(1)).collect();
             if most == 0 {
