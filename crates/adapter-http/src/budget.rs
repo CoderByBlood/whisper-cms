@@ -200,10 +200,16 @@ impl Asking {
         done.progress = Instant::now();
     }
 
-    /// Some of its answer was sent, the last of it when it is `finished`.
+    /// Some of its answer is given to the connection, the last of it when it is `finished`. It counts as finished from
+    /// then on, and not only when it is dropped: that is on another thread, maybe after the visitor has the answer and
+    /// has cancelled others.
     pub(crate) fn progress(&mut self, finished: bool) {
-        self.finished |= finished;
-        self.budget.done().progress = Instant::now();
+        let mut done = self.budget.done();
+        done.progress = Instant::now();
+        if finished && !self.finished {
+            self.finished = true;
+            done.finished = done.finished.saturating_add(1);
+        }
     }
 }
 
@@ -213,10 +219,6 @@ impl Drop for Asking {
         done.open = done.open.saturating_sub(1);
         done.sending = done.sending.saturating_sub(usize::from(self.sending));
         done.progress = Instant::now();
-        if self.finished {
-            done.finished = done.finished.saturating_add(1);
-        } else {
-            done.cancelled = done.cancelled.saturating_add(1);
-        }
+        done.cancelled = { done.cancelled }.saturating_add(usize::from(!self.finished));
     }
 }
