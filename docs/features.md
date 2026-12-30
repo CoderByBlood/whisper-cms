@@ -586,7 +586,7 @@ Pages run script files only, from the site itself and from hosts that an adminis
 name. Scripts written into templates do not run, and neither does text as code (`eval`). This changes FR-016 of feature 25, and is what
 plugins need that bring in an outside service, such as one for comments. *(IX)*
 
-### 115. Permissions for headers
+### 115. Permissions for headers, cookies, and the visitor's address
 
 **Status:** Planned
 
@@ -602,10 +602,17 @@ other only with a permission, as for everything else (AD-186).
   among these from then on, as they say something about a visitor (R-27).
 - This holds for themes, for plugins that hear of requests or propose headers, and for endpoints
   (27). As it asks more of some extensions than today, it comes before the preview (106).
-- Some can never be granted, as already for endpoints: to receive what signs a visitor in, proves
-  something, or names the visitor's address, and to set cookies or what the server itself answers
-  for, such as the type and the length. A content policy can still only become stricter, and a header
-  that leads elsewhere stays on the site, as redirects do.
+- The visitor's address has a permission of its own. WhisperCMS gives the address that it checked
+  itself, as anybody can forge the headers that name one, and these stay hidden. Before the grant it
+  is said that the address is personal data.
+- Cookies are requested and granted one by one, by name, to read or to set. An extension never sees
+  another cookie, nor the one that signs people in to the online area (63). WhisperCMS sets the safe
+  options, such as sending it only encrypted. An answer that depends on a cookie is not kept in
+  shared caches, and neither is one that depends on the address.
+- Never granted is what would let an extension act as the visitor or break the answer: to receive
+  sign-in details and proofs, and to set what the server itself answers for, such as the type and
+  the length. A content policy can still only become stricter, and a header that leads elsewhere
+  stays on the site, as redirects do.
 - Before a grant, `whisper extension install` says in plain words what a header tells about visitors
   or can change for them. An answer that depends on a header says so to caches by itself. *(V, IX)*
 

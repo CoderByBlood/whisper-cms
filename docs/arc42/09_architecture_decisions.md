@@ -198,7 +198,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-183 | A site can accept merges made by a hosting service | Pull requests can be merged where they are reviewed |
 | AD-184 | From 1.0 on, the host interface only grows | A site can be updated without losing its plugins or its theme |
 | AD-185 | Frameworks run in the browser; templates make the page | Themes with HTMX or Svelte, without a JavaScript engine on the server |
-| AD-186 | An extension needs a permission for every header but the standard ones that are known to be safe | Headers are treated as everything else, and no fixed list stands in the way |
+| AD-186 | An extension needs a permission for each cookie, for the visitor's address, and for every header but the standard ones that are known to be safe | Headers are treated as everything else, and no fixed list stands in the way |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1653,7 +1653,7 @@ A request says much about a visitor: their address, cookies, credentials, and wh
 - An extension that needs another header needs a new version of the host interface.  
 - A million random requests are tested: none passes anything outside the list.
 
-**To be changed by feature 115 (AD-186, 2026-12-29):** the fixed list keeps the headers that are known to be safe, without `referer` and `user-agent`. An extension names any other that it wants, and the site grants it or does not.
+**To be changed by feature 115 (AD-186, 2026-12-29):** the fixed list keeps the headers that are known to be safe, without `referer` and `user-agent`. An extension names any other that it wants, and the site grants it or does not. Single cookies and the visitor's address can be granted too.
 
 ## 9.85 AD-084 — Themes' Templates Are in a Language the Host Owns
 **Context:**  
@@ -3342,14 +3342,18 @@ A template makes every page, and a framework adds to it in the browser. The head
 What extensions see and set of headers is in fixed lists of the program. A framework or a service with headers of its own does not work until a new version. Themes get the listed ones without anybody's grant, and endpoints get what they declare.
 
 **Decision (2026-12-29, by the owner of the project):**  
-Standard headers that are known to be safe need no permission. An extension requests in its manifest any other header that it wants to receive or to set, and the site's policy grants or denies it by name. This holds for themes, plugins, and endpoints. A few can never be granted: to receive what signs a visitor in, proves something, or names the visitor's address, and to set cookies or what the server itself answers for. Feature 115 builds it.
+Standard headers that are known to be safe need no permission. An extension requests in its manifest any other header that it wants to receive or to set, and the site's policy grants or denies it by name. This holds for themes, plugins, and endpoints. The visitor's address has a permission of its own, and WhisperCMS supplies it. Cookies are granted one by one, by name, to read or to set. Never granted is what would let an extension act as the visitor or break the answer: to receive sign-in details and proofs, the sign-in cookie of the online area among them, and to set what the server itself answers for. Feature 115 builds it.
 
 **Rationale:**  
 - One rule for all that an extension can reach, and an administrator sees in a signed commit each header that needs a decision, and no others.  
 - What nobody requested and granted stays hidden, also a header that a proxy adds and nobody thought of.  
-- Rejected: a permission for safe standard headers too (grants that say nothing hide those that matter); fixed lists alone (each new header needs a new version); families of known frameworks (the same, and more than an extension needs); all headers but forbidden ones, without a grant (a new one would pass unseen).
+- The address is personal data, but nobody can act as the visitor with it, so the administrator can decide. Only the server knows which proxy it trusts, and anybody can forge a header that names an address.  
+- The header `Cookie` holds all cookies of a site at once, a sign-in next to a choice of colours, so it is granted only cookie by cookie.  
+- Rejected: never giving cookies and addresses (as AD-083 has it: more than its reason asks for); a permission for safe standard headers too (grants that say nothing hide those that matter); fixed lists alone (each new header needs a new version); families of known frameworks (the same, and more than an extension needs); all headers but forbidden ones, without a grant (a new one would pass unseen).
 
 **Consequences:**  
 - Extensions that read `referer` or `user-agent`, which say something about a visitor, must request them, and so must endpoints any header that is not a safe one. This comes before the preview, when nothing is promised yet (AD-184).  
 - An administrator can grant a header that says more about visitors than it seems (R-27). What it tells is said before the grant.  
+- Pages that depend on a cookie or an address are not kept in shared caches, and are slower for it.  
+- A named cookie can still be the sign-in of another program on the same domain. The administrator is told so before the grant.  
 - A new header that carries a credential must be added to those that can never be granted. Until then, the request and the grant are what guard it.
