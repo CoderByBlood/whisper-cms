@@ -310,8 +310,8 @@ impl AttributeName {
     ///
     /// # Errors
     ///
-    /// [`InvalidValue::BadHtml`], with the reason, for another name, an event handler (`on…`),
-    /// `srcdoc`, `ping`, and `http-equiv`.
+    /// [`InvalidValue::BadHtml`], with the reason, for another name, an event handler (`on…`), what HTMX
+    /// runs ([`HtmxUse::Code`]), `srcdoc`, `ping`, and `http-equiv`.
     pub fn parse(text: &str) -> Result<Self, InvalidValue> {
         let named = (1..=Self::MAX).contains(&text.len())
             && text
@@ -328,7 +328,9 @@ impl AttributeName {
                 "can never be permitted: it reports visitors' clicks",
             )),
             "http-equiv" => Err(refused("can never be permitted: it changes the page")),
-            _ if text.starts_with("on") => Err(refused("can never be permitted: it runs script")),
+            _ if text.starts_with("on") || htmx_use(text) == Some(HtmxUse::Code) => {
+                Err(refused(SCRIPT))
+            }
             _ => Ok(Self(text.to_owned())),
         }
     }
@@ -353,6 +355,38 @@ impl AttributeName {
     #[must_use]
     pub fn address_use(&self) -> Option<AddressUse> {
         address_use(&self.0)
+    }
+}
+
+/// What an attribute of HTMX holds that a value must not decide freely
+/// (specs/089-page-feed-repairs research R7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HtmxUse {
+    /// What HTMX runs as script, all or in part, or reads as instructions with addresses in them.
+    Code,
+    /// An address that HTMX asks or shows.
+    Address,
+}
+
+/// What the attribute `name`, in lowercase, holds for HTMX 1 and 2 and their extensions for server events and
+/// web sockets, with or without `data-` before it; `None` for any other.
+///
+/// ```
+/// use domain::html::{HtmxUse, htmx_use};
+///
+/// assert_eq!(htmx_use("hx-on:click"), Some(HtmxUse::Code));
+/// assert_eq!(htmx_use("data-hx-get"), Some(HtmxUse::Address));
+/// assert_eq!(htmx_use("hx-target"), None);
+/// ```
+#[must_use]
+pub fn htmx_use(name: &str) -> Option<HtmxUse> {
+    match name.strip_prefix("data-").unwrap_or(name) {
+        "hx-on" | "hx-vals" | "hx-vars" | "hx-headers" | "hx-request" | "hx-trigger" | "hx-sse"
+        | "hx-ws" => Some(HtmxUse::Code),
+        "hx-get" | "hx-post" | "hx-put" | "hx-patch" | "hx-delete" | "hx-push-url"
+        | "hx-replace-url" | "sse-connect" | "ws-connect" => Some(HtmxUse::Address),
+        other if other.starts_with("hx-on:") || other.starts_with("hx-on-") => Some(HtmxUse::Code),
+        _ => None,
     }
 }
 

@@ -315,46 +315,60 @@ pub fn visible_instant(visible: VisibleFrom) -> Timestamp {
     visible.instant().unwrap_or(Timestamp::MIN)
 }
 
-/// The end of every entry of `indexed`: its path, a NUL, so that a shorter path comes first, from
-/// when visitors see it ([`ascending`]), and the length of the path. A path that is too long for its
-/// length has a key that is over [`LONGEST_KEY`].
-fn entry_end(indexed: &IndexedItem) -> Vec<u8> {
+/// The last byte of an entry that says from when visitors see its item: after its path, or, once, right before it.
+const FROM_AFTER: u8 = 0;
+const FROM_BEFORE: u8 = 1;
+
+/// The path of `indexed`, a NUL, so that a shorter path comes first, the bytes `from`, the length of the path, and
+/// the byte `last`. A path that is too long for its length has a key that is over [`LONGEST_KEY`].
+fn ended(indexed: &IndexedItem, from: &[u8], last: u8) -> Vec<u8> {
     let path = indexed.item.path().as_str().as_bytes();
+    let length = u16::try_from(path.len()).unwrap_or(u16::MAX).to_be_bytes();
+    [path, &[0], from, &length, &[last]].concat()
+}
+
+/// The end of an entry of `indexed` in a list whose order does not say from when visitors see it: with that
+/// ([`ascending`]).
+fn entry_end(indexed: &IndexedItem) -> Vec<u8> {
     // One that visitors never see is after every moment, and only lists of all items have it.
     let from = if indexed.visible_from == VisibleFrom::Never {
         u128::MAX
     } else {
         ascending(visible_instant(indexed.visible_from))
     };
-    let from = from.to_be_bytes();
-    let length = u16::try_from(path.len()).unwrap_or(u16::MAX).to_be_bytes();
-    [path, &[0], &from, &length].concat()
+    ended(indexed, &from.to_be_bytes(), FROM_AFTER)
 }
 
 /// The path of the item of `entry`, and from when visitors see it. Every entry was written with
-/// [`entry_end`], so there are both.
+/// [`entry_end`] or [`place`], so there are both.
 pub fn entry_parts(entry: &[u8]) -> (&[u8], u128) {
-    entry
-        .split_last_chunk::<2>()
-        .and_then(|(rest, length)| {
-            rest.split_last_chunk::<16>().map(|(rest, from)| {
-                let end = rest.len().saturating_sub(1);
-                let start = end.saturating_sub(usize::from(u16::from_be_bytes(*length)));
-                let path = rest.get(start..end).unwrap_or_default();
-                (path, u128::from_be_bytes(*from))
-            })
-        })
-        .unwrap_or_default()
+    let (rest, [high, low, last]) = entry.split_last_chunk().unwrap_or((&[], &[0; 3]));
+    let after = rest.split_last_chunk().filter(|_| *last == FROM_AFTER);
+    let end = after.map_or(rest, |(rest, _)| rest);
+    let end = end.len().saturating_sub(1);
+    let start = end.saturating_sub(usize::from(u16::from_be_bytes([*high, *low])));
+    let (before, path) = rest.get(..end).unwrap_or_default().split_at(start);
+    let from = match after {
+        Some((_, from)) => u128::from_be_bytes(*from),
+        // Such a list has the latest first ([`descending`]).
+        None => before
+            .last_chunk()
+            .map_or(0, |from| !u128::from_be_bytes(*from)),
+    };
+    (path, from)
 }
 
-/// The place of `indexed` in its kind's order, with [`entry_end`]: for a dated kind the instant
-/// it becomes visible, newest first, then its path; for a hierarchical kind its path.
+/// The place of `indexed` in its kind's order: for a dated kind the instant it becomes visible, newest first, which
+/// is there once, as many lists have these entries, then its path; for a hierarchical kind its path, with
+/// [`entry_end`].
 fn place(indexed: &IndexedItem) -> Vec<u8> {
-    let instant = match indexed.item {
-        ContentItem::Post(_) => &descending(visible_instant(indexed.visible_from))[..],
-        ContentItem::Page(_) => &[],
-    };
-    [instant, &entry_end(indexed)].concat()
+    match indexed.item {
+        ContentItem::Post(_) => {
+            let instant = descending(visible_instant(indexed.visible_from));
+            [&instant[..], &ended(indexed, &[], FROM_BEFORE)].concat()
+        }
+        ContentItem::Page(_) => entry_end(indexed),
+    }
 }
 
 /// The narrowing of [`List::Slug`]: the parent's path, then a NUL, so no grandchild's entry starts
@@ -384,16 +398,48 @@ pub fn plain_entries(indexed: &IndexedItem) -> Vec<Vec<u8>> {
     }
 }
 
+/// What each item of a kind has for one of its terms or one above it, made once for all of them.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TermKeys {
+    /// The first bytes of its entry in the list of the term.
+    list: Vec<u8>,
+    /// Its tag.
+    pub tag: Vec<u8>,
+}
+
+impl TermKeys {
+    /// Those of the items of `kind` for the term `id` and for each above it.
+    pub fn of(kind: ContentKind, id: &TermId) -> Vec<Self> {
+        let key = term_key(id);
+        let keys = std::iter::successors(Some(key.as_str()), |key| {
+            key.rsplit_once('/').map(|(parent, _)| parent)
+        });
+        keys.map(|key| Self {
+            list: term_prefix(kind, key),
+            tag: term_tag(kind, key),
+        })
+        .collect()
+    }
+}
+
+/// The first bytes of the entries of the items of `kind` that have the term of key `term` or one below it.
+fn term_prefix(kind: ContentKind, term: &str) -> Vec<u8> {
+    list_prefix(kind, List::Term, &[term.as_bytes(), &[0]])
+}
+
 /// The entry of `indexed`, an item visible at some moment, among all of its kind, and its other
 /// entries in its kind's order: sticky or not and by its author for a dated kind, and for each of
-/// `terms`, the keys of its terms and of those above them.
-pub fn visible_entries(indexed: &IndexedItem, terms: &[&str]) -> (Vec<u8>, Vec<Vec<u8>>) {
+/// its `terms` and those above them.
+pub fn visible_entries<'a>(
+    indexed: &IndexedItem,
+    terms: impl IntoIterator<Item = &'a TermKeys>,
+) -> (Vec<u8>, Vec<Vec<u8>>) {
     let kind = indexed.item.kind();
     let place = place(indexed);
     let entry = |list, part: &[u8]| list_prefix(kind, list, &[part, &place]);
     let of_terms = terms
-        .iter()
-        .map(|term| entry(List::Term, &[term.as_bytes(), &[0]].concat()));
+        .into_iter()
+        .map(|term| [&term.list[..], &place].concat());
     let of_post = match &indexed.item {
         ContentItem::Post(post) => {
             let list = if post.sticky() {
@@ -452,8 +498,7 @@ pub fn author_range(kind: ContentKind, author: &IdentityName, moment: Timestamp)
 
 /// The items of `kind` that have the term `id` or one below it.
 pub fn term_range(kind: ContentKind, id: &TermId) -> Range {
-    let parts = [term_key(id).as_bytes(), &[0][..]].concat();
-    whole(list_prefix(kind, List::Term, &[&parts]))
+    whole(term_prefix(kind, &term_key(id)))
 }
 
 /// The part of `range`, a whole list in a dated kind's order, that is visible at `moment`: the list

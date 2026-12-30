@@ -376,7 +376,7 @@ impl ContentIndex for SiteReader {
             let Some(item) = found.filter(|item| item.visible_from.at(moment)) else {
                 return Ok(Around::default());
             };
-            let (place, _) = visible_entries(&item, &[]);
+            let (place, _) = visible_entries(&item, []);
             let range = seen(all_range(kind), moment);
             let beside = |direction| {
                 let entry = self.lists.beside(&range, &place, direction);

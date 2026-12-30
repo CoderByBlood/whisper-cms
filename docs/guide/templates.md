@@ -160,8 +160,8 @@ WhisperCMS cleaned, such as the body of a post, is shown as HTML.
 | --- | --- |
 | Text, and the text of `<title>` and `<textarea>` | `&`, `<`, `>`, `"`, and `'` are written as entities. Cleaned HTML is shown as it is. |
 | An attribute's value in quotes | The same. |
-| The start of an address in quotes: `href`, `src`, `action`, `formaction`, `cite`, `poster`, `data`, `background`, `ping`, `xlink:href` | The address must be relative or begin with `http:`, `https:`, `mailto:`, or `tel:`; any other, such as `javascript:`, becomes `about:invalid#whisper`. Then as an attribute. |
-| Later in such an address, as in `href="/tags/{{ tag }}/"` | Every character but letters, digits, `-`, `.`, `_`, `~`, and `/` is percent-encoded, `:` among them, so a value cannot change the address's scheme. |
+| The start of an address in quotes: `href`, `src`, `action`, `formaction`, `cite`, `poster`, `data`, `background`, `ping`, `xlink:href`, and the [addresses of HTMX](#htmx) | The address must be relative or begin with `http:`, `https:`, `mailto:`, or `tel:`; any other, such as `javascript:`, becomes `about:invalid#whisper`. Then as an attribute. |
+| Later in such an address, as in `href="/tags/{{ tag }}/"` | Every character but letters, digits, `-`, `.`, `_`, `~`, and `/` is percent-encoded, `:` among them, so a value cannot change the address's scheme. A template cannot write a `:` after a value that begins an address, nor a value after a scheme other than those four. |
 | `srcset` and `imagesrcset` | Each address is checked as at the start. |
 | Inside `<style>`, and in a `style` attribute in quotes | Only with the filter `css` last, as in `<style>:root { --accent: {{ settings.accent\|css }} }</style>`. It shows a colour, such as `#0a84ff`, or a number. |
 
@@ -174,11 +174,56 @@ Values cannot be shown in places where escaping cannot be made safe. Each is a p
 - inside an element whose text is raw, such as `<noscript>`, `<iframe>`, `<xmp>`, or `<plaintext>`;
 - inside an HTML comment, `<!DOCTYPE>`, or CDATA: use a template comment `{# … #}`;
 - in an event attribute (`on…`), `srcdoc`, or the values of an SVG animation;
+- in an attribute that [HTMX](#htmx) runs;
+- in the `content` of a `<meta http-equiv="refresh">`: let the handler answer with a redirect;
 - in an attribute without quotes: write `name="{{ value }}"`;
-- in the name of a tag or an attribute.
+- in the name of a tag or an attribute;
+- right after `<` in `<title>` or `<textarea>`, or right after `&` at the start of an address: write `&lt;` or `&amp;`.
 
 Every branch of an `if`, every loop body, every `with`, and every block must end where it begins in
-the HTML: a branch that opens a tag or an attribute closes it (`template-branches`).
+the HTML: a branch that opens a tag or an attribute closes it (`template-branches`). A name is written
+whole in one branch. Whole attributes can be in branches.
+
+`{{ super() }}`, and a block of the layout that is inside another block, stand where they have the same place in the HTML as in the layout.
+
+Some refusals, and what to write instead:
+
+| Refused | Instead |
+| --- | --- |
+| `<div {% if on %}hid{% endif %}den>` | `<div {% if on %}hidden{% endif %}>` |
+| `<a href="{{ scheme }}:{{ rest }}">` | `<a href="{{ address }}">` |
+| `<a href="ftp://{{ host }}/">` | `<a href="https://{{ host }}/">` |
+| `<meta http-equiv="refresh" content="0; url={{ url }}">` | `<a href="{{ url }}">` |
+| `<svg><title/><g id="{{ id }}"></g></svg>` | `<svg><title></title><g id="{{ id }}"></g></svg>` |
+| `<svg><![CDATA[a]]><desc>{{ text }}</desc></svg>` | `<svg>a<desc>{{ text }}</desc></svg>` |
+| `<button hx-get="/more/" hx-vals='{"tag": "{{ tag }}"}'>` | `<input type="hidden" name="tag" value="{{ tag }}"><button hx-get="/more/" hx-include="[name=tag]">` |
+
+### Drawings, formulas, and choices
+
+Browsers do not all read what is inside `<svg>`, `<math>`, `<select>`, and `<frameset>` in the same way. So values are shown there, and after them, only
+where every way gives the same. Icons and charts as programs write them need no change. Refused are values after one of these, and the
+problem names its line:
+
+- CDATA: leave it out, and write `&lt;` for `<`;
+- `<title/>`, `<style/>`, `<script/>`, and their like with `/>`: write `<title></title>`;
+- a `<` in the text of such an element: move the element out of the drawing or the choice.
+
+If the elements in a drawing are not closed in their order, the same holds for the rest of the template.
+
+### HTMX
+
+WhisperCMS knows the attributes of [HTMX](https://htmx.org) 1 and 2, in every spelling, also with `data-` before them:
+
+| Attributes | Values |
+| --- | --- |
+| `hx-get`, `hx-post`, `hx-put`, `hx-patch`, `hx-delete`, `hx-push-url`, `hx-replace-url`, `sse-connect`, `ws-connect` | Addresses, checked and escaped as in `href`. |
+| `hx-on`, `hx-on:click` and its other forms, `hx-vals`, `hx-vars`, `hx-headers`, `hx-request`, `hx-trigger`, `hx-sse`, and `hx-ws` | None: HTMX runs what is in them. Put the value in a hidden field that `hx-include` names, or in the address. For `hx-sse` and `hx-ws`, write `sse-connect` and `ws-connect`. |
+| Others, such as `hx-target` | Text, as in any attribute. |
+
+Without a value, all of them can be in a template, as in `<button hx-get="{{ next }}" hx-trigger="click" hx-target="#list">`.
+
+**The attributes of other frameworks are not known.** If one runs what is in an attribute, such as `x-on:click`, or shows it as HTML, such as `v-html`, never show a value there: WhisperCMS
+escapes it as text, which does not stop the framework.
 
 ## Limits
 

@@ -793,10 +793,6 @@ fn invalid_content_is_not_served_and_the_index_stays() {
 fn an_index_that_cannot_be_used_is_replaced_and_one_in_use_is_not() {
     let built = Instance::new();
     let index = built.started().index.build().clone();
-    let stale = application::index::IndexBuild {
-        schema_version: index.schema_version + 1,
-        ..index.clone()
-    };
     let other = application::index::IndexBuild {
         zone: domain::configuration::TimeZoneName::utc(),
         ..index.clone()
@@ -812,7 +808,6 @@ fn an_index_that_cannot_be_used_is_replaced_and_one_in_use_is_not() {
     };
     for store in [
         FakeIndexStore::default().with_index(components, &[]),
-        FakeIndexStore::default().with_index(stale, &[]),
         FakeIndexStore::default().with_index(other, &[]),
         FakeIndexStore::default().damaged(),
     ] {
@@ -833,6 +828,68 @@ fn an_index_that_cannot_be_used_is_replaced_and_one_in_use_is_not() {
         StartError::Index(RebuildError::Index(IndexError::InUse))
     );
     assert_eq!(error.kind(), "in_use");
+}
+
+/// An index that an older or a newer WhisperCMS made is built again once, and why is said
+/// (specs/089-page-feed-repairs FR-018).
+#[test]
+fn an_index_of_another_program_is_renewed_once() {
+    let built = Instance::new();
+    let index = built.started().index.build().clone();
+    let used = |told: &[String], used: IndexUse| told[5].ends_with(&format!("{used:?}"));
+    let of = |program: &str| application::index::IndexBuild {
+        program: program.to_owned(),
+        ..index.clone()
+    };
+    let stale = |schema_version: u32| application::index::IndexBuild {
+        schema_version,
+        ..index.clone()
+    };
+    for other in [
+        of("0.0.1"),
+        of("99.0.0"),
+        stale(index.schema_version - 1),
+        stale(index.schema_version + 1),
+    ] {
+        let mut instance = Instance::new();
+        instance.store = FakeIndexStore::default().with_index(other, &[]);
+        let (started, told) = instance.start();
+        assert_eq!(started.unwrap().state, built.started().state);
+        assert!(used(&told, IndexUse::Renewed), "{told:?}");
+        let (started, told) = instance.start();
+        assert_eq!(started.unwrap().index.build(), &index);
+        assert!(used(&told, IndexUse::Reused), "{told:?}");
+        assert_eq!(instance.store.commits(), 1);
+    }
+}
+
+/// A start that ends before the index is built leaves the other one, and the next start builds it.
+#[test]
+fn an_index_that_was_not_renewed_yet_is_renewed_by_the_next_start() {
+    let mut instance = Instance::new();
+    let index = instance.started().index.build().clone();
+    let other = application::index::IndexBuild {
+        program: "0.0.1".to_owned(),
+        ..index
+    };
+    instance.store = FakeIndexStore::default().with_index(other.clone(), &[]);
+    let file = "content/posts/a.md";
+    let _ = instance.site.main(by("ana", file, "---\nx\n---\n"));
+    instance.pull();
+    assert!(matches!(
+        instance.error(),
+        StartError::Index(RebuildError::Invalid(_))
+    ));
+    assert_eq!(instance.store.open().unwrap().build(), &other);
+    // The same site without the mistake.
+    let mut mended = Instance::new();
+    mended.store = instance.store;
+    let (started, told) = mended.start();
+    assert!(started.is_ok());
+    assert!(
+        told[5].ends_with(&format!("{:?}", IndexUse::Renewed)),
+        "{told:?}"
+    );
 }
 
 #[test]

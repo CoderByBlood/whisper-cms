@@ -245,10 +245,10 @@ fn the_largest_feeds_take_nothing_from_who_reads_pages() {
     assert!(slow < Duration::from_millis(50) * SLACK, "{slow:?}");
 }
 
-/// Items with parents are not listed by date, so that all are read (specs/031-feeds research R2): with 10,000
-/// of them, this took ten times as long, 72 ms.
+/// SC-005 of specs/089-page-feed-repairs. Items with parents are not listed by date, so that the dates of all are
+/// read, but the text only of those that the feed has.
 #[test]
-fn a_feed_of_a_thousand_items_with_parents_is_answered() {
+fn a_feed_of_ten_thousand_items_with_parents_is_answered_within_the_bound() {
     let _measuring = MEASURING.lock();
     let site = Site::new(ONE);
     let toml = site_toml(ONE) + "\n[types.docs]\nname = \"Docs\"\nhierarchical = true\n";
@@ -259,7 +259,7 @@ fn a_feed_of_a_thousand_items_with_parents_is_answered() {
         site.head("main")
     );
     let body = "A line of the body of a page, long enough to give it some weight.\n".repeat(150);
-    for index in 0..1_000 {
+    for index in 0..10_000 {
         let parent = if index % 100 == 0 {
             String::new()
         } else {
@@ -279,17 +279,8 @@ fn a_feed_of_a_thousand_items_with_parents_is_answered() {
     site.import(&stream);
     assert_status(&site.pull(&[]), 0);
     let server = Serving::start(&site, &[]);
-    let mut times: Vec<_> = (0..20)
-        .map(|_| {
-            let started = Instant::now();
-            assert_eq!(server.get("/docs/feed/").status, 200);
-            started.elapsed()
-        })
-        .collect();
-    times.sort();
-    println!(
-        "a feed of items with parents: {:?}, at most {:?}",
-        times[10], times[19]
-    );
-    assert!(times[19] < Duration::from_millis(50) * SLACK, "{times:?}");
+    let connect = |visitor| over(Connection::open(server.address).unwrap(), visitor);
+    let feeds = ["/docs/feed/", "/docs/feed/atom/"].map(str::to_owned);
+    let slow = fifty_readers(connect, &feeds);
+    assert!(slow < Duration::from_millis(50) * SLACK, "{slow:?}");
 }

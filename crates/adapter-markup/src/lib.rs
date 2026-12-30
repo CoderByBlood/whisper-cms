@@ -63,6 +63,10 @@ impl FeedMarkup for Markdown {
         Feeds.check(text, rules)
     }
 
+    fn check_rest(&self, rest: &str, rules: &FeedRules<'_>) -> Result<(), FeedFault> {
+        Feeds.check_rest(rest, rules)
+    }
+
     fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
         Feeds.feed_places(feed, format)
     }

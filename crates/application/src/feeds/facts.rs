@@ -75,7 +75,9 @@ where
         let kind = PageKind::of(Some(&page));
         let page = addresses.target(&page);
         let limit = u64::from(self.site.feeds().entries.get());
-        let entries = self.visitors().entries(&feed.of, limit)?;
+        let entries = self
+            .visitors()
+            .entries(&feed.of, limit, &self.about.dates)?;
         let updated = entries.iter().flat_map(|entry| {
             let dates = &entry.item.details().dates;
             [dates.date(), dates.updated()].into_iter().flatten()

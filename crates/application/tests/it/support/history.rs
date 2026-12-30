@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use application::configuration::{Key, Node, Position, SourceFile, Value, validate_site};
 use application::content::{FrontMatterFormat, SiteRules, split};
 use application::index::{
-    CommitContent, ContentIndex, FormerAddresses, RebuildError, Rebuilt, Updated, former_addresses,
-    index_commit, rebuild_index, update,
+    CommitContent, ContentIndex, FormerAddresses, IndexBuild, IndexStore as _, RebuildError,
+    Rebuilt, Updated, former_addresses, index_commit, rebuild_index, update,
 };
 use application::repository::{GitError, SiteRepositories, SiteRepository};
 use domain::address::Target;
@@ -425,4 +425,14 @@ pub fn target(target: &Target) -> String {
         }
         other => format!("{other:?}"),
     }
+}
+
+/// The index of `store` as another WhisperCMS would have built it, without its items.
+pub fn of_another_program(store: &FakeIndexStore) -> FakeIndexStore {
+    let build = store.open().unwrap().build().clone();
+    let build = IndexBuild {
+        program: "0.0.1".to_owned(),
+        ..build
+    };
+    FakeIndexStore::default().with_index(build, &[])
 }

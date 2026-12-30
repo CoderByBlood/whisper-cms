@@ -14,7 +14,7 @@ use testkit::components::of_plugins;
 use testkit::random_answers::{below, one};
 
 use crate::components::check_places;
-use crate::tree::{self, Part};
+use testkit::tree::{self, Part};
 
 /// Values, good and bad. Each that would add something adds the element `mark` or the attribute `lang`, which no
 /// body here has: both are permitted, so the sanitizer would leave them.

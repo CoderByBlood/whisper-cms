@@ -22,7 +22,7 @@ use domain::theme::{Locations, PageKind};
 use testkit::fakes::site_page;
 use testkit::random_proposals::{SOURCE, proposal};
 
-use crate::tree::{Part, element, read};
+use testkit::tree::{Part, element, read};
 
 /// A page, cut at its places. Each part of its head and body is an element, so that what is added
 /// joins no text of it.

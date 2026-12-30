@@ -226,6 +226,10 @@ fn taxonomies_are_quick(plain: &Site, bound: Duration) {
     assert_status(&site.pull(&[]), 0);
     let (report, without, with) = timed_in_turn(plain, &site);
     assert_eq!(report["terms"].as_u64(), Some(500));
+    println!(
+        "rebuilt in {with:?} s with taxonomies, and in {without:?} s without: {:.1} % longer",
+        (with[0] / without[0] - 1.0) * 100.0
+    );
     assert!(
         with[0] <= without[0] * LONGER,
         "rebuilding with taxonomies took {with:?} s, against {without:?} s without"

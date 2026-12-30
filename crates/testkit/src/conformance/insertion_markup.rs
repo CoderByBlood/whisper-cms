@@ -24,7 +24,7 @@ const WHOLE: [(&str, &str); 8] = [
 ];
 
 /// Snippets that have what content may not have.
-const REFUSED: [&str; 12] = [
+const REFUSED: [&str; 19] = [
     "<script>alert(1)</script>",
     "<p>a</p><script src=\"https://a.example/s.js\"></script>",
     "<p onclick=\"alert(1)\">a</p>",
@@ -37,6 +37,14 @@ const REFUSED: [&str; 12] = [
     "<base href=\"https://a.example/\">",
     "<p>a</p><p title=\"a",
     "<title>a</title>",
+    // What follows a comment that never ends would be a part of it.
+    "<p>a</p><!-- a",
+    "<!-- a --",
+    "<!--!>a",
+    "<p>a</p><!a",
+    "<p>a</p><?a",
+    "<p>a</p></\"a",
+    "<p>a</p></",
 ];
 
 /// A page in which `|` is before what has to be inserted at each of its places, in their order.

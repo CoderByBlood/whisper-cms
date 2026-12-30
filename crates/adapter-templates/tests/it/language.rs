@@ -249,7 +249,7 @@ fn the_place_of_an_output_follows_the_html_around_it() {
         ("<p a/>{{ x }}", Page(format!("<p a/>{ESCAPED}"))),
         (
             "<svg><![CDATA[ a ]]>{{ x }}</svg>",
-            Page(format!("<svg><![CDATA[ a ]]>{ESCAPED}</svg>")),
+            problems(&[(Unsafe, 1, 21)]),
         ),
         (
             "<svg><![CDATA[ {{ x }} ]]></svg>",

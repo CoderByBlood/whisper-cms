@@ -175,7 +175,7 @@ pub(super) fn judge_feed<X: FeedMarkup, K>(
             permitted: &proposing.html,
         };
         // The size of the whole was looked at when each was added.
-        proposing.markup.check(rest, &rules).map(|_| text)
+        proposing.markup.check_rest(&rest, &rules).map(|()| text)
     };
     let added = decisions.contains(&Decision::Applied).then(check);
     match added.transpose() {

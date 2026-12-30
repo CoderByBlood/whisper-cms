@@ -18,8 +18,8 @@ pub struct FeedSource {
     entries: Vec<Identity>,
     /// The values that WhisperCMS gave, that of the feed first.
     values: Vec<Value>,
-    /// Where something can be added, if the feed was checked.
-    places: Option<FeedPlaces>,
+    /// Where something can be added, and what the feed was compared with, if it was checked.
+    checked: Option<(FeedPlaces, Given)>,
 }
 
 /// The page that a feed or an entry belongs to.
@@ -38,21 +38,21 @@ impl FeedSource {
             handed,
             entries,
             values,
-            places: None,
+            checked: None,
         }
     }
 
-    /// The same with the `places` of the feed.
-    pub(crate) fn with_places(self, places: FeedPlaces) -> Self {
+    /// The same with the `places` of the feed, which was compared with what was `given`.
+    pub(crate) fn with_checked(self, places: FeedPlaces, given: Given) -> Self {
         Self {
-            places: Some(places),
+            checked: Some((places, given.only(&self.entries))),
             ..self
         }
     }
 
     /// Where something can be added, if it is known.
-    pub(crate) const fn places(&self) -> Option<&FeedPlaces> {
-        self.places.as_ref()
+    pub(crate) fn places(&self) -> Option<&FeedPlaces> {
+        self.checked.as_ref().map(|(places, _)| places)
     }
 
     /// The format of the feed.
@@ -62,6 +62,9 @@ impl FeedSource {
 
     /// What the feed is compared with.
     pub(crate) fn given(&self) -> Given {
+        if let Some((_, given)) = &self.checked {
+            return given.clone();
+        }
         let mut given = Given::new(self.handed.identity.clone());
         for entry in &self.entries {
             given.give_entry(entry.clone());

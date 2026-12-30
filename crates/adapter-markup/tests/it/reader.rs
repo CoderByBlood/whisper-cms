@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 
 use html5ever::buffer_queue::BufferQueue;
 use html5ever::tendril::StrTendril;
+use html5ever::tokenizer::states::RawKind;
 use html5ever::tokenizer::{TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts};
 
 /// A start tag with its attributes in order of name, an end tag, or text.
@@ -92,4 +93,40 @@ pub fn repeats(html: &str) -> usize {
     let _ = tokenizer.feed(&queue);
     tokenizer.end();
     tokenizer.sink.count.get()
+}
+
+/// Finds the most attributes of one tag, where the content of elements such as `<style>` is text.
+#[derive(Default)]
+struct Most(Cell<usize>);
+
+impl TokenSink for Most {
+    type Handle = ();
+
+    fn process_token(&self, token: Token, _line: u64) -> TokenSinkResult<()> {
+        if let Token::TagToken(tag) = token {
+            self.0.set(self.0.get().max(tag.attrs.len()));
+            let kind = match &*tag.name {
+                "script" => Some(RawKind::ScriptData),
+                "textarea" | "title" => Some(RawKind::Rcdata),
+                "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript" => {
+                    Some(RawKind::Rawtext)
+                }
+                _ => None,
+            };
+            if let Some(kind) = kind.filter(|_| tag.kind == TagKind::StartTag) {
+                return TokenSinkResult::RawData(kind);
+            }
+        }
+        TokenSinkResult::Continue
+    }
+}
+
+/// The most attributes that one tag of `html` has, each name once.
+pub fn most_attributes(html: &str) -> usize {
+    let queue = BufferQueue::default();
+    queue.push_back(StrTendril::from(html));
+    let tokenizer = Tokenizer::new(Most::default(), TokenizerOpts::default());
+    let _ = tokenizer.feed(&queue);
+    tokenizer.end();
+    tokenizer.sink.0.get()
 }

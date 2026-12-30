@@ -483,7 +483,7 @@ become ready, the old one keeps serving and the failure is reported. *(XI)*
 
 ### 89. Repairs to pages and feeds
 
-**Status:** Planned
+**Status:** Implemented — specs/089-page-feed-repairs/
 
 Close the gaps in the guard of theme templates (23), with each case as a test: names of tags that
 are split by a comment or `set` or put together by an `if`, `super()` in a nested block, a

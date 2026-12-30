@@ -2,15 +2,12 @@
 //! research R5). A hidden item is answered exactly as a missing one, so no answer tells a visitor
 //! that an unpublished item exists (FR-007, SC-004).
 
-use std::cmp::Reverse;
-
 use domain::address::{Address, FrontPage, InForce, Target};
 use domain::content::{
-    ContentDate, ContentId, ContentKind, ContentPath, Fields, Slug, Sticky, Taxonomy, TaxonomySlug,
-    TermId, TermPath,
+    ContentId, ContentKind, ContentPath, Fields, Slug, Sticky, Taxonomy, TaxonomySlug, TermId,
+    TermPath,
 };
 use domain::discovery::DiscoveryFiles;
-use domain::feed::FeedOf;
 use jiff::Timestamp;
 
 use crate::index::{
@@ -19,6 +16,7 @@ use crate::index::{
 
 use crate::serving::Validity;
 
+mod entries;
 mod list;
 mod redirects;
 mod render;
@@ -26,6 +24,7 @@ mod resolve;
 mod terms;
 mod types;
 
+pub use entries::ItemDates;
 pub(crate) use list::same_site;
 pub use list::{ContentListing, ListError, ListedItem, ListedKind, list_content};
 pub use redirects::{ListedRedirect, RedirectReport, list_redirects};
@@ -174,7 +173,7 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
                         Ok(found)
                     } else {
                         self.index
-                            .get(&id)
+                            .described(&id)
                             .and_then(|item| self.below(kind, id, item, wanted, found))
                     }
                 })
@@ -525,40 +524,6 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
                     .by_author(self.moment, *kind, name, offset, limit)
             }
         }
-    }
-
-    /// At most `limit` items for the feed of `of`: of the items that its page shows and that have a date,
-    /// the newest first, and those with the same date as the page has them. Sticky items have no
-    /// advantage. Nothing tells of an item that visitors do not see, not even their number
-    /// (specs/031-feeds research R2).
-    ///
-    /// # Errors
-    ///
-    /// [`IndexError::Damaged`].
-    pub fn entries(&self, of: &FeedOf, limit: u64) -> Result<Vec<IndexedItem>, IndexError> {
-        let page = of.page();
-        let types = &self.index.build().types;
-        let mut dated = Vec::new();
-        for kind in self.kinds(&page) {
-            // Items with parents are not listed by date, so that all have to be read.
-            let ids = if types.is_hierarchical(kind) == Some(true) {
-                self.held(&page, kind, 0, u64::MAX)
-            } else if matches!(page, Target::Listing(_)) {
-                self.index.visible(self.moment, kind, Sticky::Any, 0, limit)
-            } else {
-                self.held(&page, kind, 0, limit)
-            };
-            for id in ids? {
-                let item = self.item(&id)?;
-                let date = item
-                    .as_ref()
-                    .and_then(|item| item.item.details().dates.date());
-                dated.extend(date.map(ContentDate::instant).zip(item));
-            }
-        }
-        dated.sort_by_key(|(date, _)| Reverse(*date));
-        dated.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-        Ok(dated.into_iter().map(|(_, item)| item).collect())
     }
 
     /// How many items [`Self::held`] gives in all.

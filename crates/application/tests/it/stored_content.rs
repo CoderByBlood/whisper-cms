@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use application::content::{Formats, SiteRules};
 use application::index::{
-    ContentIndex as _, IndexError, IndexStore as _, RebuildError, StoredContent, index_files,
+    ContentIndex, IndexError, IndexStore as _, RebuildError, StoredContent, index_files,
 };
 use application::markup::{ContentMarkup, Excess, MarkupReport, MarkupRules, Rendered, Source};
 use application::places::Places as _;
@@ -28,6 +28,7 @@ use testkit::fakes::{
 };
 
 use crate::history::{History, SITE, settings};
+use crate::nth::Nth;
 use crate::served::id;
 use std::sync::Arc;
 
@@ -101,7 +102,7 @@ fn built_with(site: &str, files: &[(String, String)]) -> FakeIndex {
 /// What visitors of `index` get for the item `of` at `moment`, with nothing kept in memory, and how
 /// often Markdown was rendered for it.
 fn shown(
-    index: &FakeIndex,
+    index: &impl ContentIndex,
     of: &ContentId,
     moment: Timestamp,
 ) -> (Result<Option<RenderedContent>, AnswerError>, usize) {
@@ -344,6 +345,26 @@ fn content_that_cannot_be_read_is_an_error_and_not_a_missing_page() {
 }
 
 /// A pattern that a later item changes is rendered at the moment, as the item is.
+/// What is stored is not right yet, as the linked item appears later. The item is rendered then, and every read for that
+/// may fail.
+#[test]
+fn an_item_that_is_rendered_anew_fails_when_any_read_of_the_index_does() {
+    let post = id(ContentKind::Post, "a");
+    let files = linking("[b](b.md)\n");
+    let failed = (0..100)
+        .take_while(|left| {
+            let index = Nth::failing(built(&files), *left);
+            let (answer, _) = shown(&index, &post, noon(2));
+            answer == Err(AnswerError::Index(Nth::<()>::failure()))
+        })
+        .count();
+    // The item without its body, what is stored, the item with its body, and the linked item.
+    assert!(failed >= 4, "{failed}");
+    let (content, rendered) = shown(&Nth::never(built(&files)), &post, noon(2));
+    assert_eq!(content.unwrap().unwrap().html, "<p>b</p>\n");
+    assert_eq!(rendered, 1);
+}
+
 #[test]
 fn a_pattern_is_shown_as_visitors_see_it_at_the_moment() {
     let mut files = linking("<use-pattern name=\"next\" />\n");

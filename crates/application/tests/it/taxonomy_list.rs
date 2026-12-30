@@ -24,6 +24,7 @@ fn zone() -> TimeZoneName {
 fn build() -> IndexBuild {
     IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes(COMMIT),
         zone: zone(),
         posts: 0,
@@ -261,6 +262,13 @@ fn an_index_of_another_commit_or_time_zone_or_none_is_refused() {
         today(),
     );
     assert!(matches!(other_zone, Err(ListError::OtherTimeZone { .. })));
+    let program = IndexBuild {
+        program: "0.0.1".to_owned(),
+        ..build()
+    };
+    let program = FakeIndexStore::default().with_index(program, &[]);
+    let program = list(&program, today());
+    assert!(matches!(program, Err(ListError::OtherProgram { .. })));
     let none = list(&FakeIndexStore::default(), today());
     assert_eq!(none, Err(ListError::Index(IndexError::Missing)));
     assert_eq!(TaxonomySlug::categories().as_str(), "categories");

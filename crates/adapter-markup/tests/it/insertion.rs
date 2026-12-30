@@ -10,7 +10,7 @@ use domain::proposal::Place;
 use proptest::prelude::*;
 use proptest::sample::select;
 
-use crate::tree::{Part, element, read};
+use testkit::tree::{Part, element, read};
 
 fn snippet(html: &str) -> Option<String> {
     Insertions.snippet(html, &PermittedHtml::built_in())
@@ -260,5 +260,21 @@ fn the_links_that_say_the_address_of_a_page_are_those_a_browser_sees_in_its_head
             "{}",
             page.get(..60).unwrap_or(&page)
         );
+    }
+}
+
+proptest! {
+    /// A feed's texts without tags and references are not cleaned, as nothing in them could be refused or changed
+    /// but how it is written (specs/089-page-feed-repairs research R11).
+    #[test]
+    fn a_text_without_tags_and_references_is_always_a_snippet(
+        text in "[^<&\0\u{feff}]{0,300}|[ \r\n\t>\"'=/a-c-]{0,300}|a{0,9000}",
+    ) {
+        let clean = snippet(&text);
+        prop_assert!(clean.is_some());
+        let clean = clean.unwrap();
+        prop_assert_eq!(domain::html::whole(&clean, "-", "-"), clean.clone());
+        let read = clean.replace("&gt;", ">").replace("&nbsp;", "\u{a0}");
+        prop_assert_eq!(read, text.replace("\r\n", "\n").replace('\r', "\n"));
     }
 }

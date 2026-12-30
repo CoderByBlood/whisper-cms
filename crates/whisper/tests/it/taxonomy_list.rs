@@ -158,6 +158,7 @@ fn an_index_built_with_other_taxonomies_is_refused_with_65() {
         rebuild
             .commit(&IndexBuild {
                 schema_version: INDEX_SCHEMA_VERSION,
+                program: application::index::PROGRAM.to_owned(),
                 commit: CommitId::parse(&site.head("main")).unwrap(),
                 zone: TimeZoneName::parse("Europe/London").unwrap(),
                 posts: 0,

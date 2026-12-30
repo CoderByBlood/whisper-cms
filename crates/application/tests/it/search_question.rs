@@ -294,6 +294,36 @@ fn an_item_is_found_by_everything_that_is_searched_and_by_nothing_else() {
     }
 }
 
+/// A name above two terms of an item is one of its words once, as one above a single term is.
+#[test]
+fn a_name_above_two_terms_of_an_item_counts_once() {
+    let term = |(path, name)| format!("[[terms]]\npath = \"{path}\"\nname = \"{name}\"\n");
+    let terms: String = [
+        ("water", "Sailing"),
+        ("water/rope", "Knots"),
+        ("water/sail", "Canvas"),
+        ("one", "Sailing"),
+        ("one/two", "Knots"),
+        ("one/two/three", "Canvas"),
+    ]
+    .map(term)
+    .concat();
+    let two = "categories = [\"water/rope\", \"water/sail\"]";
+    let two = post("Heading", 2, two, "Body\n");
+    let one = post("Heading", 2, "categories = [\"one/two/three\"]", "Body\n");
+    let files = [
+        ("content/taxonomies/categories.toml", terms.as_str()),
+        ("content/posts/two.md", &two),
+        ("content/posts/one.md", &one),
+    ];
+    let served = site_with(SITE, "", &files);
+    for word in ["sailing", "knots", "canvas"] {
+        let found = page(&served, word, 1, &self::one()).unwrap().items;
+        assert_eq!(found.len(), 2, "{word}");
+        assert_eq!(found[0].1, found[1].1, "{word}");
+    }
+}
+
 /// The notice for the owner of a site, whose search finds words only as they are.
 #[test]
 fn an_owner_is_told_of_a_search_without_rules() {

@@ -5,7 +5,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,7 @@ use domain::template::{RenderReason, TemplateLanguage, TemplateName, Value};
 use testkit::blog::{BLOG, Theme, post};
 
 use crate::escaping::random_templates_add_nothing_and_read_back;
+use crate::rough::rough_templates_run_no_value;
 
 /// How much longer than the spec's bounds a build with debug assertions may take.
 const SLACK: u32 = if cfg!(debug_assertions) { 10 } else { 1 };
@@ -199,4 +200,37 @@ fn of_a_million_random_templates_none_adds_markup() {
         }
     });
     println!("{cases} random templates in {:?}", started.elapsed());
+}
+
+/// SC-002 of specs/089-page-feed-repairs: of 100,000 more rough templates that the guard accepts, none runs a
+/// value.
+#[test]
+fn of_a_hundred_thousand_rough_templates_none_runs_a_value() {
+    const CASES: u64 = 100_000;
+    // Those before are of the ordinary tests.
+    const FIRST: u64 = 10_000;
+    let (next, accepted) = (AtomicU64::new(0), AtomicUsize::new(0));
+    let started = Instant::now();
+    let threads = thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let first = next.fetch_add(1_000, Ordering::Relaxed);
+                    if first >= CASES {
+                        return;
+                    }
+                    let first = FIRST + first;
+                    let found = rough_templates_run_no_value(first..first + 1_000);
+                    accepted.fetch_add(found, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    let accepted = accepted.into_inner();
+    assert!(accepted >= 10_000, "only {accepted} are accepted");
+    println!(
+        "{accepted} of {CASES} rough templates in {:?}",
+        started.elapsed()
+    );
 }

@@ -53,6 +53,7 @@ pub(super) fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]
         });
     IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes(commit),
         zone: zone.clone(),
         posts: count(ContentKind::Post),
@@ -1136,7 +1137,11 @@ pub fn check<S: IndexStore>(
 ) -> Result<(), String> {
     let items = &addressed(items);
     let fewer: Vec<IndexedItem> = items.iter().skip(1).cloned().collect();
-    let (first, second) = (build(FIRST, zone, items), build(SECOND, zone, &fewer));
+    let first = build(FIRST, zone, items);
+    let second = IndexBuild {
+        program: "0.0.1".to_owned(),
+        ..build(SECOND, zone, &fewer)
+    };
     let store = fresh();
     let missing = matches!(store.open(), Err(IndexError::Missing));
     let built = replace(&store, items, terms, &first).is_ok();

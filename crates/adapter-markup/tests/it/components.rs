@@ -18,7 +18,7 @@ use domain::media::{PictureSize, Shown};
 use domain::policy::ExtensionId;
 use testkit::components::of_plugins;
 
-use crate::tree::{self, Part};
+use testkit::tree::{self, Part};
 
 /// A site with patterns, whose addresses lead to themselves, but for those with `hidden`, which lead nowhere now,
 /// and those with a scheme that is none for content.
@@ -1019,4 +1019,20 @@ fn only_a_slash_of_its_own_ends_a_tag() {
     ] {
         assert_eq!(mistaken(body).1, problems as Vec<&str>, "{body}");
     }
+}
+
+/// An end tag of `<plaintext>` is left out, and what follows it is told at its own place.
+#[test]
+fn a_component_after_the_end_of_plain_text_is_read_as_any_other() {
+    let of = |before: &str| {
+        mistaken(&format!(
+            "<div>{before}<acme-shop-facts time=\"5\" /><acme-shop-key odd></acme-shop-key></div>"
+        ))
+    };
+    let (html, wrong) = of("</plaintext>");
+    assert_eq!(html, of("").0);
+    assert_eq!(
+        wrong,
+        ["1:46 <acme-shop-key> odd: is not a value of this component"]
+    );
 }

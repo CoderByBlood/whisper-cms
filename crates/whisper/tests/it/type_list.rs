@@ -174,6 +174,7 @@ fn an_index_that_does_not_match_the_site_is_refused_with_65() {
         rebuild
             .commit(&IndexBuild {
                 schema_version: INDEX_SCHEMA_VERSION,
+                program: application::index::PROGRAM.to_owned(),
                 commit: CommitId::parse(&site.head("main")).unwrap(),
                 zone: TimeZoneName::parse("UTC").unwrap(),
                 posts: 0,

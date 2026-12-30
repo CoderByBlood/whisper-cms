@@ -1038,6 +1038,64 @@ const PROBLEMS: &[(&str, Theme, &[Spot])] = &[
             (ProblemCode::TemplateUnsafePlace, "c", 1, 9),
         ],
     ),
+    (
+        "the name of an attribute that a comment cuts, as the browser gets it",
+        &[("page", "<p on{# #}click=\"{{ x }}\">")],
+        &[(ProblemCode::TemplateUnsafePlace, "page", 1, 18)],
+    ),
+    (
+        "the name of an attribute that a branch begins",
+        &[("page", "<p a {% if x %}on{% endif %}click>")],
+        &[(ProblemCode::TemplateBranches, "page", 1, 29)],
+    ),
+    (
+        "`super()` in a nested block, in another place than the layout shows it",
+        &[
+            (
+                "page",
+                "{% extends \"base\" %}{% block a %}<script>{% block b %}{{ super() }}{% endblock %}</script>{% endblock %}",
+            ),
+            (
+                "base",
+                "{% block a %}{% block b %}{{ x }}{% endblock %}{% endblock %}",
+            ),
+        ],
+        &[(ProblemCode::TemplateUnsafePlace, "page", 1, 42)],
+    ),
+    (
+        "a script that a comment in it keeps open",
+        &[("page", "<script><!--<script></script>{{ x }}")],
+        &[(ProblemCode::TemplateUnsafePlace, "page", 1, 30)],
+    ),
+    (
+        "what follows an element in a drawing that browsers read in two ways",
+        &[("page", "<svg><title/></svg>\n{{ x }}")],
+        &[(ProblemCode::TemplateUnsafePlace, "page", 2, 1)],
+    ),
+    (
+        "an address whose parts give it a scheme",
+        &[("page", "<a href=\"{{ x }}:{{ x }}\">")],
+        &[(ProblemCode::TemplateUnsafePlace, "page", 1, 17)],
+    ),
+    (
+        "a value in a refresh",
+        &[(
+            "page",
+            "<meta http-equiv=\"refresh\" content=\"0;url={{ x }}\">",
+        )],
+        &[(ProblemCode::TemplateUnsafePlace, "page", 1, 43)],
+    ),
+    (
+        "a value in what HTMX runs, with and without `data-`",
+        &[(
+            "page",
+            "<p hx-on:click=\"{{ x }}\" data-hx-vals=\"{{ x }}\">",
+        )],
+        &[
+            (ProblemCode::TemplateUnsafePlace, "page", 1, 17),
+            (ProblemCode::TemplateUnsafePlace, "page", 1, 40),
+        ],
+    ),
 ];
 
 /// The problems of compiling `theme`, as spots, and whether each has a help and its template's

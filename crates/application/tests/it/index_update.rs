@@ -13,7 +13,7 @@ use domain::content::ContentId;
 use domain::repository::RepositoryPath;
 use testkit::fakes::FakeIndexStore;
 
-use crate::history::{History, SITE, post, published};
+use crate::history::{History, SITE, of_another_program, post, published};
 use crate::nth::Nth;
 
 /// A file of a site and its text; an empty one removes it.
@@ -408,6 +408,19 @@ fn a_setting_that_shapes_the_index_builds_it_again_and_no_other_does() {
         let updated = site.change(&[("site.toml", &to), (TARGET, &target)]);
         assert_eq!(updated.rebuilt, again, "{to}");
     }
+}
+
+/// An index of another WhisperCMS may hold content that was read or cleaned in another way, so none of its records
+/// is kept (specs/089-page-feed-repairs FR-018).
+#[test]
+fn an_index_of_another_program_is_never_brought_up_to_date() {
+    let mut site = Site::new();
+    // Its records are not those of the commit.
+    site.store = of_another_program(&site.store);
+    let updated = site.change(&[(TARGET, &post("goal", "Here.\n"))]);
+    assert!(updated.rebuilt);
+    let again = site.change(&[(TARGET, &post("goal", "There.\n"))]);
+    assert!(!again.rebuilt);
 }
 
 /// What lies between the two commits had other settings, and gave the site addresses that it does not have any more.

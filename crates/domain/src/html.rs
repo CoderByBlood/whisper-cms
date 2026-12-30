@@ -13,7 +13,7 @@ pub use address::{AddressUse, candidates};
 pub(crate) use address::{absolute, plain};
 pub use anchor::Anchor;
 pub use identifiers::has_identifiers;
-pub use names::{AttributeName, ElementName};
+pub use names::{AttributeName, ElementName, HtmxUse, htmx_use};
 pub use permitted::{MAX_ADDITIONS, PermittedHtml};
 pub use whole::whole;
 

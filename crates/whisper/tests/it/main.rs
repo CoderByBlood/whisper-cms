@@ -193,6 +193,8 @@ mod icon;
 mod index_equivalence;
 #[cfg(debug_assertions)]
 mod index_interrupt;
+#[cfg(debug_assertions)]
+mod index_renewed;
 mod index_timing;
 #[path = "support/indexed.rs"]
 mod indexed;

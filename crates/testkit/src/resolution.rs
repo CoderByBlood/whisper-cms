@@ -664,6 +664,7 @@ pub fn generated_site(
 ) -> (IndexBuild, Vec<IndexedItem>, Vec<IndexedTerm>) {
     let build = IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes([3; 20]),
         zone: TimeZoneName::parse(SAMPLE_ZONE)
             .ok()

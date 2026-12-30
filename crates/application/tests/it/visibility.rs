@@ -27,6 +27,7 @@ fn zone() -> TimeZoneName {
 fn index_of(items: &[IndexedItem]) -> FakeIndex {
     let build = IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes([5; 20]),
         zone: zone(),
         posts: 0,
@@ -514,6 +515,7 @@ fn term_id(taxonomy: &str, path: &str) -> TermId {
 fn terms_index(terms: &[IndexedTerm]) -> FakeIndex {
     let build = IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes([5; 20]),
         zone: zone(),
         posts: 0,
@@ -946,6 +948,7 @@ fn custom_terms() -> Vec<IndexedTerm> {
 fn typed_index() -> FakeIndex {
     let build = IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes([5; 20]),
         zone: zone(),
         posts: 0,

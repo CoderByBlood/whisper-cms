@@ -200,6 +200,8 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-185 | Frameworks run in the browser; templates make the page | Themes with HTMX or Svelte, without a JavaScript engine on the server |
 | AD-186 | An extension needs a permission for each cookie, for the visitor's address, and for every header but the standard ones that are known to be safe | Headers are treated as everything else, and no fixed list stands in the way |
 | AD-187 | The required checks of `main` have no bypass | A merge with administrator rights cannot skip them by mistake |
+| AD-188 | Where browsers can read a place of a template in two ways, a value is shown only if both give the same | The guard needs no copy of a browser's parser, and stays right when browsers change |
+| AD-189 | A content index belongs to the version of WhisperCMS that built it | A repair of cleaning reaches all stored pages at the first start |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1685,6 +1687,8 @@ The guard walks each template with an HTML state machine, as browsers read HTML,
 - This is the approach of Go's `html/template`, made smaller by refusing the places where escaping is hard to get right.  
 - Deciding when compiling costs nothing while rendering, and a template that cannot be made safe is refused before it is installed.  
 - Rejected: escaping the page after rendering (a template's markup and a value's can no longer be told apart); escaping JavaScript and CSS values (TD-48).
+
+**Since 2026-12-30:** AD-188 says what happens where browsers do not agree, which attributes of HTMX count as script or as addresses, and how an address of several parts is judged.
 
 **Consequences:**  
 - Themes put values for scripts in `data-` attributes.  
@@ -3375,3 +3379,36 @@ Two rulesets protect `main`. "required checks" holds the six checks and has no b
 **Consequences:**  
 - If GitHub Actions is out of order, nothing can be merged until it works again. An administrator can change the ruleset, which is a step of its own and recorded by GitHub.  
 - `cargo xtask required-checks` works on the ruleset "required checks".
+
+## 9.189 AD-188 — Where Browsers Can Read a Place in Two Ways, Both Must Give the Same
+**Context:**  
+The guard (AD-085) read HTML as if its rules were the same everywhere. Inside `<svg>`, `<math>`, `<select>`, and `<frameset>` they are not: whether CDATA exists, and whether the content of `<title>`, `<style>`, or `<script>` is text or is read as tags, depends on every element around it, and browsers changed these rules in 2025. A review and our own search found templates in which a browser ran a value that the guard had taken for text.
+
+**Decision (2026-12-30):**  
+In these parts the guard accepts only what is the same in both readings. After CDATA, after such an element with `/>`, and after a `<` in its content, every later value is refused, and the problem names the line of the cause. The part ends with its end tag only if no browser can ignore that tag. The same principle holds for a name that depends on a branch, for `super()` and nested blocks, which must have the place that they were checked for, and for an address of several parts: a value that begins one is followed by no `:`, and one after a scheme that is not permitted is refused. A value is refused in attributes that HTMX runs, and checked as an address in those that hold one. Specification: `specs/089-page-feed-repairs/`, research R1 to R7.
+
+**Rationale:**  
+- It is sound without knowing which way a browser takes, so it holds for older and newer ones.  
+- Icons, charts, and formulas as programs write them have the same meaning in both, and stay as they are.  
+- Rejected: following the standard with a stack of elements and all its exceptions (much code in which each mistake is a gap, and wrong for older browsers); the tree builder of `html5ever` in the guard (it reads pages, not templates with branches); no values in drawings at all (icons with a title from the site are common); checking each finished page (costs time for every visitor).
+
+**Consequences:**  
+- Some themes that worked before are refused, with the line and what to write instead.  
+- Rough random templates, made of pieces that are dangerous together, are read back by the tree builder of `html5ever` in the tests: 10,000 in each run, and 100,000 in the timing test.  
+- The attributes of frameworks other than HTMX are not known (R-28).  
+- Values in `hx-vals` as JSON are refused, too (TD-79).
+
+## 9.190 AD-189 — A Content Index Belongs to the Version That Built It
+**Context:**  
+The index stores the final HTML of each item (AD-123), so a repair of cleaning reached a site only if somebody also raised the schema version of the index. If that was forgotten, old pages stayed as they were.
+
+**Decision (2026-12-30):**  
+The build record names the version of WhisperCMS that wrote it. An index of another version is neither used nor brought up to date. A start builds it again, once, before visitors are answered, and says why. Commands that only read the index refuse it, and name both versions.
+
+**Rationale:**  
+- Nobody has to remember anything.  
+- Rejected: a digest of the program (it differs for each build and platform); only when cleaning changed (somebody has to judge that, which is how it was).
+
+**Consequences:**  
+- The first start after each update takes as long as a rebuild.  
+- While a version is developed, its number stays, so a change of what is rendered still needs a new schema version. The test over the HTML of the published Markdown examples says so (AD-123).

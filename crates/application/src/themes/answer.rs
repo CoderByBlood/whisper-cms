@@ -938,10 +938,11 @@ where
         let values = || std::iter::once(&self.found).chain(found.clone());
         let given = (asking.entries.as_slice(), values());
         checked(self.site.markup, made, feed, given, self.site.site.html())
-            .map(|checked| {
+            .map(|(checked, given)| {
                 let (text, entries, places) = checked.into_parts();
                 let values = values().cloned().collect();
-                let source = FeedSource::new(feed.clone(), entries, values).with_places(places);
+                let source = FeedSource::new(feed.clone(), entries, values);
+                let source = source.with_checked(places, given);
                 (text, Some(Box::new(source)))
             })
             .map_err(|fault| format!("the feed breaks a rule at {fault}"))

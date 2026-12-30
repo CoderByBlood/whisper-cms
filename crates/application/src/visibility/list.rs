@@ -15,7 +15,7 @@ use jiff::Timestamp;
 use tracing::Span;
 
 use super::Visitors;
-use crate::index::{ContentIndex, IndexBuild, IndexError, IndexStore, IndexedItem};
+use crate::index::{ContentIndex, IndexBuild, IndexError, IndexStore, IndexedItem, PROGRAM};
 
 /// One item as `list_content` lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +68,16 @@ pub enum ListError {
     /// The index is missing, stale, damaged, or in use.
     #[error(transparent)]
     Index(#[from] IndexError),
+    /// The index was built by another version of WhisperCMS, which may have read or cleaned content in another way.
+    #[error(
+        "the content index was built by WhisperCMS {index}, and this is {program}; run `whisper rebuild-index`, then try again"
+    )]
+    OtherProgram {
+        /// The version that built the index.
+        index: String,
+        /// This version.
+        program: &'static str,
+    },
     /// The index was built from another commit than the one checked out.
     #[error(
         "the content index was built from commit {}, but {} is checked out; run `whisper rebuild-index`, then try again",
@@ -110,6 +120,7 @@ impl ListError {
             Self::Index(IndexError::Damaged { .. }) => "damaged_index",
             // Neither happens to a reader.
             Self::Index(IndexError::InUse | IndexError::Unwritable { .. }) => "io",
+            Self::OtherProgram { .. } => "other_program",
             Self::OtherCommit { .. } => "other_commit",
             Self::OtherTimeZone { .. } => "other_time_zone",
             Self::OtherConfiguration => "other_configuration",
@@ -150,7 +161,7 @@ pub fn list_content<S: IndexStore>(
     listed
 }
 
-/// Checks that `build` is of the commit `checked_out` and has the time zone, the content types,
+/// Checks that this WhisperCMS made `build`, of the commit `checked_out`, and that it has the time zone, the content types,
 /// the taxonomies, the permalinks, the language, and the permitted HTML of `rules`, which what it stores depends on.
 pub(crate) fn same_site(
     build: &IndexBuild,
@@ -173,13 +184,18 @@ pub(crate) fn same_site(
     })
 }
 
-/// Checks that `build` is of the commit `checked_out` and the time zone `zone`.
+/// Checks that this WhisperCMS made `build`, of the commit `checked_out` and the time zone `zone`.
 pub(super) fn same_build(
     build: &IndexBuild,
     checked_out: &CommitId,
     zone: &TimeZoneName,
 ) -> Result<(), ListError> {
-    if &build.commit != checked_out {
+    if build.program != PROGRAM {
+        Err(ListError::OtherProgram {
+            index: build.program.clone(),
+            program: PROGRAM,
+        })
+    } else if &build.commit != checked_out {
         Err(ListError::OtherCommit {
             index: build.commit.clone(),
             checked_out: checked_out.clone(),

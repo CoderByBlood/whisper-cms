@@ -24,6 +24,7 @@ fn recipes() -> TypeSlug {
 fn build() -> IndexBuild {
     IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes(COMMIT),
         zone: zone(),
         posts: 12,
@@ -164,6 +165,13 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
     // Types without the fields the index was built with.
     let other = list(&store, &testkit::content::sample_types());
     assert!(matches!(other, Err(ListError::OtherConfiguration)));
+    let program = IndexBuild {
+        program: "0.0.1".to_owned(),
+        ..build()
+    };
+    let program = FakeIndexStore::default().with_index(program, &[]);
+    let program = list(&program, &testkit::content::sample_types());
+    assert!(matches!(program, Err(ListError::OtherProgram { .. })));
     let missing = list(&FakeIndexStore::default(), &sample_field_types());
     assert!(matches!(
         missing,

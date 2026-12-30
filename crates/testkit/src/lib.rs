@@ -38,4 +38,5 @@ pub mod random_templates;
 pub mod resolution;
 pub mod service;
 pub mod telemetry;
+pub mod tree;
 pub mod xml;

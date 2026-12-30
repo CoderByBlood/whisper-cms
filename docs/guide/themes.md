@@ -62,6 +62,7 @@ With `--language assemblyscript`, run `npm install` before you build. The new pr
 
 Change the templates and the style sheet for another look. For that alone you need no line of Rust or AssemblyScript, and to change only a few of them,
 a [child theme](child-themes.md) is less to keep up with. If others may make children of your theme, read [what they build on](child-themes.md#for-authors-of-themes-that-others-change).
+If your templates have attributes of HTMX or a similar framework, read [which of them can show values](templates.md#htmx).
 
 A project from an earlier version of `whisper` goes on as it is: it names each template in its code. To have WhisperCMS choose instead, add
 `templates = { hierarchy = true }` to its settings, answer with `hierarchy()`, and name the templates as [the table](#which-template-shows-a-page) does.

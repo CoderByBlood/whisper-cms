@@ -852,6 +852,7 @@ impl<'a> IndexStore for &'a Broken {
 fn sample_build() -> IndexBuild {
     IndexBuild {
         schema_version: application::index::INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: domain::repository::CommitId::parse("3333333333333333333333333333333333333333")
             .unwrap(),
         zone: zone(),

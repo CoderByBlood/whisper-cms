@@ -223,6 +223,7 @@ fn an_index_that_does_not_match_the_working_copy_is_refused_with_65() {
         rebuild
             .commit(&IndexBuild {
                 schema_version,
+                program: application::index::PROGRAM.to_owned(),
                 commit: CommitId::parse(&site.head("main")).unwrap(),
                 zone: TimeZoneName::parse(zone).unwrap(),
                 posts: 0,
@@ -424,6 +425,7 @@ fn an_index_built_with_other_types_is_refused_with_65() {
         rebuild
             .commit(&IndexBuild {
                 schema_version: INDEX_SCHEMA_VERSION,
+                program: application::index::PROGRAM.to_owned(),
                 commit: CommitId::parse(&site.head("main")).unwrap(),
                 zone: TimeZoneName::parse("Europe/London").unwrap(),
                 posts: 0,

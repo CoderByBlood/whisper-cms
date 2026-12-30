@@ -455,6 +455,19 @@
 - A fetch from an `https://` remote is given up after 10 minutes, or 30 seconds in which nothing comes.
 - New metrics and spans say what a server took up, what waits, since when, and why: `docs/contributing/observability.md`.
 - The host interface is 0.3.16. Extensions made before run unchanged. The index has another schema version: run `whisper rebuild-index`, or start the server.
+- **Templates are checked more strictly, and a theme that worked before can be refused.** There were places in which a value could still add script or a `javascript:` address. Each problem names its line and what to write instead, and
+  `docs/guide/templates.md` has examples. Run `whisper validate` with the new version before you update the server: a theme that is refused leaves the site with the built-in pages. Refused now are:
+  - a name of a tag or an attribute that depends on an `if` or a loop, as in `<div {% if on %}hid{% endif %}den>`. Write the whole name in each branch;
+  - a `:` after a value that begins an address, and a value after a scheme that is not permitted. Give the whole address as one value;
+  - a value in `<meta http-equiv="refresh">`. Let the handler answer with a redirect;
+  - a value after CDATA, `<title/>`, or `<script/>` inside `<svg>`, `<math>`, or `<select>`, which browsers read in different ways. Write `<title></title>`, and leave out CDATA;
+  - `{{ super() }}`, or a block inside another one, in another place than the layout has it.
+- **Values in attributes that HTMX runs are refused**: `hx-on:…`, `hx-vals`, `hx-vars`, `hx-headers`, `hx-request`, `hx-trigger`, `hx-sse`, and `hx-ws`. Put the value in a hidden field that `hx-include` names. Those in `hx-get` and
+  the other addresses of HTMX are checked as links are. `[html]` in `site.toml` cannot permit those that HTMX runs.
+- Cleaning of HTML knows every way in which browsers end a comment and an element such as `<style>`. What a plugin adds with a comment that never ends is left out.
+- **The first start after an update builds the index again**, and takes as long as `whisper rebuild-index`: pages are cleaned by the rules of the new version. `whisper serve` says `built for this version`. Commands that only read the
+  index refuse one of another version with the new reason `other_program`. The index has schema version 20.
+- A feed of a type with parents is as quick as any other: 3 instead of 500 milliseconds with 10,000 items. Feeds that a plugin adds to and rebuilds with categories take less time too.
 
 ## v0.0.1
 

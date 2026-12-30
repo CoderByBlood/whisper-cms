@@ -42,6 +42,10 @@ impl FeedMarkup for Feeds {
         check::check(&text, rules).map(|(entries, places)| CheckedFeed::new(text, entries, places))
     }
 
+    fn check_rest(&self, rest: &str, rules: &FeedRules<'_>) -> Result<(), FeedFault> {
+        check::check_rest(rest, rules)
+    }
+
     fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
         places::places(feed, format)
     }

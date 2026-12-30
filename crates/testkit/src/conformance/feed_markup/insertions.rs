@@ -456,7 +456,8 @@ fn holds<F: FeedMarkup>(markup: &F, setting: &Setting, case: &Case) -> (bool, St
         permitted: &setting.permitted,
     };
     // What is checked in service, and the whole, which must be as good.
-    let kept = markup.check(rest.clone(), &rules);
+    let kept = markup.check_rest(rest, &rules);
+    let same = kept.is_ok() == markup.check(rest.clone(), &rules).is_ok();
     let whole = markup.check(text.clone(), &rules);
     let before = FeedRules {
         given: &setting.given,
@@ -476,7 +477,7 @@ fn holds<F: FeedMarkup>(markup: &F, setting: &Setting, case: &Case) -> (bool, St
     let good = insertions.len() == case.added.len() && again && decided;
     let shown = text.get(..4_000).unwrap_or(text);
     (
-        good && known && *text == expected && kept.is_ok() && whole.is_ok(),
+        good && known && same && *text == expected && kept.is_ok() && whole.is_ok(),
         format!(
             "{}: gave {decisions:?}, {kept:?}, {whole:?}, {known}, {shown}",
             case.what

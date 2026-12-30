@@ -82,9 +82,10 @@ pub fn xml_length(text: &str) -> usize {
             + when(byte == b'"', 5)
     };
     // A feed has whole posts. The sum of a part fits into a byte, so the processor adds up many at once.
-    let parts = text.as_bytes().chunks(32);
-    let parts = parts.map(|part| part.iter().fold(0_u8, |all, byte| all + more(*byte)));
-    text.len() + parts.map(usize::from).sum::<usize>()
+    let of = |part: &[u8; 32]| usize::from(part.iter().fold(0, |all, byte| all + more(*byte)));
+    let (parts, last) = text.as_bytes().as_chunks();
+    let last = last.iter().map(|byte| usize::from(more(*byte)));
+    text.len() + parts.iter().map(of).sum::<usize>() + last.sum::<usize>()
 }
 
 /// `text` as it is written in XML, in a text or in an attribute, without the characters that XML cannot hold.
@@ -128,8 +129,9 @@ pub const fn is_xml(character: char) -> bool {
 fn is_plain(text: &str) -> bool {
     let good = |byte: u8| (byte != 0xEF) & ((byte >= b' ') | matches!(byte, b'\t' | b'\n' | b'\r'));
     // Without a way out in each part, the processor looks at many bytes at once.
-    let mut parts = text.as_bytes().chunks(64);
-    parts.all(|part| part.iter().fold(true, |all, byte| all & good(*byte)))
+    let of = |part: &[u8; 64]| part.iter().fold(true, |all, byte| all & good(*byte));
+    let (parts, last) = text.as_bytes().as_chunks();
+    parts.iter().all(of) && last.iter().all(|byte| good(*byte))
 }
 
 /// `text` as a reader finds it in XML: without the characters that XML cannot hold.

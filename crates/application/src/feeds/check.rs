@@ -8,6 +8,7 @@ use super::{CheckedFeed, FeedFault, FeedMarkup, FeedRules, Given, Handed};
 
 /// The feed `text` that a theme made of what it was `handed`, of the items with the identities `looked_up`
 /// that it found itself, and of the texts in `values`.
+/// Also gives what it was compared with.
 ///
 /// # Errors
 ///
@@ -18,7 +19,7 @@ pub(crate) fn checked<'a>(
     handed: &Handed,
     (looked_up, values): (&[Identity], impl Iterator<Item = &'a Value>),
     permitted: &PermittedHtml,
-) -> Result<CheckedFeed, FeedFault> {
+) -> Result<(CheckedFeed, Given), FeedFault> {
     let mut given = Given::new(handed.identity.clone());
     for identity in handed.entries.iter().chain(looked_up) {
         given.give_entry(identity.clone());
@@ -29,7 +30,8 @@ pub(crate) fn checked<'a>(
         given: &given,
         permitted,
     };
-    markup.check(text, &rules)
+    let checked = markup.check(text, &rules)?;
+    Ok((checked, given))
 }
 
 /// Notes every HTML in `value`, which is always cleaned and has whole addresses in a feed.

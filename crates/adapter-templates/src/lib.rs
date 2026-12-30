@@ -34,7 +34,7 @@ use domain::template::{
 };
 use minijinja::Environment;
 
-use crate::analyse::{Analysis, analyse};
+use crate::analyse::{Analysis, analyse, doubtful};
 use crate::graph::{Edge, Links, Named, graph};
 use crate::parse::{Found, Node, parse};
 use crate::rewrite::{Additions, position, rewrite};
@@ -401,12 +401,17 @@ fn links(checked: &mut [Checked<'_>]) {
         walk(checked, &links, index);
     }
     for (item, link) in checked.iter_mut().zip(&links) {
-        let ends_in_text = item
+        let end = item
             .analysis
             .as_ref()
             .and_then(|analysis| analysis.end.as_ref())
-            .is_none_or(State::is_text);
-        if link.included && !ends_in_text {
+            .filter(|end| link.included && !end.is_text());
+        let doubt = end.and_then(State::doubt).map(doubtful);
+        if let Some((message, help)) = doubt {
+            let at = item.text.len();
+            let found = Found::new(ProblemCode::TemplateUnsafePlace, at, message, help);
+            item.found.push(found);
+        } else if end.is_some() {
             item.found.push(Found::new(
                 ProblemCode::TemplateBranches,
                 item.text.len(),
@@ -415,6 +420,62 @@ fn links(checked: &mut [Checked<'_>]) {
             ));
         }
     }
+    let mut known = BTreeMap::new();
+    for index in 0..checked.len() {
+        let included = checked.get(index).and_then(|item| item.analysis.as_ref());
+        let included = included.map_or_else(BTreeMap::new, |analysis| analysis.both.clone());
+        for (at, name) in included {
+            if !agrees(checked, &name, &mut known) {
+                let found = Found::new(
+                    ProblemCode::TemplateUnsafePlace,
+                    at,
+                    BOTH.to_owned(),
+                    "move the include out of the `<select>`, or after an `<svg>` or `<math>` whose elements are closed in their order",
+                );
+                checked
+                    .get_mut(index)
+                    .into_iter()
+                    .zip([found])
+                    .for_each(|(item, found)| item.found.push(found));
+            }
+        }
+    }
+}
+
+/// Why a partial is not included where browsers may read some things in different ways.
+const BOTH: &str = "browsers may read what this partial holds in different ways here, inside a `<select>` or after \
+    an `<svg>` or `<math>` that is not closed for sure";
+
+/// Whether the partial `name` is the same in every reading of the place where it is included; `known` has the
+/// answers for those that were looked at before.
+fn agrees(checked: &[Checked<'_>], name: &str, known: &mut BTreeMap<String, bool>) -> bool {
+    if let Some(agrees) = known.get(name) {
+        return *agrees;
+    }
+    // One that leads back to itself is a problem in any case.
+    known.insert(name.to_owned(), false);
+    // A missing one is a problem of its own.
+    let agrees = checked
+        .iter()
+        .find(|item| item.key == name)
+        .is_none_or(|item| {
+            let mut found = Vec::new();
+            let source = analyse::Source {
+                name,
+                text: item.text,
+            };
+            let analysis = analyse(source, &item.nodes, State::both(), None, &mut found);
+            let builds = edges(&item.nodes).iter().any(|edge| edge.extends);
+            !builds
+                && found.is_empty()
+                && analysis.end.is_some_and(|end| State::both().covers(&end))
+                && analysis
+                    .both
+                    .values()
+                    .all(|name| agrees(checked, name, known))
+        });
+    known.insert(name.to_owned(), agrees);
+    agrees
 }
 
 /// What is wrong with the partial `name`, which does not end in text.
@@ -440,7 +501,12 @@ fn walk(checked: &mut [Checked<'_>], links: &[Links], index: usize) {
             .map(|analysis| analysis.blocks.clone())
     });
     checked.get_mut(index).into_iter().for_each(|item| {
+        let source = analyse::Source {
+            name: &item.key,
+            text: item.text,
+        };
         let analysis = analyse(
+            source,
             &item.nodes,
             State::text(item.name.is_xml()),
             layout.as_ref(),

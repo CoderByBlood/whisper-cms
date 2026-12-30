@@ -35,8 +35,13 @@ use super::{FieldQuery, Matches, Search};
 /// what is known of the files among them (specs/037-media-references research R10); version 16 can have the
 /// sitemap beside the content (specs/038-sitemaps-discovery research R1); version 17 keeps the state of each record
 /// and the former addresses, and has no sitemap (specs/039-live-content-updates research R3, R4, R6); version 18 says who could be an author
-/// (specs/040-blue-green-swaps research R4); version 19 also has each item without its body (docs/arc42 AD-160).
-pub const INDEX_SCHEMA_VERSION: u32 = 19;
+/// (specs/040-blue-green-swaps research R4); version 19 also has each item without its body (docs/arc42 AD-160);
+/// version 20 says which WhisperCMS built it (specs/089-page-feed-repairs research R9).
+pub const INDEX_SCHEMA_VERSION: u32 = 20;
+
+/// The version of this WhisperCMS. An index that another one built is built again, as each may read or clean content
+/// in another way (specs/089-page-feed-repairs research R9).
+pub const PROGRAM: &str = env!("CARGO_PKG_VERSION");
 
 /// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
 /// moment (specs/030-site-search research R17).
@@ -172,6 +177,8 @@ pub struct FormerAddress {
 pub struct IndexBuild {
     /// [`INDEX_SCHEMA_VERSION`] when it was written.
     pub schema_version: u32,
+    /// The version of the WhisperCMS that wrote it: [`PROGRAM`], if it was this one.
+    pub program: String,
     /// The commit the content was read from.
     pub commit: CommitId,
     /// The site's time zone.

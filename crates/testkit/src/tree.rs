@@ -21,6 +21,7 @@ pub enum Part {
 
 impl Part {
     /// What it holds.
+    #[must_use]
     pub fn parts(&self) -> &[Self] {
         match self {
             Self::Element(_, _, parts) => parts,
@@ -29,6 +30,7 @@ impl Part {
     }
 
     /// The name of the element, if it is one.
+    #[must_use]
     pub fn name(&self) -> &str {
         match self {
             Self::Element(name, _, _) => name,
@@ -37,13 +39,15 @@ impl Part {
     }
 
     /// Itself and everything in it, in the order of the page.
+    #[must_use]
     pub fn all(&self) -> Vec<&Self> {
         let mut found = vec![self];
         found.extend(self.parts().iter().flat_map(Self::all));
         found
     }
 
-    /// The same without the comments that `drops` names.
+    /// The same without the comments that `drops` names. Texts beside such a comment become one.
+    #[must_use]
     pub fn without(&self, drops: &impl Fn(&str) -> bool) -> Self {
         let Self::Element(name, attributes, parts) = self else {
             return self.clone();
@@ -61,11 +65,22 @@ impl Part {
 }
 
 /// The first element `name` of `page`.
+#[must_use]
 pub fn element<'a>(page: &'a Part, name: &str) -> Option<&'a Part> {
     page.all().into_iter().find(|part| part.name() == name)
 }
 
 /// The page that a browser makes of `html`, as an element without a name.
+///
+/// ```
+/// use testkit::tree::{element, read};
+///
+/// // A `<p>` ends a drawing.
+/// let page = read("<svg><p><b>a</b></svg>");
+/// assert!(element(&page, "svg").is_some_and(|svg| svg.parts().is_empty()));
+/// assert!(element(&page, "b").is_some());
+/// ```
+#[must_use]
 pub fn read(html: &str) -> Part {
     let root = parse_document(Tree(Node::new(Kind::Page)), ParseOpts::default())
         .one(StrTendril::from(html));
@@ -74,7 +89,7 @@ pub fn read(html: &str) -> Part {
 
 enum Kind {
     Page,
-    Element(RefCell<Vec<Attribute>>),
+    Element,
     Text(RefCell<String>),
     Comment(String),
 }
@@ -82,6 +97,7 @@ enum Kind {
 struct Node {
     /// Empty but for an element.
     name: QualName,
+    attributes: RefCell<Vec<Attribute>>,
     kind: Kind,
     parent: RefCell<Weak<Node>>,
     children: RefCell<Vec<Rc<Node>>>,
@@ -89,12 +105,17 @@ struct Node {
 
 impl Node {
     fn new(kind: Kind) -> Rc<Self> {
-        Self::named(QualName::new(None, ns!(), local_name!("")), kind)
+        Self::named(
+            QualName::new(None, ns!(), local_name!("")),
+            Vec::new(),
+            kind,
+        )
     }
 
-    fn named(name: QualName, kind: Kind) -> Rc<Self> {
+    fn named(name: QualName, attributes: Vec<Attribute>, kind: Kind) -> Rc<Self> {
         Rc::new(Self {
             name,
+            attributes: RefCell::new(attributes),
             kind,
             parent: RefCell::default(),
             children: RefCell::default(),
@@ -111,8 +132,8 @@ impl Node {
         };
         match &self.kind {
             Kind::Page => Part::Element(String::new(), Vec::new(), parts()),
-            Kind::Element(attributes) => {
-                let attributes = attributes.borrow();
+            Kind::Element => {
+                let attributes = self.attributes.borrow();
                 let pairs = attributes
                     .iter()
                     .map(|one| (one.name.local.to_string(), one.value.to_string()));
@@ -196,32 +217,30 @@ impl TreeSink for Tree {
         attributes: Vec<Attribute>,
         _flags: ElementFlags,
     ) -> Rc<Node> {
-        Node::named(name, Kind::Element(RefCell::new(attributes)))
+        Node::named(name, attributes, Kind::Element)
     }
 
     fn create_comment(&self, text: StrTendril) -> Rc<Node> {
-        Node::new(Kind::Comment(text.to_string()))
+        self.create_pi(StrTendril::new(), text)
     }
 
+    /// HTML has no instructions: what looks like one is a comment.
     fn create_pi(&self, _target: StrTendril, data: StrTendril) -> Rc<Node> {
-        self.create_comment(data)
+        Node::new(Kind::Comment(data.to_string()))
     }
 
     fn append(&self, parent: &Rc<Node>, child: NodeOrText<Rc<Node>>) {
         parent.append(child);
     }
 
+    /// Only for a table, which is always somewhere, as no script takes it away here.
     fn append_based_on_parent_node(
         &self,
         element: &Rc<Node>,
-        previous: &Rc<Node>,
+        _previous: &Rc<Node>,
         child: NodeOrText<Rc<Node>>,
     ) {
-        if place(element).is_some() {
-            self.append_before_sibling(element, child);
-        } else {
-            previous.append(child);
-        }
+        self.append_before_sibling(element, child);
     }
 
     fn append_doctype_to_document(&self, _: StrTendril, _: StrTendril, _: StrTendril) {}
@@ -241,18 +260,16 @@ impl TreeSink for Tree {
         if let NodeOrText::AppendNode(node) = &child {
             detach(node);
         }
-        if let Some((parent, at)) = place(sibling) {
-            parent.insert(at, child);
-        }
+        // Nothing is lost if it is nowhere.
+        let (parent, at) = place(sibling).unwrap_or((Rc::clone(sibling), 0));
+        parent.insert(at, child);
     }
 
     fn add_attrs_if_missing(&self, target: &Rc<Node>, attributes: Vec<Attribute>) {
-        if let Kind::Element(own) = &target.kind {
-            let mut own = own.borrow_mut();
-            for attribute in attributes {
-                if own.iter().all(|one| one.name != attribute.name) {
-                    own.push(attribute);
-                }
+        let mut own = target.attributes.borrow_mut();
+        for attribute in attributes {
+            if own.iter().all(|one| one.name != attribute.name) {
+                own.push(attribute);
             }
         }
     }

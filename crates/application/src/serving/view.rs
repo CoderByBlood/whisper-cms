@@ -26,7 +26,7 @@ use crate::regions;
 use crate::search::{SearchError, SearchPage, SearchQuestion, search, searched_kinds};
 use crate::telemetry::catalogue::CONTENT_RENDERS;
 use crate::telemetry::{Label, Metrics};
-use crate::visibility::Visitors;
+use crate::visibility::{ItemDates, Visitors};
 
 /// Where what is made of a site is read, which decides how its addresses are written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,6 +51,8 @@ pub struct AboutSite {
     visitor: OnceLock<Value>,
     /// For feeds.
     subscriber: OnceLock<Value>,
+    /// The dates that feeds need of items with parents.
+    pub(crate) dates: ItemDates,
 }
 
 impl AboutSite {
@@ -179,11 +181,12 @@ where
     ///
     /// [`AnswerError::Index`], and [`AnswerError::Excess`].
     pub fn rendered(&self, id: &ContentId) -> Result<Option<Arc<RenderedContent>>, AnswerError> {
-        self.rendered_from(id, || self.visitors().item(id))
+        self.rendered_from(id, || self.visitors().described(id))
     }
 
     /// The content of `id` as [`Self::rendered`] gives it, for which `item` gives the item if visitors
-    /// see it. Who has it already spares reading it again.
+    /// see it. Who has it already spares reading it again. Its body is of no use here: what has to be rendered is
+    /// read with it then.
     pub(crate) fn rendered_from<T: Borrow<IndexedItem>>(
         &self,
         id: &ContentId,
@@ -200,7 +203,7 @@ where
                     let stored = self.stored(id, item.visible_from);
                     let (kept, how) = match stored.map_err(|error| Some(error.into())) {
                         Ok(Some(kept)) => (Ok(kept), "stored"),
-                        Ok(None) => (self.made(item).map_err(Some), "made"),
+                        Ok(None) => (self.made(id), "made"),
                         Err(error) => (Err(error), "stored"),
                     };
                     outcome = how;
@@ -237,17 +240,21 @@ where
         })
     }
 
-    /// The content of `item`, rendered now.
-    fn made(&self, item: &IndexedItem) -> Result<Kept, AnswerError> {
+    /// The content of the visible item `id`, rendered now.
+    fn made(&self, id: &ContentId) -> Result<Kept, Option<AnswerError>> {
+        let item = self.visitors().item(id);
+        let item = item
+            .map_err(|error| Some(error.into()))
+            .and_then(|item| item.ok_or(None))?;
         self.visitors()
             .render_noting(
                 self.markup,
                 SiteRules::of(self.site)
                     .with_components(self.components)
                     .with_library(self.library),
-                item,
+                &item,
             )
-            .map_err(AnswerError::from)
+            .map_err(|error| Some(error.into()))
             .and_then(|rendering| {
                 let validity = rendering.validity;
                 rendering
@@ -256,7 +263,7 @@ where
                         content: Arc::new(content),
                         validity,
                     })
-                    .map_err(AnswerError::Excess)
+                    .map_err(|excess| Some(AnswerError::Excess(excess)))
             })
     }
 

@@ -101,8 +101,9 @@ fn a_site_permits_elements_and_attributes() {
     assert!(html.permits_attribute("p", "style", "color: red"));
     assert!(!html.permits_attribute("div", "style", "color: red"));
     assert!(html.permits_attribute("div", "class", "x"));
-    let one = site_with(vec![(21, "attributes", names(21, &["role"]))]).unwrap();
+    let one = site_with(vec![(21, "attributes", names(21, &["role", "hx-target"]))]).unwrap();
     assert!(one.html().permits_attribute("div", "role", "x"));
+    assert!(one.html().permits_attribute("div", "hx-target", "x"));
 }
 
 #[test]
@@ -127,6 +128,8 @@ fn what_can_never_be_permitted_is_refused_at_its_entry() {
     for (name, why) in [
         ("onclick", "it runs script"),
         ("onwhatever", "it runs script"),
+        ("hx-vals", "it runs script"),
+        ("data-hx-on--load", "it runs script"),
         ("srcdoc", "it holds a whole document"),
         ("ping", "clicks"),
         ("http-equiv", "it changes the page"),

@@ -51,13 +51,13 @@ pub(super) fn digest_of_parts<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> 
 
 /// The digest of what the site says of `item`, whose terms and those above them have `names`: of its record without
 /// its body and what is known of its media, which its file and their files say.
-pub(super) fn facts(item: &IndexedItem, names: &[String]) -> Fingerprint {
+pub(super) fn facts(item: &IndexedItem, names: &[&str]) -> Fingerprint {
     let record = encode_item(&IndexedItem {
         body: String::new(),
         media: Vec::new(),
         ..item.clone()
     });
-    let names = names.iter().map(String::as_bytes);
+    let names = names.iter().map(|name| name.as_bytes());
     digest_of_parts([&record[..]].into_iter().chain(names))
 }
 

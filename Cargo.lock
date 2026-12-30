@@ -5563,6 +5563,7 @@ dependencies = [
  "domain",
  "gix",
  "h2",
+ "html5ever",
  "hyper",
  "jiff 1.1.1",
  "opentelemetry-proto",

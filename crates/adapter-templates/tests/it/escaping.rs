@@ -430,6 +430,11 @@ fn a_special_character_is_escaped_wherever_it_is() {
         ("'", "&#39;", "&#39;"),
         ("\r", "\r", "&#13;"),
         ("é", "é", "é"),
+        // XML cannot hold these. The last has bytes like those of the one before it.
+        ("\0", "\0", ""),
+        ("\u{1f}", "\u{1f}", ""),
+        ("\u{fffe}", "\u{fffe}", ""),
+        ("\u{ff5e}", "\u{ff5e}", "\u{ff5e}"),
     ] {
         for before in 0..70 {
             let (start, end) = ("a".repeat(before), "b".repeat(70 - before));

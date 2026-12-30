@@ -1,6 +1,7 @@
 //! The in-memory fake of the `IndexStore` port.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use application::index::{
@@ -255,7 +256,7 @@ impl IndexStore for FakeIndexStore {
         }
         let committed = shared.committed.clone().ok_or(IndexError::Missing)?;
         if committed.build.schema_version == INDEX_SCHEMA_VERSION {
-            Ok(FakeIndex(committed))
+            Ok(FakeIndex(committed, Arc::default()))
         } else {
             Err(IndexError::Stale {
                 found: committed.build.schema_version,
@@ -286,7 +287,7 @@ impl IndexStore for FakeIndexStore {
     }
 
     fn update(&self, types: &ContentTypes) -> Result<FakeRebuild, IndexError> {
-        let FakeIndex(committed) = self.open()?;
+        let FakeIndex(committed, _) = self.open()?;
         self.rebuild(types).map(|mut update| {
             update.items = committed.items;
             update.terms = committed.terms;
@@ -482,9 +483,26 @@ impl Drop for FakeRebuild {
 
 /// A snapshot of a [`FakeIndexStore`]'s index, as it was when opened.
 #[derive(Clone, Debug)]
-pub struct FakeIndex(Committed);
+pub struct FakeIndex(Committed, Arc<AtomicUsize>);
 
 impl FakeIndex {
+    /// How many texts were read since it was opened, however often each: items with their bodies, and stored
+    /// contents.
+    #[must_use]
+    pub fn texts_read(&self) -> usize {
+        self.1.load(Ordering::Relaxed)
+    }
+
+    /// The item `id`, if it can be read.
+    fn found(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        if self.0.unreadable.as_ref() == Some(id) {
+            return Err(IndexError::Damaged {
+                reason: "the fake was told this item cannot be read".to_owned(),
+            });
+        }
+        Ok(self.0.items.get(id).cloned())
+    }
+
     fn items(&self) -> impl Iterator<Item = &IndexedItem> {
         self.0.items.values()
     }
@@ -598,16 +616,12 @@ impl ContentIndex for FakeIndex {
     }
 
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
-        if self.0.unreadable.as_ref() == Some(id) {
-            return Err(IndexError::Damaged {
-                reason: "the fake was told this item cannot be read".to_owned(),
-            });
-        }
-        Ok(self.0.items.get(id).cloned())
+        self.1.fetch_add(1, Ordering::Relaxed);
+        self.found(id)
     }
 
     fn described(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
-        self.get(id).map(|found| {
+        self.found(id).map(|found| {
             found.map(|item| IndexedItem {
                 body: String::new(),
                 ..item
@@ -616,6 +630,7 @@ impl ContentIndex for FakeIndex {
     }
 
     fn content(&self, id: &ContentId) -> Result<Option<StoredContent>, IndexError> {
+        self.1.fetch_add(1, Ordering::Relaxed);
         if self.0.unreadable_content.as_ref() == Some(id) {
             return Err(IndexError::Damaged {
                 reason: "the fake was told this content cannot be read".to_owned(),
