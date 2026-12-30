@@ -256,6 +256,7 @@ fn refused_or_read(decoded: &Result<IndexBuild, IndexError>) -> bool {
 fn build() -> IndexBuild {
     IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes([0xab; 20]),
         zone: zone(),
         posts: u64::MAX,
@@ -281,6 +282,14 @@ fn build() -> IndexBuild {
 #[test]
 fn a_build_record_round_trips() {
     assert_eq!(decode_build(&encode_build(&build())), Ok(build()));
+    // Who built it is not judged here (specs/089-page-feed-repairs data-model.md `IndexBuild.program`).
+    for program in ["0.0.1", "9.0.0-beta.1", ""] {
+        let other = IndexBuild {
+            program: program.to_owned(),
+            ..build()
+        };
+        assert_eq!(decode_build(&encode_build(&other)), Ok(other));
+    }
 }
 
 #[test]

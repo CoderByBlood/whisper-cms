@@ -22,6 +22,7 @@ use testkit::content::{SAMPLE_ZONE, sample_indexed_items};
 pub fn build(schema_version: u32) -> IndexBuild {
     IndexBuild {
         schema_version,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes([3; 20]),
         zone: TimeZoneName::parse(SAMPLE_ZONE).unwrap(),
         posts: 0,

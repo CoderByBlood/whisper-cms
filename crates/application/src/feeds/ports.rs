@@ -59,6 +59,14 @@ impl Given {
         });
     }
 
+    /// The same with these `entries` alone.
+    pub(crate) fn only(self, entries: &[Identity]) -> Self {
+        Self {
+            entries: entries.iter().cloned().collect(),
+            ..self
+        }
+    }
+
     /// The identity of the feed.
     #[must_use]
     pub const fn feed(&self) -> &Identity {
@@ -213,6 +221,16 @@ pub trait FeedMarkup {
     /// A [`FeedFault`] for a rule that the feed breaks; of several, any one. Whatever the text is, it
     /// takes time and memory in step with its size, and nothing else happens.
     fn check(&self, text: String, rules: &FeedRules<'_>) -> Result<CheckedFeed, FeedFault>;
+
+    /// Whether [`check`](Self::check) accepts `rest`, which is what [`insert`](Self::insert) gives of a feed that
+    /// was checked. Nothing else about it is wanted.
+    ///
+    /// # Errors
+    ///
+    /// As `check` gives them.
+    fn check_rest(&self, rest: &str, rules: &FeedRules<'_>) -> Result<(), FeedFault> {
+        self.check(rest.to_owned(), rules).map(drop)
+    }
 
     /// Where something can be added to `feed`, which has `format` and keeps to its rules; nowhere if it does
     /// not. Each place is at a boundary of characters. The elements of a feed go before its first entry, or

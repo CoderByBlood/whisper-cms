@@ -47,6 +47,10 @@ impl FeedMarkup for Insertions {
         Feeds.check(text, rules)
     }
 
+    fn check_rest(&self, rest: &str, rules: &FeedRules<'_>) -> Result<(), FeedFault> {
+        Feeds.check_rest(rest, rules)
+    }
+
     fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
         Feeds.feed_places(feed, format)
     }
@@ -60,6 +64,7 @@ impl InsertionMarkup for Insertions {
         if plain
             || scanned.unfinished.is_some()
             || scanned.unclosed.is_some()
+            || scanned.open_comment
             || scanned.most_attributes > limits::MAX_ATTRIBUTES
         {
             return None;

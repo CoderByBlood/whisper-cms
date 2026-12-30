@@ -389,11 +389,9 @@ where
         let seen = ids
             .iter()
             .filter_map(|id| view.visitors().item(id).transpose());
+        let mut room = Room::of(contents, usize::MAX);
         seen.map(|item| {
-            let mut room = Room {
-                contents,
-                left: usize::MAX,
-            };
+            room.left = usize::MAX;
             let item = item?;
             let wanted = contents != Contents::default();
             let value = view.item(&item, wanted.then_some(&mut room))?;

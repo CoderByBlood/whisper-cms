@@ -17,7 +17,7 @@ WhisperCMS exists to address these challenges head-on:
 ## Audience & Scope
 WhisperCMS is designed for individuals and organizations who currently rely on WordPress but want a safer and faster option. It is operated by technically oriented people — developers or teams comfortable managing hosting, extensions, and deployment — while authoring and everyday administration stay clear and predictable for non-technical users. It is not a turnkey builder like Weebly or Squarespace; it is a content engine for those who need control, extensibility, and long-term resilience.
 
-The first public launch is aimed at agencies and organizations that want to leave WordPress with sites made mostly of content. Technical teams that work with Git already are the first testers, with a preview version before the admin client exists (feature 106), not the main audience.
+The first public launch is aimed at agencies and organizations that want to leave WordPress with sites made mostly of content. Technical teams that work with Git already are the first testers, with a test version (feature 116) and a preview (feature 106) before the admin client exists, not the main audience.
 
 It is not yet for shops, paid memberships and newsletters, or editing one text together at the same time. Plugins may cover some of it later.
 

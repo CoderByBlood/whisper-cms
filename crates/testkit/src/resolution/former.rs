@@ -72,6 +72,7 @@ impl PastSite {
     fn build(&self) -> IndexBuild {
         IndexBuild {
             schema_version: INDEX_SCHEMA_VERSION,
+            program: application::index::PROGRAM.to_owned(),
             commit: self.commit.clone(),
             zone: self.settings.time_zone().clone(),
             posts: 0,

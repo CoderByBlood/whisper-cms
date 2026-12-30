@@ -424,3 +424,23 @@ fn a_feed_that_cannot_be_made_is_not_sent() {
         Some(PageKind::Feed(FeedFormat::Atom))
     );
 }
+
+/// The full text is read of the entries only (specs/089-page-feed-repairs FR-019).
+#[test]
+fn a_feed_of_items_with_parents_reads_the_texts_that_it_shows() {
+    let files: Vec<(String, String)> = (1..=28)
+        .map(|day| (format!("content/docs/d{day}.md"), post("T", day, "", "x\n")))
+        .collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let served = feeding(site(&files), 5, FeedText::Full);
+    let before = served.index.index.texts_read();
+    let (_, found) = given(&served, "/docs/feed/");
+    let items = list(&found, "items");
+    assert_eq!(items.len(), 5);
+    assert!(items.iter().all(|item| at(item, "body").contains('x')));
+    let read = served.index.index.texts_read() - before;
+    assert_eq!(read, 5);
+}

@@ -79,8 +79,8 @@ The parity matrix at the end lists each one and what replaces it.
 Create the Cargo workspace with the `domain`, `application`, and `testkit` crates and the `whisper`
 binary (composition root) with a command-line entry point that later features extend. Pin the
 toolchain and add the guardrails the constitution requires from the start, configured as
-`docs/contributing/engineering-standards.md` describes, so that every one of them runs locally with a single
-command:
+`docs/contributing/engineering-standards.md` describes, so that every one of them runs locally with
+a single command:
 
 - the workspace lint table, with panicking constructs allowed only in `#[test]` functions, and
   formatting checks
@@ -300,9 +300,9 @@ Implement the extension host as a runtime adapter behind application ports:
 **Status:** Implemented — specs/022-event-bus-phases/
 
 Implement typed request, content, response, and system events. Request handling runs five
-deterministic phases: observe, propose, answer (added by 25), apply, finalize. Subscriptions come from manifests and
-are registered at startup. Phase rules prevent re-entrant dispatch, and every handler runs under
-a budget. This replaces WordPress actions and filters. *(IX, XI)*
+deterministic phases: observe, propose, answer (added by 25), apply, finalize. Subscriptions come
+from manifests and are registered at startup. Phase rules prevent re-entrant dispatch, and every
+handler runs under a budget. This replaces WordPress actions and filters. *(IX, XI)*
 
 ### 23. Template engine
 
@@ -316,18 +316,20 @@ automatic output escaping. *(VIII, IX)*
 
 **Status:** Implemented — specs/024-extension-sdk/
 
-Publish the guest SDK that extension authors use, starting with Rust and AssemblyScript: the typed events and
-commands, ergonomic handler registration, manifest generation, a local test harness that runs an
-extension against a fake host, and a plugin starter template. Each later extension-facing feature
-adds its API to the SDK. This is the WordPress plugin developer experience, without global hooks.
+Publish the guest SDK that extension authors use, starting with Rust and AssemblyScript: the typed
+events and commands, ergonomic handler registration, manifest generation, a local test harness that
+runs an extension against a fake host, and a plugin starter template. Each later extension-facing
+feature adds its API to the SDK. This is the WordPress plugin developer experience, without global
+hooks.
 
 ### 25. Theme runtime
 
 **Status:** Implemented — specs/025-theme-runtime/
 
-Let a theme own routing and presentation: route handlers for `GET` and `HEAD` (forms of visitors come
-with 61), rendering through the template engine, static assets, and response headers and status. Exactly one active theme serves
-the site, selected in site configuration. Adds the theme API to the SDK. *(IX)*
+Let a theme own routing and presentation: route handlers for `GET` and `HEAD` (forms of visitors
+come with 61), rendering through the template engine, static assets, and response headers and
+status. Exactly one active theme serves the site, selected in site configuration. Adds the theme API
+to the SDK. *(IX)*
 
 ### 26. Plugins and response proposals
 
@@ -481,17 +483,23 @@ become ready, the old one keeps serving and the failure is reported. *(XI)*
 
 ### 89. Repairs to pages and feeds
 
-**Status:** Planned
+**Status:** Implemented — specs/089-page-feed-repairs/
 
 Close the gaps in the guard of theme templates (23), with each case as a test: names of tags that
 are split by a comment or `set` or put together by an `if`, `super()` in a nested block, a
 `<script>` that a comment keeps open, `<script/>` inside `<svg>` and `<math>`, addresses in two
 parts, and `<meta http-equiv="refresh">`. Values are also refused in attributes that HTMX runs as
 code, such as `hx-on:click` and `hx-vals`, and addresses in those such as `hx-get` are checked as
-links are, each also with `data-` before it. Cleaning of HTML (16) knows the comment end `--!>` and the
-exact end of `<style>` and its like, and refuses an insertion whose comment never ends. The index is
-built once after each update of WhisperCMS, as cleaning may have changed. A feed of content with
-parents reads the full text only of the entries that it shows. *(VII, IX)*
+links are, each also with `data-` before it. Cleaning of HTML (16) knows the comment end `--!>` and
+the exact end of `<style>` and its like, and refuses an insertion whose comment never ends. The
+index is built once after each update of WhisperCMS, as cleaning may have changed. A feed of content
+with parents reads the full text only of the entries that it shows. The check that no document names
+the former engine of the index goes, as it has done its work.
+
+Two speeds come close to their limits on the machines of CI, and went over them at times: a feed to
+which a plugin adds (50 ms), and building the index with categories and tags (a fifth longer than
+without). The plan measures where their time goes and spares some of it; the limits stay. *(VII,
+IX)*
 
 ### 90. Slow and greedy visitors
 
@@ -519,11 +527,12 @@ the proxy is on the same machine. *(VII, XIII)*
 A plugin that waits for a service takes its place back in an order that cannot block the others.
 Only the part that fails is paused, such as one endpoint, route, or event handler, and the whole
 extension only when several parts fail (IX.8; this changes AD-080). Extensions are translated when
-an instance is prepared, not at the first call. One lookup runs for each name of a host, a plugin
-has at most four at a time, and some places stay free for other plugins. Behind an outgoing proxy, a
-plugin cannot tell which ports are open. The AssemblyScript SDK puts long JSON texts together
-without running out of memory, and `assert` stops a plugin as the guide says. The guide shows how to
-answer when there is no room to wait. *(IX, XIII)*
+an instance is prepared, not at the first call. That makes a start slower, so the plan measures
+where its time goes and shortens it: 20 extensions still add less than 200 ms. One lookup runs for
+each name of a host, a plugin has at most four at a time, and some places stay free for other
+plugins. Behind an outgoing proxy, a plugin cannot tell which ports are open. The AssemblyScript SDK
+puts long JSON texts together without running out of memory, and `assert` stops a plugin as the
+guide says. The guide shows how to answer when there is no room to wait. *(IX, XIII)*
 
 ### 92. Publishing does not get stuck
 
@@ -578,13 +587,39 @@ follows the branch crashes, that is an error in the log, and it looks again a mi
 preparation that was given up stops at its next step, and `serve.lock` is kept until the program has
 ended. *(IX, XI)*
 
+### 88. One key file for secrets
+
+**Status:** Planned
+
+Keep the protection key of the secrets store (06) in the same way on every system: in a file outside
+the site directory, which is made with the first secret and readable by its owner only. WhisperCMS
+says where it is when it is made, as nothing opens the store without it. A key in the environment
+variable stays possible. Each store gets a permanent ID, so that its key is found again after the
+site directory was moved. The keys in the Keychain, the Credential Manager, and the Secret Service
+go, with their packages and their part of CI, once existing stores can be moved to a key file by one
+command. The encryption stays as it is.
+
+There is no passphrase: admin clients rely on what their devices bring, such as disk encryption, the
+screen lock, the separation of apps, and the device's own backup, which may hold the key as well.
+Where a server's key is backed up is up to the operator; the guide says that a backup with both the
+store and its key is as secret as what is in the store. The key file does not protect a server
+process that was taken over; that a server cannot write to the repository (V.2), and features 85 and
+87, limit what such a process could give away. The plan replaces what AD-047 says of the key.
+
+Choosing, making, and changing the key happen under the same lock as writing the store, and after a
+crash the pending key is tried too. A key file that belongs to `root` and that its group may only
+read is accepted, as Kubernetes provides it; one that everybody can read is refused. On Windows,
+WhisperCMS makes the key file readable by its owner only, and warns if others can read it (TD-39). A
+key in the site directory gives a warning. *(III, IV, IX, XVIII)*
+
 ### 94. Allowed hosts of scripts
 
 **Status:** Planned
 
 Pages run script files only, from the site itself and from hosts that an administrator allowed by
-name. Scripts written into templates do not run, and neither does text as code (`eval`). This changes FR-016 of feature 25, and is what
-plugins need that bring in an outside service, such as one for comments. *(IX)*
+name. Scripts written into templates do not run, and neither does text as code (`eval`). This
+changes FR-016 of feature 25, and is what plugins need that bring in an outside service, such as one
+for comments. *(IX)*
 
 ### 115. Permissions for headers, cookies, and the visitor's address
 
@@ -601,7 +636,7 @@ other only with a permission, as for everything else (AD-186).
   passed on or not sent, and the log and `whisper validate` say so. `referer` and `user-agent` are
   among these from then on, as they say something about a visitor (R-27).
 - This holds for themes, for plugins that hear of requests or propose headers, and for endpoints
-  (27). As it asks more of some extensions than today, it comes before the preview (106).
+  (27). As it asks more of some extensions than today, it comes before the test version (116).
 - The visitor's address has a permission of its own. WhisperCMS gives the address that it checked
   itself, as anybody can forge the headers that name one, and these stay hidden. Before the grant it
   is said that the address is personal data.
@@ -615,6 +650,22 @@ other only with a permission, as for everything else (AD-186).
   stays on the site, as redirects do.
 - Before a grant, `whisper extension install` says in plain words what a header tells about visitors
   or can change for them. An answer that depends on a header says so to caches by itself. *(V, IX)*
+
+### 116. Ready-made programs and a test version
+
+**Status:** Planned
+
+For each version, CI builds the server program for Linux, macOS, and Windows, tests what it built,
+and publishes it with checksums and a signed proof of its origin. The feature settles who signs
+releases and the default theme (TD-60).
+
+The first such version is a test version, for a few people who know Git well. It comes this early
+because, as far as we know, nobody from outside has used WhisperCMS yet, and what they find is
+cheaper to change now than after the import and the app. It is clearly marked as neither ready for production nor stable:
+anything may still change, and each version says what did (AD-184). A short guide leads from the
+download to a first site and a first signed post, and says how to report what goes wrong.
+`SECURITY.md` says how to report a hole in private. The program sends nothing home. *(III, IX,
+XVIII)*
 
 ### 114. Interactive themes
 
@@ -696,8 +747,7 @@ profile, the name of the admin as today. *(X)*
 **Status:** Planned
 
 Use cases take one type that names all ports, by a trait with associated types, in place of up to 12
-type parameters. Behavior does not change, and dispatch stays static. The check that no document
-names the former engine of the index goes, as it has done its work. *(I, II)*
+type parameters. Behavior does not change, and dispatch stays static. *(I, II)*
 
 ### 70. WordPress import: content
 
@@ -765,61 +815,32 @@ A guide page shows how to move a WordPress theme: which template becomes which, 
 same (32), and what takes the place of PHP functions, hooks, and shortcodes. It is written so that
 an AI tool can follow it too (105), and is tried on a real theme. *(IX)*
 
-### 106. Ready-made programs and a preview version
+### 106. A preview version
 
 **Status:** Planned
 
-For each version, CI builds the server program for Linux, macOS, and Windows, tests what it built,
-and publishes it with checksums and a signed proof of its origin. The feature settles who signs
-releases and the default theme (TD-60).
+Publish a version for more testers than the test version (116) had, with what was learned from them,
+the import, and what an author of extensions needs. Both SDKs are published with it, under version
+tags that `whisper extension new` uses, and a table shows which SDK fits which version of WhisperCMS
+(AD-090). The guide says plainly that the host interface may still break during the preview, and
+that each break is announced with what to change (AD-184).
 
-Both SDKs are published with it, under version tags that `whisper extension new` uses, and a table
-shows which SDK fits which version of WhisperCMS (AD-090). The guide says plainly that the host
-interface may still break during the preview, and that each break is announced with what to change
-(AD-184).
-
-The first such version is a preview for technical people who work with Git already and need no app.
-It is clearly marked as not ready for production, and says what is missing. Its purpose is to learn
-from them before the app is built. The guide shows the way from the download to a first site and a
-first signed post. `whisper init` offers to make a signing key for who has none, and sets up Git for
-this one site to sign with it. It never changes a key that exists.
+The preview is for technical people who work with Git already and need no app. It is clearly marked
+as not ready for production, and says what is missing. Its purpose is to learn from them before the
+app is built. The guide shows the way from the download to a first site and a first signed post.
+`whisper init` offers to make a signing key for who has none, and sets up Git for this one site to
+sign with it. It never changes a key that exists.
 
 - 5 to 10 testers try it, at least three of whom run a WordPress site today. We note how long the
   first site and the first signed post take, and where they get stuck. They tell us themselves; the
   program sends nothing home.
 - The import (70, 111, 112) is tried on at least five real WordPress sites. Their owners run it on
   their own machines and send only the report, as an export holds private data.
-- A public page says what WhisperCMS protects against and what it does not, and `SECURITY.md` how to
-  report a hole in private. *(III, IX, XVIII)*
+- A public page says what WhisperCMS protects against and what it does not. *(III, IX, XVIII)*
 
 ---
 
 ## Phase 3 — Administration
-
-### 88. One key file for secrets
-
-**Status:** Planned
-
-Keep the protection key of the secrets store (06) in the same way on every system: in a file outside
-the site directory, which is made with the first secret and readable by its owner only. WhisperCMS
-says where it is when it is made, as nothing opens the store without it. A key in the environment
-variable stays possible. Each store gets a permanent ID, so that its key is found again after the
-site directory was moved. The keys in the Keychain, the Credential Manager, and the Secret Service
-go, with their packages and their part of CI, once existing stores can be moved to a key file by one
-command. The encryption stays as it is.
-
-There is no passphrase: admin clients rely on what their devices bring, such as disk encryption, the
-screen lock, the separation of apps, and the device's own backup, which may hold the key as well.
-Where a server's key is backed up is up to the operator; the guide says that a backup with both the
-store and its key is as secret as what is in the store. The key file does not protect a server
-process that was taken over; that a server cannot write to the repository (V.2), and features 85 and
-87, limit what such a process could give away. The plan replaces what AD-047 says of the key.
-
-Choosing, making, and changing the key happen under the same lock as writing the store, and after a
-crash the pending key is tried too. A key file that belongs to `root` and that its group may only
-read is accepted, as Kubernetes provides it; one that everybody can read is refused. On Windows,
-WhisperCMS makes the key file readable by its owner only, and warns if others can read it (TD-39). A
-key in the site directory gives a warning. *(III, IV, IX, XVIII)*
 
 ### 100. Choosing the interface of the admin client
 
@@ -958,8 +979,8 @@ committed.
 **Status:** Planned
 
 Manage admin identities and role assignments from the admin client, and view commit attribution per
-user. This is the equivalent of WordPress Users for administrative roles. Visitor accounts are out of core scope.
-*(IX)*
+user. This is the equivalent of WordPress Users for administrative roles. Visitor accounts are out
+of core scope. *(IX)*
 
 ---
 
@@ -982,6 +1003,8 @@ The plan also has to meet these requirements:
 
 - The server opens the store once, when it starts, and migrates it only then. Both instances of a
   blue-green swap (40) use the same open store.
+- A site that keeps such data runs on one server, unless its operator really shares the store
+  between servers (AD-174). The guide says so where it introduces the store.
 - It holds data of the site only. The notes `ops/told.toml` and `ops/served.toml` belong to one
   server and stay files (AD-175).
 - It does not open for another environment than its own, such as a copy of staging in production.
@@ -1037,9 +1060,9 @@ arrive twice after a crash, so the plugin sends the service something to know it
 Let themes accept forms and hand the checked input to a plugin, and let plugins offer forms in a
 plain form that a theme can give its own look, as components have it (36). Forms are protected
 against being sent from other sites and against floods. They work without scripts, and also when a
-framework such as HTMX sends them and gets a fragment as the answer (114). A plugin can judge whether an entry is spam.
-What visitors send is kept as data of the plugin (60). This is what comments, contact forms, and
-similar extensions build on. *(V, IX, X)*
+framework such as HTMX sends them and gets a fragment as the answer (114). A plugin can judge
+whether an entry is spam. What visitors send is kept as data of the plugin (60). This is what
+comments, contact forms, and similar extensions build on. *(V, IX, X)*
 
 ### 103. Pages of plugins
 
@@ -1110,7 +1133,11 @@ erased. This is the equivalent of WordPress's privacy export and erase tools. *(
 A guide page for operators who run one site on several servers, and no code for it: scaling out is
 their concern (AD-174). It says what WhisperCMS does and does not do: each server builds its own index
 from Git; which data belongs to the site and which to one server; that nothing is forwarded or
-replicated; and that each server emits its own events. It also tells authors of plugins how to deal
+replicated; and that each server emits its own events. It begins with what follows from that: a site
+without data of plugins runs on as many servers as wanted, but one with comments, forms, or an online
+area belongs on one server, as what is sent to one does not appear on another. That changes only if
+the operator shares the store with a tool that lets every server write, which most tools for SQLite
+do not. It also tells authors of plugins how to deal
 with an event that comes on more than one server. Scheduled events (66) and agents (67) add their
 part to the page when they are built. A test shows that servers on
 one commit give the same answers. *(IV, XI)*
@@ -1160,7 +1187,7 @@ browsers keep them. *(VII)*
 
 A guide page covers updates, going back a version, backups, and restoring them. It names every part
 of a backup, and that the first start after an update takes longer, as the index is built again.
-Tests go through an update, a way back, and a restore with the programs that CI built (106). How
+Tests go through an update, a way back, and a restore with the programs that CI built (116). How
 servers are hosted stays the operator's concern, so there are no templates for particular hosts.
 *(III, IV, XVIII)*
 
@@ -1189,9 +1216,9 @@ The host interface becomes version 1.0 with the first public launch, and from th
 (AD-184). What was learned from the preview (106) is put right before that, as mistakes stay for
 long afterwards. A part that is outdated keeps working, and `whisper extension build` tells the
 author what to use in its place. `whisper validate` warns of extensions that need a version of the
-interface, or use a part of it, that is going out. A set of plugins and themes that were built for 1.0 is kept as
-packages, and a test loads and runs them in every later version, as a merge gate. The guide states
-the promise, and what counts as a break. *(IX, XVI)*
+interface, or use a part of it, that is going out. A set of plugins and themes that were built for
+1.0 is kept as packages, and a test loads and runs them in every later version, as a merge gate. The
+guide states the promise, and what counts as a break. *(IX, XVI)*
 
 ### 87. Trial on a small server
 

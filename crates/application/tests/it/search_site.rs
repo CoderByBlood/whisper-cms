@@ -12,7 +12,7 @@ use domain::repository::CommitId;
 use domain::search::Typed;
 use testkit::fakes::{FakeIndexStore, FakeMetrics};
 
-use crate::history::{History, SITE, post, published, settings};
+use crate::history::{History, SITE, of_another_program, post, published, settings};
 use crate::nth::Nth;
 use crate::redirect_report::{FailingStore, moment};
 
@@ -71,8 +71,11 @@ fn a_report_has_what_the_search_page_shows_or_the_kinds_that_are_named() {
 fn each_refusal_has_its_reason() {
     let site = boats("");
     let other = CommitId::from_bytes([7; 20]);
+    let program = of_another_program(&site.1);
     let error = searched(&(site.0.clone(), site.1, other), &[], usize::MAX).unwrap_err();
     assert_eq!(error.kind(), "other_commit");
+    let error = searched(&(site.0.clone(), program, site.2.clone()), &[], usize::MAX).unwrap_err();
+    assert_eq!(error.kind(), "other_program");
     let missing = (site.0, FakeIndexStore::default(), site.2);
     let error = searched(&missing, &[], usize::MAX).unwrap_err();
     assert_eq!(error, SiteSearchError::from(IndexError::Missing));

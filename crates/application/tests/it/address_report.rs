@@ -32,6 +32,7 @@ fn zone() -> TimeZoneName {
 fn build(schema_version: u32) -> IndexBuild {
     IndexBuild {
         schema_version,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes(COMMIT),
         zone: zone(),
         posts: 0,

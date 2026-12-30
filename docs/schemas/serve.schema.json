@@ -235,8 +235,8 @@
           }
         },
         "index": {
-          "description": "Whether the content index was already that of the commit, was brought to it from another one with the same configuration (specs/039-live-content-updates), or had to be built.",
-          "enum": ["reused", "updated", "built"]
+          "description": "Whether the content index was already that of the commit, was brought to it from another one with the same configuration (specs/039-live-content-updates), was built again because another version of WhisperCMS had built it (specs/089-page-feed-repairs), or had to be built.",
+          "enum": ["reused", "updated", "renewed", "built"]
         },
         "mode": {
           "description": "Whether answers show in headers what plugins do, as `--development` asks, and whether their proposals are then only told and not applied, as `--dry-run` asks.",

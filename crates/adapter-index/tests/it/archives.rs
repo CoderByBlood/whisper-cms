@@ -67,6 +67,7 @@ fn built<S: IndexStore>(
 ) -> Result<S::Index, IndexError> {
     let build = IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes([3; 20]),
         zone: TimeZoneName::utc(),
         posts: 0,

@@ -21,7 +21,7 @@ enum Piece<'a> {
         text: &'a str,
     },
     Text(&'a str),
-    /// What begins as a tag and does not end.
+    /// What begins as a tag or a comment and does not end.
     Unfinished,
 }
 
@@ -61,7 +61,11 @@ fn pieces(html: &str) -> Vec<Piece<'_>> {
     let mut at = 0;
     while let Some(rest) = html.get(at..).filter(|rest| !rest.is_empty()) {
         if rest.starts_with("<!--") {
-            at = find(html, at, "-->").map_or(html.len(), |end| end + 3);
+            let Some(end) = find(html, at, "-->") else {
+                pieces.push(Piece::Unfinished);
+                break;
+            };
+            at = end + 3;
         } else if rest.starts_with('<') {
             let Some(end) = tag_end(html, at) else {
                 pieces.push(Piece::Unfinished);

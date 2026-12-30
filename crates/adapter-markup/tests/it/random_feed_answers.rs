@@ -25,7 +25,7 @@ use testkit::random_answers::{below, one};
 use testkit::random_templates::HOSTILE;
 use testkit::xml::{Element, Xml};
 
-use crate::tree::{self, Part};
+use testkit::tree::{self, Part};
 
 const ATOM: &str = "http://www.w3.org/2005/Atom";
 const CONTENT: &str = "http://purl.org/rss/1.0/modules/content/";
@@ -427,6 +427,13 @@ pub fn check(first: u64, last: u64) -> Found {
             found_in(&whole).ok(),
             "{seed}: {made}"
         );
+        // Who needs nothing else about it learns the same.
+        let alone = Insertions.check_rest(&made, &rules);
+        assert_eq!(
+            alone.err(),
+            checked.as_ref().err().copied(),
+            "{seed}: {made}"
+        );
         let Ok(checked) = checked else {
             found.refused += 1;
             continue;
@@ -461,8 +468,9 @@ pub fn check(first: u64, last: u64) -> Found {
             ..rules
         };
         // Only the rest is checked in service: the whole must be as good.
-        for text in [added.rest, added.text.clone()] {
-            let checked = Insertions.check(text, &rules);
+        let kept = Insertions.check_rest(&added.rest, &rules);
+        let whole = Insertions.check(added.text.clone(), &rules).map(drop);
+        for checked in [kept, whole] {
             checked.unwrap_or_else(|fault| panic!("{seed}: {fault}: {made}\n{insertions:?}"));
         }
         let sent = added.text;

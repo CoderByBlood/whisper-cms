@@ -1,6 +1,6 @@
 //! A rebuild: one commit that replaces every record (specs/030-site-search research R15).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Display;
 use std::fs::File;
 use std::num::NonZeroUsize;
@@ -13,7 +13,7 @@ use application::index::{
 };
 use domain::address::{Address, Target};
 use domain::content::PatternName;
-use domain::content::{ContentId, ContentTypes, VisibleFrom};
+use domain::content::{ContentId, ContentKind, ContentTypes, TermId, VisibleFrom};
 use domain::redirect::StoredRedirect;
 use domain::search::{ItemWords, Place};
 use tantivy::indexer::IndexWriterOptions;
@@ -23,8 +23,8 @@ use tantivy::{Index, IndexWriter, SegmentMeta, TantivyDocument, TantivyError};
 
 use crate::given::{self, GIVEN, GivenWords};
 use crate::layout::{
-    LONGEST_KEY, Layout, Record, address_entry, ascending, asked_entry, item_key, named_keys,
-    plain_entries, record_key, schedule_entry, state_key, stored_record, term_key, term_tag,
+    LONGEST_KEY, Layout, Record, TermKeys, address_entry, ascending, asked_entry, item_key,
+    named_keys, plain_entries, record_key, schedule_entry, state_key, stored_record, term_key,
     value_tags, visible_entries, visible_instant, written_as,
 };
 
@@ -99,6 +99,8 @@ pub struct SiteRebuild {
     writer: IndexWriter,
     layout: Layout,
     types: ContentTypes,
+    /// What the items of each kind have for each of their terms.
+    terms: BTreeMap<ContentKind, HashMap<TermId, Vec<TermKeys>>>,
     folder: PathBuf,
     /// The small records, with their keys, that are to be written together.
     waiting: Vec<(Vec<u8>, Vec<u8>)>,
@@ -122,8 +124,12 @@ impl std::fmt::Debug for SiteRebuild {
     }
 }
 
-/// The lookups of `indexed`, whose kind is declared in `types`.
-fn lookups(indexed: &IndexedItem, types: &ContentTypes) -> Lookups {
+/// The lookups of `indexed`, whose kind is declared in `types`. What its kind has for the terms so far is `known`.
+fn lookups(
+    indexed: &IndexedItem,
+    types: &ContentTypes,
+    known: &mut HashMap<TermId, Vec<TermKeys>>,
+) -> Lookups {
     let entries = plain_entries(indexed);
     if indexed.visible_from == VisibleFrom::Never {
         return Lookups {
@@ -132,17 +138,14 @@ fn lookups(indexed: &IndexedItem, types: &ContentTypes) -> Lookups {
         };
     }
     let kind = indexed.item.kind();
-    let own: Vec<String> = indexed.terms.iter().map(term_key).collect();
-    let terms: BTreeSet<&str> = own
-        .iter()
-        .flat_map(|key| {
-            std::iter::successors(Some(key.as_str()), |key| {
-                key.rsplit_once('/').map(|(parent, _)| parent)
-            })
-        })
-        .collect();
-    let terms: Vec<&str> = terms.into_iter().collect();
-    let (order, places) = visible_entries(indexed, &terms);
+    for id in &indexed.terms {
+        if !known.contains_key(id) {
+            known.insert(id.clone(), TermKeys::of(kind, id));
+        }
+    }
+    let own = indexed.terms.iter().filter_map(|id| known.get(id));
+    let terms: BTreeSet<&TermKeys> = own.flatten().collect();
+    let (order, places) = visible_entries(indexed, terms.iter().copied());
     // Each value of the item, with the defaults of its kind.
     let declared = types.get(kind);
     let values = declared.map(|declared| declared.complete(&indexed.item.details().fields));
@@ -164,7 +167,7 @@ fn lookups(indexed: &IndexedItem, types: &ContentTypes) -> Lookups {
             .collect(),
         tags: terms
             .iter()
-            .map(|term| term_tag(kind, term))
+            .map(|term| term.tag.clone())
             .chain(tags)
             .collect(),
         order: Some(order),
@@ -199,6 +202,7 @@ impl SiteRebuild {
                 writer,
                 layout: Layout::new().1,
                 types,
+                terms: BTreeMap::new(),
                 folder,
                 waiting: Vec::new(),
                 waits: 0,
@@ -298,7 +302,8 @@ pub fn unwritable<E: Display>(folder: &std::path::Path) -> impl Fn(E) -> IndexEr
 impl IndexRebuild for SiteRebuild {
     fn put(&mut self, item: &IndexedItem, words: Option<&ItemWords>) -> Result<(), IndexError> {
         let key = record_key(Record::Item, &item_key(&item.item.id()));
-        let lookups = lookups(item, &self.types);
+        let terms = self.terms.entry(item.item.kind()).or_default();
+        let lookups = lookups(item, &self.types, terms);
         let words = words.filter(|_| item.visible_from != VisibleFrom::Never);
         let words = words.map(|words| (item, words));
         let facts = IndexedItem {

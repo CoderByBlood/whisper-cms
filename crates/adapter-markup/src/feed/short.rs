@@ -33,18 +33,19 @@ pub(super) struct Short {
 /// are no comments and no CDATA, so such a place is either in the text of an element, or in something that the
 /// rules refuse. The converse does not hold.
 pub(super) fn short(feed: &str, given: &Given) -> Option<Short> {
-    if feed.contains("<!") {
-        return None;
-    }
     let mut short = Short {
         text: String::new(),
         left_out: Vec::new(),
     };
     let mut done = 0;
     let mut tags = feed.match_indices('<').map(|(at, _)| at).peekable();
-    while let (Some(tag), Some(next)) = (tags.next(), tags.peek()) {
-        let part = feed.get(tag + 1..*next).unwrap_or_default();
-        let ends = feed.get(*next..).unwrap_or_default().starts_with("</");
+    while let Some(tag) = tags.next() {
+        let next = tags.peek().copied().unwrap_or(feed.len());
+        let part = feed.get(tag + 1..next).unwrap_or_default();
+        if part.starts_with('!') {
+            return None;
+        }
+        let ends = feed.get(next..).unwrap_or_default().starts_with("</");
         let text = part.split_once('>').filter(|(names, text)| {
             ends && text.len() >= LONG
                 && is_text(names)
@@ -54,7 +55,7 @@ pub(super) fn short(feed: &str, given: &Given) -> Option<Short> {
             let kept = feed.get(done..next - text.len()).unwrap_or_default();
             short.text.push_str(kept);
             short.left_out.push((short.text.len(), text.len()));
-            done = *next;
+            done = next;
         }
     }
     short.text.push_str(feed.get(done..).unwrap_or_default());
@@ -70,12 +71,9 @@ fn is_text(names: &str) -> bool {
 
 /// `text` as a reader finds it, if it is written as templates write it.
 fn read(text: &str) -> Option<String> {
-    if text.contains('>') || text.contains('\r') {
-        return None;
-    }
     let mut read = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find('&') {
+    while let Some(at) = special(rest) {
         let (before, reference) = rest.split_at(at);
         read.push_str(before);
         rest = REFERENCES.iter().find_map(|(written, character)| {
@@ -85,6 +83,22 @@ fn read(text: &str) -> Option<String> {
         })?;
     }
     Some(read + rest)
+}
+
+/// Where the first `&`, `>`, or carriage return is in `text`. Only the first of them begins a reference.
+///
+/// It is most often a whole post, so many bytes are looked at together, with one comparison after the other: a
+/// pattern of several bytes takes twelve times as long.
+fn special(text: &str) -> Option<usize> {
+    let is = |byte: u8, one: u8| u8::from(byte == one);
+    let marks = |byte: u8| is(byte, b'&') | is(byte, b'>') | is(byte, b'\r');
+    let marked = |part: &[u8; 32]| part.iter().fold(0, |any, byte| any | marks(*byte)) != 0;
+    let (parts, _) = text.as_bytes().as_chunks();
+    let plain = parts.iter().take_while(|part| !marked(part)).count() * 32;
+    let rest = text.as_bytes().get(plain..).unwrap_or_default();
+    rest.iter()
+        .position(|byte| marks(*byte) != 0)
+        .map(|at| plain + at)
 }
 
 impl Short {

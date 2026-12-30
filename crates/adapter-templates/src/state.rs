@@ -1,6 +1,6 @@
 //! Where a template is, in HTML or in XML.
 
-use crate::html::{self, Place};
+use crate::html::{self, Doubt, Fault, Place};
 use crate::xml;
 
 /// Where the document that a template writes is, between two of its characters.
@@ -20,6 +20,11 @@ impl State {
         }
     }
 
+    /// Text of HTML that browsers may read in different ways.
+    pub(crate) fn both() -> Self {
+        Self::Html(html::State::both())
+    }
+
     /// The name of the format, for problems.
     pub(crate) const fn format(&self) -> &'static str {
         match self {
@@ -28,18 +33,49 @@ impl State {
         }
     }
 
-    /// Reads `text`.
-    pub(crate) fn feed(&mut self, text: &str) {
+    /// Reads `text`, and gives what is wrong in it, each with its offset.
+    pub(crate) fn feed(&mut self, text: &str) -> Vec<(usize, Fault)> {
         match self {
             Self::Html(state) => state.feed(text),
-            Self::Xml(state) => state.feed(text),
+            Self::Xml(state) => {
+                state.feed(text);
+                Vec::new()
+            }
         }
     }
 
-    /// This state, as it is between two template tags.
-    pub(crate) fn normalize(&mut self) {
+    /// Changes the state of HTML.
+    fn html(&mut self, change: impl FnOnce(&mut html::State)) {
         if let Self::Html(state) = self {
-            state.normalize();
+            change(state);
+        }
+    }
+
+    /// This state, as it is where a branch or a loop begins or ends.
+    pub(crate) fn branch(&mut self) {
+        self.html(html::State::branch);
+    }
+
+    /// This state, as it is at the start of a block.
+    pub(crate) fn begin(&mut self) {
+        self.html(html::State::begin);
+    }
+
+    /// This state, as it is after a block, or after a round of a loop.
+    pub(crate) fn after(&mut self) {
+        self.html(html::State::after);
+    }
+
+    /// Reads nothing more, as what follows is in doubt.
+    pub(crate) fn doubted(&mut self, doubt: Doubt) {
+        self.html(|state| state.doubted(doubt));
+    }
+
+    /// What browsers read in different ways before this, if there is anything.
+    pub(crate) const fn doubt(&self) -> Option<&Doubt> {
+        match self {
+            Self::Html(state) => state.doubt(),
+            Self::Xml(_) => None,
         }
     }
 
@@ -51,12 +87,22 @@ impl State {
         }
     }
 
+    /// Whether what was checked from this state on is safe at `other` too.
+    pub(crate) fn covers(&self, other: &Self) -> bool {
+        self.join(other).as_ref() == Some(self)
+    }
+
     /// Whether this is text, where a partial may be included.
     pub(crate) fn is_text(&self) -> bool {
         match self {
             Self::Html(state) => state.is_text(),
             Self::Xml(state) => state.is_text(),
         }
+    }
+
+    /// Whether this is text of HTML that browsers may read in different ways.
+    pub(crate) fn is_both(&self) -> bool {
+        matches!(self, Self::Html(state) if state.is_both())
     }
 
     /// What an output gets here.
@@ -69,8 +115,6 @@ impl State {
 
     /// The state after an output.
     pub(crate) fn after_output(&mut self) {
-        if let Self::Html(state) = self {
-            state.after_output();
-        }
+        self.html(html::State::after_output);
     }
 }

@@ -323,6 +323,7 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 ///
 /// let build = IndexBuild {
 ///     schema_version: INDEX_SCHEMA_VERSION,
+///     program: application::index::PROGRAM.to_owned(),
 ///     commit: CommitId::from_bytes([1; 20]),
 ///     zone: TimeZoneName::utc(),
 ///     posts: 3,
@@ -350,6 +351,7 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 #[must_use]
 pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     let mut record = Record(build.schema_version.to_le_bytes().to_vec());
+    record.text(&build.program);
     record.0.extend_from_slice(&build.posts.to_le_bytes());
     record.0.extend_from_slice(&build.pages.to_le_bytes());
     record.text(build.commit.as_str());
@@ -448,6 +450,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
             found: schema_version,
         });
     }
+    let program = reader.text()?.to_owned();
     let posts = u64::from_le_bytes(reader.array()?);
     let pages = u64::from_le_bytes(reader.array()?);
     let commit = CommitId::parse(reader.text()?).map_err(invalid)?;
@@ -515,6 +518,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     reader.end()?;
     Ok(IndexBuild {
         schema_version,
+        program,
         commit,
         zone,
         posts,

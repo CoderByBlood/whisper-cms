@@ -27,8 +27,8 @@ use crate::extensions::{
     subscriptions_left_out,
 };
 use crate::index::{
-    CommitContent, ContentIndex, IndexBuild, IndexStore, RebuildError, UsesNotShown, index_commit,
-    update,
+    CommitContent, ContentIndex, IndexBuild, IndexError, IndexStore, PROGRAM, RebuildError,
+    UsesNotShown, index_commit, update,
 };
 use crate::markup::ContentMarkup;
 use crate::media::{PictureReader, UnusableSource, site_library, unusable};
@@ -134,6 +134,8 @@ pub enum IndexUse {
     Reused,
     /// It was of another commit with the same configuration, and was brought to the served one.
     Updated,
+    /// Another version of WhisperCMS had built it, so it was built again.
+    Renewed,
     /// There was none, or it could not be used.
     Built,
 }
@@ -826,7 +828,13 @@ where
     M: Metrics,
 {
     // One that is missing, damaged, of another version, or of something else is replaced.
-    let opened = ports.store.open().ok();
+    let opened = ports.store.open();
+    let built = match &opened {
+        Err(IndexError::Stale { .. }) => IndexUse::Renewed,
+        Ok(index) if index.build().program != PROGRAM => IndexUse::Renewed,
+        Ok(_) | Err(_) => IndexUse::Built,
+    };
+    let opened = opened.ok();
     let is_current = |index: &I::Index| same_site(index.build(), commit, rules).is_ok();
     let opened = match opened {
         Some(index) if is_current(&index) => return Ok((index, IndexUse::Reused)),
@@ -840,14 +848,15 @@ where
             let served = (store, &former);
             update(&content, files, formats, served, metrics, rules, policy).map(|updated| {
                 if updated.rebuilt {
-                    IndexUse::Built
+                    built
                 } else {
                     IndexUse::Updated
                 }
             })
         }
-        None => index_commit(&content, files, formats, store, metrics, rules, policy)
-            .map(|_| IndexUse::Built),
+        None => {
+            index_commit(&content, files, formats, store, metrics, rules, policy).map(|_| built)
+        }
     };
     made.and_then(|made| {
         let index = store.open().map_err(RebuildError::from);

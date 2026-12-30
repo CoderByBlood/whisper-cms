@@ -160,7 +160,9 @@ fn rest(feed: &str, pieces: &[Piece], checked: impl Iterator<Item = Range<usize>
     let mut changes: Vec<_> = pieces.chain(checked.map(|text| (text, ""))).collect();
     // Stable: a piece stays before the text that begins at its place.
     changes.sort_by_key(|(place, _)| place.start);
-    let mut rest = String::new();
+    let more: usize = { changes.iter() }.map(|(_, piece)| piece.len()).sum();
+    let less: usize = changes.iter().map(|(place, _)| place.len()).sum();
+    let mut rest = String::with_capacity((feed.len() + more).saturating_sub(less));
     let mut done = 0;
     for (place, piece) in changes {
         rest.push_str(feed.get(done..place.start).unwrap_or_default());

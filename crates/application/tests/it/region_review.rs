@@ -18,6 +18,7 @@ use domain::repository::CommitId;
 use testkit::fakes::{FakeIndexStore, FakeMarkup, FakePackageFiles};
 use testkit::packages::{Package, modules};
 
+use crate::history::of_another_program;
 use crate::menu_review::{Checked, FILE, NOW, checked, moment};
 use crate::nth::Nth;
 use crate::redirect_report::FailingStore;
@@ -459,6 +460,14 @@ fn a_region_a_theme_or_an_index_that_is_not_there_is_told() {
     assert!(matches!(
         listed(&other, &plugins, None),
         Err(RegionError::List(ListError::OtherCommit { .. }))
+    ));
+    let program = Checked {
+        index: of_another_program(&with("").index),
+        ..with("")
+    };
+    assert!(matches!(
+        listed(&program, &plugins, None),
+        Err(RegionError::List(ListError::OtherProgram { .. }))
     ));
 }
 

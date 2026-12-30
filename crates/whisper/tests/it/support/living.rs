@@ -155,20 +155,45 @@ fn leads_to(reply: &Reply) -> Vec<String> {
 /// Addresses, each with what a server answers there.
 type Answered = Vec<(String, Reply)>;
 
+/// How many requests at a time one server gets. One after the other, the thousands of them take too long on a slow
+/// computer that also runs other tests.
+const AT_ONCE: usize = 3;
+
+/// What `ask` gives for each of `all`, in their order, asked [`AT_ONCE`].
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+fn asked<T: Sync, R: Send>(all: &[T], ask: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let part = all.len().div_ceil(AT_ONCE).max(1);
+    thread::scope(|scope| {
+        let ask = &ask;
+        let parts = all.chunks(part);
+        let parts: Vec<_> = parts
+            .map(|part| scope.spawn(move || part.iter().map(ask).collect::<Vec<_>>()))
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|one| one.join().unwrap())
+            .collect()
+    })
+}
+
 /// What `server` answers at each of `addresses` and wherever its pages lead from there.
 pub fn everything(server: &Serving, addresses: &BTreeSet<String>) -> Answered {
     let mut known = addresses.clone();
     let mut waiting: Vec<String> = known.iter().cloned().collect();
     let mut all = Vec::new();
-    while let Some(address) = waiting.pop() {
-        let reply = if address.starts_with("/sitemap") {
-            crawled(server, &address)
-        } else {
-            server.get(&address)
-        };
-        let new = leads_to(&reply).into_iter();
-        waiting.extend(new.filter(|to| known.insert(to.clone())));
-        all.push((address, reply));
+    while !waiting.is_empty() {
+        let replies = asked(&waiting, |address| {
+            if address.starts_with("/sitemap") {
+                crawled(server, address)
+            } else {
+                server.get(address)
+            }
+        });
+        let new: Vec<String> = { replies.iter().flat_map(leads_to) }
+            .filter(|to| known.insert(to.clone()))
+            .collect();
+        all.extend(waiting.into_iter().zip(replies));
+        waiting = new;
     }
     all.sort_by(|(one, _), (other, _)| one.cmp(other));
     all
@@ -210,23 +235,20 @@ pub fn same(
         assert_eq!(of(ours), of(theirs), "{address}");
         assert_eq!(ours.text(), theirs.text(), "{address}");
     }
-    for (address, former) in before {
-        // Only what is there can be unchanged.
-        let tag = former.header("etag").filter(|_| former.status == 200);
-        let Some(tag) = tag else {
-            continue;
-        };
-        let now = call(
-            server.address,
-            "GET",
-            address,
-            &[("If-None-Match", tag)],
-            b"",
-        );
+    // Only what is there can be unchanged.
+    let there: Vec<_> = { before.iter() }
+        .filter(|(_, former)| former.status == 200)
+        .filter_map(|(address, former)| former.header("etag").map(|tag| (address, former, tag)))
+        .collect();
+    let now = asked(&there, |(address, _, tag)| {
+        let headers = [("If-None-Match", *tag)];
+        call(server.address, "GET", address, &headers, b"").status
+    });
+    for ((address, former, _), now) in there.into_iter().zip(now) {
         let present = ours.iter().find(|(one, _)| one == address);
         let changed = present
             .is_none_or(|(_, reply)| (reply.status, &reply.body) != (former.status, &former.body));
-        assert_eq!(now.status == 304, !changed, "{address}: {}", now.status);
+        assert_eq!(now == 304, !changed, "{address}: {now}");
     }
     ours
 }

@@ -16,7 +16,7 @@ use crate::object::Html;
 pub(crate) const INVALID: &str = "about:invalid#whisper";
 
 /// The schemes an address may have; one without a scheme is relative.
-const SCHEMES: [&str; 4] = ["http", "https", "mailto", "tel"];
+pub(crate) const SCHEMES: [&str; 4] = ["http", "https", "mailto", "tel"];
 
 /// Adds the escapers to `environment`.
 pub(crate) fn register(environment: &mut Environment<'_>) {
@@ -47,38 +47,46 @@ pub(crate) fn text(value: &Value) -> Cow<'_, str> {
         .unwrap_or_else(|| Cow::Owned(value.to_string()))
 }
 
-/// Writes `text` to `out` with each byte that is `special`, which is of ASCII, as what `entity` gives for it.
+/// Writes `text` to `out` with each byte that is one of the `special` ones, which are of ASCII, as its [`entity`].
 ///
 /// A text may be a whole post, so parts without such bytes are passed over as a whole, which lets the processor
 /// look at many bytes at once. Each part is looked at once, however many it has.
-fn entities_into(
+fn entities_into<const N: usize>(
     out: &mut impl fmt::Write,
     text: &str,
-    special: impl Fn(u8) -> bool,
-    entity: impl Fn(u8) -> &'static str,
+    special: [u8; N],
 ) -> fmt::Result {
-    const PART: usize = 32;
+    // Parts of a size that is known when this is compiled, and one comparison after the other: a pattern of several
+    // bytes takes six times as long.
+    let (parts, last) = text.as_bytes().as_chunks::<32>();
+    let marked = |part: &&[u8; 32]| {
+        let marks = |any: u8, byte: &u8| {
+            { special.iter() }.fold(any, |any, one| any | u8::from(byte == one))
+        };
+        part.iter().fold(0, marks) != 0
+    };
     let mut done = 0;
-    let parts = text.as_bytes().chunks(PART).zip((0..).step_by(PART));
-    let marked =
-        parts.filter(|(part, _)| part.iter().fold(false, |any, byte| any | special(*byte)));
-    let mut found = marked.flat_map(|(part, start)| {
-        let bytes = part.iter().zip(start..);
-        bytes.filter(|(byte, _)| special(**byte))
-    });
-    let written = found.try_for_each(|(byte, at)| {
-        let before = text.get(done..at).unwrap_or_default();
-        done = at + 1;
-        out.write_str(before)
-            .and_then(|()| out.write_str(entity(*byte)))
-    });
-    written.and_then(|()| out.write_str(text.get(done..).unwrap_or_default()))
+    let mut write = |part: &[u8], start: usize| {
+        part.iter().zip(start..).try_for_each(|(byte, at)| {
+            if !special.contains(byte) {
+                return Ok(());
+            }
+            let before = text.get(done..at).unwrap_or_default();
+            done = at + 1;
+            out.write_str(before)
+                .and_then(|()| out.write_str(entity(*byte)))
+        })
+    };
+    let all = parts.iter().zip((0..).step_by(32));
+    { all.filter(|(part, _)| marked(part)) }
+        .try_for_each(|(part, start)| write(part, start))
+        .and_then(|()| write(last, text.len() - last.len()))
+        .and_then(|()| out.write_str(text.get(done..).unwrap_or_default()))
 }
 
 /// Writes `text` to `out` with `&`, `<`, `>`, `"`, and `'` as entities.
 pub(crate) fn escape_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
-    let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'');
-    entities_into(out, text, special, entity)
+    entities_into(out, text, *b"&<>\"'")
 }
 
 /// The entity for `byte`, which is special in HTML or in XML.
@@ -206,8 +214,7 @@ fn xml(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
 /// Writes `text` to `out` as XML, without the characters that XML cannot hold. A carriage return is
 /// written as its reference, because a reader would take it for the end of a line.
 fn xml_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
-    let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'' | b'\r');
-    entities_into(out, &domain::feed::in_xml(text), special, entity)
+    entities_into(out, &domain::feed::in_xml(text), *b"&<>\"'\r")
 }
 
 /// In CSS, and the filter `css`: a colour or a number, or nothing for a missing value. What it gives has only

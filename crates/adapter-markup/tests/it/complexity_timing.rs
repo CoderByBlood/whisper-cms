@@ -67,6 +67,27 @@ fn html() -> Vec<Pattern> {
         pattern("open comments", "", "a <!-- "),
         pattern("open comments of a block", "<div>\n", "<!-- "),
         pattern("open declarations", "", "a <!A "),
+        // Each of these hid from the first look the attributes that follow.
+        pattern("attributes after a comment", "<div><!-- --!><b", " a=b"),
+        pattern(
+            "attributes after an end tag without a name",
+            "<div></\"<!-- ><b",
+            " a=b",
+        ),
+        pattern(
+            "attributes after a script in a script",
+            "<div><script><!--<script></script><!-- </script></script><b",
+            " a=b",
+        ),
+        pattern("dashes of a comment", "<div>\n<!--", "-"),
+        pattern("almost ends of comments", "<div>\n<!--", "--!"),
+        pattern("comments", "<div>\n", "<!-- --!>"),
+        pattern("end tags without a name", "<div>\n", "</\""),
+        pattern(
+            "comments in scripts",
+            "<div>\n<script>",
+            "<!--<script></script>-->",
+        ),
         pattern("open instructions", "", "a <? "),
         pattern("open character data", "", "a <![CDATA[ "),
         pattern("end tags", "<div>\n", "</b>"),

@@ -3,11 +3,11 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use adapter_markup::Markdown;
-use application::markup::{ContentMarkup, LinkAnswer, MarkupReport, MarkupRules, Refused};
+use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport, MarkupRules, Refused};
 use domain::html::{AddressUse, AttributeName, ElementName, PermittedHtml};
 use proptest::prelude::*;
 
-use crate::reader::{Piece, pieces};
+use crate::reader::{Piece, most_attributes, pieces};
 
 /// The built-in list with frames, text areas, and styles.
 fn more() -> PermittedHtml {
@@ -340,4 +340,84 @@ fn an_element_after_plain_text_is_told_at_its_place() {
         &PermittedHtml::built_in(),
     );
     assert_eq!(found, [(Refused::Element(Some("button")), 1, 17)]);
+}
+
+/// A piece of HTML that can hide what follows it, or a tag with 101 attributes.
+fn dangerous() -> impl Strategy<Value = String> {
+    let crowded = (0..101)
+        .map(|n| format!(" a{n}"))
+        .collect::<Vec<_>>()
+        .concat();
+    let pieces = [
+        "<!--",
+        "-->",
+        "--!>",
+        "<!-->",
+        "<!--->",
+        "--",
+        "-",
+        "!",
+        ">",
+        "<",
+        "</",
+        "/",
+        "\"",
+        "'",
+        "=",
+        " ",
+        "a",
+        "<!a",
+        "<?a",
+        "</\"",
+        "</ ",
+        "<![CDATA[",
+        "]]>",
+        "<script>",
+        "<script",
+        "</script>",
+        "</script ",
+        "</scripts>",
+        "<SCRIPT ",
+        "</SCRIPT/>",
+        "<style>",
+        "</style>",
+        "</stylesheet>",
+        "</style",
+        "<title>",
+        "</title>",
+        "</title\"",
+        "<textarea>",
+        "</textarea>",
+        "<xmp>",
+        "</xmp>",
+        "<noscript>",
+        "</noscript>",
+        "<b title=\"",
+        "<b title='",
+        "<b a",
+        "<b/",
+        "</b",
+        "<plaintext>",
+        "<é",
+        "é",
+    ];
+    prop_oneof![
+        4 => prop::sample::select(pieces.to_vec()).prop_map(str::to_owned),
+        1 => Just(format!("<b{crowded}>")),
+        1 => Just(format!("</b{crowded}>")),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 10_000, ..ProptestConfig::default() })]
+
+    /// The first look at HTML finds a tag with too many attributes exactly when the tokenizer reads one
+    /// (specs/089-page-feed-repairs research R8).
+    #[test]
+    fn a_crowded_tag_is_found_exactly_when_there_is_one(parts in prop::collection::vec(dangerous(), 1..12)) {
+        let body = format!("<div>{}", parts.concat());
+        let report = Markdown.inspect(&body, MarkupRules::html(&PermittedHtml::built_in()));
+        let crowded = most_attributes(&body) > 100;
+        prop_assert_eq!(report.excess == Some(Excess::Attributes), crowded, "{}", body);
+    }
 }

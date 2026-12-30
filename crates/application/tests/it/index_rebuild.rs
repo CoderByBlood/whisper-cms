@@ -144,6 +144,7 @@ fn earlier() -> (FakeIndexStore, Vec<IndexedItem>) {
     let items: Vec<IndexedItem> = sample_indexed_items().into_iter().take(2).collect();
     let build = IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes([7; 20]),
         zone: zone(),
         posts: 2,
@@ -186,6 +187,7 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
         rebuilt.build,
         IndexBuild {
             schema_version: INDEX_SCHEMA_VERSION,
+            program: application::index::PROGRAM.to_owned(),
             commit: site.commit.clone(),
             zone: zone(),
             posts: u64::try_from(posts).unwrap(),

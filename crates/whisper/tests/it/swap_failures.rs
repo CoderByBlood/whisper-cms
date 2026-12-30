@@ -71,8 +71,7 @@ fn what_fails_at_a_step_changes_nothing() {
         let page = server.get_in_time("/2026/01/03/later/", |reply| reply.status == 200);
         assert_eq!(page.status, 200, "{name}");
         // Nothing of what was given up stays. The former instance may still end.
-        server.log_when(|_| indexes(&site) == 1);
-        assert_eq!(indexes(&site), 1, "{name}");
+        assert_eq!(settled(&server, &site, 1), 1, "{name}");
         assert_eq!(server.get("/_whisper/health").status, 200);
         let gone = bring(
             &site,
@@ -136,8 +135,7 @@ fn one_that_takes_too_long_is_given_up() {
     let log = server.log_when(again);
     assert!(again(&log), "{log}");
     assert!(server.get("/").text().contains("Pulled"));
-    server.log_when(|_| indexes(&site) == 1);
-    assert_eq!(indexes(&site), 1);
+    assert_eq!(settled(&server, &site, 1), 1);
     assert!(!server.log().contains("the new instance serves"));
     server.stop();
 }
@@ -220,20 +218,34 @@ fn what_can_pass_is_tried_again() {
     // An instance that is made, but whose index cannot be said to be the present one, is given up with its index.
     let unfinished = site.work.join("site/index/present.new");
     server.log_when(|_| indexes(&site) == 1);
+    // Somebody uses it, so that no server removes it, nor before it is said to be used.
+    let making = fs::File::create(&lock).unwrap();
+    making.lock().unwrap();
     fs::create_dir(&unfinished).unwrap();
-    // Somebody uses it, so that no server removes it.
     let used = fs::File::create(unfinished.join("in_use")).unwrap();
     used.lock_shared().unwrap();
+    drop(making);
     let commit = brought(&site, &titled("Present"));
     let line = failed(&server, &commit);
     assert_eq!(field(&line, "step"), "exchange", "{line}");
     assert!(line.contains(" next="), "{line}");
     assert!(server.get("/").text().contains("GET home"));
-    server.log_when(|_| indexes(&site) == 2);
-    assert_eq!(indexes(&site), 2, "the present one, and what is no index");
+    let left = settled(&server, &site, 2);
+    assert_eq!(left, 2, "the present one, and what is no index");
     drop(used);
     // The server may be the one that removes it.
     let _ = fs::remove_dir_all(&unfinished);
     swapped(&server, &commit);
     server.stop();
+}
+
+/// How many indexes there are once there are `count`, or after a while. Counted once: the next try, which makes another
+/// one for a moment, can begin at any time.
+fn settled(server: &Serving, site: &Site, count: usize) -> usize {
+    let mut found = 0;
+    server.log_when(|_| {
+        found = indexes(site);
+        found == count
+    });
+    found
 }

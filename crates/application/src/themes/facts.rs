@@ -29,10 +29,12 @@ use crate::telemetry::Metrics;
 const EXCERPT: usize = 55;
 
 /// What is wanted of the content of items, and how many bytes there is room for.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Room {
-    pub(crate) contents: Contents,
+    contents: Contents,
     pub(crate) left: usize,
+    /// The names and addresses of the terms of the items so far, of which many have the same.
+    terms: BTreeMap<TermId, Option<Value>>,
 }
 
 impl Room {
@@ -42,7 +44,16 @@ impl Room {
             body: true,
             text: false,
         };
-        Self { contents, left }
+        Self::of(contents, left)
+    }
+
+    /// Room for these `contents` of `left` bytes.
+    pub(crate) const fn of(contents: Contents, left: usize) -> Self {
+        Self {
+            contents,
+            left,
+            terms: BTreeMap::new(),
+        }
     }
 }
 
@@ -388,9 +399,13 @@ where
     fn item_with(
         &self,
         item: &IndexedItem,
-        room: Option<&mut Room>,
+        mut room: Option<&mut Room>,
         more: impl IntoIterator<Item = Named<'static>>,
     ) -> Result<Value, AnswerError> {
+        let terms = match &mut room {
+            Some(room) => self.terms(&item.terms, &mut room.terms),
+            None => self.terms(&item.terms, &mut BTreeMap::new()),
+        }?;
         let subscriber = self.reader == Reader::Subscriber;
         let texts = !subscriber || self.site.feeds().text == FeedText::Full;
         let room = room.filter(|_| texts);
@@ -462,7 +477,7 @@ where
             ("picture", image.map(|image| self.medium(item, image))),
             ("media", media),
             ("parent", parent),
-            ("terms", Some(self.terms(&item.terms)?)),
+            ("terms", Some(terms)),
             ("fields", Some(custom)),
             ("identity", identity.and_then(|one| text(one.as_str()))),
             ("summary", summary),
@@ -557,13 +572,23 @@ where
             .and_then(|shown| text(&shown.address))
     }
 
-    /// The terms `ids`, by their taxonomies.
-    fn terms(&self, ids: &[TermId]) -> Result<Value, IndexError> {
+    /// The terms `ids`, by their taxonomies. Those that are `known` are not read again.
+    fn terms(
+        &self,
+        ids: &[TermId],
+        known: &mut BTreeMap<TermId, Option<Value>>,
+    ) -> Result<Value, IndexError> {
         let mut taxonomies: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
         for id in ids {
-            let term = self.index.term(id)?;
+            let term = if let Some(term) = known.get(id) {
+                term.clone()
+            } else {
+                let term = self.index.term(id)?.map(|term| self.named(&term));
+                known.insert(id.clone(), term.clone());
+                term
+            };
             let terms = taxonomies.entry(id.taxonomy().as_str()).or_default();
-            terms.extend(term.map(|term| self.named(&term)));
+            terms.extend(term);
         }
         let taxonomies = taxonomies.into_iter();
         Ok(Value::fields(

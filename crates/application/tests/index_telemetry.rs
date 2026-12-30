@@ -246,6 +246,7 @@ fn a_listing_runs_in_its_span_with_counts_and_no_content() {
     let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
     let build = application::index::IndexBuild {
         schema_version: application::index::INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: commit.clone(),
         zone: zone.clone(),
         posts: 0,
@@ -313,6 +314,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
     let taxonomies = testkit::content::sample_taxonomies();
     let build = application::index::IndexBuild {
         schema_version: application::index::INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: commit.clone(),
         zone: zone.clone(),
         posts: 0,
@@ -436,6 +438,7 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
     let types = testkit::content::sample_field_types();
     let build = application::index::IndexBuild {
         schema_version: application::index::INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: commit.clone(),
         zone: zone.clone(),
         posts: 0,
@@ -587,6 +590,7 @@ fn a_resolution_records_its_outcome_and_target_and_never_the_address() {
     let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
     let build = application::index::IndexBuild {
         schema_version: application::index::INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: commit.clone(),
         zone: zone.clone(),
         posts: 0,

@@ -844,7 +844,7 @@ What would run script in the page, or change the page as a whole, can never be p
 `style`, `object`, `embed`, `applet`, `param`, `base`, `meta`, `link`, `title`, `head`, `body`,
 `html`, `frame`, `frameset`, `noframes`, `noscript`, `noembed`, `template`, `xmp`, `plaintext`,
 `svg`, `math`, custom elements, and elements HTML does not have; and the attributes `on…`,
-`srcdoc`, `ping`, and `http-equiv`. Addresses in any attribute follow the
+`srcdoc`, `ping`, `http-equiv`, and those that [HTMX runs](templates.md#htmx), such as `hx-on:click` and `hx-vals`. Addresses in any attribute follow the
 [rules of links and images](content.md#links-and-images), and the text inside an `iframe` or a
 `textarea` is dropped.
 

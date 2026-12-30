@@ -307,9 +307,11 @@ pub(crate) fn timing<R: ToolRunner>(root: &Path, part: Option<Part>, runner: &R)
 
 /// How `cargo nextest` starts the line of a test that passed.
 const PASSED_TEST: &str = "PASS [";
+/// How it starts the line of one that took long.
+const SLOW_TEST: &str = "SLOW [";
 
 /// Runs tests through `cargo nextest`, after installing the packages of the AssemblyScript
-/// fixtures: a pass reports the slowest of them, and a failure leaves out the tests that passed.
+/// fixtures: a pass reports the slowest of them and what they measured, and a failure leaves out the tests that passed.
 fn run_tests<R: ToolRunner>(
     root: &Path,
     runner: &R,
@@ -342,34 +344,58 @@ fn run_tests<R: ToolRunner>(
         )
 }
 
-/// A pass naming the slowest tests in `cargo nextest` output, whose lines read
-/// `PASS [   1.234s] (1/2) package::binary test`, the count being absent in some versions.
-fn slowest_tests(output: &str) -> Outcome {
-    let mut times: Vec<(f64, &str)> = output
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix(PASSED_TEST))
-        .filter_map(|line| line.split_once("s] "))
-        .filter_map(|(seconds, test)| seconds.trim().parse().ok().map(|s| (s, test)))
-        .map(|(seconds, test)| {
-            (
-                seconds,
-                test.split_once(") ").map_or(test, |(_, name)| name),
-            )
+/// The seconds and the name of the test that `line` of `cargo nextest` says has passed. It reads
+/// `PASS [   1.234s] (1/2) package::binary test`, the count being absent in some versions, or begins with `SLOW` at the
+/// end of a run. A test that still runs has no such time: `SLOW [> 60.000s]`.
+fn passed_test(line: &str) -> Option<(f64, &str)> {
+    [PASSED_TEST, SLOW_TEST]
+        .iter()
+        .find_map(|start| line.trim_start().strip_prefix(start))
+        .and_then(|line| line.split_once("s] "))
+        .and_then(|(seconds, test)| {
+            let name = test.split_once(") ").map_or(test, |(_, name)| name);
+            seconds.trim().parse().ok().map(|time| (time, name.trim()))
         })
-        .collect();
+}
+
+/// A pass naming the slowest tests in the output of `cargo nextest`, each once, and what tests printed, if the profile
+/// shows that.
+fn slowest_tests(output: &str) -> Outcome {
+    let mut times: Vec<(f64, &str)> = output.lines().filter_map(passed_test).collect();
     if times.is_empty() {
         return Outcome::Passed;
     }
-    times.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    times.sort_by(|(a, one), (b, other)| b.total_cmp(a).then_with(|| one.cmp(other)));
+    times.dedup();
     let slowest = times
         .iter()
         .take(SLOWEST)
-        .map(|(seconds, test)| format!("{seconds:>8.1}s  {}", test.trim()));
-    Outcome::PassedWith(
-        std::iter::once("slowest tests:".to_owned())
-            .chain(slowest)
-            .collect(),
-    )
+        .map(|(seconds, test)| format!("{seconds:>8.1}s  {test}"));
+    let notes = std::iter::once("slowest tests:".to_owned()).chain(slowest);
+    let printed = printed_by_tests(output);
+    let heading = (!printed.is_empty()).then(|| "measured:".to_owned());
+    Outcome::PassedWith(notes.chain(heading).chain(printed).collect())
+}
+
+/// The lines that tests that passed printed, each with the name of its test: they stand between the two lines with which
+/// the test program begins and says how the test ended.
+fn printed_by_tests(output: &str) -> Vec<String> {
+    let mut test = "";
+    let mut running = false;
+    let mut found = Vec::new();
+    for line in output.lines() {
+        let printed = line.trim();
+        if let Some((_, name)) = passed_test(line) {
+            test = name;
+        } else if printed == "running 1 test" {
+            running = true;
+        } else if printed.starts_with("test ") && printed.ends_with("... ok") {
+            running = false;
+        } else if running {
+            found.push(format!("  {test}: {printed}"));
+        }
+    }
+    found
 }
 
 /// `doctests`: every documentation example.

@@ -38,6 +38,8 @@ threads-required = "num-test-threads"
 [profile.timing]
 default-filter = "test(timing::)"
 test-threads = 1
+# What a test that passes measured is shown too, so that the margin to its limit can be seen.
+success-output = "final"
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # On Linux, the tests that compare the times of bodies of several sizes keep the memory that they

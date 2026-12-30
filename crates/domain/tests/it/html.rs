@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::configuration::InvalidValue;
-use domain::html::{AddressUse, AttributeName, ElementName, MAX_ADDITIONS, PermittedHtml};
+use domain::html::{
+    AddressUse, AttributeName, ElementName, HtmxUse, MAX_ADDITIONS, PermittedHtml, htmx_use,
+};
 use proptest::prelude::*;
 
 fn element(name: &str) -> ElementName {
@@ -211,6 +213,35 @@ fn what_runs_script_or_changes_the_page_can_never_be_permitted() {
     );
     assert!(refused(&AttributeName::parse(&"a".repeat(65)), "must be"));
     assert_eq!(element("iframe").as_str(), "iframe");
+}
+
+/// specs/089-page-feed-repairs contracts/library-api.md.
+#[test]
+fn what_an_attribute_of_htmx_holds_is_known_with_and_without_data() {
+    let code = "hx-on hx-on:click hx-on::after-request hx-on--load hx-on-click hx-vals hx-vars hx-headers \
+        hx-request hx-trigger hx-sse hx-ws";
+    let address = "hx-get hx-post hx-put hx-patch hx-delete hx-push-url hx-replace-url sse-connect ws-connect";
+    for (names, held) in [(code, HtmxUse::Code), (address, HtmxUse::Address)] {
+        for name in names.split_whitespace() {
+            let with = format!("data-{name}");
+            assert_eq!(htmx_use(name), Some(held), "{name}");
+            assert_eq!(htmx_use(&with), Some(held), "{with}");
+            for name in [name, &with].into_iter().filter(|name| !name.contains(':')) {
+                let parsed = AttributeName::parse(name);
+                assert_eq!(
+                    refused(&parsed, "it runs script"),
+                    held == HtmxUse::Code,
+                    "{name}"
+                );
+                assert_eq!(parsed.is_ok(), held == HtmxUse::Address, "{name}");
+            }
+        }
+    }
+    let others = "hx-target hx-only hx-valsx hx-get-x hx data-on data-id data-data-hx-on x-hx-on hx-swap sse-swap \
+        ws-send href onclick data-";
+    for name in others.split_whitespace().chain([""]) {
+        assert_eq!(htmx_use(name), None, "{name}");
+    }
 }
 
 #[test]

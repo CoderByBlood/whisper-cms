@@ -98,3 +98,5 @@ mod templates_conformance;
 mod told_conformance;
 #[cfg(debug_assertions)]
 mod toolchain;
+#[cfg(debug_assertions)]
+mod tree;

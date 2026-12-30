@@ -249,7 +249,7 @@ fn the_place_of_an_output_follows_the_html_around_it() {
         ("<p a/>{{ x }}", Page(format!("<p a/>{ESCAPED}"))),
         (
             "<svg><![CDATA[ a ]]>{{ x }}</svg>",
-            Page(format!("<svg><![CDATA[ a ]]>{ESCAPED}</svg>")),
+            problems(&[(Unsafe, 1, 21)]),
         ),
         (
             "<svg><![CDATA[ {{ x }} ]]></svg>",
@@ -354,6 +354,11 @@ fn filters_and_tests_take_the_kinds_of_values_they_name() {
         (
             "{{ body|upper }}|{{ body|length }}",
             text("&lt;B&gt;CLEANED&lt;/B&gt;|14"),
+        ),
+        // Letters of every script, also where a capital is two letters.
+        (
+            "{{ \"Straße élan\"|upper }}|{{ \"ÉLAN Ж\"|lower }}|{{ n|upper }}|{{ \"Ab\"|lower }}",
+            text("STRASSE ÉLAN|élan ж|7|ab"),
         ),
         ("{{ n|length }}", wrong(1, 6)),
         ("{{ n|first }}", wrong(1, 6)),

@@ -3,7 +3,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use application::content::SiteRules;
-use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem};
+use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, PROGRAM};
 use application::visibility::{ContentListing, ListError, ListedItem, list_content};
 use domain::address::Address;
 use domain::configuration::TimeZoneName;
@@ -25,6 +25,7 @@ fn zone() -> TimeZoneName {
 fn build(schema_version: u32) -> IndexBuild {
     IndexBuild {
         schema_version,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes(COMMIT),
         zone: zone(),
         posts: 0,
@@ -195,6 +196,42 @@ fn a_listing_changes_only_at_the_next_change() {
     assert!(visible(&after, "2027/soon"));
     assert_eq!(before.next_change, Some(soon));
     assert_eq!(list(&store, at("2027-03-01")).unwrap().next_change, None);
+}
+
+/// Said before everything else that differs too.
+#[test]
+fn an_index_of_another_program_is_refused() {
+    let build = IndexBuild {
+        program: "0.0.1".to_owned(),
+        ..build(INDEX_SCHEMA_VERSION)
+    };
+    let store = FakeIndexStore::default().with_index(build, &[]);
+    let utc = TimeZoneName::utc();
+    for commit in [COMMIT, [6; 20]] {
+        let refused = list_content(
+            &store,
+            &CommitId::from_bytes(commit),
+            rules(&utc),
+            Timestamp::UNIX_EPOCH,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused,
+            ListError::OtherProgram {
+                index: "0.0.1".to_owned(),
+                program: PROGRAM,
+            }
+        );
+        assert_eq!(refused.kind(), "other_program");
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "the content index was built by WhisperCMS 0.0.1, and this is {PROGRAM}; \
+                 run `whisper rebuild-index`, then try again"
+            )
+        );
+    }
 }
 
 #[test]

@@ -27,6 +27,25 @@ pub(super) fn check(
     text: &str,
     rules: &FeedRules<'_>,
 ) -> Result<(Vec<Identity>, FeedPlaces), FeedFault> {
+    start(text)?;
+    let with_places = |text: &str| read(text, rules, |document| places::of(document, rules.format));
+    let short = short(text, rules.given);
+    let good = short.and_then(|short| {
+        let (entries, places) = with_places(&short.text).ok()?;
+        Some((entries, short.whole(places)))
+    });
+    // The whole says where it breaks a rule, and may keep to one that what is left of it does not.
+    good.map_or_else(|| with_places(text), Ok)
+}
+
+/// Checks `rest`, of which little was given.
+pub(super) fn check_rest(rest: &str, rules: &FeedRules<'_>) -> Result<(), FeedFault> {
+    start(rest)?;
+    read(rest, rules, |_| ()).map(|_| ())
+}
+
+/// The rules for the size and the start of `text`.
+fn start(text: &str) -> Result<(), FeedFault> {
     let start = |rule| FeedFault {
         rule,
         line: 1,
@@ -35,20 +54,16 @@ pub(super) fn check(
     if text.len() > FeedLimits::FEED {
         return Err(start(FeedRule::Size));
     }
-    if let Some(rule) = declaration(text) {
-        return Err(start(rule));
-    }
-    let short = short(text, rules.given);
-    let good = short.and_then(|short| {
-        let (entries, places) = read(&short.text, rules).ok()?;
-        Some((entries, short.whole(places)))
-    });
-    // The whole says where it breaks a rule, and may keep to one that what is left of it does not.
-    good.map_or_else(|| read(text, rules), Ok)
+    declaration(text).map_or(Ok(()), |rule| Err(start(rule)))
 }
 
-/// Reads `text`, whose size and declaration are good, and checks the rest.
-fn read(text: &str, rules: &FeedRules<'_>) -> Result<(Vec<Identity>, FeedPlaces), FeedFault> {
+/// Reads `text`, whose size and declaration are good, and checks the rest. Gives the identities of its entries, and
+/// what `then` finds in it.
+fn read<T>(
+    text: &str,
+    rules: &FeedRules<'_>,
+    then: impl FnOnce(&Document<'_>) -> T,
+) -> Result<(Vec<Identity>, T), FeedFault> {
     let document = Document::parse(text).map_err(|error| FeedFault {
         rule: if matches!(error, Error::DtdDetected) {
             FeedRule::Declaration
@@ -69,7 +84,7 @@ fn read(text: &str, rules: &FeedRules<'_>) -> Result<(Vec<Identity>, FeedPlaces)
         FeedFormat::Rss => reader.rss(document.root_element()),
         FeedFormat::Atom => reader.atom(document.root_element()),
     };
-    entries.map(|entries| (entries, places::of(&document, rules.format)))
+    entries.map(|entries| (entries, then(&document)))
 }
 
 /// The attributes that the declaration of XML may have, in their order.
@@ -261,8 +276,8 @@ impl<'a, 'i> Reader<'a, 'i> {
     /// whole addresses.
     fn html(&self, node: Node<'a, 'i>) -> Result<(), FeedFault> {
         let text = self.text(node)?;
-        // Cleaning nothing would still take the time to prepare it.
-        let good = text.is_empty()
+        // Cleaning takes time to prepare, and leaves a text without tags and references as it is.
+        let good = !text.contains(['<', '&'])
             || self.rules.given.gave_text(&text)
             || Insertions
                 .snippet(&text, self.rules.permitted)

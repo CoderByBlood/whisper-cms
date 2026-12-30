@@ -332,8 +332,9 @@ followed by `N problems: the repository is not sound`. `--format json` prints
 
 WhisperCMS reads posts, pages, and the items of the site's own content types from an index in `<site directory>/index/`, built from the
 checked-out commit of the site repository. The index is derived: it holds nothing that is not in
-the repository, so it can be deleted and rebuilt at any time, and a new version of WhisperCMS whose
-index differs asks for a rebuild instead of converting the old one.
+the repository, so it can be deleted and rebuilt at any time. An index is used only by the version of WhisperCMS that built it, as
+another one may read or clean content in another way: after an update, the first start of `whisper serve` builds it
+again, once, and says `index       built for this version`; the other commands name both versions and ask for a rebuild.
 
 ### `whisper rebuild-index [--format human|json]`
 
@@ -344,7 +345,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 16) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 20) in 0.2 s
 ```
 
 When [components](components.md) or patterns in the content cannot be shown, it adds how many, and `whisper validate` finds them.
@@ -366,7 +367,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":18,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":20,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"components_not_shown":{"mistakes":0,"missing":0},"library_not_usable":[…],"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -426,7 +427,8 @@ when the item has none, each page the same without
 `moment` and `next_change` are UTC instants in RFC 3339, and `next_change` is `null` when nothing
 is waiting. A refusal prints `{"outcome":"refused","reason":…,"message":…}`, where `reason` is
 `no_repository`, `nothing_checked_out`, `no_index`, `stale_index`, `damaged_index`,
-`other_commit`, `other_time_zone`, `other_configuration` (an index built with other taxonomies,
+`other_program` (an index that another version of WhisperCMS built), `other_commit`, `other_time_zone`,
+`other_configuration` (an index built with other taxonomies,
 content types, fields, or permalinks than `site.toml` declares), or `unknown_kind`.
 
 | Status | `whisper content list` |
@@ -434,7 +436,7 @@ content types, fields, or permalinks than `site.toml` declares), or `unknown_kin
 | 0 | The items were listed. |
 | 1 | A file could not be read. |
 | 2 | Bad options, including a moment that cannot be read or a kind the site does not have. |
-| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
+| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, built by another version of WhisperCMS, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
 | 78 | Invalid settings or `site.toml`. |
 
@@ -505,7 +507,7 @@ such item, and `too_complex`, when its body is over a limit, which `whisper vali
 | 0 | The item was printed. |
 | 1 | A file could not be read. |
 | 2 | Bad options, including a moment that cannot be read. |
-| 65 | No such item, or one over a limit; nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
+| 65 | No such item, or one over a limit; nothing checked out, a damaged repository, or no index, or one that is stale, damaged, built by another version of WhisperCMS, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
 | 78 | Invalid settings or `site.toml`. |
 
@@ -553,7 +555,7 @@ the taxonomy classifies, such as `{"recipes":{"total":3,"visible":3}}`. A refusa
 | 0 | The terms were listed. |
 | 1 | A file could not be read. |
 | 2 | Bad options, including a moment that cannot be read. |
-| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
+| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, built by another version of WhisperCMS, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
 | 78 | Invalid settings or `site.toml`. |
 
@@ -594,7 +596,7 @@ when it has none and `rules` holding only the rules it declares. A refusal is th
 | 0 | The types were listed. |
 | 1 | A file could not be read. |
 | 2 | Bad options. |
-| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
+| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, built by another version of WhisperCMS, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
 | 78 | Invalid settings or `site.toml`. |
 
@@ -1027,7 +1029,7 @@ target that it lists in `of`. A refusal is that of `whisper content list`.
 | 0 | The address was resolved: found, redirected, or not found. |
 | 1 | A file could not be read. |
 | 2 | Bad options, including a moment that cannot be read. |
-| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
+| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, built by another version of WhisperCMS, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
 | 78 | Invalid settings or `site.toml`. |
 

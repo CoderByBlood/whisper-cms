@@ -329,6 +329,7 @@ pub const fn index_word(index: IndexUse) -> &'static str {
     match index {
         IndexUse::Reused => "reused",
         IndexUse::Updated => "updated",
+        IndexUse::Renewed => "renewed",
         IndexUse::Built => "built",
     }
 }
@@ -354,7 +355,11 @@ fn tell(format: ReportFormat, step: &StartStep<'_, PreparedModule, Compiled>) {
         },
         StartStep::Theme { named, extensions } => theme_line(*named, extensions),
         StartStep::Content { build, index } => {
-            format!("index       {}, {}\n", index_word(*index), items(build))
+            let used = match index {
+                IndexUse::Renewed => "built for this version",
+                index => index_word(*index),
+            };
+            format!("index       {used}, {}\n", items(build))
         }
     };
     if format == ReportFormat::Human {

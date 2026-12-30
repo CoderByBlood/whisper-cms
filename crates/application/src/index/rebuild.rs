@@ -20,7 +20,7 @@ use tracing::Span;
 use super::commit_content::CommitContent;
 use super::digest::Digested;
 use super::ports::{
-    INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, UsesNotShown,
+    INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, PROGRAM, UsesNotShown,
 };
 use super::prepared::{Making, Prepared, Sum};
 use super::redirects::{Kept, Present, declared_redirects, kept_redirects};
@@ -391,6 +391,7 @@ pub(super) fn build_record(
         });
     IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: PROGRAM.to_owned(),
         commit,
         zone: rules.zone.clone(),
         posts: number(set.count(ContentKind::Post)),

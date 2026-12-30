@@ -82,13 +82,18 @@ fn what_is_not_permitted_is_refused_and_logged() {
 #[test]
 fn html_that_is_not_closed_or_closes_what_it_did_not_open_stays_in_its_place() {
     let open = insert("body-start", r#""html":"<div><p>Open<!-- <b>""#);
+    let half = insert("body-start", r#""html":"<p>Half</p></\"<!-- >""#);
     let shut = insert(
         "body-end",
         r#""html":"</div></body></html><p>Shut</p></main>""#,
     );
     let plugin = plugin(
         "acme/bad",
-        &[(RequestReceived, &open), (RequestReceived, &shut)],
+        &[
+            (RequestReceived, &open),
+            (RequestReceived, &half),
+            (RequestReceived, &shut),
+        ],
     );
     let site = site(&[("acme/bad", &plugin)]);
     let server = Serving::start(&site, &[]);
@@ -98,8 +103,9 @@ fn html_that_is_not_closed_or_closes_what_it_did_not_open_stays_in_its_place() {
     let body = page.split_once("<body class=\"</body>\">").unwrap().1;
     let body = body.strip_suffix("</body></html>\n").unwrap();
     let (before, end) = after.split_once(body).unwrap();
-    // Each is refused, or whole by itself.
-    assert!(["", "<div><p>Open</p></div>"].contains(&before), "{before}");
+    // A comment that never ends is refused, and one that ends is left out.
+    assert_eq!(before, "<p>Half</p>");
+    // It is refused, or whole by itself.
     let ends = ["</body></html>\n", "<p>Shut</p></body></html>\n"];
     assert!(ends.contains(&end), "{end}");
 }

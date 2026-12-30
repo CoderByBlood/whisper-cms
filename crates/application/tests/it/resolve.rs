@@ -25,6 +25,7 @@ fn base() -> BaseAddress {
 fn build() -> IndexBuild {
     IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
+        program: application::index::PROGRAM.to_owned(),
         commit: CommitId::from_bytes([5; 20]),
         zone: TimeZoneName::parse(SAMPLE_ZONE).unwrap(),
         posts: 0,

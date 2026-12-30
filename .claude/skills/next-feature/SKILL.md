@@ -203,8 +203,8 @@ a new commit on the same branch anyway, and if it passes, no second commit and C
 - Never mark a feature Implemented on a branch whose fast local checks fail, and never edit another
   feature's status line.
 - Never merge a pull request, even with an administrator bypass, until every required check has
-  passed on its latest commit. The bypass skips required checks, so this rule is what keeps an
-  Implemented status off `main` until CI has confirmed it.
+  passed on its latest commit. The ruleset "required checks" has no bypass (AD-187); never change it
+  to merge. That keeps an Implemented status off `main` until CI has confirmed it.
 - Never check a step in `progress.md` that isn't finished, and never check an approval the user
   didn't give.
 - Keep `docs/features.md`, the branch, the spec folder, and `progress.md` in step: the status line

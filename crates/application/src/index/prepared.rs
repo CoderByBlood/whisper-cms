@@ -7,7 +7,7 @@ use std::path::Path;
 use domain::address::{Address, Addresses, FrontPage, Target};
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE};
 use domain::content::{
-    ContentId, ContentItem, ContentKind, ContentTypes, PatternName, Taxonomies, TermSet,
+    ContentId, ContentItem, ContentKind, ContentTypes, PatternName, Taxonomies, Term, TermSet,
     VisibleFrom,
 };
 use domain::media::LibraryName;
@@ -20,7 +20,7 @@ use super::rebuild::{RebuildError, number, visible_from};
 use super::redirects::Present;
 use super::rendered::{Linked, final_content};
 use super::states::{Asked, ItemState, Used};
-use super::words::Texts;
+use super::words::{TermNames, Texts};
 use crate::components::wrong_in_patterns;
 use crate::content::{CheckedContent, ContentFiles, SiteRules, item_context, pages_of};
 use crate::markup::ContentMarkup;
@@ -37,6 +37,7 @@ pub(super) struct Prepared<'a> {
     places: Vec<(VisibleFrom, Option<Address>)>,
     /// Every term, with how many items have it.
     pub(super) terms: Vec<IndexedTerm>,
+    names: TermNames<'a>,
     /// What has an address that the index stores.
     pub(super) targets: Vec<(Target, Option<Address>)>,
     /// Where everything is now, for the redirects.
@@ -107,6 +108,8 @@ impl<'a> Prepared<'a> {
             })
             .collect();
         let terms = indexed_terms(addresses, rules.taxonomies, &checked.terms);
+        let all = { rules.taxonomies.iter() }.flat_map(|one| checked.terms.terms(one.slug()));
+        let names = TermNames::new(&checked.terms, all.map(Term::id));
         let ids = checked.set.items().map(ContentItem::id);
         let items = ids.zip(places.iter().map(|(_, address)| address.clone()));
         let targets = with_addresses(addresses, items, &terms, rules.types);
@@ -135,6 +138,7 @@ impl<'a> Prepared<'a> {
             checked,
             places,
             terms,
+            names,
             targets,
             present,
             front,
@@ -177,7 +181,8 @@ impl<'a> Prepared<'a> {
 
     /// The digest of what the site says of the item that is `placed`.
     pub(super) fn facts(&self, placed: Placed<'_>) -> Fingerprint {
-        facts(&self.indexed(placed), &self.texts().names(placed.0))
+        let indexed = self.indexed(placed);
+        facts(&indexed, &self.names.of(&indexed.terms))
     }
 
     /// What the files that hold no item use: the patterns, and the settings of the site.
@@ -191,7 +196,6 @@ impl<'a> Prepared<'a> {
     fn texts(&self) -> Texts<'_> {
         Texts {
             types: self.rules.types,
-            terms: &self.checked.terms,
         }
     }
 }
@@ -298,9 +302,10 @@ impl<'a, F: ContentFiles, M: ContentMarkup + PictureReader> Making<'a, F, M> {
         let (content, mistakes, asked) =
             content.map_or_default(|made| (Some(made.content), made.mistakes, made.asked));
         let texts = self.site.texts();
+        let of_terms = self.site.names.of(checked.terms.item_terms(&id));
         let words = self.vocabulary.as_mut().map(|vocabulary| {
             let text = content.as_ref().map(|content| content.content.text());
-            texts.words(vocabulary, item, &text.unwrap_or_default())
+            texts.words(vocabulary, item, &of_terms, &text.unwrap_or_default())
         });
         let named = media.named().iter().cloned().map(Asked::Medium);
         let asked = asked.into_iter().chain(named).collect();
@@ -311,7 +316,7 @@ impl<'a, F: ContentFiles, M: ContentMarkup + PictureReader> Making<'a, F, M> {
         };
         let at = self.linked.get(&id).and_then(|(_, address)| *address);
         let state = ItemState {
-            facts: facts(&indexed, &texts.names(item)),
+            facts: facts(&indexed, &of_terms),
             shown: shown(visible_from, at),
             mistakes: number(mistakes),
             used: used.unwrap_or_else(|| {

@@ -185,6 +185,7 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 - Suitable for high-availability or CDN-style distribution.
 - Each server keeps its own content index, built from Git; Git ensures eventual consistency of content and configuration.
 - How the servers share or replicate the authoritative stores, and which of them run scheduled events and agent tasks, is the operator's concern. WhisperCMS prescribes nothing, forwards nothing between servers, and replicates nothing (AD-174). By itself, each server emits its own events and runs its own agents, so plugins to which that matters have to deal with it.
+- A site with data of plugins, such as comments, runs on one server, unless its operator shares the operational store with a tool that lets every server write: what is sent to one server does not appear on another.
 
 ## 7.7 Container and Cloud Deployment
 **Summary:** WhisperCMS Server can be containerized with minimal dependencies.

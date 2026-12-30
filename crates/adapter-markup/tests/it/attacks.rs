@@ -4,8 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use adapter_markup::Markdown;
-use application::markup::{ContentMarkup, LinkAnswer, MarkupRules};
+use adapter_markup::{Insertions, Markdown};
+use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupRules};
+use application::proposals::{InsertionMarkup, PagePlaces};
 use domain::html::{AddressUse, AttributeName, ElementName, PermittedHtml, RenderedContent};
 use proptest::prelude::*;
 
@@ -467,4 +468,66 @@ fn an_address_is_judged_again_after_it_is_answered() {
         )
         .unwrap();
     assert_eq!(content.content.html, "<p><a>a</a> <img alt=\"c\"></p>\n");
+}
+
+/// What stands before a tag, and was taken for something that goes on over it.
+const BEFORE: [&str; 12] = [
+    "",
+    "<!-- a -->",
+    "<!-- a --!>",
+    "<!-->",
+    "<!--->",
+    "<!--!> --!>",
+    "</\"<!-- >",
+    "</ <!-- >",
+    "<!a <!-- >",
+    "<script><!--<script></script><!-- </script></script>",
+    "<style></stylesheet></style>",
+    "<textarea></textareas <!-- </textarea>",
+];
+
+/// Reading a tag takes time by the square of the number of its attributes, so nothing may hide one that has
+/// too many (specs/089-page-feed-repairs research R8).
+#[test]
+fn nothing_hides_a_tag_with_too_many_attributes() {
+    let permitted = PermittedHtml::built_in();
+    let tag = |count: usize| {
+        let names = (0..count)
+            .map(|n| format!(" a{n}"))
+            .collect::<Vec<_>>()
+            .concat();
+        format!("<b{names}>a</b>")
+    };
+    for before in BEFORE {
+        let excess = |count: usize| {
+            let body = format!("<div>{before}{}</div>", tag(count));
+            Markdown
+                .inspect(&body, MarkupRules::html(&permitted))
+                .excess
+        };
+        assert_eq!(excess(101), Some(Excess::Attributes), "{before}");
+        assert_eq!(excess(100), None, "{before}");
+        let page = |count: usize| {
+            let page = format!(
+                "<html><head>{before}</head><body>{}</body></html>",
+                tag(count)
+            );
+            Insertions.places(&page)
+        };
+        assert_eq!(page(1_001), PagePlaces::default(), "{before}");
+        assert_ne!(page(1_000), PagePlaces::default(), "{before}");
+    }
+    for before in BEFORE
+        .iter()
+        .filter(|before| !before.contains("t>") && !before.contains("sty"))
+    {
+        let snippet = |tag: &str| Insertions.snippet(&format!("{before}{tag}"), &permitted);
+        assert_eq!(snippet(&tag(101)), None, "{before}");
+        let titles = format!("<b{}>a</b>", " title=a".repeat(100));
+        assert_eq!(
+            snippet(&titles).is_some(),
+            !before.contains("area"),
+            "{before}"
+        );
+    }
 }

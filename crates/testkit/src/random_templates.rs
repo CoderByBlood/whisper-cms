@@ -6,6 +6,10 @@ use domain::template::Value;
 
 use crate::random_modules::next;
 
+mod rough;
+
+pub use rough::{Rough, code, rough};
+
 /// Values that try to add markup, an attribute, or script, or to leave the place they are shown in.
 pub const HOSTILE: [&str; 30] = [
     "<script>alert(1)</script>",
