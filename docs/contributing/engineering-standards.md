@@ -260,7 +260,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `windows-link` 0.100, under `rustls-platform-verifier`'s Android path; `base64` 0.22, under
   `instant-acme`; `synstructure` 0.13, under `x509-parser`; `untrusted` 0.7, under `aws-lc-rs`; and `itertools` 0.14
   and `windows-sys` 0.59, under `tantivy`; `hashbrown` 0.15 and `foldhash` 0.1, under the parser
-  generator that builds `cedar-policy`; and `unicode-width` 0.1, under its `miette`.
+  generator that builds `cedar-policy`; `unicode-width` 0.1, under its `miette`; and `zruntime` 0.2, under `secret-service`,
+  next to the one of the repaired `zbus`.
 - **Crate placement:** the `dependency-graph` guardrail fails if `domain` or `application`
   depends, directly or transitively, through normal or build dependencies, on an I/O,
   async-runtime, framework, storage-engine, Git, WebAssembly-runtime, or telemetry-backend crate,

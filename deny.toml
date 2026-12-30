@@ -94,6 +94,8 @@ skip = [
     # The content index (specs/030-site-search/plan.md, Dependency Register).
     { crate = "itertools@0.14", reason = "tantivy 0.27 uses itertools 0.14, and cedar-policy 0.15; remove when tantivy moves on" },
     { crate = "windows-sys@0.59", reason = "fs4, the file locks of tantivy 0.27, uses windows-sys 0.59; remove when it moves on" },
+    # The Secret Service on Linux (adapter-secrets). zbus 6.10 repairs RUSTSEC-2026-0740.
+    { crate = "zruntime@0.2", reason = "secret-service 6.0 uses zruntime 0.2, and zbus 6.10 uses 0.3; remove when secret-service moves on, or with it in feature 88" },
 ]
 
 [sources]
