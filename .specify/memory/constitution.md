@@ -362,7 +362,8 @@ and that the online area refuses whoever is not signed in or not permitted.
 
 **Rationale:** Claims of safety and speed are only as good as their verification.
 
-**Enforcement:** CI runs the full test suite as a merge gate; reviews reject untraced code paths.
+**Enforcement:** CI runs all functional and performance tests as a merge gate, and the reference
+tests run after every merge (see *Types of tests*); reviews reject untraced code paths.
 
 ### XIV. Safe Rust by Default
 
@@ -532,10 +533,10 @@ Specifications and plans MUST state which targets they affect and how they are v
 | Model-free request path | 0 model requests from the core and from handlers of page requests; full suite passes with model access disabled |
 | Agent containment | 100 % of agent-originated changes to content or configuration are committed by an administrator; on a server, agents change only operational data that an approved automation names |
 | Index rebuild | `rebuild-index` output matches the incrementally maintained index |
-| Startup | < 1 s for a medium site (< 1 000 posts) on a 2 GHz 4-core baseline |
-| Request latency | p95 < 50 ms with local cache, including while agent tasks run or the model endpoint is down |
+| Startup | < 1 s for a medium site (< 1 000 posts) on the reference machine |
+| Request latency | p95 < 50 ms with local cache on the reference machine, including while agent tasks run or the model endpoint is down |
 | Idle footprint | < 50 MB memory, near-0 % CPU |
-| Large rebuild | 10 000 pages in < 60 s |
+| Large rebuild | 10 000 pages in < 60 s on the reference machine |
 | Optional features | Disabled modules add < 2 % runtime memory |
 | Offline admin | All operations except synchronization work without a network |
 | Error transparency | 100 % of recoverable errors produce actionable messages |
@@ -583,6 +584,22 @@ Each plan MUST record:
 constitution. It changes through a reviewed pull request without an amendment, but a change MUST
 NOT stop enforcing any MUST rule here. Where the two disagree, this constitution wins.
 
+### Types of tests
+
+**Functional tests** check behaviour. **Performance tests** check costs that do not depend on the
+machine's speed, such as memory, disk space, and instructions. All of both pass before a merge.
+
+**Reference tests** check costs that depend on the machine, such as clock time. They run on the
+reference machine after every merge. Each failure is recorded as an issue, and no release ships
+while one is open.
+
+A test belongs to the first of these types that can check what it is for. None is moved to a later
+type to get a change merged.
+
+The **reference machine** is a small server of the kind that most operators run. The engineering
+standards name its specifications. Replacing it with a stronger one needs the same approval as
+raising a limit.
+
 ### Merge gates
 
 Every gate applies from the first change that creates what it verifies. Until then, the plan's
@@ -590,9 +607,9 @@ constitution check names the gate as not yet applicable and the feature that wil
 
 - `cargo fmt --check` clean, and `cargo clippy` clean under the workspace lint table
   (Principles XIV, XV).
-- All tests pass on every supported platform, including: the dependency-graph test; invariant
-  tests for the model-free request path; the model-disabled acceptance suite; the index-rebuild
-  equivalence test.
+- All functional tests pass on every supported platform, including: the dependency-graph test;
+  invariant tests for the model-free request path; the model-disabled acceptance suite; the
+  index-rebuild equivalence test. All performance tests pass.
 - Merged coverage is 100 % with no exclusions, and no `#[cfg(test)]` module exists in `src/`
   (Principles XVI, XVII).
 - `dyn` and `unsafe` checks pass against their reviewed allowlists; the undefined-behavior check
@@ -623,4 +640,4 @@ open critical risk has been mitigated to Medium or below.
   clarifications and wording.
 - Compliance is reviewed at every pull request and in a quarterly architectural risk audit.
 
-**Version**: 8.0.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-29
+**Version**: 8.1.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-30
