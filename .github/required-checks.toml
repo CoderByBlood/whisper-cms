@@ -4,7 +4,7 @@
 #   cargo xtask required-checks apply
 # Every name must be a job that reports on every pull request (.github/workflows/ci.yml).
 repository = "CoderByBlood/whisper-cms"
-ruleset = "protect main"
+ruleset = "required checks" # has no bypass; the other rules are in "protect main" (AD-187)
 integration-id = 15368 # GitHub Actions
 checks = [
     "check (linux)",

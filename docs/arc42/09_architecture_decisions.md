@@ -199,6 +199,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-184 | From 1.0 on, the host interface only grows | A site can be updated without losing its plugins or its theme |
 | AD-185 | Frameworks run in the browser; templates make the page | Themes with HTMX or Svelte, without a JavaScript engine on the server |
 | AD-186 | An extension needs a permission for each cookie, for the visitor's address, and for every header but the standard ones that are known to be safe | Headers are treated as everything else, and no fixed list stands in the way |
+| AD-187 | The required checks of `main` have no bypass | A merge with administrator rights cannot skip them by mistake |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -3144,6 +3145,7 @@ WhisperCMS says nothing about how many servers a site has, where their data is, 
 
 **Consequences:**  
 - By itself, each server emits its own events and runs its own agents. Plugins to which that matters have to coordinate, for example through the operational store, if the operator has scaled it. The guide says so (feature 65).  
+- **Added on 2026-12-30:** since AD-179, nothing that visitors send reaches Git, and so other servers. Behind two servers, a comment that was sent to one does not appear on the other. A site with data of plugins therefore runs on one server, unless its operator shares the store with a tool that lets every server write; most tools for SQLite let one. The guide says so plainly (features 57 and 65). An engine that is a service of its own (IV.5) is looked at again only if somebody needs it.  
 - How a machine is divided between servers is the operator's concern too, with systemd or containers. A limit gets a setting only if a measurement shows that one is missing (feature 87).
 
 ## 9.176 AD-175 — Data of One Server Is Never Kept in a Store of the Site
@@ -3305,7 +3307,7 @@ A site can turn on that such merges are accepted, if every commit in them is sig
 An extension names the versions of the host interface that it works with, and is not loaded outside of them. The host offers exactly one version. With the next breaking one, every extension made before would stop at once, and a site whose theme is among them would show the built-in pages. In WordPress, old plugins usually go on for many years, so people who come from there expect the same.
 
 **Decision (the user's, 2026-12-29):**  
-- During the preview (feature 106) the interface may break, and each break is announced.  
+- In the test version (feature 116) and during the preview (feature 106) the interface may break, and each break is announced.  
 - With the first public launch it becomes 1.0 (feature 110). From then on it only grows: outdated parts keep working, and the build tells authors what to use in their place.  
 - A breaking version is a rare exception, for what cannot be made safe or cannot work in another way, and never for tidying. The version before it is then supported for at least 24 months, unless keeping it would put sites at risk.  
 - Packages built for 1.0 are loaded and run in every later version, as a merge gate.  
@@ -3352,8 +3354,24 @@ Standard headers that are known to be safe need no permission. An extension requ
 - Rejected: never giving cookies and addresses (as AD-083 has it: more than its reason asks for); a permission for safe standard headers too (grants that say nothing hide those that matter); fixed lists alone (each new header needs a new version); families of known frameworks (the same, and more than an extension needs); all headers but forbidden ones, without a grant (a new one would pass unseen).
 
 **Consequences:**  
-- Extensions that read `referer` or `user-agent`, which say something about a visitor, must request them, and so must endpoints any header that is not a safe one. This comes before the preview, when nothing is promised yet (AD-184).  
+- Extensions that read `referer` or `user-agent`, which say something about a visitor, must request them, and so must endpoints any header that is not a safe one. This comes before the first version for people outside (feature 116), when nothing is promised yet (AD-184).  
 - An administrator can grant a header that says more about visitors than it seems (R-27). What it tells is said before the grant.  
 - Pages that depend on a cookie or an address are not kept in shared caches, and are slower for it.  
 - A named cookie can still be the sign-in of another program on the same domain. The administrator is told so before the grant.  
 - A new header that carries a credential must be added to those that can never be granted. Until then, the request and the grant are what guard it.
+
+## 9.188 AD-187 — The Required Checks of `main` Have No Bypass
+**Context:**  
+One ruleset of GitHub held all rules for `main`, and only administrators could merge, by bypassing it as a whole. That skipped the six required checks too, so nothing but care kept a commit off `main` that had not passed them.
+
+**Decision (2026-12-30, by the owner of the project):**  
+Two rulesets protect `main`. "required checks" holds the six checks and has no bypass, for nobody. "protect main" holds the rest, such as the approval of a pull request, and administrators can still bypass it.
+
+**Rationale:**  
+- The checks are how the constitution is enforced, so they must not depend on somebody's care.  
+- With one maintainer there is often nobody to approve, so that rule still needs its bypass.  
+- Rejected: no bypass at all (nothing could be merged by one person); no approval at all (others with write access could merge alone).
+
+**Consequences:**  
+- If GitHub Actions is out of order, nothing can be merged until it works again. An administrator can change the ruleset, which is a step of its own and recorded by GitHub.  
+- `cargo xtask required-checks` works on the ruleset "required checks".

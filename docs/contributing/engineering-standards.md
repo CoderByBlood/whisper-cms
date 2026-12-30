@@ -434,7 +434,7 @@ commands, so a failing check is reproduced locally with the same command.
   Third-party actions are pinned to commits, which `source-rules` enforces. The build cache is
   written only from `main`. A newer push to a pull request cancels the older run.
 - The required checks are listed in `.github/required-checks.toml`. A maintainer with
-  administrator rights applies them to the "protect main" ruleset with
+  administrator rights applies them to the "required checks" ruleset, which nobody can bypass (AD-187), with
   `cargo xtask required-checks apply` (preview with `--dry-run`, compare with `show`).
 
 Scheduled jobs (`.github/workflows/scheduled.yml`) run against `main` in this repository only, and
