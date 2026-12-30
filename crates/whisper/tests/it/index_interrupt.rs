@@ -74,8 +74,21 @@ fn start(site: &Site) -> Child {
         .unwrap()
 }
 
+/// Kills `rebuild` once it has run for `time`. One that has ended before that leaves nothing to wait for: if something
+/// held up the rebuild that `time` comes from, it does not hold up each of these too.
+fn kill_after(mut rebuild: Child, time: Duration) {
+    let begun = Instant::now();
+    while begun.elapsed() < time && rebuild.try_wait().unwrap().is_none() {
+        thread::sleep(Duration::from_millis(2).min(time.saturating_sub(begun.elapsed())));
+    }
+    let _ = rebuild.kill();
+    let _ = rebuild.wait().unwrap();
+}
+
 #[test]
 fn a_rebuild_killed_at_any_point_leaves_the_old_index_or_the_new() {
+    // Shown if the test fails or takes too long.
+    let begun = Instant::now();
     let site = Site::new(ONE);
     commit(&site, 10);
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
@@ -85,15 +98,16 @@ fn a_rebuild_killed_at_any_point_leaves_the_old_index_or_the_new() {
     let started = Instant::now();
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
     let whole = started.elapsed();
+    println!(
+        "rebuilt in {whole:?}, {:?} after the start",
+        begun.elapsed()
+    );
     let new = snapshot_of(&site);
     assert_ne!(old, new);
     let mut seen = (0, 0);
     for point in 0..=POINTS {
         indexes(&site).take(&old_index).unwrap();
-        let mut child = start(&site);
-        thread::sleep(whole * point / POINTS);
-        let _ = child.kill();
-        let _ = child.wait().unwrap();
+        kill_after(start(&site), whole * point / POINTS);
         let found = snapshot_of(&site);
         if found == old {
             seen.0 += 1;
@@ -101,6 +115,7 @@ fn a_rebuild_killed_at_any_point_leaves_the_old_index_or_the_new() {
             assert_eq!(found, new, "killed after {:?}", whole * point / POINTS);
             seen.1 += 1;
         }
+        println!("point {point} done after {:?}", begun.elapsed());
     }
     // Killed at once, the rebuild has not committed; let run to the end, it has.
     assert!(seen.0 > 0, "{seen:?}");
