@@ -486,7 +486,9 @@ become ready, the old one keeps serving and the failure is reported. *(XI)*
 Close the gaps in the guard of theme templates (23), with each case as a test: names of tags that
 are split by a comment or `set` or put together by an `if`, `super()` in a nested block, a
 `<script>` that a comment keeps open, `<script/>` inside `<svg>` and `<math>`, addresses in two
-parts, and `<meta http-equiv="refresh">`. Cleaning of HTML (16) knows the comment end `--!>` and the
+parts, and `<meta http-equiv="refresh">`. Values are also refused in attributes that HTMX runs as
+code, such as `hx-on:click` and `hx-vals`, and addresses in those such as `hx-get` are checked as
+links are, each also with `data-` before it. Cleaning of HTML (16) knows the comment end `--!>` and the
 exact end of `<style>` and its like, and refuses an insertion whose comment never ends. The index is
 built once after each update of WhisperCMS, as cleaning may have changed. A feed of content with
 parents reads the full text only of the entries that it shows. *(VII, IX)*
@@ -581,8 +583,26 @@ ended. *(IX, XI)*
 **Status:** Planned
 
 Pages run script files only, from the site itself and from hosts that an administrator allowed by
-name. Scripts written into templates do not run. This changes FR-016 of feature 25, and is what
+name. Scripts written into templates do not run, and neither does text as code (`eval`). This changes FR-016 of feature 25, and is what
 plugins need that bring in an outside service, such as one for comments. *(IX)*
+
+### 114. Interactive themes
+
+**Status:** Planned
+
+Let themes be built with HTMX, with Svelte, and with similar frameworks for the browser. A template
+still makes each page, so that it can be read without scripts (AD-185).
+
+- A theme or a plugin can declare that it reads the request headers of a framework, such as
+  `HX-Request-Type`, and a theme that it sets those of its answers, such as `HX-Trigger`. WhisperCMS
+  knows the families of common frameworks; the plan settles the list. Every other header stays
+  hidden, above all cookies, credentials, and what names the visitor's address. An answer header
+  that leads elsewhere, such as `HX-Redirect`, stays on the site, as redirects do.
+- Caches keep a fragment and the whole page of one address apart, without the theme's doing.
+- What plugins insert into whole pages does not get into fragments by mistake.
+- A guide page and two small example themes, one with HTMX and one with Svelte, which are tested in
+  a browser under the rules for scripts (94). Neither library is part of WhisperCMS, and authors run
+  the build of Svelte themselves. What needs `eval` in the browser does not work. *(VII, IX)*
 
 ### 95. Roles for each commit
 
@@ -989,7 +1009,8 @@ arrive twice after a crash, so the plugin sends the service something to know it
 
 Let themes accept forms and hand the checked input to a plugin, and let plugins offer forms in a
 plain form that a theme can give its own look, as components have it (36). Forms are protected
-against being sent from other sites and against floods. A plugin can judge whether an entry is spam.
+against being sent from other sites and against floods. They work without scripts, and also when a
+framework such as HTMX sends them and gets a fragment as the answer (114). A plugin can judge whether an entry is spam.
 What visitors send is kept as data of the plugin (60). This is what comments, contact forms, and
 similar extensions build on. *(V, IX, X)*
 

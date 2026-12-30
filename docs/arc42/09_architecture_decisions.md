@@ -197,6 +197,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-182 | Every item has an ID, its path unless the file names another | Nothing loses track of a renamed file |
 | AD-183 | A site can accept merges made by a hosting service | Pull requests can be merged where they are reviewed |
 | AD-184 | From 1.0 on, the host interface only grows | A site can be updated without losing its plugins or its theme |
+| AD-185 | Frameworks run in the browser; templates make the page | Themes with HTMX or Svelte, without a JavaScript engine on the server |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -3317,3 +3318,18 @@ An extension names the versions of the host interface that it works with, and is
 **Consequences:**  
 - A mistake in 1.0 stays for long. The preview is the time to find it.  
 - After a breaking version, two versions of the interface are kept and tested side by side. Nothing is built for that before it is needed.
+
+## 9.186 AD-185 — Frameworks Run in the Browser, and Templates Make the Page
+**Context:**  
+Theme authors know HTMX, Svelte, and similar frameworks. Their scripts can be assets of a theme already, but themes and plugins see only nine request headers and set only listed ones in answers, and frameworks have headers of their own. Svelte renders on a server with JavaScript, which the sandbox does not have.
+
+**Decision (2026-12-29, by the owner of the project):**  
+A template makes every page, and a framework adds to it in the browser. Themes and plugins declare which families of framework headers they use, from a list that WhisperCMS knows; every other header stays hidden. Feature 114 builds it. Feature 89 refuses values in attributes that HTMX runs as code.
+
+**Rationale:**  
+- A page can be read without scripts, by people and by search engines.  
+- Rejected: passing on every header but forbidden ones (proxies add headers that name the visitor or carry credentials, and no list of those is complete); a JavaScript engine on the server; a framework as part of WhisperCMS; permitting `eval` in pages.
+
+**Consequences:**  
+- Themes cannot render Svelte components on the server, and SvelteKit sites that need a server do not work as themes.  
+- Another framework's headers need a new version of WhisperCMS. Until then, a theme can use an address of its own or a value in the query.
