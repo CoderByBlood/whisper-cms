@@ -590,15 +590,18 @@ plugins need that bring in an outside service, such as one for comments. *(IX)*
 
 **Status:** Planned
 
-An extension receives and sets a header only with a permission, as for everything else (AD-186).
+An extension receives and sets standard headers that are known to be safe without asking, and any
+other only with a permission, as for everything else (AD-186).
 
-- Its manifest names each header that it wants to receive from a request, and each that it wants to
-  set in an answer, as required or optional and with what it is for. The site's policy grants them by
-  name, or does not. One that is not granted is not passed on or not sent, and the log and
-  `whisper validate` say so.
+- Safe to receive are `accept`, `accept-language`, `content-length`, `content-type`,
+  `if-modified-since`, `if-none-match`, and `origin`. Safe to set are those that themes and plugins
+  may set today, with the same checks. The guide lists them.
+- Any other, such as `HX-Request-Type`, is named in the manifest, as required or optional and with
+  what it is for. The site's policy grants it by name, or does not. One that is not granted is not
+  passed on or not sent, and the log and `whisper validate` say so. `referer` and `user-agent` are
+  among these from then on, as they say something about a visitor (R-27).
 - This holds for themes, for plugins that hear of requests or propose headers, and for endpoints
-  (27). It takes the place of today's fixed lists, and so comes before the preview (106).
-  `whisper init` grants the default theme what it needs.
+  (27). As it asks more of some extensions than today, it comes before the preview (106).
 - Some can never be granted, as already for endpoints: to receive what signs a visitor in, proves
   something, or names the visitor's address, and to set cookies or what the server itself answers
   for, such as the type and the length. A content policy can still only become stricter, and a header
