@@ -494,7 +494,12 @@ links are, each also with `data-` before it. Cleaning of HTML (16) knows the com
 the exact end of `<style>` and its like, and refuses an insertion whose comment never ends. The
 index is built once after each update of WhisperCMS, as cleaning may have changed. A feed of content
 with parents reads the full text only of the entries that it shows. The check that no document names
-the former engine of the index goes, as it has done its work. *(VII, IX)*
+the former engine of the index goes, as it has done its work.
+
+Two speeds come close to their limits on the machines of CI, and went over them at times: a feed to
+which a plugin adds (50 ms), and building the index with categories and tags (a fifth longer than
+without). The plan measures where their time goes and spares some of it; the limits stay. *(VII,
+IX)*
 
 ### 90. Slow and greedy visitors
 

@@ -25,7 +25,9 @@ const SERVE: [&str; 5] = ["serve", "--listen", "127.0.0.1:0", "--format", "json"
 
 /// A site whose plugin calls [`NAME`] and the service at `internal` when a page was sent.
 fn calls_both(internal: &str) -> Site {
-    let heads = [NAME, internal].map(|host| head(host, "GET", "/", ""));
+    // Windows looks on the internet for an authority that it does not know, for up to ten seconds, which is as long as
+    // a call may take that does not say how long.
+    let heads = [NAME, internal].map(|host| head(host, "GET", "/", r#""seconds":30"#));
     let calls = heads.each_ref().map(|head| (head.as_str(), &b""[..]));
     let calling = Calling {
         at_events: &[(SENT, &calls)],

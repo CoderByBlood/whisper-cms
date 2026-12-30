@@ -241,7 +241,9 @@ fn a_service_must_prove_its_name() {
         let service = TestService::start([Answering::Echo], Some(pair)).unwrap();
         let client = client(&authority, Names::here(&[NAME]));
         let host = format!("{host}:{}", service.address().port());
-        let more = r#""method":"POST","path":"/""#;
+        // Windows looks on the internet for an authority that it does not know, for up to ten seconds, which is as long
+        // as a call may take that does not say how long.
+        let more = r#""method":"POST","path":"/","seconds":30"#;
         let result = result(
             &client,
             attempt(&grant(&host, true, true), None, more, b"m"),
