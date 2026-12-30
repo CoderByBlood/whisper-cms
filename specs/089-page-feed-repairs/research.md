@@ -187,7 +187,7 @@ Making only the common part quicker would make the ratio worse, so both are repo
 
 ## R13. Seeing the times of CI (SC-006)
 
-**Decision**: The profile `timing` of `cargo nextest` also shows what tests print that pass. Each of the two tests prints its times. Limits, amounts, readers, and rounds stay as they are.
+**Decision**: The profile `timing` of `cargo nextest` also shows what tests print that pass. Each of the two tests prints its times. `cargo xtask check` prints them too, under the slowest tests: it kept the output of a gate that passes to itself, so the first run of the pull request showed no times. Limits, amounts, readers, and rounds stay as they are.
 
 **Rationale**: Without this, nobody knows the margin until a run fails. The five runs of SC-006 are those of the pull request; its timing part can be started again without the others.
 

@@ -465,6 +465,58 @@ fn passing_tests_report_the_slowest_of_them_slowest_first() {
     }
 }
 
+/// Under the profile `timing`, `cargo nextest` tells of each test that passed once more at the end, with what it printed.
+#[test]
+fn passing_tests_report_what_they_measured_and_each_of_them_once() {
+    fn measured(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        match args {
+            ["nextest", "run", ..] => output(
+                0,
+                "",
+                "    Finished `release` profile\n\
+                 \x20       PASS [   2.000s] (1/2) a::it feeds\n\
+                 \x20       PASS [   1.000s] (2/2) a::it silent\n\
+                 ────────────\n\
+                 \x20    Summary [   3.000s] 2 tests run: 2 passed\n\
+                 \x20       PASS [   2.000s] (1/2) a::it feeds\n\
+                 \x20 stdout ───\n\
+                 \n\
+                 \x20   running 1 test\n\
+                 \x20   95 % within 3 ms\n\
+                 \x20   6.1 % longer\n\
+                 \x20   test feeds ... ok\n\
+                 \n\
+                 \x20   test result: ok. 1 passed; 0 failed\n\
+                 \n\
+                 \x20       PASS [   1.000s] (2/2) a::it silent\n\
+                 \x20 stdout ───\n\
+                 \n\
+                 \x20   running 1 test\n\
+                 \x20   test silent ... ok\n\
+                 \n\
+                 \x20   test result: ok. 1 passed; 0 failed\n",
+            ),
+            _ => healthy(program, args),
+        }
+    }
+    let timing = GuardrailName::Timing;
+    let report = check(&fixture("minimal"), &[timing], &FakeRunner(measured));
+    let rendered = report.render();
+    let lines: Vec<&str> = rendered.lines().skip(1).collect();
+    assert_eq!(
+        lines,
+        [
+            "      slowest tests:",
+            "           2.0s  a::it feeds",
+            "           1.0s  a::it silent",
+            "      measured:",
+            "        a::it feeds: 95 % within 3 ms",
+            "        a::it feeds: 6.1 % longer",
+            "1 passed, 0 failed, 0 not applicable",
+        ]
+    );
+}
+
 /// Answers as a healthy machine, and fails a run of tests by naming how it was called.
 fn told(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
     match args {

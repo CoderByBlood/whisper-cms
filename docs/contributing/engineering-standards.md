@@ -168,7 +168,8 @@ stay out of extensions' reach (feature 06, FR-016).
     check its result and do at least 40 million instructions of work in its rounds.
   - Instructions do not show waiting, cache misses, or the disk (TD-32); the timing tests hold the time
     bounds of the specifications.
-- **An ordinary test must stay quick.** `tests` prints the slowest tests of every run, and
+- **An ordinary test must stay quick.** `tests` prints the slowest tests of every run (`timing` also
+  prints what its tests measured), and
   `.config/nextest.toml` stops and fails one that runs for two minutes on any platform. Make such a
   test smaller, or move it to a timing module if it measures time; don't raise the limit. Tests that would
   wait for each other, such as those that compile the SDK's fixtures, are in a test group there, so that
