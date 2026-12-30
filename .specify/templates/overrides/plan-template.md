@@ -48,12 +48,12 @@
 | 4 | Every new `dyn` use and why static dispatch is impossible | II | [none / Dispatch Register] |
 | 5 | Every new dependency with its reason, or justification for writing it ourselves | III | [Dependency Register] |
 | 6 | Every new data store or engine change: classification, engine and rationale, owner crate, backup or rebuild | IV | [Data Store Register or N/A] |
-| 7 | Extension write paths go only through change proposals; the approval policies that decide them; proposals no policy covers wait for a human | V | [N/A or description] |
+| 7 | The server creates only operational data and never writes to Git; what extensions do there by themselves is declared and approved; in admin clients they only prepare changes | V | [N/A or description] |
 | 8 | Request-path use cases take no model-gateway port and request-path host interfaces expose no model operation; no model call or wait on the request path | VI | [Yes/No] |
 | 9 | Trust boundaries and capabilities touched; extensions stay sandboxed and policy-checked | IX | [description] |
 | 10 | Content/configuration changes persist only through Git; schemas validated | X | [Yes/No/N/A] |
 | 11 | Startup and delivery remain deterministic; no global mutable state | XI | [Yes/No] |
-| 12 | Administration remains local-first and offline-capable | XII | [Yes/No/N/A] |
+| 12 | Administration remains local-first and offline-capable; only data that plugins keep on a server is administered online | XII | [Yes/No/N/A] |
 | 13 | Tracing, typed errors, and containment for new code paths | XIII | [Yes/No] |
 | 14 | Every new `unsafe` use and why no safe alternative exists | XIV | [none / Unsafe Register] |
 | 15 | Domain/application logic pure; no `unwrap`/`expect`/`panic!`/`unreachable!`/`todo!`/`unimplemented!`/unchecked indexing; illegal states unrepresentable; public items documented | XV | [Yes/No] |

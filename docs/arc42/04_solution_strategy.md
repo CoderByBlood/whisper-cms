@@ -63,12 +63,12 @@ WhisperCMS uses a deliberate subset of Rust so that the language's guarantees ho
 ## Git: Distributed Version Control
 WhisperCMS uses Git as its canonical source of truth for all configuration, content, and versioned state. Every site instance is backed by a dedicated Git repository that serves as the synchronization and audit boundary between administrators, extensions, and runtime components. Within this context, Git provides immutable version history, branch-based isolation (e.g., main for production, staging for pre-production review, preview for draft changes), and a uniform transport for configuration changes.
 
-The system leverages Git not merely as a developer tool but as a distributed content ledger: each commit represents a deterministic snapshot of the system’s state, ensuring traceability, reversibility, and verifiability across environments. Git therefore defines the outer boundary of the system’s persistence domain—no data mutation is considered durable until it is persisted to and verifiably recorded in the corresponding Git branch.
+The system leverages Git not merely as a developer tool but as a distributed content ledger: each commit represents a deterministic snapshot of the system’s state, ensuring traceability, reversibility, and verifiability across environments. Git therefore defines the outer boundary of the system’s persistence domain—no change to content, configuration, or extension state is considered durable until it is persisted to and verifiably recorded in the corresponding Git branch.
 
 ## Embedded Data Stores: Local Performant Persistence
 Alongside Git, WhisperCMS keeps embedded data stores — never a separately operated database service. Every store is classified as exactly one of:
 - **Derived:** fully rebuildable from the Git repository; a disposable cache that is never backed up. The **content index**, used for site indexing, queries, and search, is derived, and a `rebuild-index` command recreates it from Git.
-- **Authoritative:** holds data that cannot be rebuilt from Git and is therefore backed up, with tested restores. The **operational store**, held by servers and not by admin clients, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The **extension data store** holds host-provided per-extension data.
+- **Authoritative:** holds data that cannot be rebuilt from Git and is therefore backed up, with tested restores. The **operational store**, held by servers and not by admin clients, holds what servers create: the data of extensions, what visitors send, visitor personal data, the audit log, and operational settings.
 
 An authoritative store holds data of the site, in one environment, or of one server, never both (AD-175). How many servers a site has, and how their stores are shared or replicated, is the operator's concern (AD-174).
 
@@ -114,7 +114,7 @@ WhisperCMS supports two extension types:
 
 Boundaries are strictly enforced:
 - Plugins cannot modify presentation.
-- No extension writes anything directly. A persistent change — from a plugin, a theme handling visitor input, or an agent — is a **change proposal** that the core decides through the policy engine: applied automatically, held for human approval, or rejected; a change proposal no policy covers waits for a human.
+- A server never changes the site: it creates only operational data (AD-178). Extensions there read and write data of their own through the core, and what they do by themselves is an **automation** that they declare and an administrator approves. In an admin client, extensions and agents prepare changes, which become durable only when the administrator commits them.
 - Extensions communicate only via structured events and declared capabilities.
 - Extension packages are signed by their publisher and verified on install and on every load.
 - Capabilities such as outbound network access, per-extension data storage, and media providers are offered as host services behind explicit grants; features such as email and media handling are therefore extensions, not core functions.
@@ -130,13 +130,11 @@ Authors enter through the **extension SDK**, one per language, Rust and Assembly
 **Summary:** Git is the version-controlled system-of-record for content and configuration; classified embedded stores provide fast local reads and operational state.
 
 - **Git:** Canonical source for configuration, content, and extension state.
-  - Branches represent environments (e.g., `main`, `staging`, `preview`), plus a review branch for change-proposal review.
-  - Visitor personal data never enters Git; it stays in the operational store, referenced by pseudonymous identifiers.
+  - Branches represent environments (e.g., `main`, `staging`, `preview`); work happens on branches of its own that are merged into them.
+  - What visitors send, and their personal data, never enters Git; it stays in the operational store.
   - Commits provide traceability, rollback, and verification.
 - **Content index (derived):** Local query and search engine, rebuildable from Git at any time.
-- **Operational store (authoritative):** Change proposals, decisions, audit log, visitor personal data, and operational settings; held by servers, backed up and restore-tested.
-- **Extension data store (authoritative):** Host-provided per-extension data, written only through change proposals decided by policy.
-- **Review branch:** Carries pending change proposals and their decisions between servers and admin clients; never served.
+- **Operational store (authoritative):** Data of extensions, isolated per extension, what visitors send, visitor personal data, audit log, and operational settings; held by servers, backed up and restore-tested.
 - **Layered design:** Combines Git’s auditability with fast local stores — ensuring both global consistency and local determinism.
 
 ## 4.7 Security and Policy Strategy

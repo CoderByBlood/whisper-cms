@@ -82,8 +82,8 @@ when a change could affect speed on a platform that CI does not time.
   and every iOS target pinned in `rust-toolchain.toml`; other pinned targets, such as `wasm32-unknown-unknown`, are not mobile platforms. Libraries are not linked, so no Android or Apple SDK is needed and both
   run on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
-  `adapter-secrets` builds for Android, but has no platform key source there until feature 41
-  (TD-16).
+  `adapter-secrets` builds for Android, but has no platform key source there; feature 88 makes a
+  key file the way on every system (TD-16).
 - `tests` needs the programs `git` and `ssh-keygen` (OpenSSH 8.1 or later), with which publishers sign extension
   packages; macOS, Windows, and most Linux distributions have both.
 - `tests`, `timing`, and `cargo xtask mutants` first run `npm ci` in `crates/whisper/tests/fixtures/sdk/assemblyscript/`, which installs the
@@ -260,7 +260,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `windows-link` 0.100, under `rustls-platform-verifier`'s Android path; `base64` 0.22, under
   `instant-acme`; `synstructure` 0.13, under `x509-parser`; `untrusted` 0.7, under `aws-lc-rs`; and `itertools` 0.14
   and `windows-sys` 0.59, under `tantivy`; `hashbrown` 0.15 and `foldhash` 0.1, under the parser
-  generator that builds `cedar-policy`; and `unicode-width` 0.1, under its `miette`.
+  generator that builds `cedar-policy`; `unicode-width` 0.1, under its `miette`; and `zruntime` 0.2, under `secret-service`,
+  next to the one of the repaired `zbus`.
 - **Crate placement:** the `dependency-graph` guardrail fails if `domain` or `application`
   depends, directly or transitively, through normal or build dependencies, on an I/O,
   async-runtime, framework, storage-engine, Git, WebAssembly-runtime, or telemetry-backend crate,

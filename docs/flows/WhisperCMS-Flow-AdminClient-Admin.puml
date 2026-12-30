@@ -18,25 +18,18 @@ repeat
     else (no)
       :Discard the change;
     endif
-  case (Review change proposals)
-    :Pull the review branch;
-    :List change proposals that policy sent for human
-    approval, with author, reasoning, and diff;
-    note right
-      Proposals come from plugins, themes (visitor
-      submissions), or agents. Agent proposals
-      include the agent task trace. Visitor
-      personal data is never in the review branch.
-    end note
-    if (Approve?) then (yes)
-      :Commit an approval decision to the review branch;
+  case (Look at prepared changes)
+    :List what extensions and agents prepared,
+    with origin and diff, and an agent's trace;
+    if (Keep the change?) then (yes)
+      :Commit it, signed by the administrator;
     else (no)
-      :Commit a rejection decision to the review branch;
+      :Drop it;
     endif
-    :Push the review branch;
     note right
-      The server applies approved proposals and
-      records every decision in its audit log.
+      Nothing is kept before the administrator
+      commits it. What plugins keep on a server
+      is administered in the online area.
     end note
   case (Author content)
     :Edit content;
