@@ -809,7 +809,7 @@ fn a_front_page_keeps_the_addresses_that_led_to_it() {
     );
 }
 
-mod reference {
+mod model {
     //! Generated histories have the former addresses that a model computes from each commit in
     //! full (SC-001, SC-004).
 

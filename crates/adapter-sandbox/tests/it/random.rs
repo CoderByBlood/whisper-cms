@@ -1,5 +1,5 @@
 //! Random modules neither end the host, nor get more than they may, nor behave differently the
-//! second time (specs/021-extension-sandbox-host SC-002). The timing tests run a million.
+//! second time (specs/021-extension-sandbox-host SC-002). `sandbox_functional` of `whisper` runs a million.
 
 use std::collections::BTreeMap;
 

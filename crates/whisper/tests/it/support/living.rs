@@ -2,18 +2,18 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 use std::process::Output;
-use std::thread;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use std::{fs, thread};
 
 use testkit::http::Reply;
 
 use crate::callers::call;
 use crate::crawling::crawled;
 use crate::serving::Serving;
-use crate::site_repository::{Site, assert_status, signer};
+use crate::site_repository::{ONE, Site, assert_status, signer, site_toml};
 
 /// How a commit comes to the repository of a server.
 #[derive(Clone, Copy, Debug)]
@@ -310,4 +310,41 @@ pub fn failed(server: &Serving, commit: &str) -> String {
     let line = log.lines().find(of_it).map(str::to_owned);
     assert!(line.is_some(), "{commit} did not fail: {log}");
     line.unwrap()
+}
+
+/// The versions that `text` names, as `v` and a number at a time, each once.
+pub fn versions(text: &str) -> Vec<&str> {
+    let mut found: Vec<&str> = text
+        .split(|sign: char| !sign.is_ascii_alphanumeric())
+        .filter(|word| {
+            let number = word.strip_prefix("version");
+            number.is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// How the servers here are started. Their log does not have each request.
+pub const QUIETLY: [&str; 4] = ["--log", "info,adapter_http=warn", "--minute", "20"];
+
+/// Says that it is done once it is dropped, also if a test fails.
+pub struct Done<'a>(pub &'a AtomicBool);
+
+impl Drop for Done<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Settings that limit no visitor.
+const UNLIMITED: &str = "\n[rate_limit]\nrequests_per_minute = 1000000\nburst = 1000000\n";
+
+/// The settings of the site with this title and more.
+pub fn titled(title: &str, more: &str) -> (String, String) {
+    let toml = site_toml(ONE).replace("Pulled", title);
+    ("site.toml".to_owned(), format!("{toml}{UNLIMITED}{more}"))
 }

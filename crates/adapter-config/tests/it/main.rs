@@ -15,7 +15,7 @@ mod package;
 mod parse;
 mod policy_fingerprint;
 mod random_settings;
-mod random_settings_timing;
+mod random_settings_functional;
 mod render;
 mod template_context;
 mod test_file;

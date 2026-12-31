@@ -1,0 +1,17 @@
+[package]
+name = "comments"
+version = "0.1.0"
+edition = "2024"
+description = "Shows comments below each post, and their number in feeds."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/comments"
+name = "Comments"

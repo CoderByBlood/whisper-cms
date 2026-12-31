@@ -1,5 +1,5 @@
 //! Random commits that change content and configuration lead a running server to the answers of one that is started on
-//! the last of them (specs/040-blue-green-swaps SC-001). `random_swaps_timing` has a thousand such sequences.
+//! the last of them (specs/040-blue-green-swaps SC-001). `random_swaps_functional` has a thousand such sequences.
 
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 

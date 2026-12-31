@@ -1,8 +1,8 @@
 //! The integration tests of `testkit`, built as one test binary so that it is compiled
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 //!
-//! A release build, which only the timing tests need, leaves out the modules that no timing test uses: each is
-//! under `cfg(debug_assertions)`, as building them takes longer than the timing tests.
+//! A release build, which only the tests in modules named after their type need (constitution, Types of tests), leaves
+//! out the modules that none of these uses: each is under `cfg(debug_assertions)`, as building them takes long.
 
 #[cfg(debug_assertions)]
 mod acme;
@@ -63,7 +63,7 @@ mod proxy;
 #[cfg(debug_assertions)]
 mod random_feeds;
 mod random_requests;
-mod random_requests_timing;
+mod random_requests_functional;
 #[cfg(debug_assertions)]
 mod random_settings;
 #[cfg(debug_assertions)]

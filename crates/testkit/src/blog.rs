@@ -1,5 +1,5 @@
 //! The theme of an ordinary blog, what one of its posts shows, and the same page written by hand,
-//! for the timing tests and the benchmark of templates (specs/023-template-engine SC-002, research
+//! for the reference tests and the benchmark of templates (specs/023-template-engine SC-002, research
 //! R14).
 
 use std::fmt::Write as _;

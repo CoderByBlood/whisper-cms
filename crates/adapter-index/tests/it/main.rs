@@ -9,7 +9,7 @@ mod folder;
 mod folders;
 mod processes;
 mod random_searches;
-mod random_searches_timing;
+mod random_searches_functional;
 mod resolve;
 mod same_everywhere;
 mod segments;

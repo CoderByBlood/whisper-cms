@@ -148,7 +148,7 @@ fn what_is_below_a_value_is_left_out_of_a_document() {
     assert_eq!(document("a = [1]\n[a.b]\nc = 2"), document("a = [1]"));
 }
 
-/// What the timing tests and benchmarks of specs/029-extension-configuration measure.
+/// What the reference tests and benchmarks of specs/029-extension-configuration measure.
 #[test]
 fn a_module_that_uses_settings_reads_as_many_as_it_is_told_to() {
     let names = settings::hundred();

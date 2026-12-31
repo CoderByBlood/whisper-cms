@@ -1,8 +1,8 @@
 //! The integration tests of `application`, built as one test binary so that it is compiled
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 //!
-//! A release build, which only the timing tests need, leaves out the modules that no timing test uses: each is
-//! under `cfg(debug_assertions)`, as building them takes longer than the timing tests.
+//! A release build, which only the tests in modules named after their type need (constitution, Types of tests), leaves
+//! out the modules that none of these uses: each is under `cfg(debug_assertions)`, as building them takes long.
 #![cfg_attr(
     not(debug_assertions),
     expect(dead_code, reason = "helpers of the tests that are left out")
@@ -247,21 +247,21 @@ mod proposal_trace;
 #[cfg(debug_assertions)]
 mod provider_manifest;
 mod random_emissions;
-mod random_emissions_timing;
+mod random_emissions_functional;
 mod random_hierarchy;
-mod random_hierarchy_timing;
+mod random_hierarchy_functional;
 mod random_inheritance;
-mod random_inheritance_timing;
+mod random_inheritance_functional;
 mod random_menus;
-mod random_menus_timing;
+mod random_menus_functional;
 mod random_regions;
-mod random_regions_timing;
+mod random_regions_functional;
 mod random_sitemap;
-mod random_sitemap_timing;
+mod random_sitemap_functional;
 mod random_told;
-mod random_told_timing;
+mod random_told_functional;
 mod random_updates;
-mod random_updates_timing;
+mod random_updates_functional;
 #[cfg(debug_assertions)]
 mod redirect_check;
 #[cfg(debug_assertions)]
@@ -294,7 +294,7 @@ mod repository_verify;
 #[cfg(debug_assertions)]
 mod resolve;
 #[cfg(debug_assertions)]
-mod resolve_reference;
+mod resolve_references;
 #[cfg(debug_assertions)]
 mod search_config;
 #[cfg(debug_assertions)]
@@ -361,6 +361,7 @@ mod theme_damaged;
 mod theme_facts;
 #[cfg(debug_assertions)]
 mod theme_failures;
+mod theme_functional;
 #[cfg(debug_assertions)]
 mod theme_hidden;
 mod theme_hostile;
@@ -368,7 +369,6 @@ mod theme_hostile;
 mod theme_lookups;
 #[cfg(debug_assertions)]
 mod theme_names;
-mod theme_timing;
 #[cfg(debug_assertions)]
 mod theme_trial;
 #[cfg(debug_assertions)]

@@ -86,7 +86,7 @@ fn of_twenty_thousand_random_calls_none_gets_beyond_the_grant() {
     assert!(found.iter().all(|count| *count > 100), "{found:?}");
 }
 
-mod timing {
+mod functional {
     use std::thread;
 
     #[test]

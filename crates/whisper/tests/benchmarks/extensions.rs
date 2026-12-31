@@ -192,7 +192,7 @@ pub const WEBHOOK: &str = "/_whisper/plugins/acme/shop/orders/17/paid";
 pub const MESSAGE: &[u8] = &[b'm'; 1_000];
 
 /// A plugin with an endpoint that reads the message and answers with it.
-fn webhook() -> (Package, Vec<u8>) {
+pub fn webhook() -> (Package, Vec<u8>) {
     let echo = modules::Handling::saying(
         r#"{"status":200,"type":"text/plain"}"#,
         modules::Said::Message,
@@ -210,7 +210,12 @@ fn webhook() -> (Package, Vec<u8>) {
 
 /// The bus of a site with the plugin of [`webhook`].
 pub fn webhook_phases() -> Result<impl RequestPhases, String> {
-    loaded(vec![webhook()]).map(|(bus, _)| bus)
+    phases(vec![webhook()])
+}
+
+/// The bus of a site with `plugins`, each with its module.
+pub fn phases(plugins: Vec<(Package, Vec<u8>)>) -> Result<impl RequestPhases, String> {
+    loaded(plugins).map(|(bus, _)| bus)
 }
 
 /// Requests to an endpoint, from its path to its checked answer (specs/027-plugin-endpoints SC-002).
@@ -292,10 +297,11 @@ fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(Bus, Completed), String> 
             check_package(&ports, folder, None, None, Operation::Validate).map_err(text)?;
         let requested = &package.manifest().capabilities;
         let granted: BTreeSet<_> = requested.keys().copied().collect();
+        let access = Access::decide(requested, &granted).map_err(text)?;
         Ok(LoadedExtension {
-            access: Access::decide(requested, &granted)
-                .map_err(text)?
-                .with_services(granted_services(&package)?),
+            access: access
+                .with_services(granted_services(&package)?)
+                .with_settings(Arc::new(unset(package.manifest())?)),
             package,
             module: sandbox.prepare(&module).map_err(text)?,
             templates: None::<()>,
@@ -328,6 +334,14 @@ fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(Bus, Completed), String> 
         )
     });
     Ok((bus.with_services(services), completed))
+}
+
+/// The settings that `manifest` declares, of which the site has set none.
+fn unset(manifest: &Manifest) -> Result<Settings, String> {
+    let base = BaseAddress::parse("https://example.com/").map_err(text)?;
+    let library = domain::media::Library::NONE;
+    let values = FileValues::default();
+    Settings::new(&manifest.settings, &values, &base, library).map_err(text)
 }
 
 /// All services that `package` declares.
@@ -484,14 +498,7 @@ fn settings(rounds: u32) -> Result<Duration, String> {
         .requesting(Capability::ReadSettings, Need::Required)
         .stating(&texts(&names));
     invoked(rounds, package, &module, |manifest| {
-        let base = BaseAddress::parse("https://example.com/").map_err(text)?;
-        let settings = Settings::new(
-            &manifest.settings,
-            &FileValues::default(),
-            &base,
-            domain::media::Library::NONE,
-        );
-        let settings = settings.map_err(|problem| format!("{problem:?}"))?;
+        let settings = unset(manifest)?;
         let granted = BTreeSet::from([Capability::ReadSettings]);
         let access = Access::decide(&manifest.capabilities, &granted).map_err(text)?;
         Ok(access.with_settings(Arc::new(settings)))

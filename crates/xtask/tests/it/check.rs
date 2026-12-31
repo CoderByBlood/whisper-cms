@@ -1,19 +1,17 @@
 //! Contract tests for `check` and the external-tool guardrails, using a fake `ToolRunner`
 //! (contracts/xtask-lib.md, contracts/xtask-cli.md, research R3, R7, R11, R12).
 
-use crate::fixtures;
-use crate::locked::locked;
-use crate::temp;
-
 use std::path::Path;
 
+use fixtures::fixture;
+use temp::temp_workspace;
 use xtask::{
     Finding, GuardrailName, Outcome, Part, Report, ToolError, ToolOutput, ToolRunner, check,
     check_with,
 };
 
-use fixtures::fixture;
-use temp::temp_workspace;
+use crate::locked::locked;
+use crate::{fixtures, temp};
 
 /// Answers every command with a function of the program and its arguments.
 struct FakeRunner(fn(&str, &[&str]) -> Result<ToolOutput, ToolError>);
@@ -569,9 +567,30 @@ fn a_part_is_one_of_those_there_are() {
     }
 }
 
-/// The `timing` guardrail builds only the binaries named `it`, so a timing test elsewhere would never run.
+/// The names of the modules with tests that need a release build, or what they end with: the types of tests
+/// (constitution, Types of tests).
+const TYPES: [&str; 3] = ["functional", "performance", "reference"];
+
+/// Whether a module `name` has tests that need a release build, as `.config/nextest.toml` selects them.
+fn needs_release(name: &str) -> bool {
+    TYPES.iter().any(|kind| {
+        name.strip_suffix(kind)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('_'))
+    })
+}
+
+/// Whether `text` declares such a module.
+fn declares_one(text: &str) -> bool {
+    text.lines().any(|line| {
+        let name = line.trim_start().strip_prefix("mod ");
+        name.is_some_and(|name| needs_release(name.trim_end_matches([' ', '{', ';'])))
+    })
+}
+
+/// The `timing` guardrail builds only the binaries named `it`, so a test elsewhere that needs a release build would
+/// never run.
 #[test]
-fn every_timing_test_is_in_the_binary_that_is_run() {
+fn every_test_that_needs_a_release_build_is_in_the_binary_that_is_run() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut others = 0;
     for tests in std::fs::read_dir(crates).unwrap() {
@@ -584,8 +603,8 @@ fn every_timing_test_is_in_the_binary_that_is_run() {
         {
             let text = std::fs::read_to_string(&file).unwrap();
             assert!(
-                !text.contains("timing"),
-                "{} has a timing test",
+                !declares_one(&text),
+                "{} has a test that needs a release build",
                 file.display()
             );
             others += 1;
@@ -611,10 +630,10 @@ fn whole(path: &Path) -> String {
     })
 }
 
-/// A release build leaves out test modules under `cfg(debug_assertions)`, so a timing test in one would never
-/// run, and nobody would see it.
+/// A release build leaves out test modules under `cfg(debug_assertions)`, so a test in one that needs this
+/// build would never run, and nobody would see it.
 #[test]
-fn no_timing_test_is_left_out_of_a_release_build() {
+fn no_test_that_needs_a_release_build_is_left_out_of_it() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut left_out = 0;
     for one in std::fs::read_dir(crates).unwrap() {
@@ -631,11 +650,15 @@ fn no_timing_test_is_left_out_of_a_release_build() {
             let path = folder.join(declared.unwrap());
             let text = whole(&path);
             assert_ne!(text, "", "{} is empty", path.display());
-            let timing = path.to_string_lossy().ends_with("timing")
-                || text
-                    .lines()
-                    .any(|line| line.trim_start().starts_with("mod ") && line.contains("timing"));
-            assert!(!timing, "{} has a timing test", path.display());
+            let named = path
+                .file_name()
+                .is_some_and(|name| needs_release(&name.to_string_lossy()));
+            let wrong = named || declares_one(&text);
+            assert!(
+                !wrong,
+                "{} has a test that needs a release build",
+                path.display()
+            );
             left_out += 1;
         }
     }

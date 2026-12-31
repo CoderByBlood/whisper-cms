@@ -116,6 +116,18 @@ impl Connection {
         }
     }
 
+    /// Its own end, as the server sees it when nothing between them changes it.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn local(&self) -> io::Result<SocketAddr> {
+        match self.0.get_ref() {
+            Wire::Plain(stream) => stream.local_addr(),
+            Wire::Encrypted(stream) => stream.sock.local_addr(),
+        }
+    }
+
     /// Sends `bytes` as they are.
     ///
     /// # Errors

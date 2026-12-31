@@ -501,6 +501,36 @@ which a plugin adds (50 ms), and building the index with categories and tags (a 
 without). The plan measures where their time goes and spares some of it; the limits stay. *(VII,
 IX)*
 
+### 117. 600 requests a second on the reference machine
+
+**Status:** Planned
+
+One complete site answers 600 requests a second on the reference machine, which has two processors,
+so that most sites that run on WordPress today never need a second server. The site has everything
+at once: HTTPS, the default theme, menus, a sidebar, components, feeds, search, and a sitemap, over
+10,000 posts, and ten plugins: three that help authors, three for statistics, three for what a page
+shows, such as comments, and one for the single visitor. 95 % of the answers begin within 50 ms,
+measured where they leave the machine while other computers ask. A reference test checks this from
+before the feature on, and reports the memory each time. Before the feature, about 200 a second are
+answered in that time. The processors are nearly full then and the memory is not.
+
+The work itself gets cheaper. Nothing new is kept between requests: finished pages and what plugins
+say of them are made each time, as it is hard to be sure when something kept is outdated. The plan
+measures each of these, and takes those that save the most:
+
+- Plugins run only where they can matter, so not for a picture; starting one, handing over what it
+  reads, and running its code take less.
+- A plugin's code is ready before the first visitor comes. Now its first call prepares it, takes much
+  longer, and may be cut off.
+- What plugins add goes into a page without reading the whole page again.
+- The fingerprint of a page or a feed, the check of a feed, and the plain text of a post take less.
+- Less memory is taken and given back for each request.
+- The queue for new connections is long enough for many at the same moment.
+
+Only if all of this together is not enough is it decided anew whether anything is kept.
+
+The limits and the load of the test stay as they are. *(VII, IX)*
+
 ### 90. Slow and greedy visitors
 
 **Status:** Planned

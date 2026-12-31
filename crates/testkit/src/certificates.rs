@@ -124,24 +124,35 @@ impl TestAuthority {
         versions: &[&'static SupportedProtocolVersion],
         protocols: &[&str],
     ) -> Option<Arc<ClientConfig>> {
-        let mut roots = RootCertStore::empty();
-        CertificateDer::from_pem_slice(self.pem.as_bytes())
-            .ok()
-            .and_then(|root| roots.add(root).ok())
-            .and_then(|()| {
-                ClientConfig::builder_with_provider(Arc::new(default_provider()))
-                    .with_protocol_versions(versions)
-                    .ok()
-            })
-            .map(|builder| {
-                let mut config = builder.with_root_certificates(roots).with_no_client_auth();
-                config.alpn_protocols = protocols
-                    .iter()
-                    .map(|protocol| protocol.as_bytes().to_vec())
-                    .collect();
-                Arc::new(config)
-            })
+        trusting(&self.pem, versions, protocols)
     }
+}
+
+/// How a client that trusts only the authority whose certificate is `pem` encrypts: with one of `versions`,
+/// speaking one of `protocols`. `None` when it cannot.
+#[must_use]
+pub fn trusting(
+    pem: &str,
+    versions: &[&'static SupportedProtocolVersion],
+    protocols: &[&str],
+) -> Option<Arc<ClientConfig>> {
+    let mut roots = RootCertStore::empty();
+    CertificateDer::from_pem_slice(pem.as_bytes())
+        .ok()
+        .and_then(|root| roots.add(root).ok())
+        .and_then(|()| {
+            ClientConfig::builder_with_provider(Arc::new(default_provider()))
+                .with_protocol_versions(versions)
+                .ok()
+        })
+        .map(|builder| {
+            let mut config = builder.with_root_certificates(roots).with_no_client_auth();
+            config.alpn_protocols = protocols
+                .iter()
+                .map(|protocol| protocol.as_bytes().to_vec())
+                .collect();
+            Arc::new(config)
+        })
 }
 
 /// Makes a certificate valid from `begin` to `end`, in whole seconds, and from 1970 on.

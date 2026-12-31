@@ -14,8 +14,7 @@ use adapter_git::{CommitFiles, GixRepositories};
 use adapter_http::{IngressRules, Instance, Limits, Listening, Server};
 use adapter_index::{SiteIndex, SiteSitemap};
 use adapter_markup::Markdown;
-use adapter_sandbox::FairPlaces;
-use adapter_sandbox::{MemoryStates, WasmSandbox};
+use adapter_sandbox::{FairPlaces, MemoryStates, WasmSandbox};
 use adapter_templates::Templates;
 use application::discovery::{ServedDiscovery, write};
 use application::extensions::outbound::HandlerPlace;
@@ -516,11 +515,20 @@ fn reuse(folder: &Path, rounds: u32) -> Result<Duration, String> {
 /// Sends requests as a browser does over one connection to a server in this process, for a post
 /// that was rendered before, a post that has moved, and an address that names nothing.
 fn request(folder: &Path, rounds: u32) -> Result<Duration, String> {
+    requests(folder, rounds, NoExtensions::default())
+}
+
+/// The same with `phases`.
+pub fn requests(
+    folder: &Path,
+    rounds: u32,
+    phases: impl RequestPhases,
+) -> Result<Duration, String> {
     let site = served(&Site::full(folder), folder)?;
     let moment = MOMENT.parse().map_err(text)?;
     let half = u32::try_from(MOVED / 2).map_err(text)?;
     warm(&site, moment, half)?;
-    sending(site, moment, NoExtensions::default(), rounds, |round| {
+    sending(site, moment, phases, rounds, |round| {
         let place = usize::try_from(round / 3 % half).map_err(text)?;
         let (path, status) = match round % 3 {
             0 => (unmoved(place), 200),
