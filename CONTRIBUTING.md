@@ -147,7 +147,7 @@ It reports each guardrail as `PASS`, `FAIL`, or `N/A`, keeps going after a
 failure so you see every problem at once, and exits with status 1 if anything
 failed. Run a subset with `--only`, for example
 `cargo xtask check --only fmt clippy`, or leave some out with `--except`, for
-example `cargo xtask check --except timing`. The guardrails and the tools behind them
+example `cargo xtask check --except performance`. The guardrails and the tools behind them
 are listed in [`docs/contributing/engineering-standards.md`](docs/contributing/engineering-standards.md).
 
 Before the first run, install the tools:
@@ -231,15 +231,15 @@ Every pull request runs six required checks, and `main` accepts a pull request
 only when all of them pass:
 
 - `check (linux)`, `check (macos)`, and `check (windows)` run
-  `cargo xtask check --except timing benchmarks` on a fresh checkout of each platform, with the
+  `cargo xtask check --except performance benchmarks` on a fresh checkout of each platform, with the
   tests in parts on several machines at once: look for the job `<platform> / tests <part>` or
   `<platform> / guardrails` that failed. A failure shows the same report you get
   locally, so reproduce it with `cargo xtask check`, or with
   `cargo xtask check --only <guardrail>` for the guardrail that failed. A failure
   on another platform than yours is usually a path or line-ending difference.
-- `timing (linux)` runs the timing tests in a release build. Reproduce a failure with
-  `cargo xtask check --only timing`. CI does not run them on macOS or Windows: run the
-  same command there when a change could affect speed on that platform.
+- `performance (linux)` runs the functional and performance tests that need a release build. Reproduce a failure with
+  `cargo xtask check --only performance`. CI does not run them on macOS or Windows: run the
+  same command there when a change could affect memory on that platform.
 - `benchmarks (linux)` compares what each benchmark costs with the commit your branch
   started from, and fails when one takes over 5 % more instructions. Reproduce it on
   Linux, or in a Linux container, with `cargo xtask check --only benchmarks`; it needs
@@ -255,6 +255,10 @@ only when all of them pass:
 
 Pushing again to a pull request cancels the checks still running for the older
 commit.
+
+After every merge, the reference tests check clock time on a small server. They hold up no pull
+request; what fails is kept in one issue, labelled `scheduled-reference`, and nothing is released
+while it is open.
 
 Two scheduled jobs watch `main`: a daily dependency audit and weekly mutation
 testing, which changes a quarter of the code on purpose, one small change at a

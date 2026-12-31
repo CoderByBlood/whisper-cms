@@ -1,5 +1,6 @@
 # How `cargo nextest` runs the tests (docs/contributing/engineering-standards.md, Tests and coverage).
-# `cargo xtask check` runs both profiles: `tests` the default one, `timing` the other.
+# `cargo xtask check` runs two of the profiles: `tests` the default one, and `performance` the one of its name.
+# `cargo xtask reference` runs the third.
 
 # Every test but those that need a release build. These are in a module that is named after their type
 # (constitution, Types of tests), `functional`, `performance`, or `reference`, or that ends with `_` and one of them.
@@ -33,10 +34,18 @@ package(whisper) & (test(=plugin_events_order::a_thousand_requests_tell_the_same
 """
 threads-required = "num-test-threads"
 
-# The tests that need a release build, one at a time so that none measures another's work.
-[profile.timing]
-default-filter = "test(/(^|_|::)(functional|performance|reference)::/)"
+# The functional and performance tests that need a release build, one at a time so that none measures another's work.
+[profile.performance]
+default-filter = "test(/(^|_|::)(functional|performance)::/)"
 test-threads = 1
 # What a test that passes measured is shown too, so that the margin to its limit can be seen.
+success-output = "final"
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The reference tests, on the reference machine and with their visitors on another computer. All of them run, so that
+# one run tells of every failure.
+[profile.reference]
+default-filter = "test(/(^|_|::)reference::/)"
+test-threads = 1
 success-output = "final"
 slow-timeout = { period = "60s", terminate-after = 10 }

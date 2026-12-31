@@ -67,7 +67,7 @@ const FAIL_UNDER: [&str; 6] = [
     "--fail-under-functions",
     "100",
 ];
-/// The default profile of `.config/nextest.toml` leaves out the timing tests.
+/// The default profile of `.config/nextest.toml` leaves out the tests that need a release build.
 const TEST_ARGS: [&str; 8] = [
     "llvm-cov",
     "nextest",
@@ -78,13 +78,13 @@ const TEST_ARGS: [&str; 8] = [
     "never",
     "--no-report",
 ];
-/// The `timing` profile of `.config/nextest.toml` selects the timing tests. They are all in the binaries
-/// named `it`; building the others takes minutes.
-const TIMING_ARGS: [&str; 11] = [
+/// The `performance` profile of `.config/nextest.toml` selects the functional and performance tests that need a release
+/// build. They are all in the binaries named `it`; building the others takes minutes.
+const PERFORMANCE_ARGS: [&str; 11] = [
     "nextest",
     "run",
     "--profile",
-    "timing",
+    "performance",
     "--release",
     "--workspace",
     "--test",
@@ -246,7 +246,7 @@ pub(crate) fn clippy<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
     )
 }
 
-/// `tests`: every test but the timing tests, instrumented for the `coverage` guardrail, after
+/// `tests`: every test but those that need a release build, instrumented for the `coverage` guardrail, after
 /// installing the packages of the AssemblyScript fixtures.
 pub(crate) fn tests<R: ToolRunner>(root: &Path, part: Option<Part>, runner: &R) -> Outcome {
     let tools = [&LLVM_COV, &NEXTEST];
@@ -292,15 +292,14 @@ pub(crate) fn install_fixtures<R: ToolRunner>(
     npm(root, runner, name, &["ci", "--no-audit", "--no-fund"])
 }
 
-/// `timing`: the timing tests, one at a time in a release build, where their bounds are the
-/// specifications' own. Like `tests`, it first installs the packages of the AssemblyScript fixtures.
-pub(crate) fn timing<R: ToolRunner>(root: &Path, part: Option<Part>, runner: &R) -> Outcome {
+/// `performance`: the functional and performance tests that need a release build, one at a time. Like `tests`, it first installs the packages of the AssemblyScript fixtures.
+pub(crate) fn performance<R: ToolRunner>(root: &Path, part: Option<Part>, runner: &R) -> Outcome {
     run_tests(
         root,
         runner,
-        GuardrailName::Timing,
+        GuardrailName::Performance,
         &[&NEXTEST],
-        &TIMING_ARGS,
+        &PERFORMANCE_ARGS,
         part,
     )
 }

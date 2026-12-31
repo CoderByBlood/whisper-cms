@@ -12,6 +12,8 @@ use temp::temp_workspace;
 fn xtask(args: &[&str]) -> Result<Output, String> {
     Command::new(env!("CARGO_BIN_EXE_xtask"))
         .args(args)
+        // No test here may reach a machine that somebody has.
+        .env_remove("REFERENCE_MACHINE")
         .output()
         .map_err(|e| e.to_string())
 }
@@ -44,7 +46,7 @@ fn usage_errors_exit_two() -> Result<(), String> {
         &["no-such-command"][..],
         &["check", "--only", "no-such-guardrail"][..],
         &["check", "--except", "no-such-guardrail"][..],
-        &["check", "--only", "fmt", "--except", "timing"][..],
+        &["check", "--only", "fmt", "--except", "performance"][..],
         &["check", "--only", "tests", "--part", "3/2"][..],
         &["check", "--only", "tests", "coverage", "--part", "1/2"][..],
         &["check", "--part", "1/2"][..],
@@ -126,7 +128,7 @@ fn without_only_every_guardrail_runs_and_reports() -> Result<(), String> {
             "tests",
             "doctests",
             "coverage",
-            "timing",
+            "performance",
             "benchmarks",
             "mobile-android",
             "mobile-ios",
@@ -153,7 +155,7 @@ fn except_runs_every_other_guardrail() -> Result<(), String> {
         "--workspace",
         workspace,
         "--except",
-        "timing",
+        "performance",
         "--except",
         "fmt",
     ])?;
@@ -165,7 +167,7 @@ fn except_runs_every_other_guardrail() -> Result<(), String> {
     };
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert!(ran("tests") && ran("miri"), "{stdout}");
-    assert!(!ran("timing") && !ran("fmt"), "{stdout}");
+    assert!(!ran("performance") && !ran("fmt"), "{stdout}");
     Ok(())
 }
 
@@ -346,5 +348,28 @@ fn the_default_theme_is_made_and_checked_in_the_workspace_that_is_named() -> Res
         let told = text(&output.stderr);
         assert!(told.contains(missing), "{action}: {told}");
     }
+    Ok(())
+}
+
+#[test]
+fn reference_tests_need_a_machine_and_what_they_found_is_reported() -> Result<(), String> {
+    let dir = scratch("reference")?;
+    let workspace = dir.to_str().ok_or("temporary path is not UTF-8")?;
+    let output = xtask(&["reference", "--workspace", workspace])?;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("REFERENCE_MACHINE"));
+    let output = xtask(&[
+        "scheduled",
+        "reference",
+        "--dry-run",
+        "--workspace",
+        workspace,
+    ])?;
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("open a new issue labelled `scheduled-reference`"),
+        "{stderr}"
+    );
     Ok(())
 }

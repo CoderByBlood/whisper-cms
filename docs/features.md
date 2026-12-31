@@ -534,18 +534,20 @@ times are those within which 95 % of the answers to 50 visitors began, where 50 
 
 | What was asked for | Time |
 | --- | --- |
-| Pages of the default theme | 41 to 51 ms |
-| Pages with menus of 100 entries | 43 to 57 ms |
-| Pages with a sidebar | 54 ms |
-| Pages that a plugin describes | 50 to 58 ms |
-| Pages for which 20 plugins read their settings | 72 to 77 ms |
-| Searches | 78 to 86 ms |
-| Feeds: built in, of a theme, and with what a plugin adds | 44 to 64, 72 to 82, and 79 to 88 ms |
+| Feeds of a theme | 53 to 59 ms |
+| Feeds with what a plugin adds | 61 to 66 ms |
+| Searches | 65 ms |
+| Pages for which 20 plugins read their settings | 63 to 67 ms |
 | The feed of 10,000 items with parents | some readers were refused with 503 |
 
-Plugins that use all the time they may held a request up for 51 to 54 ms, where 50 are allowed, and
-20 extensions made a start 0.49 s longer, where 0.2 are allowed. On the complete site, the sitemap was
-refused with 503 once at 600 requests a second.
+| What was done | Time | Allowed |
+| --- | --- | --- |
+| Plugins that use all the time they may hold a request up | 50.2 ms | 50 ms |
+| 20 extensions make a start longer | 0.43 s | 0.2 s |
+| The index of 10,000 posts with links is rebuilt | 69 s | 60 s |
+
+On the complete site, 95 % of the answers began within 1.6 s at 600 requests a second, with 200 MB of
+memory. In an earlier run the sitemap was refused with 503 once.
 
 The limits and the load of the tests stay as they are. *(VII, IX)*
 
@@ -602,6 +604,10 @@ A mistake in one place no longer holds up the rest:
   10 seconds to arrive, and HTTP/2 lets in no more than really arrives. A server with notices set up
   also asks its remote every 15 minutes whether there is something new. This changes AD-162 and
   R-49.
+- A content file of the largest permitted size (16 MB) renders on the reference machine without using
+  up its memory. Such a file took about 6 GB, more than the machine has, and Linux ended the process:
+  one author could stop the whole site. The reference test
+  `complexity_reference::the_largest_body_takes_time_in_step_with_its_size` shows it.
 
 The guide explains how to repair a reversed merge, how several people work together, and what to do
 with `trusted_commit` after somebody was removed. *(IX, X, XI)*

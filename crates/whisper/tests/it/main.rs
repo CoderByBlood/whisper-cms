@@ -98,6 +98,8 @@ mod child_theme_update;
 #[cfg(debug_assertions)]
 mod cli;
 #[cfg(debug_assertions)]
+mod clock;
+#[cfg(debug_assertions)]
 mod component_command;
 #[cfg(debug_assertions)]
 mod component_gone;

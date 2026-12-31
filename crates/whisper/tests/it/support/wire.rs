@@ -42,8 +42,8 @@ struct Seen {
     encrypted: Option<bool>,
     /// Up to where everything that the visitor sent has arrived, in the numbers of TCP.
     until: u32,
-    /// The parts that arrived while one before them was missing: where each begins and ends.
-    early: Vec<(u32, u32)>,
+    /// The parts that arrived while one before them was missing: where each begins and ends, and whether it asks.
+    early: Vec<(u32, u32, bool)>,
     /// Up to where the server has answered, once it has said something.
     answered: Option<u32>,
     requests: usize,
@@ -57,18 +57,21 @@ const fn after(one: u32, other: u32) -> bool {
 }
 
 impl Seen {
-    /// Takes a part of what the visitor sends, and says whether more is complete than before.
-    fn arrived(&mut self, begin: u32, end: u32) -> bool {
-        let before = self.until;
-        self.early.push((begin, end));
-        while let Some(at) = { self.early.iter() }.position(|(begin, _)| !after(*begin, self.until))
+    /// Takes a part of what the visitor sends, and says whether one that asks is complete now that was not before: this
+    /// one, or one that came before what was sent before it.
+    fn arrived(&mut self, begin: u32, end: u32, asks: bool) -> bool {
+        self.early.push((begin, end, asks));
+        let mut asked = false;
+        while let Some(at) =
+            { self.early.iter() }.position(|(begin, ..)| !after(*begin, self.until))
         {
-            let (_, end) = self.early.swap_remove(at);
+            let (_, end, asks) = self.early.swap_remove(at);
             if after(end, self.until) {
                 self.until = end;
+                asked |= asks;
             }
         }
-        self.until != before
+        asked
     }
 }
 
@@ -129,7 +132,8 @@ pub fn answers(capture: &[u8], port: u16) -> Vec<Answered> {
                 None => false,
             };
             // One that is sent again completes nothing, and one that was lost before does.
-            if seen.arrived(number, number.wrapping_add(u32::try_from(length).unwrap())) && asks {
+            let end = number.wrapping_add(u32::try_from(length).unwrap());
+            if seen.arrived(number, end, asks) {
                 // What comes before the answer belongs to the same request.
                 seen.requests += usize::from(seen.asked.is_none());
                 seen.asked = Some(now);

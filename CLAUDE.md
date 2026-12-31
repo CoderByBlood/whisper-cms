@@ -17,8 +17,9 @@ This repository uses spec-driven development with GitHub Spec Kit.
   `In progress — specs/0NN-short-name/` when the spec is created, and to
   `Implemented — specs/0NN-short-name/` only when every task is done and the fast local checks
   pass, in the feature's own pull request, before it is pushed. Never mark a feature Implemented
-  otherwise. The fast local checks are `cargo xtask check --except timing benchmarks` on your own
-  machine, plus the feature's new or changed timing tests by name
+  otherwise. The fast local checks are `cargo xtask check --except performance benchmarks` on your
+  own machine, plus by name the feature's new or changed functional and performance tests that need a
+  release build, and its reference tests with `cargo xtask reference`
   (`docs/contributing/engineering-standards.md`, *Local check*). The required CI checks run every merge gate on
   every platform: never merge a pull request, even with an administrator bypass, until they pass
   on its latest commit.

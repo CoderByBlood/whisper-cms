@@ -202,6 +202,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-187 | The required checks of `main` have no bypass | A merge with administrator rights cannot skip them by mistake |
 | AD-188 | Where browsers can read a place of a template in two ways, a value is shown only if both give the same | The guard needs no copy of a browser's parser, and stays right when browsers change |
 | AD-189 | A content index belongs to the version of WhisperCMS that built it | A repair of cleaning reaches all stored pages at the first start |
+| AD-190 | Clock time is measured on one small server, after every merge | A red check of a pull request means a fault, and bounds hold on the servers that most operators have |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -870,7 +871,7 @@ CI runs on GitHub Actions, and every merge gate is a required status check on `m
 **Consequences:**  
 - The CI feature (02) is achievable without mobile test infrastructure.  
 - Until feature 41, a mobile-only defect in shared crates can be caught only by building, not by tests (R-24).  
-- It is implemented as six required checks (`check` on each desktop platform, `timing` and, since AD-063, `benchmarks` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the guardrails `mobile-android` and `mobile-ios` of the local check, which compile libraries without linking and so run on every machine; CI runs the first on Linux and the second on macOS, as what they build does not depend on the machine.  
+- It is implemented as six required checks (`check` on each desktop platform, `timing`, which is `performance` since AD-190, and, since AD-063, `benchmarks` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the guardrails `mobile-android` and `mobile-ios` of the local check, which compile libraries without linking and so run on every machine; CI runs the first on Linux and the second on macOS, as what they build does not depend on the machine.  
 
 ## 9.41 AD-040 — Name Tools in Engineering Standards, Not the Constitution
 **Context:**  
@@ -1155,7 +1156,7 @@ A field declared `queryable = true`, at most 8 a kind and never `long_text`, `ad
 - Rejected: a secondary index per pair of fields (grows with the square of the fields); scanning every item of a kind per query (bounded by the kind's size, not the page's); a separate query language (the conditions needed are few and typed).
 
 **Consequences:**  
-- Rebuilds write one tag per queryable value; the rebuild timing test holds them within SC-003.  
+- Rebuilds write one tag per queryable value; the rebuild reference test holds them within SC-003.  
 - Several conditions read every match, however small the page (TD-57); at most 8 queryable fields a kind keep the lists bounded.  
 - An update of the index writes an item's entries again when its values or visibility change, as for its archive entries (AD-160).  
 - Search (feature 30) and themes build on `Visitors::query`.
@@ -1302,7 +1303,7 @@ The cost of a benchmark is the number of instructions it takes, counted by Valgr
 **Consequences:**  
 - The gate runs on Linux only; on macOS and Windows `cargo xtask benchmarks` shows times.  
 - Each run builds two commits in release.  
-- Slow growth over many changes, each within 5 %, passes; the timing tests hold the absolute bounds.  
+- Slow growth over many changes, each within 5 %, passes; the reference and performance tests hold the absolute bounds.  
 - What instructions do not show is accepted (TD-32).
 
 ## 9.65 AD-064 — The Server Answers from One Verified Commit
@@ -1610,7 +1611,7 @@ By AD-094, there is a fifth phase, *answer*, between *propose* and *apply*. By A
 
 **Rationale:**  
 - A mistake in the order is a compile error, not a test that might miss it.  
-- Static dispatch costs nothing when there is no subscription: a site without them costs under 2 % (timing test).  
+- Static dispatch costs nothing when there is no subscription: a site without them costs under 2 % (reference test).  
 - Fixed shares do not depend on what other handlers did, so the same request is treated alike every time.  
 - Rejected: a pool that each handler draws from until it is empty (the last ones would go without, and the result would depend on the others); a budget for each handler alone (the delay of an answer would grow with the number of extensions).
 
@@ -3394,7 +3395,7 @@ In these parts the guard accepts only what is the same in both readings. After C
 
 **Consequences:**  
 - Some themes that worked before are refused, with the line and what to write instead.  
-- Rough random templates, made of pieces that are dangerous together, are read back by the tree builder of `html5ever` in the tests: 10,000 in each run, and 100,000 in the timing test.  
+- Rough random templates, made of pieces that are dangerous together, are read back by the tree builder of `html5ever` in the tests: 10,000 in each run, and 100,000 in the functional test in a release build.  
 - The attributes of frameworks other than HTMX are not known (R-28).  
 - Values in `hx-vals` as JSON are refused, too (TD-79).
 
@@ -3412,3 +3413,22 @@ The build record names the version of WhisperCMS that wrote it. An index of anot
 **Consequences:**  
 - The first start after each update takes as long as a rebuild.  
 - While a version is developed, its number stays, so a change of what is rendered still needs a new schema version. The test over the HTML of the published Markdown examples says so (AD-123).
+
+## 9.191 AD-190 — Clock Time Is Measured on One Small Server, After Every Merge
+**Context:**  
+The time bounds of the specifications were checked before every merge, on GitHub's machines. These differ from each other and are shared, so tests failed now and then without a fault in the change, and a red check had stopped meaning something. Tests also got code against that noise, which made them harder to trust. And visitors on the same computer as the server took its processors from it.
+
+**Decision (2026-12-31):**  
+There are three types of tests (constitution, *Types of tests*). Functional and performance tests do not depend on the speed of the machine, and are required before a merge. Reference tests check clock time, on the reference machine: a small virtual server of the kind that most sites run on. They run after every merge. The visitors are on another computer, GitHub's or the contributor's, and a time is from the last packet of a request to the first of its answer, at the server's own connection. What fails is kept in one issue, and nothing is released while it is open. Tests have no code against noise. One of them serves a complete site with ten plugins at 600 requests a second, and reports the memory.
+
+**Rationale:**  
+- A red check of a pull request means a fault again.  
+- A bound that holds on a small server holds for most operators.  
+- Only code that an administrator let in runs on the server: from GitHub that of `main`, and otherwise what an administrator runs there from their own computer.  
+- Rejected: a required check on the server for each pull request (anybody can propose code, so each run would need an approval, and a server that is down would stop all work); a runner of GitHub on the server (a pull request can change the workflow that decides what it runs); larger bounds on GitHub's machines (they would hide real slowdowns); visitors on the server (they took its processors from it).
+
+**Consequences:**  
+- A slowdown is found after the merge, and is repaired before the next release (TD-32).  
+- Times to the first packet say nothing of how long the whole of a large answer takes on its way.  
+- Fifty visitors who are far away ask less often in all than fifty on the server did.  
+- The server costs a monthly fee, and an administrator sets it up by hand (`docs/contributing/engineering-standards.md`).

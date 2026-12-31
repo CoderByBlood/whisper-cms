@@ -237,19 +237,22 @@ In admin clients first, where a person commits what an agent prepared; on server
 | **Secret Boundary** | Credentials stay in each instance's secrets store, outside Git, and are read only by trusted components ([8.2](08_crosscutting_concepts.md#82-safety-and-isolation) lists them). They are never exposed to extensions: no adapter, including the extension host, may depend on the store's adapter. |
 
 ## 7.10 Build and Verification Infrastructure
-**Summary:** Every change is built and verified on GitHub-hosted runners before it reaches `main` (AD-039, AD-042).
+**Summary:** Every change is built and verified on GitHub-hosted runners before it reaches `main` (AD-039, AD-042), and its speed on a server of the project after it did (AD-190).
 
 | Node | Runner | Role |
 | ---- | ------ | ---- |
-| Linux CI | `ubuntu-latest` | `cargo xtask check` on a fresh checkout, timing tests and benchmarks included; merges the platforms' coverage; scheduled audit and mutation testing against `main` |
-| macOS CI | `macos-latest` | `cargo xtask check` on a fresh checkout, without the timing tests and benchmarks |
-| Windows CI | `windows-latest` | `cargo xtask check` on a fresh checkout, without the timing tests and benchmarks |
+| Linux CI | `ubuntu-latest` | `cargo xtask check` on a fresh checkout, performance tests and benchmarks included; merges the platforms' coverage; scheduled audit and mutation testing against `main` |
+| macOS CI | `macos-latest` | `cargo xtask check` on a fresh checkout, without the performance tests and benchmarks |
+| Windows CI | `windows-latest` | `cargo xtask check` on a fresh checkout, without the performance tests and benchmarks |
+| Reference machine | a small virtual server: 2 dedicated processors, 4 GB of memory, Ubuntu 26.04 | the sites of the reference tests, after every merge |
+| Its visitors | `ubuntu-latest` | `cargo xtask reference`: asks the sites on the reference machine, and reports what fails |
 
 - Each platform's check runs on several machines at once, so that a run takes about 15 minutes: its tests in parts, whose coverage is merged and must be complete on that platform, and the other guardrails.
-- On Linux, the timing tests run in jobs of their own, in a release build, at the same time as the other guardrails; five machines share them, each running one test at a time. On macOS and Windows they are run on demand, outside CI. The benchmarks run in another job on Linux, the only platform where their cost is counted (AD-063).
+- On Linux, the functional and performance tests that need a release build run in jobs of their own, at the same time as the other guardrails; five machines share them, each running one test at a time. On macOS and Windows they are run on demand, outside CI. The benchmarks run in another job on Linux, the only platform where their cost is counted (AD-063).
 - Together the jobs run every guardrail, including builds of the admin-client crates for the Android targets, on Linux, and the iOS/iPadOS targets, on macOS. Tests on mobile emulators and simulators join from feature 41.
 - The secrets adapter's tests use each runner's real credential store: the Keychain on macOS, Credential Manager on Windows, and on Linux a GNOME Keyring Secret Service, unlocked inside a private D-Bus session (`dbus-run-session`) that the check runs in.
-- CI holds no deployment credentials and uses no stored secrets; only the scheduled jobs may write, and only issues.
+- The reference machine runs only what an administrator let in: GitHub gives its key to runs of `main` alone, and its port is open to one address at a time, while a test runs. The times are taken from the packets at its own connection (AD-190).
+- CI holds no deployment credentials. Its one stored secret is the way to the reference machine. Only the scheduled jobs and the report of the reference tests may write, and only issues.
 - Nothing is deployed from CI: the server and admin client are built by their operators from a verified commit.
 
 ## 7.11 Summary

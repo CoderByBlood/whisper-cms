@@ -23,6 +23,7 @@ mod doc_links;
 mod miri;
 mod mobile;
 mod mutants;
+mod reference_tests;
 mod report;
 mod request_path;
 mod required_checks;

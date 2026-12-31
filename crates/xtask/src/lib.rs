@@ -20,6 +20,7 @@ mod miri;
 mod mobile;
 mod mutants;
 mod part;
+mod reference;
 mod report;
 mod request_path;
 mod required_checks;
@@ -55,6 +56,7 @@ pub use dependency_graph::{
 };
 pub use mutants::{Quarter, mutant_findings, mutants_command, mutated_files};
 pub use part::Part;
+pub use reference::{reference_command, reference_findings};
 pub use report::{Finding, Findings, GuardrailName, GuardrailResult, Outcome, Report};
 pub use request_path::{
     REQUEST_PATH, RequestPath, parse_request_path, request_path_source_findings,
@@ -85,7 +87,7 @@ pub fn check<R: ToolRunner>(root: &Path, selected: &[GuardrailName], runner: &R)
 }
 
 /// [`check`] with a banned core crate list given as text, calling `on_result` as each guardrail
-/// finishes so the caller can print progress. With a `part`, the `tests` and `timing` guardrails run only
+/// finishes so the caller can print progress. With a `part`, the `tests` and `performance` guardrails run only
 /// that part of their tests.
 pub fn check_with<R: ToolRunner, F: FnMut(&GuardrailResult)>(
     root: &Path,
@@ -133,7 +135,7 @@ fn run<R: ToolRunner>(
         GuardrailName::Tests => tools::tests(root, part, runner),
         GuardrailName::Doctests => tools::doctests(root, runner),
         GuardrailName::Coverage => tools::coverage(root, runner, tests_ran),
-        GuardrailName::Timing => tools::timing(root, part, runner),
+        GuardrailName::Performance => tools::performance(root, part, runner),
         GuardrailName::Benchmarks => benchmarks_guardrail(root, std::env::consts::OS, runner),
         GuardrailName::MobileAndroid => mobile::guardrail(root, Phones::Android, runner),
         GuardrailName::MobileIos => mobile::guardrail(root, Phones::Ios, runner),

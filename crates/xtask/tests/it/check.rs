@@ -58,7 +58,7 @@ const TOOL_GUARDRAILS: [GuardrailName; 9] = [
     GuardrailName::Tests,
     GuardrailName::Doctests,
     GuardrailName::Coverage,
-    GuardrailName::Timing,
+    GuardrailName::Performance,
     GuardrailName::Deny,
     GuardrailName::Audit,
 ];
@@ -409,7 +409,7 @@ fn the_test_guardrails_need_nextest() {
     let names = [
         GuardrailName::Tests,
         GuardrailName::Coverage,
-        GuardrailName::Timing,
+        GuardrailName::Performance,
     ];
     for name in names {
         let report = check(&fixture("minimal"), &[name], &FakeRunner(no_nextest));
@@ -442,7 +442,7 @@ fn passing_tests_report_the_slowest_of_them_slowest_first() {
             _ => healthy(program, args),
         }
     }
-    for name in [GuardrailName::Tests, GuardrailName::Timing] {
+    for name in [GuardrailName::Tests, GuardrailName::Performance] {
         let report = check(&fixture("minimal"), &[name], &FakeRunner(timed));
         assert!(report.passed());
         let rendered = report.render();
@@ -463,7 +463,7 @@ fn passing_tests_report_the_slowest_of_them_slowest_first() {
     }
 }
 
-/// Under the profile `timing`, `cargo nextest` tells of each test that passed once more at the end, with what it printed,
+/// Under the profile `performance`, `cargo nextest` tells of each test that passed once more at the end, with what it printed,
 /// and there says `SLOW` of one that took over a minute.
 #[test]
 fn passing_tests_report_what_they_measured_and_each_of_them_once() {
@@ -507,8 +507,8 @@ fn passing_tests_report_what_they_measured_and_each_of_them_once() {
             _ => healthy(program, args),
         }
     }
-    let timing = GuardrailName::Timing;
-    let report = check(&fixture("minimal"), &[timing], &FakeRunner(measured));
+    let release = GuardrailName::Performance;
+    let report = check(&fixture("minimal"), &[release], &FakeRunner(measured));
     let rendered = report.render();
     let lines: Vec<&str> = rendered.lines().skip(1).collect();
     assert_eq!(
@@ -543,14 +543,14 @@ fn a_part_of_the_tests_is_run_alone() {
         let report = check_with(&root, &[name], part, &FakeRunner(told), "", |_| ());
         messages(outcome_of(&report, name))
     };
-    for name in [GuardrailName::Tests, GuardrailName::Timing] {
+    for name in [GuardrailName::Tests, GuardrailName::Performance] {
         let part = run(name, Some("2/3"));
         assert!(part.contains("--partition=hash:2/3"), "{part}");
         let whole = run(name, None);
         assert!(!whole.contains("--partition"), "{whole}");
     }
-    let timing = run(GuardrailName::Timing, None);
-    assert!(timing.contains("--test it "), "{timing}");
+    let release = run(GuardrailName::Performance, None);
+    assert!(release.contains("--test it "), "{release}");
 }
 
 #[test]
@@ -587,7 +587,7 @@ fn declares_one(text: &str) -> bool {
     })
 }
 
-/// The `timing` guardrail builds only the binaries named `it`, so a test elsewhere that needs a release build would
+/// The `performance` guardrail builds only the binaries named `it`, so a test elsewhere that needs a release build would
 /// never run.
 #[test]
 fn every_test_that_needs_a_release_build_is_in_the_binary_that_is_run() {
@@ -666,18 +666,18 @@ fn no_test_that_needs_a_release_build_is_left_out_of_it() {
 }
 
 #[test]
-fn a_failing_timing_test_fails_the_timing_guardrail() {
+fn a_failing_performance_test_fails_its_guardrail() {
     fn too_slow(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
         match args {
             ["nextest", "run", ..] => output(100, "", "lookups took 12ms at p95\n"),
             _ => healthy(program, args),
         }
     }
-    let selected = [GuardrailName::Timing];
+    let selected = [GuardrailName::Performance];
     let report = check(&fixture("minimal"), &selected, &FakeRunner(too_slow));
-    let timing = messages(outcome_of(&report, GuardrailName::Timing));
-    assert!(timing.contains("12ms at p95"), "{timing}");
-    assert!(timing.contains("--release"), "{timing}");
+    let release = messages(outcome_of(&report, GuardrailName::Performance));
+    assert!(release.contains("12ms at p95"), "{release}");
+    assert!(release.contains("--release"), "{release}");
 }
 
 #[test]
@@ -907,13 +907,13 @@ fn the_sdk_fixtures_are_installed_before_the_tests_and_audited() -> Result<(), S
         "{calls:?}"
     );
     assert!(position(&audit).is_some(), "{calls:?}");
-    let timing = Calls(std::sync::Mutex::default(), false);
-    assert!(check(&root, &[GuardrailName::Timing], &timing).passed());
+    let release = Calls(std::sync::Mutex::default(), false);
+    assert!(check(&root, &[GuardrailName::Performance], &release).passed());
     assert_eq!(
-        locked(&timing.0).first(),
+        locked(&release.0).first(),
         Some(&install),
         "{:?}",
-        locked(&timing.0)
+        locked(&release.0)
     );
 
     let failing = Calls(std::sync::Mutex::default(), true);

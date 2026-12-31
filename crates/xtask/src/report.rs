@@ -20,8 +20,8 @@ pub enum GuardrailName {
     Doctests,
     /// Lines, regions, and functions are all 100 % covered.
     Coverage,
-    /// The timing tests meet their bounds in a release build.
-    Timing,
+    /// The functional and performance tests that need a release build pass in one.
+    Performance,
     /// No benchmark costs more than at the commit the change started from, without an explanation.
     Benchmarks,
     /// The crates used by admin clients build for every Android target.
@@ -53,7 +53,7 @@ impl GuardrailName {
         Self::Tests,
         Self::Doctests,
         Self::Coverage,
-        Self::Timing,
+        Self::Performance,
         Self::Benchmarks,
         Self::MobileAndroid,
         Self::MobileIos,
@@ -76,7 +76,7 @@ impl GuardrailName {
             Self::Tests => "tests",
             Self::Doctests => "doctests",
             Self::Coverage => "coverage",
-            Self::Timing => "timing",
+            Self::Performance => "performance",
             Self::Benchmarks => "benchmarks",
             Self::MobileAndroid => "mobile-android",
             Self::MobileIos => "mobile-ios",

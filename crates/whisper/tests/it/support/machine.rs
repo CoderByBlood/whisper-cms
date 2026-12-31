@@ -1,5 +1,5 @@
 //! The reference machine (constitution, Types of tests). A test whose site has visitors keeps them on the computer that
-//! runs it, and `REFERENCE_MACHINE` is who the machine that has the site lets in with SSH, such as `root@` and its
+//! runs it, and `REFERENCE_MACHINE` is who the machine that has the site lets in with SSH, such as `timing@` and its
 //! address. Without it, both are on one computer, and what a test measures says little.
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
@@ -180,7 +180,7 @@ impl Drop for Machine {
             let _ = way.kill();
             let _ = way.wait();
         }
-        let closed = Self::command(&self.name, &format!("close {}", self.visitor)).output();
+        let closed = Self::command(&self.name, "close").output();
         let closed = closed.is_ok_and(|output| output.status.success());
         println!("the port is closed: {closed}");
     }
