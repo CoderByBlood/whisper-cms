@@ -79,7 +79,7 @@ impl Http2 {
                     // As browsers do: otherwise a request may wait for the server to confirm what was
                     // sent before it, 40 milliseconds on Linux.
                     let _ = stream.set_nodelay(true);
-                    let local = stream.local_addr()?;
+                    let local = stream.local_addr();
                     let stream = connector.connect(name, stream).await?;
                     let agreed = Client::new()
                         .initial_window_size(windows.answer)
@@ -87,9 +87,9 @@ impl Http2 {
                         .handshake(stream)
                         .await
                         .map_err(io::Error::other);
-                    agreed.map(|(sender, connection)| {
+                    agreed.and_then(|(sender, connection)| {
                         tokio::spawn(connection);
-                        (sender, local)
+                        local.map(|local| (sender, local))
                     })
                 });
                 sender.map(|(sender, local)| Self {

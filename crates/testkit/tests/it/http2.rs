@@ -77,6 +77,16 @@ fn a_server_that_cannot_be_reached_or_does_not_encrypt_is_an_error() {
 }
 
 #[test]
+fn each_connection_knows_its_own_end() {
+    let (address, client) = saying(frame(kind::SETTINGS, 0, 0, &[]));
+    let open = || Http2::open(address, HOST, &client, Windows::DEFAULT).unwrap();
+    let (first, second) = (open(), open());
+    assert!(first.local().ip().is_loopback());
+    assert_ne!(first.local(), address);
+    assert_ne!(first.local(), second.local());
+}
+
+#[test]
 fn an_answer_that_breaks_off_is_an_error() {
     let begun = [
         frame(kind::SETTINGS, 0, 0, &[]),
