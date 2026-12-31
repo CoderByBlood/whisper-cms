@@ -4,9 +4,8 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{BufRead as _, BufReader, Read as _};
-use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs as _};
-use std::process::{Child, Command, Stdio};
+use std::io::{BufRead as _, BufReader};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,11 +14,10 @@ use rustls::ClientConfig;
 use testkit::certificates::trusting;
 use testkit::http::Connection;
 
-use crate::full_site::{EXTENSIONS, HOST, POSTS, full_site};
+use crate::full_site::{HOST, POSTS};
+use crate::machine::{Capture, Machine};
 use crate::measuring::{address, p95};
 use crate::process::text;
-use crate::serving::Serving;
-use crate::wire::answers;
 use crate::words::{rank, word};
 
 /// How many requests come in a second.
@@ -30,8 +28,6 @@ const SECONDS: u32 = 10;
 const CONNECTIONS: u32 = 400;
 /// For how many seconds they are opened, one after another.
 const OPENING: u32 = 3;
-/// Where the site is served, as `reference-machine.sh` has it.
-const PORT: u16 = 8443;
 
 /// What the visitors ask for, and how many of 100 requests are for it.
 const ASKED: [(&str, u64); 10] = [
@@ -46,81 +42,6 @@ const ASKED: [(&str, u64); 10] = [
     ("month", 2),
     ("sitemap", 1),
 ];
-
-/// The site, on the reference machine: nothing by itself.
-#[test]
-#[ignore = "the test below runs it on the reference machine"]
-fn the_site_is_served_until_the_visitors_are_done() {
-    let [visitor, listen] =
-        ["FULL_SITE_FOR", "FULL_SITE_AT"].map(|name| std::env::var(name).unwrap());
-    let (site, authority) = full_site(&visitor);
-    let server = Serving::at(&site, &listen, &[]);
-    let loaded = server.report["extensions"]["loaded"].as_array().unwrap();
-    assert_eq!(loaded.len(), EXTENSIONS, "{loaded:?}");
-    println!("SERVING {}", serde_json::Value::from(authority));
-    std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
-    let log = server.log();
-    assert!(
-        !log.contains("an invocation of an extension failed"),
-        "{log}"
-    );
-}
-
-/// The reference machine, reached over SSH.
-struct Machine {
-    name: String,
-    /// The address of this computer, as the machine sees it.
-    visitor: String,
-}
-
-impl Machine {
-    /// Has the machine do `what` of `reference-machine.sh`.
-    fn command(name: &str, what: &str) -> Command {
-        let script = include_str!("../reference-machine.sh");
-        let mut command = Command::new("ssh");
-        command
-            .args(["-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", name])
-            .arg(format!("set -- {what}\n{script}"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped());
-        command
-    }
-
-    /// The machine `name`, whose port is open for this computer until this is dropped.
-    fn open(name: String) -> Self {
-        let told = Self::command(&name, "address").output().unwrap();
-        let machine = Self {
-            visitor: text(&told.stdout).trim().to_owned(),
-            name,
-        };
-        assert!(machine.done(&format!("open {}", machine.visitor)));
-        machine
-    }
-
-    fn done(&self, what: &str) -> bool {
-        let output = Self::command(&self.name, what).output();
-        output.is_ok_and(|output| output.status.success())
-    }
-
-    fn start(&self, what: &str) -> Child {
-        let mut command = Self::command(&self.name, what);
-        command.stdin(Stdio::piped()).spawn().unwrap()
-    }
-
-    /// Where the site is served.
-    fn site(&self) -> SocketAddr {
-        let host = self.name.rsplit('@').next().unwrap();
-        let mut all = (host, PORT).to_socket_addrs().unwrap();
-        all.find(SocketAddr::is_ipv4).unwrap()
-    }
-}
-
-impl Drop for Machine {
-    fn drop(&mut self) {
-        let closed = self.done(&format!("close {}", self.visitor));
-        println!("the port is closed: {closed}");
-    }
-}
 
 /// A request for `kind`, and the status that its answer has.
 fn request(kind: &str, state: &mut u64) -> (String, u16) {
@@ -224,17 +145,14 @@ fn visit(at: SocketAddr, client: &Arc<ClientConfig>, visitor: u32, begin: Instan
     (port, sent)
 }
 
-/// The output of `child`, once it has ended.
-fn told(child: Child) -> Vec<u8> {
-    child.wait_with_output().unwrap().stdout
-}
-
-/// `REFERENCE_MACHINE` is who the machine lets in with SSH, such as `root@` and its address.
 #[test]
-#[ignore = "it needs the reference machine, and is run by its name"]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn a_complete_site_answers_six_hundred_requests_a_second() {
-    let machine = Machine::open(std::env::var("REFERENCE_MACHINE").unwrap());
-    let mut site = machine.start(&format!("site {}", machine.visitor));
+    let machine = Machine::reference().expect("the site is on the reference machine");
+    let mut site = machine.start(&format!(
+        "run on_the_machine::the_site_is_served_until_the_visitors_are_done {}",
+        machine.visitor
+    ));
     let mut lines = BufReader::new(site.stdout.take().unwrap()).lines();
     let ready = lines.find_map(|line| {
         line.unwrap()
@@ -244,9 +162,7 @@ fn a_complete_site_answers_six_hundred_requests_a_second() {
     let authority: String = serde_json::from_str(&ready.unwrap()).unwrap();
     let client = trusting(&authority, rustls::ALL_VERSIONS, &["http/1.1"]).unwrap();
 
-    let packets = machine.start(&format!("packets {}", OPENING + SECONDS + 6));
-    let packets = thread::spawn(move || told(packets));
-    thread::sleep(Duration::from_secs(2));
+    let capture = Capture::start().unwrap();
     let begin = Instant::now() + Duration::from_secs(OPENING.into());
     let (sent, used, took) = thread::scope(|scope| {
         let (at, client) = (machine.site(), &client);
@@ -259,9 +175,13 @@ fn a_complete_site_answers_six_hundred_requests_a_second() {
             .into_iter()
             .map(|one| one.join().unwrap())
             .collect();
-        (sent, text(&told(used)), begin.elapsed())
+        (
+            sent,
+            text(&used.wait_with_output().unwrap().stdout),
+            begin.elapsed(),
+        )
     });
-    let answered = answers(&packets.join().unwrap(), PORT);
+    let answered = capture.answered();
 
     let mut kinds = BTreeMap::<&str, Vec<Duration>>::new();
     for one in &answered {

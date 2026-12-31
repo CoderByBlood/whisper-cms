@@ -1,14 +1,14 @@
 //! What events of plugins cost a request: specs/081-plugin-events SC-001 to SC-003. Unix only, as `measuring` is.
 #![cfg(unix)]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use domain::extension::EventName;
 use testkit::http::Connection;
 use testkit::packages::{Package, modules};
 
 use crate::events_reference::usual;
-use crate::measuring::over;
+use crate::measuring::{Clock, over};
 use crate::proposals::site;
 use crate::serving::Serving;
 use crate::site_repository::Site;
@@ -57,10 +57,10 @@ fn shop(
 
 /// SC-002.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn one_event_to_twenty_plugins_costs_at_most_three_milliseconds() {
-    let (_a, without) = served(&[]);
-    let (_b, with) = served(&shop(&[EventName::RequestReceived], 1, 20, ""));
-    let [without, with] = [&without, &with].map(usual);
+    let without = usual(&served(&[]).1);
+    let with = usual(&served(&shop(&[EventName::RequestReceived], 1, 20, "")).1);
     println!("95th percentile: without plugins {without:?}, with one event to 20 {with:?}");
     let more = with.saturating_sub(without);
     assert!(more <= Duration::from_millis(3), "{more:?} more");
@@ -68,20 +68,22 @@ fn one_event_to_twenty_plugins_costs_at_most_three_milliseconds() {
 
 /// SC-003. A subscriber that uses up its part is no failure, so every request runs all of them.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn plugins_that_emit_and_use_all_they_may_hold_no_request_up_more_than_fifty_milliseconds() {
-    let (_a, without) = served(&[]);
+    let slowest = |plugins: &[(String, Package)]| {
+        let (_site, server) = served(plugins);
+        let clock = Clock::start();
+        let mut visitor = over(Connection::open(server.address).unwrap(), 0);
+        let asked = (0..40).map(|_| {
+            let (reply, asked) = visitor.timed("/about/");
+            assert_eq!(reply.status, 200);
+            asked
+        });
+        clock.times(asked.collect()).into_iter().max().unwrap()
+    };
     for (count, listeners) in [(16, 20), (8, 20), (1, 20), (1, 1)] {
-        let (_b, busy) = served(&shop(&OF_REQUESTS, count, listeners, "(loop br 0)"));
-        let slowest = |server: &Serving| {
-            let mut ask = over(Connection::open(server.address).unwrap(), 0);
-            let times = (0..40).map(|_| {
-                let started = Instant::now();
-                assert_eq!(ask("/about/").status, 200);
-                started.elapsed()
-            });
-            times.max().unwrap()
-        };
-        let (usual, slowest) = (slowest(&without), slowest(&busy));
+        let usual = slowest(&[]);
+        let slowest = slowest(&shop(&OF_REQUESTS, count, listeners, "(loop br 0)"));
         println!("{count} events to {listeners}: the slowest {slowest:?}, without {usual:?}");
         let more = slowest.saturating_sub(usual);
         assert!(more <= Duration::from_millis(50), "{more:?} more");

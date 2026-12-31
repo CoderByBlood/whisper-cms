@@ -15,6 +15,7 @@ use crate::site_repository::{ONE, assert_status, site_toml};
 
 /// SC-003: from the moment at which the branch is there until a visitor sees it.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn a_change_of_the_configuration_of_ten_thousand_posts_is_soon_in_force() {
     let site = site_with(&site_toml(ONE), 10_000, 10);
     assert_status(&site.pull(&[]), 0);
@@ -49,6 +50,7 @@ fn a_change_of_the_configuration_of_ten_thousand_posts_is_soon_in_force() {
 
 /// SC-004: 50 visitors, while one instance after the other is made.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn fifty_visitors_are_answered_in_fifty_milliseconds_while_instances_are_made() {
     let site = site_with(&site_toml(ONE), 10_000, 10);
     assert_status(&site.pull(&[]), 0);

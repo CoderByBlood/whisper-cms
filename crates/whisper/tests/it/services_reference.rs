@@ -17,12 +17,13 @@ use crate::callers::{endpoint, post};
 use crate::endpoints_reference::served;
 use crate::events_reference::usual;
 use crate::extensions::acme;
-use crate::measuring::{over, p95};
+use crate::measuring::{Clock, Visitor, over, p95};
 use crate::misbehaving::{after_pages, read_pages, sites};
 use crate::services::{SENT, declared, head, plugin, service};
 
 /// SC-002.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn services_that_misbehave_do_not_slow_those_who_read_pages() {
     let (granted, _, _services) = sites();
     let (times, _) = read_pages(&granted);
@@ -34,6 +35,7 @@ fn services_that_misbehave_do_not_slow_those_who_read_pages() {
 /// SC-005: whatever services do, and however many calls a handler waits for, its caller has an answer
 /// after three seconds and what the request takes besides. Others are answered meanwhile.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn nobody_waits_longer_than_three_seconds_for_services() {
     let (_silent, first) = service(vec![Answering::Silent]);
     let begins = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
@@ -54,20 +56,28 @@ fn nobody_waits_longer_than_three_seconds_for_services() {
     let (_site, server) = served(&plugins);
     let address = server.address;
     let (mut waited, mut pages) = (Vec::new(), Vec::new());
+    let clock = Clock::start();
     thread::scope(|scope| {
         let callers = [0, 1, 0, 1].map(|at| {
             scope.spawn(move || {
-                let began = Instant::now();
-                let id = ids.get(at).expect("no plugin");
-                let reply = post(address, &format!("/_whisper/plugins/{id}/hook"), b"");
-                (reply.status, began.elapsed())
+                let mut connection = Connection::open(address).expect("no connection");
+                let port = connection.local().expect("no port").port();
+                let mut caller = Visitor::new(port, |id: &str| {
+                    let head = format!(
+                        "POST /_whisper/plugins/{id}/hook HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n"
+                    );
+                    connection.send(&head).expect("not sent");
+                    connection.answer().expect("no answer")
+                });
+                let (reply, asked) = caller.timed(ids.get(at).expect("no plugin"));
+                (reply.status, asked)
             })
         });
-        let mut ask = over(Connection::open(address).expect("no connection"), 1);
+        let mut reader = over(Connection::open(address).expect("no connection"), 1);
         while !callers.iter().all(thread::ScopedJoinHandle::is_finished) {
-            let began = Instant::now();
-            assert_eq!(ask("/about/").status, 200);
-            pages.push(began.elapsed());
+            let (reply, asked) = reader.timed("/about/");
+            assert_eq!(reply.status, 200);
+            pages.push(asked);
         }
         for caller in callers {
             let (status, took) = caller.join().expect("it failed");
@@ -75,8 +85,10 @@ fn nobody_waits_longer_than_three_seconds_for_services() {
             waited.push(took);
         }
     });
-    let longest = waited.iter().max().copied().unwrap();
-    let slowest = p95(pages);
+    let callers = waited.len();
+    let mut waited = clock.times([waited, pages].concat());
+    let slowest = p95(waited.split_off(callers));
+    let longest = waited.into_iter().max().unwrap();
     println!("handlers that waited took {longest:?} at most, and pages meanwhile {slowest:?}");
     let most = Duration::from_secs(3) + Duration::from_millis(100);
     assert!(longest < most, "{longest:?}");
@@ -159,6 +171,7 @@ fn without_services(id: &str) -> (String, Package) {
 /// SC-001, as far as one version can tell: pages of a site whose plugin has a service, which it does not call, take at
 /// most a fiftieth longer than with a plugin that has none.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn services_cost_those_who_read_pages_nothing() {
     let (_quiet, host) = service(vec![Answering::Echo]);
     let [without, with] = [

@@ -7,6 +7,7 @@ use crate::encrypted::{Encrypted, attacks, during};
 use crate::measuring::fifty_visitors;
 
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn fifty_visitors_are_answered_in_fifty_milliseconds_with_both_protocols() {
     let site = Encrypted::new("", 10_000, 10);
     let first = fifty_visitors(|visitor| site.http1(visitor));
@@ -18,6 +19,7 @@ fn fifty_visitors_are_answered_in_fifty_milliseconds_with_both_protocols() {
 
 /// SC-013.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn no_attack_slows_the_others() {
     let site = Encrypted::new("", 10_000, 10);
     for (round, attack) in attacks().into_iter().enumerate() {

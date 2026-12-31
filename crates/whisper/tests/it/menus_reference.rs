@@ -28,6 +28,7 @@ fn menus() -> String {
 }
 
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn fifty_visitors_are_shown_menus_of_a_hundred_entries_in_fifty_milliseconds() {
     let site = site_with(&(site_toml(ONE) + &menus()), 10_000, 10);
     add_to(&site);

@@ -13,6 +13,7 @@ use crate::site_repository::{ONE, site_toml};
 
 /// SC-002.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn a_sitemap_of_ten_thousand_posts_is_sent_within_the_bound() {
     let site = site_with(&site_toml(ONE), 10_000, 10);
     let server = Serving::start(&site, &[]);

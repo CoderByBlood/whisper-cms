@@ -6,14 +6,18 @@
     reason = "a test fails by panicking"
 )]
 
+#[cfg(unix)]
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, thread};
 
 use testkit::http::{Connection, Reply};
 
+#[cfg(unix)]
+use crate::machine::Capture;
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site, site_toml};
 
@@ -66,71 +70,201 @@ pub fn site_of(toml: &str, posts: usize, commits: usize, body: impl Fn(usize) ->
     site
 }
 
-/// What gives the answer for an address, over one connection.
-pub trait Ask: FnMut(&str) -> Reply {}
+/// One visitor, who asks over one connection and has each answer before asking for more.
+pub struct Visitor<A> {
+    ask: A,
+    /// The visitor's end of the connection, and about when it was opened.
+    port: u16,
+    opened: Duration,
+    asked: usize,
+}
 
-impl<F: FnMut(&str) -> Reply> Ask for F {}
+/// A request that was answered, by which its time is found.
+#[derive(Clone, Copy, Debug)]
+pub struct Asked {
+    port: u16,
+    opened: Duration,
+    /// How many the connection had before.
+    before: usize,
+    /// How long its visitor waited.
+    waited: Duration,
+}
+
+impl<A: FnMut(&str) -> Reply> Visitor<A> {
+    /// The visitor who asks as `ask` does, over the connection from `port`.
+    pub fn new(port: u16, ask: A) -> Self {
+        Self {
+            ask,
+            port,
+            opened: SystemTime::now().duration_since(UNIX_EPOCH).unwrap(),
+            asked: 0,
+        }
+    }
+
+    /// The answer for `target`, and what finds its time.
+    pub fn timed(&mut self, target: &str) -> (Reply, Asked) {
+        let before = self.asked;
+        self.asked += 1;
+        let began = Instant::now();
+        let reply = (self.ask)(target);
+        let asked = Asked {
+            port: self.port,
+            opened: self.opened,
+            before,
+            waited: began.elapsed(),
+        };
+        (reply, asked)
+    }
+
+    /// The answer for `target`.
+    pub fn ask(&mut self, target: &str) -> Reply {
+        self.timed(target).0
+    }
+
+    /// The same visitor, who shows `look` each answer.
+    pub fn looking(self, look: impl Fn(&str, &Reply)) -> Visitor<impl FnMut(&str) -> Reply> {
+        let mut ask = self.ask;
+        Visitor {
+            ask: move |target: &str| {
+                let reply = ask(target);
+                look(target, &reply);
+                reply
+            },
+            port: self.port,
+            opened: self.opened,
+            asked: self.asked,
+        }
+    }
+}
+
+/// Finds how long answers took. With a reference machine, that is where they leave it: from the last packet of a
+/// request to the first of its answer, without the way to the visitors, however long that is. Without one, it is how
+/// long they waited.
+pub struct Clock(#[cfg(unix)] Option<Capture>);
+
+impl Clock {
+    /// Begins to look. The connections whose requests are timed are opened after that.
+    pub fn start() -> Self {
+        #[cfg(unix)]
+        return Self(Capture::start());
+        #[cfg(not(unix))]
+        Self()
+    }
+
+    /// How long each of `asked` took.
+    pub fn times(self, asked: Vec<Asked>) -> Vec<Duration> {
+        #[cfg(unix)]
+        if let Some(capture) = self.0 {
+            let mut all = BTreeMap::<_, Vec<_>>::new();
+            for one in capture.answered() {
+                all.entry((one.port, one.before)).or_default().push(one);
+            }
+            let of = |one: &Asked| {
+                // Another visitor may have had the same port before or after.
+                let same = all.get(&(one.port, one.before)).into_iter().flatten();
+                let near = same.min_by_key(|seen| seen.opened.abs_diff(one.opened));
+                let of_port = || {
+                    all.iter()
+                        .filter(|((port, _), _)| *port == one.port)
+                        .collect::<Vec<_>>()
+                };
+                assert!(
+                    near.is_some(),
+                    "the machine did not see {one:?}, but {:?}",
+                    of_port()
+                );
+                near.unwrap().time
+            };
+            return asked.iter().map(of).collect();
+        }
+        asked.into_iter().map(|one| one.waited).collect()
+    }
+}
 
 /// The address of `visitor`, as a proxy gives it.
 pub fn address(visitor: usize) -> std::net::Ipv4Addr {
     std::net::Ipv4Addr::from(0x0a00_0000 + u32::try_from(visitor).unwrap())
 }
 
+/// What a browser says of itself with each request, which makes one so long that it is known by that
+/// (`support/wire.rs`).
+pub const BROWSER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 \
+                           Safari/537.36 and more words, as many as the headers of a browser usually have in all: \
+                           text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp;q=0.8";
+
 /// How `visitor` asks over `connection`, of HTTP/1.1.
-pub fn over(mut connection: Connection, visitor: usize) -> impl Ask {
+pub fn over(
+    mut connection: Connection,
+    visitor: usize,
+) -> Visitor<impl FnMut(&str) -> Reply + use<>> {
     let from = address(visitor);
-    move |target| {
+    Visitor::new(connection.local().unwrap().port(), move |target: &str| {
         let request = format!(
-            "GET {target} HTTP/1.1\r\nHost: example.com\r\nX-Forwarded-For: {from}\r\n\r\n"
+            "GET {target} HTTP/1.1\r\nHost: example.com\r\nX-Forwarded-For: {from}\r\n\
+             User-Agent: {BROWSER}\r\n\r\n"
         );
         connection.send(&request).unwrap();
         connection.answer().unwrap()
-    }
+    })
 }
 
-/// One visitor's requests to a site of `posts` posts, one after another; gives how long each took.
-fn visit(mut ask: impl Ask, visitor: usize, posts: usize) -> Vec<Duration> {
+/// One visitor's requests to a site of `posts` posts, one after another.
+fn visit(
+    mut visitor: Visitor<impl FnMut(&str) -> Reply>,
+    number: usize,
+    posts: usize,
+) -> Vec<Asked> {
     (0..200)
         .map(|at| {
-            let index = (visitor * 977 + at * 131) % posts;
+            let index = (number * 977 + at * 131) % posts;
             let (target, status) = match at % 5 {
                 0 => ("/media/picture.jpg".to_owned(), 200),
                 1 => (format!("/tag/t{}/", index % 50), 200),
                 2 => (format!("/2026/01/01/nothing-{index}/"), 404),
                 _ => (format!("/2026/01/01/p{index}/"), 200),
             };
-            let started = Instant::now();
-            let reply = ask(&target);
-            let elapsed = started.elapsed();
+            let (reply, asked) = visitor.timed(&target);
             assert_eq!(reply.status, status, "{target}");
-            elapsed
+            asked
         })
         .collect()
 }
 
 /// The time within which 95 % of the answers to 50 visitors at once are given, each of whom asks as
 /// `connect` makes them.
-pub fn fifty_visitors<A: Ask>(connect: impl Fn(usize) -> A + Sync) -> Duration {
+pub fn fifty_visitors<A: FnMut(&str) -> Reply>(
+    connect: impl Fn(usize) -> Visitor<A> + Sync,
+) -> Duration {
     fifty_visitors_of(10_000, connect)
 }
 
 /// The same for a site of `posts` posts.
-pub fn fifty_visitors_of<A: Ask>(posts: usize, connect: impl Fn(usize) -> A + Sync) -> Duration {
-    let mut times: Vec<Duration> = thread::scope(|scope| {
-        let visitors: Vec<_> = (0..50)
-            .map(|visitor| {
-                let connect = &connect;
-                scope.spawn(move || visit(connect(visitor), visitor, posts))
+pub fn fifty_visitors_of<A: FnMut(&str) -> Reply>(
+    posts: usize,
+    connect: impl Fn(usize) -> Visitor<A> + Sync,
+) -> Duration {
+    fifty("answers", |visitor| visit(connect(visitor), visitor, posts))
+}
+
+/// The time within which 95 % of the `answers` to 50 at once are given, each of whom asks for what `each` does.
+pub fn fifty(answers: &str, each: impl Fn(usize) -> Vec<Asked> + Sync) -> Duration {
+    let (clock, began) = (Clock::start(), Instant::now());
+    let asked: Vec<_> = thread::scope(|scope| {
+        let all: Vec<_> = (0..50)
+            .map(|number| {
+                let each = &each;
+                scope.spawn(move || each(number))
             })
             .collect();
-        visitors
-            .into_iter()
-            .flat_map(|visitor| visitor.join().unwrap())
-            .collect()
+        let all = all.into_iter();
+        all.flat_map(|one| one.join().unwrap()).collect()
     });
-    times.sort();
-    let slow = times.get(times.len() * 95 / 100).copied().unwrap();
-    println!("95 % of {} answers within {slow:?}", times.len());
+    let took = began.elapsed();
+    let times = clock.times(asked);
+    let count = times.len();
+    let rate = count as u128 * 1_000 / took.as_millis().max(1);
+    let slow = p95(times);
+    println!("95 % of {count} {answers} within {slow:?}, at {rate} a second");
     slow
 }
 
@@ -241,32 +375,20 @@ const EACH: usize = 40;
 
 /// The time within which 95 % of the answers to 50 readers at once are given, who ask for `feeds` in
 /// turn, each as `connect` makes them.
-pub fn fifty_readers<A: Ask>(connect: impl Fn(usize) -> A + Sync, feeds: &[String]) -> Duration {
-    let mut times: Vec<Duration> = thread::scope(|scope| {
-        let readers: Vec<_> = (0..50)
-            .map(|reader| {
-                let connect = &connect;
-                scope.spawn(move || {
-                    let mut ask = connect(reader);
-                    let times = (0..EACH).map(|at| {
-                        let feed = &feeds[(reader + at) % feeds.len()];
-                        let started = Instant::now();
-                        let reply = ask(feed);
-                        let elapsed = started.elapsed();
-                        assert_eq!(reply.status, 200, "{feed}");
-                        elapsed
-                    });
-                    times.collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        let readers = readers.into_iter();
-        readers.flat_map(|one| one.join().unwrap()).collect()
-    });
-    times.sort();
-    let slow = times[times.len() * 95 / 100];
-    println!("95 % of {} feeds within {slow:?}", times.len());
-    slow
+pub fn fifty_readers<A: FnMut(&str) -> Reply>(
+    connect: impl Fn(usize) -> Visitor<A> + Sync,
+    feeds: &[String],
+) -> Duration {
+    fifty("feeds", |number| {
+        let mut reader = connect(number);
+        let asked = (0..EACH).map(|at| {
+            let feed = &feeds[(number + at) % feeds.len()];
+            let (reply, asked) = reader.timed(feed);
+            assert_eq!(reply.status, 200, "{feed}");
+            asked
+        });
+        asked.collect()
+    })
 }
 
 /// The 95th percentile of `times`.

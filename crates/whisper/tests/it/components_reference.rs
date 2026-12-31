@@ -29,6 +29,7 @@ fn body(index: usize) -> String {
 }
 
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn fifty_visitors_are_shown_components_in_fifty_milliseconds() {
     let site = site_of(&site_toml(ONE), 10_000, 10, body);
     // This one puts the imported posts into the working copy, whose files the next commit has.

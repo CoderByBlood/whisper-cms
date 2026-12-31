@@ -9,17 +9,23 @@ use std::time::Duration;
 /// What begins a file of `tcpdump` whose times are in nanoseconds.
 const NANOSECONDS: u32 = 0xa1b2_3c4d;
 
-/// The type of a TLS record with what the two sides say to each other.
+/// The types of the first TLS record of a visitor, and of those with what the two sides say to each other.
+const HELLO: u8 = 0x16;
 const SAID: u8 = 0x17;
 
-/// More than the records of TLS that are no request have. Every request of the visitors is longer.
-const LEAST_REQUEST: usize = 120;
+/// More than the records of TLS that are no request have. Every request of the visitors over TLS is longer.
+const LEAST_REQUEST: usize = 200;
+
+/// The same for answers: a server also says how it uses a connection.
+const LEAST_ANSWER: usize = 100;
 
 /// A request that was answered.
 #[derive(Clone, Copy, Debug)]
 pub struct Answered {
     /// The port of the visitor's connection.
     pub port: u16,
+    /// When the connection was opened, since 1970.
+    pub opened: Duration,
     /// How many requests came over that connection before it.
     pub before: usize,
     /// From the last packet of the request to the first of the answer.
@@ -29,11 +35,41 @@ pub struct Answered {
 /// What is known of one connection.
 #[derive(Default)]
 struct Seen {
-    /// Up to where its requests were seen, in the numbers of TCP.
-    until: Option<u32>,
+    opened: Duration,
+    /// The number of TCP that it began with.
+    first: u32,
+    /// Whether it is encrypted, once the visitor has said something.
+    encrypted: Option<bool>,
+    /// Up to where everything that the visitor sent has arrived, in the numbers of TCP.
+    until: u32,
+    /// The parts that arrived while one before them was missing: where each begins and ends.
+    early: Vec<(u32, u32)>,
+    /// Up to where the server has answered, once it has said something.
+    answered: Option<u32>,
     requests: usize,
-    /// When the request came that has no answer yet.
+    /// When the last part of the request came that has no answer yet.
     asked: Option<Duration>,
+}
+
+/// Whether `one` is after `other`, in the numbers of TCP, which begin again after the largest.
+const fn after(one: u32, other: u32) -> bool {
+    one.wrapping_sub(other).cast_signed() > 0
+}
+
+impl Seen {
+    /// Takes a part of what the visitor sends, and says whether more is complete than before.
+    fn arrived(&mut self, begin: u32, end: u32) -> bool {
+        let before = self.until;
+        self.early.push((begin, end));
+        while let Some(at) = { self.early.iter() }.position(|(begin, _)| !after(*begin, self.until))
+        {
+            let (_, end) = self.early.swap_remove(at);
+            if after(end, self.until) {
+                self.until = end;
+            }
+        }
+        self.until != before
+    }
 }
 
 /// The first `N` bytes of `bytes` from `at` on.
@@ -41,8 +77,8 @@ fn part<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
     *bytes.get(at..).and_then(<[u8]>::first_chunk).unwrap()
 }
 
-/// The answers in `capture`, a file of `tcpdump` from an Ethernet device, of the server at `port` over TLS, whose
-/// visitors ask over IPv4 and send the next request on a connection only once they have the answer.
+/// The answers in `capture`, a file of `tcpdump` from an Ethernet device, of the server at `port`, whose
+/// visitors ask over IPv4, over TLS or not, and send the next request on a connection only once they have the answer.
 pub fn answers(capture: &[u8], port: u16) -> Vec<Answered> {
     assert_eq!(u32::from_le_bytes(part(capture, 0)), NANOSECONDS);
     let (mut connections, mut answers) = (BTreeMap::<u16, Seen>::new(), Vec::new());
@@ -58,28 +94,62 @@ pub fn answers(capture: &[u8], port: u16) -> Vec<Answered> {
         let number = u32::from_be_bytes(part(packet, tcp + 4));
         let [head, flags] = part(packet, tcp + 12);
         let said = tcp + usize::from(head >> 4) * 4;
-        let length = length as usize - said;
+        // Ethernet fills up short packets, and those too long for the head of IP say 0 there.
+        let length = match u16::from_be_bytes(part(packet, 16)) {
+            0 => length as usize,
+            length => 14 + usize::from(length),
+        };
+        let length = length - said;
         if to == port && flags & 2 != 0 {
+            // The packet that opens a connection may also come twice, the second time after a request.
+            if { connections.get(&from) }.is_some_and(|seen| seen.first == number) {
+                continue;
+            }
             // A new connection, maybe from a port that an earlier one had.
-            connections.insert(from, Seen::default());
-        } else if to == port && length >= LEAST_REQUEST && packet.get(said) == Some(&SAID) {
-            let seen = connections.entry(from).or_default();
-            let until = number.wrapping_add(u32::try_from(length).unwrap());
-            // One that is sent again ends no later than what was seen.
-            if seen
-                .until
-                .is_none_or(|before| until.wrapping_sub(before).cast_signed() > 0)
-            {
-                *seen = Seen {
-                    until: Some(until),
-                    requests: seen.requests + 1,
-                    asked: Some(now),
-                };
+            let seen = Seen {
+                opened: now,
+                first: number,
+                until: number.wrapping_add(1),
+                ..Seen::default()
+            };
+            connections.insert(from, seen);
+        } else if to == port && length > 0 {
+            // One that was opened before anybody looked is not known.
+            let Some(seen) = connections.get_mut(&from) else {
+                continue;
+            };
+            let first = packet.get(said).copied();
+            // What was sent later may arrive before it.
+            if number == seen.first.wrapping_add(1) {
+                seen.encrypted = Some(first == Some(HELLO));
+            }
+            let asks = match seen.encrypted {
+                Some(true) => length >= LEAST_REQUEST && first == Some(SAID),
+                Some(false) => true,
+                None => false,
+            };
+            // One that is sent again completes nothing, and one that was lost before does.
+            if seen.arrived(number, number.wrapping_add(u32::try_from(length).unwrap())) && asks {
+                // What comes before the answer belongs to the same request.
+                seen.requests += usize::from(seen.asked.is_none());
+                seen.asked = Some(now);
             }
         } else if from == port && length > 0 {
-            let seen = connections.entry(to).or_default();
+            let Some(seen) = connections.get_mut(&to) else {
+                continue;
+            };
+            // What was lost on the way is sent again, maybe while the next request arrives.
+            let end = number.wrapping_add(u32::try_from(length).unwrap());
+            if seen.answered.is_some_and(|before| !after(end, before)) {
+                continue;
+            }
+            seen.answered = Some(end);
+            if seen.encrypted == Some(true) && length < LEAST_ANSWER {
+                continue;
+            }
             answers.extend(seen.asked.take().map(|asked| Answered {
                 port: to,
+                opened: seen.opened,
                 before: seen.requests - 1,
                 time: now.checked_sub(asked).unwrap(),
             }));

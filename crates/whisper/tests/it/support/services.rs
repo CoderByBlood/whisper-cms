@@ -22,6 +22,10 @@ pub const SENT: i32 = EventName::ResponseSent.number();
 pub fn service(answers: Vec<Answering>) -> (TestService, String) {
     let service = TestService::start(answers, None).unwrap();
     let host = service.address().to_string();
+    #[cfg(unix)]
+    if let Some(machine) = crate::machine::Machine::reference() {
+        machine.reach(service.address().port());
+    }
     (service, host)
 }
 

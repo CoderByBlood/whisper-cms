@@ -106,6 +106,7 @@ const SHOWN: usize = 20;
 /// others. Unix only, as `measuring` is.
 #[cfg(unix)]
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn fifty_visitors_get_pages_with_media_of_a_service_that_is_away() {
     use crate::library::{grant, install, name};
     use crate::measuring::{fifty_visitors, over, site_of};

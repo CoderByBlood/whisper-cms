@@ -98,6 +98,7 @@ fn twenty_extensions_with_a_hundred_settings_each_start_in_a_second() {
 
 /// SC-006, the pages.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn pages_whose_handlers_all_read_their_settings_are_answered_in_fifty_milliseconds() {
     let site = adapted(10_000);
     let server = Serving::start(&site, &[]);

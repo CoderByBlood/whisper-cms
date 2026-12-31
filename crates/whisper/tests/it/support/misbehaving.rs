@@ -9,14 +9,14 @@
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use testkit::http::Connection;
 use testkit::packages::Package;
 use testkit::packages::services::{Calling, Made};
 use testkit::service::{Answering, TestService};
 
-use crate::measuring::{over, usage};
+use crate::measuring::{Clock, over, usage};
 use crate::proposals::site;
 use crate::services::{SENT, declared, head, plugin, service};
 use crate::serving::Serving;
@@ -37,8 +37,8 @@ pub fn after_pages(id: &str, hosts: &[&str], calls: &[Made<'_>]) -> (String, Pac
 pub fn read_pages(site: &Site) -> (Vec<Duration>, u64) {
     let server = Serving::start(site, &[]);
     let (address, id) = (server.address, server.child.id());
-    let reading = AtomicBool::new(true);
-    thread::scope(|scope| {
+    let (clock, reading) = (Clock::start(), AtomicBool::new(true));
+    let (asked, most) = thread::scope(|scope| {
         let watching = scope.spawn(|| {
             let mut most = 0;
             while reading.load(Ordering::Relaxed) {
@@ -50,11 +50,11 @@ pub fn read_pages(site: &Site) -> (Vec<Duration>, u64) {
         let readers = [1, 2, 3, 4].map(|visitor| {
             scope.spawn(move || {
                 let connection = Connection::open(address).expect("no connection");
-                let mut ask = over(connection, visitor);
+                let mut reader = over(connection, visitor);
                 let times = (0..1_000).map(|_| {
-                    let began = Instant::now();
-                    assert_eq!(ask("/about/").status, 200);
-                    began.elapsed()
+                    let (reply, asked) = reader.timed("/about/");
+                    assert_eq!(reply.status, 200);
+                    asked
                 });
                 times.collect::<Vec<_>>()
             })
@@ -63,9 +63,10 @@ pub fn read_pages(site: &Site) -> (Vec<Duration>, u64) {
         // Answers without end arrive until each is over its limit.
         thread::sleep(Duration::from_secs(1));
         reading.store(false, Ordering::Relaxed);
-        let times = times.into_iter().flat_map(Result::unwrap).collect();
-        (times, watching.join().expect("it failed"))
-    })
+        let asked = times.into_iter().flat_map(Result::unwrap).collect();
+        (asked, watching.join().expect("it failed"))
+    });
+    (clock.times(asked), most)
 }
 
 /// Two sites whose four plugins call as often as they may after each page, one service that never answers, one that

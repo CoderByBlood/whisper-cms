@@ -64,13 +64,13 @@ fn no_answer_of_a_hundred_thousand_mixes_two_commits() {
                     while done.fetch_add(100, Ordering::SeqCst) < requests {
                         // No visitor asks more than is allowed.
                         at += 1;
-                        let mut ask = over(
+                        let mut one = over(
                             Connection::open(server.address).unwrap(),
                             visitor * 100_000 + at,
                         );
                         for request in 0..100 {
                             let target = targets[(request + visitor) % targets.len()];
-                            let reply = ask(target);
+                            let reply = one.ask(target);
                             let text = reply.text();
                             let versions = versions(&text);
                             assert_eq!(reply.status, 200, "{target}: {text}");

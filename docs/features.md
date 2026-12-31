@@ -529,7 +529,25 @@ measures each of these, and takes those that save the most:
 
 Only if all of this together is not enough is it decided anew whether anything is kept.
 
-The limits and the load of the test stay as they are. *(VII, IX)*
+These reference tests also failed on the machine on 31 December 2026, and pass after the feature. The
+times are those within which 95 % of the answers to 50 visitors began, where 50 ms are allowed:
+
+| What was asked for | Time |
+| --- | --- |
+| Pages of the default theme | 41 to 51 ms |
+| Pages with menus of 100 entries | 43 to 57 ms |
+| Pages with a sidebar | 54 ms |
+| Pages that a plugin describes | 50 to 58 ms |
+| Pages for which 20 plugins read their settings | 72 to 77 ms |
+| Searches | 78 to 86 ms |
+| Feeds: built in, of a theme, and with what a plugin adds | 44 to 64, 72 to 82, and 79 to 88 ms |
+| The feed of 10,000 items with parents | some readers were refused with 503 |
+
+Plugins that use all the time they may held a request up for 51 to 54 ms, where 50 are allowed, and
+20 extensions made a start 0.49 s longer, where 0.2 are allowed. On the complete site, the sitemap was
+refused with 503 once at 600 requests a second.
+
+The limits and the load of the tests stay as they are. *(VII, IX)*
 
 ### 90. Slow and greedy visitors
 

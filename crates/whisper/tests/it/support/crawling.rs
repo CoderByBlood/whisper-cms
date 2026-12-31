@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use testkit::http::Reply;
 
 use crate::serving::Serving;
-use crate::site_repository::Site;
+use crate::site_repository::{Site, base};
 
 /// What the log says of a sitemap that was written.
 const STORED: &str = "the sitemap is stored";
@@ -52,7 +52,7 @@ pub fn all_files(server: &Serving, count: usize) -> Vec<String> {
     let whole = crawled(server, "/sitemap.xml").text();
     let files: Vec<_> = addresses(&whole)
         .iter()
-        .map(|address| address.replace("http://localhost:8080", ""))
+        .map(|address| address.replace(base(), "/"))
         .collect();
     let listed: usize = files
         .iter()

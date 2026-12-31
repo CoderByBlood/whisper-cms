@@ -12,6 +12,7 @@ use crate::serving::Serving;
 use crate::site_repository::{ONE, site_toml};
 
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn fifty_visitors_are_shown_the_pages_of_the_default_theme_in_fifty_milliseconds() {
     let site = site_with(&site_toml(ONE), 10_000, 10);
     add_to(&site);

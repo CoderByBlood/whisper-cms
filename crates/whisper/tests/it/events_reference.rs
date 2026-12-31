@@ -3,7 +3,7 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use domain::extension::PackagePath;
 use testkit::http::Connection;
@@ -11,7 +11,7 @@ use testkit::packages::{Package, modules};
 
 use crate::events::{listened, listener};
 use crate::extensions::acme;
-use crate::measuring::over;
+use crate::measuring::{Clock, over, p95};
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site, site_toml};
 
@@ -60,29 +60,22 @@ fn site_of(count: usize, body: Option<&str>) -> (Site, Serving) {
 /// How long each of `count` requests to `server` took, one after another over one connection,
 /// after a few that are not counted.
 fn times(server: &Serving, count: usize) -> Vec<Duration> {
-    let mut ask = over(Connection::open(server.address).unwrap(), 0);
+    let clock = Clock::start();
+    let mut visitor = over(Connection::open(server.address).unwrap(), 0);
     let mut timed = |number: usize| {
         let (target, status) = if number.is_multiple_of(2) {
             ("/about/".to_owned(), 200)
         } else {
             (format!("/missing/{number}/"), 404)
         };
-        let started = Instant::now();
-        let reply = ask(&target);
-        let took = started.elapsed();
+        let (reply, asked) = visitor.timed(&target);
         assert_eq!(reply.status, status, "{target}");
-        took
+        asked
     };
     for number in 0..100 {
         timed(number);
     }
-    (0..count).map(timed).collect()
-}
-
-/// The 95th percentile of `times`.
-fn p95(mut times: Vec<Duration>) -> Duration {
-    times.sort();
-    times.get(times.len() * 95 / 100).copied().unwrap()
+    clock.times((0..count).map(timed).collect())
 }
 
 /// How long 95 of 100 requests to `server` take at most, of a thousand.
@@ -92,10 +85,10 @@ pub fn usual(server: &Serving) -> Duration {
 
 /// SC-002.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn twenty_handlers_that_do_nothing_cost_at_most_two_milliseconds() {
-    let (_a, without) = site_of(0, None);
-    let (_b, idle) = site_of(20, Some(""));
-    let [without, idle] = [&without, &idle].map(usual);
+    let without = usual(&site_of(0, None).1);
+    let idle = usual(&site_of(20, Some("")).1);
     println!("95th percentile: without handlers {without:?}, with 20 that do nothing {idle:?}");
     let more = idle.saturating_sub(without);
     assert!(more <= Duration::from_millis(2), "{more:?} more");
@@ -104,19 +97,18 @@ fn twenty_handlers_that_do_nothing_cost_at_most_two_milliseconds() {
 /// SC-003: those that end without finishing are failures, and soon in quarantine; until then each
 /// request runs all of them.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn twenty_handlers_that_use_all_they_may_hold_no_request_up_more_than_fifty_milliseconds() {
-    let (_a, without) = site_of(0, None);
-    let (_b, busy) = site_of(20, Some("(loop br 0)"));
-    let usual = times(&without, 200);
-    let mut ask = over(Connection::open(busy.address).unwrap(), 1);
-    let slowest = (0..20)
-        .map(|number| {
-            let started = Instant::now();
-            assert_eq!(ask(&format!("/missing/{number}/")).status, 404);
-            started.elapsed()
-        })
-        .max()
-        .unwrap();
+    let usual = times(&site_of(0, None).1, 200);
+    let (_site, busy) = site_of(20, Some("(loop br 0)"));
+    let clock = Clock::start();
+    let mut visitor = over(Connection::open(busy.address).unwrap(), 1);
+    let asked = (0..20).map(|number| {
+        let (reply, asked) = visitor.timed(&format!("/missing/{number}/"));
+        assert_eq!(reply.status, 404);
+        asked
+    });
+    let slowest = clock.times(asked.collect()).into_iter().max().unwrap();
     let usual = usual.into_iter().max().unwrap();
     println!("slowest request: without handlers {usual:?}, with 20 that never end {slowest:?}");
     let more = slowest.saturating_sub(usual);

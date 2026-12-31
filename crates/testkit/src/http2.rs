@@ -22,6 +22,7 @@ use crate::http::{Connection, PATIENCE, Reply};
 pub struct Http2 {
     runtime: Runtime,
     sender: SendRequest<Bytes>,
+    local: SocketAddr,
 }
 
 /// How many bytes a client takes before the server must wait to hear that it read some.
@@ -78,6 +79,7 @@ impl Http2 {
                     // As browsers do: otherwise a request may wait for the server to confirm what was
                     // sent before it, 40 milliseconds on Linux.
                     let _ = stream.set_nodelay(true);
+                    let local = stream.local_addr()?;
                     let stream = connector.connect(name, stream).await?;
                     let agreed = Client::new()
                         .initial_window_size(windows.answer)
@@ -87,11 +89,21 @@ impl Http2 {
                         .map_err(io::Error::other);
                     agreed.map(|(sender, connection)| {
                         tokio::spawn(connection);
-                        sender
+                        (sender, local)
                     })
                 });
-                sender.map(|sender| Self { runtime, sender })
+                sender.map(|(sender, local)| Self {
+                    runtime,
+                    sender,
+                    local,
+                })
             })
+    }
+
+    /// Its own end, as the server sees it when nothing between them changes it.
+    #[must_use]
+    pub const fn local(&self) -> SocketAddr {
+        self.local
     }
 
     /// Sends a request of `method` for the whole address `address`, with `headers`, and with a `body`

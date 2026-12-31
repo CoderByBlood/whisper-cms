@@ -295,6 +295,10 @@ pub fn go_to(site: &Site, commit: &str) {
     let update = ["update-ref", "refs/heads/main", commit];
     site.git.run(&site.origin, &update).unwrap();
     git(site, &update);
+    #[cfg(unix)]
+    if let Some(machine) = crate::machine::Machine::reference() {
+        machine.go_to(commit);
+    }
 }
 
 /// What the log says of a commit that is not served: while the server runs, and after a start on an earlier one.

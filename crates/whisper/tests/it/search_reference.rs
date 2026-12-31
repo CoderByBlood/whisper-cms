@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use testkit::http::Connection;
+use testkit::http::{Connection, Reply};
 
-use crate::measuring::{Ask, fifty_visitors, over};
+use crate::living::Done;
+use crate::measuring::{Asked, Clock, Visitor, fifty, fifty_visitors, over};
 use crate::searching::settings;
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site, assert_status};
@@ -87,74 +88,74 @@ fn total(page: &str) -> usize {
     total.parse().unwrap()
 }
 
-/// How long `ask` takes for `words`, and the status.
-fn searched(ask: &mut impl Ask, words: &str) -> (Duration, u16) {
-    let target = format!("/search/?q={words}");
-    let started = Instant::now();
-    let status = ask(&target).status;
-    (started.elapsed(), status)
+/// The answer to `visitor` for `words`, and what finds its time.
+fn searched<A: FnMut(&str) -> Reply>(visitor: &mut Visitor<A>, words: &str) -> (Reply, Asked) {
+    visitor.timed(&format!("/search/?q={words}"))
 }
 
 /// One visitor's searches, for one to three words that somebody may look for.
-fn visit(mut ask: impl Ask, visitor: usize) -> Vec<Duration> {
-    let mut state = 77 + u64::try_from(visitor).unwrap();
+fn visit(mut visitor: Visitor<impl FnMut(&str) -> Reply>, number: usize) -> Vec<Asked> {
+    let mut state = 77 + u64::try_from(number).unwrap();
     (0..40)
         .map(|at| {
             let words: Vec<String> = (0..=at % 3).map(|_| word(rank(&mut state))).collect();
-            let (elapsed, status) = searched(&mut ask, &words.join("+"));
-            assert_eq!(status, 200, "{words:?}");
-            elapsed
+            let (reply, asked) = searched(&mut visitor, &words.join("+"));
+            assert_eq!(reply.status, 200, "{words:?}");
+            asked
         })
         .collect()
 }
 
+/// SC-004.
 #[test]
-fn ten_thousand_posts_are_searched_within_the_bounds() {
+fn ten_thousand_posts_are_indexed_for_searches_within_the_bound() {
     let site = site();
     assert_status(&site.pull(&[]), 0);
-    // SC-004.
     let started = Instant::now();
     assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
     let built = started.elapsed();
     println!("the index is built in {built:?}");
     assert!(built < Duration::from_mins(1), "{built:?}");
+}
 
+#[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
+fn ten_thousand_posts_are_searched_within_the_bounds() {
+    let site = site();
     let server = Serving::start(&site, &[]);
     let address = server.address;
     let connect = |visitor| over(Connection::open(address).unwrap(), visitor);
-    let mut alone = visit(connect(200), 200);
+    let clock = Clock::start();
+    let mut alone = clock.times(visit(connect(200), 200));
     alone.sort();
     println!(
         "a search alone: {:?} and at most {:?}",
         alone[20], alone[39]
     );
     // SC-001.
-    let mut times: Vec<Duration> = thread::scope(|scope| {
-        let visitors: Vec<_> = (0..50)
-            .map(|visitor| scope.spawn(move || visit(connect(visitor), visitor)))
-            .collect();
-        let visitors = visitors.into_iter();
-        visitors.flat_map(|one| one.join().unwrap()).collect()
-    });
-    times.sort();
-    let slow = times[times.len() * 95 / 100];
-    println!("95 % of {} searches within {slow:?}", times.len());
+    let slow = fifty("searches", |visitor| visit(connect(visitor), visitor));
 
     // SC-002.
-    let mut ask = connect(100);
+    let clock = Clock::start();
+    let mut visitor = connect(100);
     // Nearly every post has the most common words.
-    let page = ask(&format!("/search/?q={}", costliest()[0])).text();
+    let page = visitor
+        .ask(&format!("/search/?q={}", costliest()[0]))
+        .text();
     assert!(total(&page) > POSTS * 9 / 10, "{page}");
-    let mut costly = Duration::ZERO;
+    let mut asked = Vec::new();
     for words in costliest() {
-        let took = (0..10).map(|_| searched(&mut ask, &words));
-        let took = took
-            .inspect(|(_, status)| assert_eq!(*status, 200))
-            .map(|(time, _)| time);
-        let most = took.max().unwrap();
-        println!("a costly search within {most:?}");
-        costly = costly.max(most);
+        for _ in 0..10 {
+            let (reply, one) = searched(&mut visitor, &words);
+            assert_eq!(reply.status, 200);
+            asked.push(one);
+        }
     }
+    let times = clock.times(asked);
+    for ten in times.chunks(10) {
+        println!("a costly search within {:?}", ten.iter().max().unwrap());
+    }
+    let costly = times.into_iter().max().unwrap();
 
     // SC-003.
     let (stopping, done, refused) = (
@@ -163,14 +164,15 @@ fn ten_thousand_posts_are_searched_within_the_bounds() {
         AtomicUsize::new(0),
     );
     let beside = thread::scope(|scope| {
+        let stop = Done(&stopping);
         for visitor in 0..10 {
             let (stopping, done, refused) = (&stopping, &done, &refused);
             scope.spawn(move || {
                 let mut at = 0;
                 while !stopping.load(Ordering::SeqCst) {
                     // Each search is from an address of its own, as the limit on requests would help.
-                    let mut ask = connect(1_000 + visitor * 100_000 + at);
-                    let (_, status) = searched(&mut ask, &costliest()[at % 5]);
+                    let mut one = connect(1_000 + visitor * 100_000 + at);
+                    let status = searched(&mut one, &costliest()[at % 5]).0.status;
                     let counted = if status == 503 { refused } else { done };
                     counted.fetch_add(1, Ordering::SeqCst);
                     at += 1;
@@ -181,7 +183,7 @@ fn ten_thousand_posts_are_searched_within_the_bounds() {
             thread::sleep(Duration::from_millis(1));
         }
         let beside = fifty_visitors(connect);
-        stopping.store(true, Ordering::SeqCst);
+        drop(stop);
         beside
     });
     println!(

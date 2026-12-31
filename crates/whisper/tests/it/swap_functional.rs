@@ -51,15 +51,15 @@ fn nobody_notices(connect: impl Fn(&Serving) -> Connection + Sync, settings: &st
                 scope.spawn(move || {
                     let mut seen = BTreeSet::new();
                     let (mut requests, mut last) = (0, 0);
-                    let mut ask = over(connect(server), visitor);
+                    let mut one = over(connect(server), visitor);
                     while !done.load(Ordering::SeqCst) {
                         if visitor % 2 == 0 {
                             thread::sleep(PAUSE);
-                            ask = over(connect(server), visitor);
+                            one = over(connect(server), visitor);
                         }
                         let is_post = requests % 2 == 1;
                         let target = if is_post { "/2026/01/02/one/" } else { "/" };
-                        let reply = ask(target);
+                        let reply = one.ask(target);
                         let text = reply.text();
                         let versions = versions(&text);
                         assert_eq!(reply.status, 200, "{target}: {text}");

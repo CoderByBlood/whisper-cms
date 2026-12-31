@@ -29,6 +29,7 @@ sidebar = [
 ";
 
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn fifty_visitors_are_shown_a_sidebar_in_fifty_milliseconds() {
     let site = site_with(&(site_toml(ONE) + WIDGETS), 10_000, 10);
     add_to(&site);

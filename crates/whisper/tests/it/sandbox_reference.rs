@@ -2,6 +2,7 @@
 //! specs/021-extension-sandbox-host SC-002 to SC-004 and SC-007. Unix only, as `measuring` is.
 #![cfg(unix)]
 
+use std::io::{BufRead as _, BufReader};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
@@ -23,6 +24,7 @@ use testkit::http::Connection;
 use testkit::packages::{Package, modules};
 
 use crate::extensions::acme;
+use crate::machine::Machine;
 use crate::many_extensions::{processors, random};
 use crate::measuring::{fifty_visitors, over, site_with};
 use crate::serving::Serving;
@@ -59,20 +61,16 @@ fn no_attacker_runs_longer_than_it_may() {
     }
 }
 
-/// SC-004: the attackers are beside the server and not in it, as nothing in it calls an extension for
-/// a visitor yet. They take from it what they would: processors and memory.
-#[test]
-fn visitors_are_answered_while_extensions_attack() {
-    let site = site_with(&site_toml(ONE), 10_000, 10);
-    let server = Serving::start(&site, &[]);
-    let address = server.address;
+/// Runs every attacker again and again until `stopping`, on a quarter of the processors; gives how many there were.
+#[expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+pub fn attack(stopping: &AtomicBool) -> u64 {
     let sandbox = WasmSandbox::default();
     let modules: Vec<_> = attackers()
         .iter()
         .map(|attacker| sandbox.prepare(&attacker.module()).unwrap())
         .collect();
-    let (stopping, attacks) = (AtomicBool::new(false), AtomicU64::new(0));
-    let slow = thread::scope(|scope| {
+    let attacks = AtomicU64::new(0);
+    thread::scope(|scope| {
         for _ in 0..processors().div_ceil(4) {
             scope.spawn(|| {
                 for module in modules.iter().cycle() {
@@ -89,11 +87,28 @@ fn visitors_are_answered_while_extensions_attack() {
                 }
             });
         }
-        let slow = fifty_visitors(|visitor| over(Connection::open(address).unwrap(), visitor));
-        stopping.store(true, Ordering::SeqCst);
-        slow
     });
-    println!("{} attacks meanwhile", attacks.into_inner());
+    attacks.into_inner()
+}
+
+/// SC-004: the attackers are beside the server and not in it, as nothing in it calls an extension for
+/// a visitor yet. They take from it what they would: processors and memory.
+#[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
+fn visitors_are_answered_while_extensions_attack() {
+    let site = site_with(&site_toml(ONE), 10_000, 10);
+    let server = Serving::start(&site, &[]);
+    let machine = Machine::reference().expect("the attackers are on the reference machine");
+    let mut attackers =
+        machine.start("run on_the_machine::extensions_attack_until_the_visitors_are_done");
+    let mut lines = BufReader::new(attackers.stdout.take().unwrap()).lines();
+    assert!(lines.any(|line| line.unwrap() == "ATTACKING"));
+    let slow = fifty_visitors(|visitor| over(Connection::open(server.address).unwrap(), visitor));
+    drop(attackers.stdin.take());
+    for line in lines.map_while(Result::ok) {
+        println!("{line}");
+    }
+    assert!(attackers.wait().unwrap().success());
     assert!(slow < Duration::from_millis(50), "{slow:?}");
 }
 

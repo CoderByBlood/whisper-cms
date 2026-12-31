@@ -9,11 +9,11 @@ use std::time::Duration;
 
 use rustls::ClientConfig;
 use testkit::certificates::TestAuthority;
-use testkit::http::Connection;
+use testkit::http::{Connection, Reply};
 use testkit::http2::{Frames, Http2, Windows, frame, head, kind};
 
 use crate::living::Done;
-use crate::measuring::{Ask, address, memory, over, site_with};
+use crate::measuring::{BROWSER, Visitor, address, memory, over, site_with};
 use crate::serve_https::BASE;
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site, site_toml};
@@ -50,14 +50,14 @@ impl Encrypted {
     }
 
     /// How `visitor` asks with HTTP/1.1.
-    pub fn http1(&self, visitor: usize) -> impl Ask + use<> {
+    pub fn http1(&self, visitor: usize) -> Visitor<impl FnMut(&str) -> Reply + use<>> {
         let client = self.client("http/1.1");
         let connection = Connection::encrypted(self.server.address, HOST, &client).unwrap();
         over(connection, visitor)
     }
 
     /// How `visitor` asks with HTTP/2.
-    pub fn http2(&self, visitor: usize) -> impl Ask + use<> {
+    pub fn http2(&self, visitor: usize) -> Visitor<impl FnMut(&str) -> Reply + use<>> {
         let browser = Http2::open(
             self.server.address,
             HOST,
@@ -65,12 +65,20 @@ impl Encrypted {
             Windows::BROWSER,
         )
         .unwrap();
-        move |target: &str| {
+        let mut asked = 0;
+        Visitor::new(browser.local().port(), move |target: &str| {
+            asked += 1;
+            // Not the same twice: this protocol sends in a few bytes what it sent before, and such a request would not
+            // be known by its length.
+            let browser_says = format!("{BROWSER} {asked}");
             let from = address(visitor).to_string();
             let address = format!("https://{HOST}{target}");
-            let headers = [("x-forwarded-for", from.as_str())];
+            let headers = [
+                ("x-forwarded-for", from.as_str()),
+                ("user-agent", browser_says.as_str()),
+            ];
             browser.ask("GET", &address, &headers).unwrap()
-        }
+        })
     }
 
     /// The server's memory in kilobytes.

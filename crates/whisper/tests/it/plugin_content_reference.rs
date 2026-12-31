@@ -45,6 +45,7 @@ fn never_rested(server: &Serving) {
 
 /// SC-011. The first server indexes the content, as without a plugin; the second starts as every one does.
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn a_filter_that_reads_ten_thousand_items_is_done_within_a_minute() {
     let grants = "\"log\", \"observe-requests\", \"propose-responses\", \"read-content\", \"read-settings\", \
                   \"guide-crawlers\"";
@@ -76,6 +77,7 @@ fn a_filter_that_reads_ten_thousand_items_is_done_within_a_minute() {
 }
 
 #[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
 fn fifty_visitors_get_pages_that_a_plugin_describes_in_fifty_milliseconds() {
     let grants = format!("{NEEDS}, \"read-content\"");
     let site = with_plugin(ID, &built("rust", "content"), &grants);
@@ -88,10 +90,8 @@ fn fifty_visitors_get_pages_that_a_plugin_describes_in_fifty_milliseconds() {
     }
     let without = AtomicUsize::new(0);
     let slow = fifty_visitors(|visitor| {
-        let mut ask = over(Connection::open(server.address).unwrap(), visitor);
         let without = &without;
-        move |target: &str| {
-            let reply = ask(target);
+        over(Connection::open(server.address).unwrap(), visitor).looking(move |target, reply| {
             // Every page of a post has all that the plugin says of it, however busy the computer is.
             if target.contains("/p") && target.starts_with("/2026") {
                 let page = reply.text();
@@ -100,8 +100,7 @@ fn fifty_visitors_get_pages_that_a_plugin_describes_in_fifty_milliseconds() {
                 let complete = told("resolved") && told("answering");
                 without.fetch_add(usize::from(!complete), Ordering::Relaxed);
             }
-            reply
-        }
+        })
     });
     let without = without.into_inner();
     println!("{without} pages came without what the plugin says");

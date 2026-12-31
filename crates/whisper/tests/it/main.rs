@@ -34,6 +34,9 @@ mod forever;
 mod full_site;
 #[path = "support/large_theme.rs"]
 mod large_theme;
+#[cfg(unix)]
+#[path = "support/machine.rs"]
+mod machine;
 #[path = "support/many_extensions.rs"]
 mod many_extensions;
 #[path = "support/measuring.rs"]
@@ -270,6 +273,7 @@ mod menus_reference;
 #[cfg(debug_assertions)]
 #[path = "support/moment.rs"]
 mod moment;
+mod on_the_machine;
 #[cfg(debug_assertions)]
 mod pattern_pages;
 mod plugin_content;
