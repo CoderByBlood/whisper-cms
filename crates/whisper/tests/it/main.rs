@@ -11,6 +11,11 @@
         reason = "helpers of the tests that are left out"
     )
 )]
+// Elsewhere than on Unix, the tests that need its tools are left out.
+#![cfg_attr(
+    all(debug_assertions, not(unix)),
+    expect(dead_code, reason = "helpers of the tests that are left out")
+)]
 
 // Shared by the test modules below.
 #[path = "support/broken.rs"]

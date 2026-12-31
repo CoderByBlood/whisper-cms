@@ -140,21 +140,28 @@ impl<A: FnMut(&str) -> Reply> Visitor<A> {
 /// Finds how long answers took. With a reference machine, that is where they leave it: from the last packet of a
 /// request to the first of its answer, without the way to the visitors, however long that is. Without one, it is how
 /// long they waited.
-pub struct Clock(#[cfg(unix)] Option<Capture>);
+pub struct Clock {
+    #[cfg(unix)]
+    capture: Option<Capture>,
+}
 
 impl Clock {
     /// Begins to look. The connections whose requests are timed are opened after that.
     pub fn start() -> Self {
-        #[cfg(unix)]
-        return Self(Capture::start());
-        #[cfg(not(unix))]
-        Self()
+        Self {
+            #[cfg(unix)]
+            capture: Capture::start(),
+        }
     }
 
     /// How long each of `asked` took.
     pub fn times(self, asked: Vec<Asked>) -> Vec<Duration> {
+        let Self {
+            #[cfg(unix)]
+            capture,
+        } = self;
         #[cfg(unix)]
-        if let Some(capture) = self.0 {
+        if let Some(capture) = capture {
             let mut all = BTreeMap::<_, Vec<_>>::new();
             for one in capture.answered() {
                 all.entry((one.port, one.before)).or_default().push(one);
