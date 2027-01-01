@@ -61,8 +61,7 @@ fn nobody_waits_longer_than_three_seconds_for_services() {
         let callers = [0, 1, 0, 1].map(|at| {
             scope.spawn(move || {
                 let mut connection = Connection::open(address).expect("no connection");
-                let port = connection.local().expect("no port").port();
-                let mut caller = Visitor::new(port, |id: &str| {
+                let mut caller = Visitor::new(connection.beginning(), |id: &str| {
                     let head = format!(
                         "POST /_whisper/plugins/{id}/hook HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n"
                     );

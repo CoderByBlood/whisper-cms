@@ -66,7 +66,7 @@ impl Encrypted {
         )
         .unwrap();
         let mut asked = 0;
-        Visitor::new(browser.local().port(), move |target: &str| {
+        Visitor::new(browser.beginning(), move |target: &str| {
             asked += 1;
             // Not the same twice: this protocol sends in a few bytes what it sent before, and such a request would not
             // be known by its length.

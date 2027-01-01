@@ -3,11 +3,11 @@
 
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use rustls::pki_types::ServerName;
-use rustls::{ClientConfig, ClientConnection, StreamOwned};
+use rustls::{ClientConfig, ClientConnection, KeyLog, StreamOwned};
 use tokio::net::TcpSocket;
 
 /// How long to wait for a server before a test fails.
@@ -73,9 +73,42 @@ impl Write for Wire {
     }
 }
 
+/// What a client says first over a connection, by which others on the way recognise it: its address may be changed
+/// between the two ends, and this is not. Over TLS it is the random number of the client, which is not encrypted, and
+/// otherwise what it sends first.
+#[derive(Clone, Debug, Default)]
+pub struct Beginning(Arc<OnceLock<Vec<u8>>>);
+
+impl Beginning {
+    /// Its bytes, none before the client has said anything.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        self.0.get().map_or(&[], Vec::as_slice)
+    }
+
+    /// Keeps `bytes`, if they are the first.
+    fn says(&self, bytes: &[u8]) {
+        self.0.get_or_init(|| bytes.to_vec());
+    }
+
+    /// `config` for the one connection whose beginning this is.
+    pub(crate) fn of(&self, config: &ClientConfig) -> Arc<ClientConfig> {
+        let mut config = config.clone();
+        config.key_log = Arc::new(self.clone());
+        Arc::new(config)
+    }
+}
+
+/// The number is told with each secret, of which none is kept.
+impl KeyLog for Beginning {
+    fn log(&self, _: &str, random: &[u8], _: &[u8]) {
+        self.says(random);
+    }
+}
+
 /// One open connection.
 #[derive(Debug)]
-pub struct Connection(BufReader<Wire>);
+pub struct Connection(BufReader<Wire>, Beginning);
 
 impl Connection {
     /// Connects to a server over TLS, as `config` says, and asks for `name`.
@@ -88,10 +121,11 @@ impl Connection {
         name: &str,
         config: &Arc<ClientConfig>,
     ) -> io::Result<Self> {
+        let beginning = Beginning::default();
         ServerName::try_from(name.to_owned())
             .map_err(io::Error::other)
             .and_then(|name| {
-                ClientConnection::new(Arc::clone(config), name).map_err(io::Error::other)
+                ClientConnection::new(beginning.of(config), name).map_err(io::Error::other)
             })
             .and_then(|mut session| {
                 TcpStream::connect(address).and_then(|mut stream| {
@@ -101,7 +135,7 @@ impl Connection {
                     }
                     shaken.map(|()| {
                         let stream = Box::new(StreamOwned::new(session, stream));
-                        Self(BufReader::new(Wire::Encrypted(stream)))
+                        Self(BufReader::new(Wire::Encrypted(stream)), beginning)
                     })
                 })
             })
@@ -116,16 +150,10 @@ impl Connection {
         }
     }
 
-    /// Its own end, as the server sees it when nothing between them changes it.
-    ///
-    /// # Errors
-    ///
-    /// The system's error.
-    pub fn local(&self) -> io::Result<SocketAddr> {
-        match self.0.get_ref() {
-            Wire::Plain(stream) => stream.local_addr(),
-            Wire::Encrypted(stream) => stream.sock.local_addr(),
-        }
+    /// What it says first, also once it has.
+    #[must_use]
+    pub fn beginning(&self) -> Beginning {
+        self.1.clone()
     }
 
     /// Sends `bytes` as they are.
@@ -134,6 +162,7 @@ impl Connection {
     ///
     /// The system's error.
     pub fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.1.says(bytes);
         let wire = self.0.get_mut();
         wire.write_all(bytes).and_then(|()| wire.flush())
     }
@@ -157,7 +186,7 @@ impl Connection {
         TcpStream::connect(address).and_then(|stream| {
             stream
                 .set_read_timeout(Some(PATIENCE))
-                .map(|()| Self(BufReader::new(Wire::Plain(stream))))
+                .map(|()| Self(BufReader::new(Wire::Plain(stream)), Beginning::default()))
         })
     }
 

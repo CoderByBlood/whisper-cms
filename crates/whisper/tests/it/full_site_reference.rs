@@ -3,7 +3,7 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use rustls::ClientConfig;
 use testkit::certificates::trusting;
-use testkit::http::Connection;
+use testkit::http::{Beginning, Connection};
 
 use crate::full_site::{HOST, POSTS};
 use crate::machine::{Capture, Machine};
@@ -112,8 +112,8 @@ fn all_take_part(at: SocketAddr, client: &Arc<ClientConfig>) {
     assert!(feed.contains(">10 comments<"), "{feed}");
 }
 
-/// What one visitor asked for over the connection from a port, in order.
-type Sent = (u16, Vec<&'static str>);
+/// What one visitor asked for over the connection with a beginning, in order.
+type Sent = (Beginning, Vec<&'static str>);
 
 /// Asks from `begin` on, at moments that do not depend on how soon answers come.
 fn visit(at: SocketAddr, client: &Arc<ClientConfig>, visitor: u32, begin: Instant) -> Sent {
@@ -122,7 +122,6 @@ fn visit(at: SocketAddr, client: &Arc<ClientConfig>, visitor: u32, begin: Instan
     let open = begin.checked_sub(opening).unwrap() + opening / CONNECTIONS * visitor;
     thread::sleep(open.saturating_duration_since(Instant::now()));
     let mut connection = Connection::encrypted(at, HOST, client).unwrap();
-    let port = connection.local().unwrap().port();
     let (mut state, mut sent) = (1 + u64::from(visitor) * 7919, Vec::new());
     for round in 0..RATE * SECONDS / CONNECTIONS {
         rank(&mut state);
@@ -142,7 +141,7 @@ fn visit(at: SocketAddr, client: &Arc<ClientConfig>, visitor: u32, begin: Instan
         sent.push(kind.unwrap());
         assert_eq!(connection.answer().unwrap().status, status, "{target}");
     }
-    (port, sent)
+    (connection.beginning(), sent)
 }
 
 #[test]
@@ -171,7 +170,7 @@ fn a_complete_site_answers_six_hundred_requests_a_second() {
             .collect();
         thread::sleep(begin.saturating_duration_since(Instant::now()));
         let used = machine.start(&format!("use {}", SECONDS - 1));
-        let sent: HashMap<_, _> = visitors
+        let sent: Vec<_> = visitors
             .into_iter()
             .map(|one| one.join().unwrap())
             .collect();
@@ -185,7 +184,9 @@ fn a_complete_site_answers_six_hundred_requests_a_second() {
 
     let mut kinds = BTreeMap::<&str, Vec<Duration>>::new();
     for one in &answered {
-        let kind = sent.get(&one.port).and_then(|sent| sent.get(one.before));
+        let mut all = sent.iter();
+        let sent = all.find(|(beginning, _)| beginning.bytes().starts_with(&one.beginning));
+        let kind = sent.and_then(|(_, sent)| sent.get(one.before));
         kinds.entry(kind.unwrap()).or_default().push(one.time);
     }
     print!("{used}");
