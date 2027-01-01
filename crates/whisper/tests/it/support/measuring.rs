@@ -11,15 +11,18 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use testkit::http::{Connection, Reply};
+use testkit::http::{Beginning, Connection, Reply};
 
 #[cfg(unix)]
 use crate::machine::Capture;
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site, site_toml};
+#[cfg(unix)]
+use crate::wire::Answered;
 
 /// A file larger than what the system keeps for a visitor.
 pub const PICTURE: usize = 300_000;
@@ -73,17 +76,17 @@ pub fn site_of(toml: &str, posts: usize, commits: usize, body: impl Fn(usize) ->
 /// One visitor, who asks over one connection and has each answer before asking for more.
 pub struct Visitor<A> {
     ask: A,
-    /// The visitor's end of the connection, and about when it was opened.
-    port: u16,
-    opened: Duration,
+    /// The number of the connection among those of this test, and what is said first over it.
+    connection: usize,
+    beginning: Beginning,
     asked: usize,
 }
 
 /// A request that was answered, by which its time is found.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Asked {
-    port: u16,
-    opened: Duration,
+    connection: usize,
+    beginning: Beginning,
     /// How many the connection had before.
     before: usize,
     /// How long its visitor waited.
@@ -91,12 +94,13 @@ pub struct Asked {
 }
 
 impl<A: FnMut(&str) -> Reply> Visitor<A> {
-    /// The visitor who asks as `ask` does, over the connection from `port`.
-    pub fn new(port: u16, ask: A) -> Self {
+    /// The visitor who asks as `ask` does, over the connection with `beginning`.
+    pub fn new(beginning: Beginning, ask: A) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
         Self {
             ask,
-            port,
-            opened: SystemTime::now().duration_since(UNIX_EPOCH).unwrap(),
+            connection: NEXT.fetch_add(1, Ordering::Relaxed),
+            beginning,
             asked: 0,
         }
     }
@@ -108,8 +112,8 @@ impl<A: FnMut(&str) -> Reply> Visitor<A> {
         let began = Instant::now();
         let reply = (self.ask)(target);
         let asked = Asked {
-            port: self.port,
-            opened: self.opened,
+            connection: self.connection,
+            beginning: self.beginning.clone(),
             before,
             waited: began.elapsed(),
         };
@@ -130,8 +134,8 @@ impl<A: FnMut(&str) -> Reply> Visitor<A> {
                 look(target, &reply);
                 reply
             },
-            port: self.port,
-            opened: self.opened,
+            connection: self.connection,
+            beginning: self.beginning,
             asked: self.asked,
         }
     }
@@ -162,30 +166,58 @@ impl Clock {
         } = self;
         #[cfg(unix)]
         if let Some(capture) = capture {
-            let mut all = BTreeMap::<_, Vec<_>>::new();
-            for one in capture.answered() {
-                all.entry((one.port, one.before)).or_default().push(one);
-            }
-            let of = |one: &Asked| {
-                // Another visitor may have had the same port before or after.
-                let same = all.get(&(one.port, one.before)).into_iter().flatten();
-                let near = same.min_by_key(|seen| seen.opened.abs_diff(one.opened));
-                let of_port = || {
-                    all.iter()
-                        .filter(|((port, _), _)| *port == one.port)
-                        .collect::<Vec<_>>()
-                };
-                assert!(
-                    near.is_some(),
-                    "the machine did not see {one:?}, but {:?}",
-                    of_port()
-                );
-                near.unwrap().time
-            };
-            return asked.iter().map(of).collect();
+            return matched(&capture.answered(), &asked);
         }
         asked.into_iter().map(|one| one.waited).collect()
     }
+}
+
+/// The time of each of `asked` among those that were `answered`. Their connections are known by what was said first over
+/// them. Several may have begun alike, such as with the same page. Then it does not matter which is which if all of them
+/// are timed, for the same requests: their times are the same ones, in another order.
+#[cfg(unix)]
+pub fn matched(answered: &[Answered], asked: &[Asked]) -> Vec<Duration> {
+    let mut seen = BTreeMap::<&[u8], BTreeMap<usize, BTreeMap<usize, Duration>>>::new();
+    for one in answered {
+        let alike = seen.entry(&one.beginning).or_default();
+        let times = alike.entry(one.connection).or_default();
+        times.insert(one.before, one.time);
+    }
+    let mut timed = BTreeMap::<usize, (&[u8], Vec<usize>)>::new();
+    for one in asked {
+        let of = timed.entry(one.connection);
+        let (_, requests) = of.or_insert_with(|| (one.beginning.bytes(), Vec::new()));
+        requests.push(one.before);
+    }
+    let mut found = BTreeMap::new();
+    for (beginning, connections) in &seen {
+        let alike: Vec<_> = timed
+            .iter()
+            .filter(|(_, (said, _))| !beginning.is_empty() && said.starts_with(beginning))
+            .collect();
+        let Some((_, (_, requests))) = alike.first() else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(beginning);
+        assert_eq!(
+            alike.len(),
+            connections.len(),
+            "connections that are timed, and that the machine saw, which begin with {text:?}"
+        );
+        assert!(
+            alike.iter().all(|(_, (_, others))| others == requests),
+            "connections that begin with {text:?} are timed for different requests"
+        );
+        let numbers = alike.into_iter().map(|(number, _)| *number);
+        found.extend(numbers.zip(connections.values()));
+    }
+    let of = |one: &Asked| {
+        let all = found.get(&one.connection);
+        let time = all.and_then(|all| all.get(&one.before));
+        assert!(time.is_some(), "the machine did not see {one:?}");
+        *time.unwrap()
+    };
+    asked.iter().map(of).collect()
 }
 
 /// The address of `visitor`, as a proxy gives it.
@@ -205,7 +237,7 @@ pub fn over(
     visitor: usize,
 ) -> Visitor<impl FnMut(&str) -> Reply + use<>> {
     let from = address(visitor);
-    Visitor::new(connection.local().unwrap().port(), move |target: &str| {
+    Visitor::new(connection.beginning(), move |target: &str| {
         let request = format!(
             "GET {target} HTTP/1.1\r\nHost: example.com\r\nX-Forwarded-For: {from}\r\n\
              User-Agent: {BROWSER}\r\n\r\n"

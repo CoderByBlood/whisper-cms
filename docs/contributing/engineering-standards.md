@@ -159,6 +159,7 @@ stay out of extensions' reach (feature 06, FR-016).
   - One whose site has visitors keeps them on the computer that runs it, never on the machine itself, and is
     marked `#[ignore]` with that reason. It uses `Machine`, `Visitor`, and `Clock` of the test support of
     `whisper`. A time is from the last packet of a request to the first of its answer, at the machine's own connection.
+    The machine knows a connection by what its visitor says first, as the network may change the port that it comes from.
   - Every other one runs on the machine itself.
 - **Benchmarks** (AD-063) guard the hot paths: building the index, bringing it to a new commit (`ingestion/update`), finding what an address names,
   rendering, policy decisions, and checking an extension's package. They are the test target `benchmarks` of `whisper`

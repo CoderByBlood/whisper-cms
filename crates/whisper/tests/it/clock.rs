@@ -1,10 +1,15 @@
 //! What the clock of the reference tests makes of the packets that the machine saw (`support/wire.rs`): however they come,
 //! each request is counted once, and its time is from its last packet to the first of its answer.
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use std::net::TcpListener;
 use std::time::Duration;
 
-use crate::wire::answers;
+use testkit::http::{Connection, Reply};
+
+use crate::measuring::{Asked, Visitor, matched};
+use crate::wire::{Answered, answers};
 
 const SERVER: u16 = 8443;
 const VISITOR: u16 = 50_000;
@@ -68,9 +73,7 @@ impl Capture {
     /// The number of each request that was answered, and the milliseconds that it took.
     fn times(&self) -> Vec<(usize, u128)> {
         let all = answers(&self.file, SERVER).into_iter();
-        all.inspect(|one| assert_eq!(one.port, VISITOR))
-            .map(|one| (one.before, one.time.as_millis()))
-            .collect()
+        all.map(|one| (one.before, one.time.as_millis())).collect()
     }
 }
 
@@ -169,10 +172,113 @@ fn a_port_that_is_used_again_is_another_connection_and_one_opened_earlier_is_not
         .visitor(70_001, b'G', 300)
         .server(80_001, 300);
     assert_eq!(seen.times(), [(0, 1), (0, 1)]);
-    let opened: Vec<_> = answers(&seen.file, SERVER)
-        .into_iter()
-        .map(|one| one.opened)
-        .collect();
-    let at = |milliseconds: u64| Duration::from_millis(1_000 + milliseconds);
-    assert_eq!(opened, [at(3), at(6)]);
+    let connections = answers(&seen.file, SERVER).into_iter();
+    let connections: Vec<_> = connections.map(|one| one.connection).collect();
+    assert_eq!(connections, [0, 1]);
+}
+
+/// The capture has 90 bytes of each packet, of which 54 are its head here.
+#[test]
+fn a_connection_is_known_by_what_its_visitor_says_first() {
+    let beginnings = |seen: &Capture| -> Vec<Vec<u8>> {
+        let all = answers(&seen.file, SERVER).into_iter();
+        all.map(|one| one.beginning).collect()
+    };
+    let first = |letter: u8, length: usize| {
+        let mut first = vec![0; length];
+        first[0] = letter;
+        first
+    };
+    let plain = |length: u16| {
+        let begun = Capture::new().opens(0).visitor(1, b'G', length);
+        let next = begun
+            .server(1, 300)
+            .visitor(1 + u32::from(length), b'P', 300);
+        next.server(301, 300)
+    };
+    assert_eq!(beginnings(&plain(300)), [first(b'G', 36), first(b'G', 36)]);
+    // What fills a short packet up was not said.
+    assert_eq!(beginnings(&plain(3)), [first(b'G', 3), first(b'G', 3)]);
+    // Without what each record of TLS begins with.
+    let encrypted = open().visitor(501, SAID, 300).server(3_001, 1_400);
+    assert_eq!(beginnings(&encrypted), [vec![0; 25]]);
+}
+
+/// The requests of one visitor each, who begins with one of `beginnings`, for as many things as that says.
+fn asked(beginnings: &[(&str, usize)]) -> Vec<Asked> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let all = beginnings.iter().flat_map(|(beginning, count)| {
+        let mut connection = Connection::open(address).unwrap();
+        connection.send(beginning).unwrap();
+        let mut visitor = Visitor::new(connection.beginning(), |_: &str| Reply {
+            status: 200,
+            headers: Vec::new(),
+            body: Vec::new(),
+        });
+        let asked = (0..*count).map(|_| visitor.timed("/").1);
+        asked.collect::<Vec<_>>()
+    });
+    all.collect()
+}
+
+/// What the machine saw of a connection that began with `beginning`, whose requests took `times`.
+fn saw(connection: usize, beginning: &str, times: &[u64]) -> Vec<Answered> {
+    let all = times.iter().enumerate();
+    all.map(|(before, time)| Answered {
+        connection,
+        beginning: beginning.into(),
+        before,
+        time: Duration::from_millis(*time),
+    })
+    .collect()
+}
+
+fn milliseconds(times: &[Duration]) -> Vec<u128> {
+    times.iter().map(Duration::as_millis).collect()
+}
+
+#[test]
+fn each_visitor_gets_the_times_of_their_own_connection() {
+    // Somebody else was there too, who is not timed.
+    let seen = [
+        saw(0, "GET /two", &[3, 4]),
+        saw(1, "GET /oth", &[9]),
+        saw(2, "GET /one", &[1, 2]),
+    ];
+    let asked = asked(&[("GET /one HTTP", 2), ("GET /two HTTP", 2)]);
+    let times = matched(&seen.concat(), &asked);
+    assert_eq!(milliseconds(&times), [1, 2, 3, 4]);
+    // Only some of the requests over a connection may be timed.
+    let times = matched(&seen.concat(), &asked[1..2]);
+    assert_eq!(milliseconds(&times), [2]);
+}
+
+#[test]
+fn visitors_who_begin_alike_get_all_their_times_once() {
+    let seen = [saw(0, "GET /one", &[1, 2]), saw(1, "GET /one", &[3, 4])].concat();
+    let asked = asked(&[("GET /one 1", 2), ("GET /one 2", 2)]);
+    let mut times = milliseconds(&matched(&seen, &asked));
+    times.sort_unstable();
+    assert_eq!(times, [1, 2, 3, 4]);
+}
+
+#[test]
+#[should_panic(expected = "connections that are timed, and that the machine saw")]
+fn a_connection_that_begins_like_a_timed_one_and_is_not_timed_is_an_error() {
+    let seen = [saw(0, "GET /one", &[1]), saw(1, "GET /one", &[2])].concat();
+    matched(&seen, &asked(&[("GET /one", 1)]));
+}
+
+#[test]
+#[should_panic(expected = "are timed for different requests")]
+fn connections_that_begin_alike_and_are_timed_differently_are_an_error() {
+    let seen = [saw(0, "GET /one", &[1]), saw(1, "GET /one", &[2, 3])].concat();
+    matched(&seen, &asked(&[("GET /one", 1), ("GET /one", 2)]));
+}
+
+#[test]
+#[should_panic(expected = "the machine did not see")]
+fn a_request_that_the_machine_did_not_see_is_an_error() {
+    matched(&saw(0, "GET /one", &[1]), &asked(&[("GET /two", 1)]));
 }

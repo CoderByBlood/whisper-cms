@@ -15,14 +15,14 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
-use crate::http::{Connection, PATIENCE, Reply};
+use crate::http::{Beginning, Connection, PATIENCE, Reply};
 
 /// A connection of HTTP/2, over TLS.
 #[derive(Debug)]
 pub struct Http2 {
     runtime: Runtime,
     sender: SendRequest<Bytes>,
-    local: SocketAddr,
+    beginning: Beginning,
 }
 
 /// How many bytes a client takes before the server must wait to hear that it read some.
@@ -71,7 +71,8 @@ impl Http2 {
             .worker_threads(1)
             .enable_all()
             .build();
-        let connector = TlsConnector::from(Arc::clone(config));
+        let beginning = Beginning::default();
+        let connector = TlsConnector::from(beginning.of(config));
         name.and_then(|name| runtime.map(|runtime| (name, runtime)))
             .and_then(|(name, runtime)| {
                 let sender = runtime.block_on(async {
@@ -79,7 +80,6 @@ impl Http2 {
                     // As browsers do: otherwise a request may wait for the server to confirm what was
                     // sent before it, 40 milliseconds on Linux.
                     let _ = stream.set_nodelay(true);
-                    let local = stream.local_addr();
                     let stream = connector.connect(name, stream).await?;
                     let agreed = Client::new()
                         .initial_window_size(windows.answer)
@@ -87,23 +87,23 @@ impl Http2 {
                         .handshake(stream)
                         .await
                         .map_err(io::Error::other);
-                    agreed.and_then(|(sender, connection)| {
+                    agreed.map(|(sender, connection)| {
                         tokio::spawn(connection);
-                        local.map(|local| (sender, local))
+                        sender
                     })
                 });
-                sender.map(|(sender, local)| Self {
+                sender.map(|sender| Self {
                     runtime,
                     sender,
-                    local,
+                    beginning,
                 })
             })
     }
 
-    /// Its own end, as the server sees it when nothing between them changes it.
+    /// What it said first.
     #[must_use]
-    pub const fn local(&self) -> SocketAddr {
-        self.local
+    pub fn beginning(&self) -> Beginning {
+        self.beginning.clone()
     }
 
     /// Sends a request of `method` for the whole address `address`, with `headers`, and with a `body`

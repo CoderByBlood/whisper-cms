@@ -56,8 +56,7 @@ fn fifty_callers_with_messages_of_ten_kilobytes_wait_less_than_fifty_millisecond
     let (address, message) = (server.address, vec![b'a'; 10_000]);
     let slowest = fifty("answers to callers", |number| {
         let mut connection = Connection::open(address).unwrap();
-        let port = connection.local().unwrap().port();
-        let mut caller = Visitor::new(port, |id: &str| {
+        let mut caller = Visitor::new(connection.beginning(), |id: &str| {
             send(&mut connection, id, 1 + number, &message)
         });
         let asked = (0..100).map(|_| {

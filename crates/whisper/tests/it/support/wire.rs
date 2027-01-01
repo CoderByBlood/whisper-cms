@@ -19,13 +19,17 @@ const LEAST_REQUEST: usize = 200;
 /// The same for answers: a server also says how it uses a connection.
 const LEAST_ANSWER: usize = 100;
 
+/// Where the random number of a visitor begins in the record that opens a connection over TLS.
+const RANDOM: usize = 11;
+
 /// A request that was answered.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Answered {
-    /// The port of the visitor's connection.
-    pub port: u16,
-    /// When the connection was opened, since 1970.
-    pub opened: Duration,
+    /// The number of its connection, among those that were opened.
+    pub connection: usize,
+    /// What its visitor said first over that connection, as much of it as the capture kept: over TLS the random number,
+    /// and otherwise the request. The visitor's address and port may have been changed on the way.
+    pub beginning: Vec<u8>,
     /// How many requests came over that connection before it.
     pub before: usize,
     /// From the last packet of the request to the first of the answer.
@@ -35,7 +39,8 @@ pub struct Answered {
 /// What is known of one connection.
 #[derive(Default)]
 struct Seen {
-    opened: Duration,
+    connection: usize,
+    beginning: Vec<u8>,
     /// The number of TCP that it began with.
     first: u32,
     /// Whether it is encrypted, once the visitor has said something.
@@ -85,6 +90,7 @@ fn part<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
 pub fn answers(capture: &[u8], port: u16) -> Vec<Answered> {
     assert_eq!(u32::from_le_bytes(part(capture, 0)), NANOSECONDS);
     let (mut connections, mut answers) = (BTreeMap::<u16, Seen>::new(), Vec::new());
+    let mut opened = 0;
     let mut rest = capture.get(24..).unwrap();
     while !rest.is_empty() {
         let [seconds, nanoseconds, kept, length] =
@@ -110,11 +116,12 @@ pub fn answers(capture: &[u8], port: u16) -> Vec<Answered> {
             }
             // A new connection, maybe from a port that an earlier one had.
             let seen = Seen {
-                opened: now,
+                connection: opened,
                 first: number,
                 until: number.wrapping_add(1),
                 ..Seen::default()
             };
+            opened += 1;
             connections.insert(from, seen);
         } else if to == port && length > 0 {
             // One that was opened before anybody looked is not known.
@@ -124,7 +131,11 @@ pub fn answers(capture: &[u8], port: u16) -> Vec<Answered> {
             let first = packet.get(said).copied();
             // What was sent later may arrive before it.
             if number == seen.first.wrapping_add(1) {
-                seen.encrypted = Some(first == Some(HELLO));
+                let encrypted = first == Some(HELLO);
+                seen.encrypted = Some(encrypted);
+                let kept = packet.len().min(said + length);
+                let begin = said + if encrypted { RANDOM } else { 0 };
+                seen.beginning = packet.get(begin..kept).unwrap_or_default().to_vec();
             }
             let asks = match seen.encrypted {
                 Some(true) => length >= LEAST_REQUEST && first == Some(SAID),
@@ -152,8 +163,8 @@ pub fn answers(capture: &[u8], port: u16) -> Vec<Answered> {
                 continue;
             }
             answers.extend(seen.asked.take().map(|asked| Answered {
-                port: to,
-                opened: seen.opened,
+                connection: seen.connection,
+                beginning: seen.beginning.clone(),
                 before: seen.requests - 1,
                 time: now.checked_sub(asked).unwrap(),
             }));

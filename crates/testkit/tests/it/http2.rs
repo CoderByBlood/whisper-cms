@@ -3,10 +3,10 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use std::io::{Read as _, Write as _};
-use std::net::{SocketAddr, TcpListener};
+use std::io::{self, Read as _, Write as _};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use rustls::crypto::aws_lc_rs::default_provider;
@@ -69,21 +69,50 @@ fn a_server_that_cannot_be_reached_or_does_not_encrypt_is_an_error() {
     // What was agreed on is known of encrypted connections only.
     let encrypted = Connection::encrypted(address, HOST, &client).unwrap();
     assert!(encrypted.session().is_some());
-    assert!(encrypted.local().unwrap().ip().is_loopback());
     let plain = Connection::open(address).unwrap();
     assert!(plain.session().is_none());
-    assert!(plain.local().unwrap().ip().is_loopback());
     plain.reset().unwrap();
 }
 
+/// Where somebody passes one connection on to `server`, who gives the first thing that the client said.
+fn between(server: SocketAddr) -> (SocketAddr, JoinHandle<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let passing = thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        let mut server = TcpStream::connect(server).unwrap();
+        let mut first = vec![0; 4_096];
+        let length = client.read(&mut first).unwrap();
+        first.truncate(length);
+        server.write_all(&first).unwrap();
+        let (mut asks, mut answers) = (client.try_clone().unwrap(), server.try_clone().unwrap());
+        thread::spawn(move || io::copy(&mut asks, &mut answers));
+        thread::spawn(move || io::copy(&mut server, &mut client));
+        first
+    });
+    (address, passing)
+}
+
+/// In the record that opens a connection over TLS, the random number follows 11 bytes that say what it is.
 #[test]
-fn each_connection_knows_its_own_end() {
+fn a_connection_is_known_by_what_its_client_says_first() {
     let (address, client) = saying(frame(kind::SETTINGS, 0, 0, &[]));
-    let open = || Http2::open(address, HOST, &client, Windows::DEFAULT).unwrap();
-    let (first, second) = (open(), open());
-    assert!(first.local().ip().is_loopback());
-    assert_ne!(first.local(), address);
-    assert_ne!(first.local(), second.local());
+    let (way, first) = between(address);
+    let browser = Http2::open(way, HOST, &client, Windows::DEFAULT).unwrap();
+    assert_eq!(browser.beginning().bytes(), &first.join().unwrap()[11..43]);
+
+    let (way, first) = between(address);
+    let encrypted = Connection::encrypted(way, HOST, &client).unwrap();
+    let beginning = encrypted.beginning();
+    assert_eq!(beginning.bytes(), &first.join().unwrap()[11..43]);
+    assert_ne!(beginning.bytes(), browser.beginning().bytes());
+
+    let mut plain = Connection::open(address).unwrap();
+    let beginning = plain.beginning();
+    assert_eq!(beginning.bytes(), b"");
+    plain.send("one").unwrap();
+    plain.send("two").unwrap();
+    assert_eq!(beginning.bytes(), b"one");
 }
 
 #[test]
