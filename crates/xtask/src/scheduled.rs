@@ -1,4 +1,4 @@
-//! The scheduled jobs on `main` and their tracking issues (research R7, data-model.md "Tracking
+//! The scheduled jobs on `main`, and what is reported after each merge, and their tracking issues (research R7, data-model.md "Tracking
 //! issue").
 
 use std::num::NonZeroU16;
@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use crate::check;
 use crate::mutants::{Quarter, quarter_findings};
+use crate::reference::reference_findings;
 use crate::report::{Finding, GuardrailName, Outcome};
 use crate::runner::{ToolError, ToolOutput, ToolRunner};
 use crate::tools::failure_message;
@@ -24,6 +25,8 @@ pub enum ScheduledJob {
         /// How many parts it was tested in.
         parts: NonZeroU16,
     },
+    /// The reference tests: what the last run found (`cargo xtask reference`). They run after every merge.
+    Reference,
 }
 
 impl ScheduledJob {
@@ -33,6 +36,7 @@ impl ScheduledJob {
         match self {
             Self::Audit => "scheduled-audit".to_owned(),
             Self::Mutants { quarter, .. } => format!("scheduled-mutants-{quarter}"),
+            Self::Reference => "scheduled-reference".to_owned(),
         }
     }
 
@@ -44,12 +48,15 @@ impl ScheduledJob {
             Self::Mutants { quarter, .. } => {
                 format!("Mutation testing found surviving mutants (quarter {quarter} of 4)")
             }
+            Self::Reference => {
+                "Reference tests failed, and nothing is released until they pass".to_owned()
+            }
         }
     }
 }
 
 /// Runs the job in `root` and returns its findings, empty when clean. Mutation testing takes hours on several
-/// machines, so its job reads what they found.
+/// machines, and the reference tests run where no issue may be written, so their jobs read what was found.
 ///
 /// # Errors
 ///
@@ -64,6 +71,7 @@ pub fn run_scheduled<R: ToolRunner>(
             check(root, &[GuardrailName::Deny, GuardrailName::Audit], runner).results(),
         )),
         ScheduledJob::Mutants { quarter, parts } => quarter_findings(root, quarter, parts),
+        ScheduledJob::Reference => Ok(reference_findings(root)),
     }
 }
 
@@ -162,7 +170,7 @@ const LONGEST_LIST: usize = 60_000;
 
 fn issue_body(job: ScheduledJob, findings: &[Finding], run_url: &str) -> String {
     let items = match job {
-        ScheduledJob::Audit => findings.iter().map(section).collect(),
+        ScheduledJob::Audit | ScheduledJob::Reference => findings.iter().map(section).collect(),
         ScheduledJob::Mutants { .. } => mutant_lines(findings),
     };
     let fitting: Vec<&str> = items

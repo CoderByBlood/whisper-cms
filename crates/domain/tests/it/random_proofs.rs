@@ -48,7 +48,7 @@ fn of_twenty_thousand_forged_proofs_none_is_right() {
     assert!(found.iter().all(|count| *count > 100), "{found:?}");
 }
 
-mod timing {
+mod functional {
     use std::thread;
 
     #[test]

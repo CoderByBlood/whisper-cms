@@ -175,8 +175,9 @@ a new commit on the same branch anyway, and if it passes, no second commit and C
 
 1. Run the fast local checks (`docs/contributing/engineering-standards.md`, *Local check*), from a clean
    coverage state: `cargo llvm-cov clean --workspace`, then
-   `cargo xtask check --except timing benchmarks` on this machine. Also run the timing tests that the
-   feature adds or changes, by name, in a release build. Don't run the whole timing suite, the
+   `cargo xtask check --except performance benchmarks` on this machine. Also run by name what the
+   feature adds or changes of the functional and performance tests that need a release build, and of
+   the reference tests (`cargo xtask reference NAME`). Don't run the whole performance suite, the
    benchmarks, or other platforms locally: the required CI checks run every merge gate on every
    platform, in parallel. Report each local check as passed, failed, or not applicable, and name
    the gates that only CI runs.

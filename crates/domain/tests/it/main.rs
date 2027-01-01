@@ -1,8 +1,8 @@
 //! The integration tests of `domain`, built as one test binary so that it is compiled
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 //!
-//! A release build, which only the timing tests need, leaves out the modules that no timing test uses: each is
-//! under `cfg(debug_assertions)`, as building them takes longer than the timing tests.
+//! A release build, which only the tests in modules named after their type need (constitution, Types of tests), leaves
+//! out the modules that none of these uses: each is under `cfg(debug_assertions)`, as building them takes long.
 
 #[cfg(debug_assertions)]
 mod address_pattern;
@@ -76,7 +76,6 @@ mod html;
 mod html_identifiers;
 #[cfg(debug_assertions)]
 mod html_text;
-mod html_text_timing;
 #[cfg(debug_assertions)]
 mod html_whole;
 #[cfg(debug_assertions)]
@@ -86,7 +85,7 @@ mod links;
 #[cfg(debug_assertions)]
 mod media;
 #[cfg(debug_assertions)]
-mod media_reference;
+mod media_references;
 #[cfg(debug_assertions)]
 mod menu;
 #[cfg(debug_assertions)]
@@ -119,7 +118,7 @@ mod public_environment;
 mod random_answers;
 mod random_calls;
 mod random_media;
-mod random_media_timing;
+mod random_media_functional;
 mod random_proofs;
 #[cfg(debug_assertions)]
 mod random_settings;

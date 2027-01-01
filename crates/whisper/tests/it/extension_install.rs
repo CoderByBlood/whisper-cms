@@ -360,7 +360,7 @@ pub fn no_change_is_installed(step: usize) {
     assert!(install().is_ok());
 }
 
-/// Every byte is changed among the timing tests, which run in a release build.
+/// `extension_functional` changes every byte, in a release build.
 #[test]
 fn no_change_to_a_signed_package_is_installed() {
     no_change_is_installed(16);

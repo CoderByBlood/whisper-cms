@@ -173,7 +173,7 @@ pub fn mutants_command<R: ToolRunner>(
     let args: Vec<&str> = [
         "mutants",
         "--workspace",
-        // As the guardrail `tests` runs them: each test in a process of its own, and no timing tests.
+        // As the guardrail `tests` runs them: each test in a process of its own, and none that needs a release build.
         "--test-tool=nextest",
         // The first test that fails has caught the mutant.
         "--cargo-test-arg=--fail-fast",

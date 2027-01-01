@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use testkit::http::Reply;
 
 use crate::serving::Serving;
-use crate::site_repository::Site;
+use crate::site_repository::{Site, base};
 
 /// What the log says of a sitemap that was written.
 const STORED: &str = "the sitemap is stored";
@@ -45,4 +45,23 @@ pub fn addresses(text: &str) -> Vec<String> {
 /// How often `server` has written its sitemap, as its log says.
 pub fn writings(server: &Serving) -> usize {
     server.log().matches(STORED).count()
+}
+
+/// The path of every file of the sitemap of a server whose sitemap lists `count` addresses, and of what leads to them.
+pub fn all_files(server: &Serving, count: usize) -> Vec<String> {
+    let whole = crawled(server, "/sitemap.xml").text();
+    let files: Vec<_> = addresses(&whole)
+        .iter()
+        .map(|address| address.replace(base(), "/"))
+        .collect();
+    let listed: usize = files
+        .iter()
+        .map(|file| addresses(&server.get(file).text()).len())
+        .sum();
+    assert_eq!(listed, count);
+    [
+        files,
+        vec!["/sitemap.xml".to_owned(), "/robots.txt".to_owned()],
+    ]
+    .concat()
 }

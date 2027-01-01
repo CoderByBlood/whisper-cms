@@ -73,7 +73,7 @@ fn of_twenty_thousand_random_answers_none_gets_past_the_lists() {
     );
 }
 
-mod timing {
+mod functional {
     use std::thread;
 
     #[test]

@@ -9,6 +9,6 @@ mod crash;
 mod format;
 mod pem_files;
 mod platform_keys;
+mod reference;
 mod store;
 mod tamper;
-mod timing;

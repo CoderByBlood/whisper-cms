@@ -19,6 +19,7 @@ mod serving;
 mod sites;
 mod templates;
 mod themes;
+mod unused;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -63,6 +64,7 @@ fn benchmarks() -> Vec<Benchmark> {
         proposals::BENCHMARKS,
         plugins::BENCHMARKS,
         search::BENCHMARKS,
+        unused::BENCHMARKS,
     ]
     .concat()
 }

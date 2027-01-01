@@ -45,6 +45,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "campaigns"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
+name = "comments"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
 name = "content"
 version = "0.1.0"
 dependencies = [
@@ -183,6 +197,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "related"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
 name = "seo"
 version = "0.1.0"
 dependencies = [
@@ -241,6 +262,13 @@ dependencies = [
 
 [[package]]
 name = "settings"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
+name = "speed"
 version = "0.1.0"
 dependencies = [
  "whispercms",
@@ -339,6 +367,20 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "visits"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
+name = "welcome"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
 
 [[package]]
 name = "whispercms"

@@ -82,7 +82,7 @@ fn formatting_left_open_is_repeated_up_to_a_limit() {
 }
 
 /// The limit `body` is over, as checking finds it: in a debug build, rendering a body just below
-/// the limit on text takes many seconds. The timing tests render them.
+/// the limit on text takes many seconds. The benchmarks render them.
 fn reported(body: &str) -> Option<Excess> {
     Markdown
         .inspect(body, MarkupRules::html(&PermittedHtml::built_in()))

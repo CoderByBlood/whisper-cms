@@ -81,7 +81,7 @@ jobs:
       - uses: ./.github/actions/check
         with:
           arguments: >-
-            --except tests coverage timing benchmarks
+            --except tests coverage performance benchmarks
             ${{ runner.os == 'Linux' && 'mobile-ios' || runner.os == 'macOS' && 'mobile-android accessibility' || 'mobile-android mobile-ios' }}
           cache: guardrails-2
           save-cache: true

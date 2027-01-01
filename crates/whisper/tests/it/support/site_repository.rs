@@ -21,10 +21,21 @@ pub const KEY: &str = "ababababababababababababababababababababababababababababa
 /// The token the HTTPS server requires. No output or file outside the store may contain it.
 pub const TOKEN: &str = "ghp-hunter2-pull-token";
 
+/// The base address of the sites of tests.
+#[cfg(unix)]
+pub use crate::machine::base;
+
+/// The base address of the sites of tests.
+#[cfg(not(unix))]
+pub const fn base() -> &'static str {
+    "http://localhost:8080/"
+}
+
 /// A site configuration with `environments` (lines of `name = "branch"`).
 pub fn site_toml(environments: &str) -> String {
+    let base = base();
     format!(
-        "schema = 1\n\n[site]\ntitle = \"Pulled\"\nbase_address = \"http://localhost:8080/\"\n\n\
+        "schema = 1\n\n[site]\ntitle = \"Pulled\"\nbase_address = \"{base}\"\n\n\
          [environments]\n{environments}"
     )
 }

@@ -10,8 +10,8 @@ use clap::{Parser, Subcommand};
 use xtask::{
     BANNED_CORE_CRATES, BenchmarksError, DefaultTheme, GuardrailName, Part, ProcessRunner, Quarter,
     REQUIRED_CHECKS_FILE, ScheduledJob, benchmarks_command, check_with, coverage_export_command,
-    coverage_merge_command, default_theme_command, mutants_command, required_checks_command,
-    scheduled_command,
+    coverage_merge_command, default_theme_command, mutants_command, reference_command,
+    required_checks_command, scheduled_command,
 };
 
 /// WhisperCMS development tasks.
@@ -32,7 +32,7 @@ enum Command {
         /// Run every guardrail but these (repeatable).
         #[arg(long, value_enum, num_args = 1.., conflicts_with = "only")]
         except: Vec<GuardrailName>,
-        /// Run one part of the tests, such as `2/3`: only with `--only tests`, `--only timing`, or both.
+        /// Run one part of the tests, such as `2/3`: only with `--only tests`, `--only performance`, or both.
         #[arg(long, requires = "only")]
         part: Option<Part>,
         /// The workspace to check; defaults to this repository.
@@ -90,6 +90,17 @@ enum Command {
         #[arg(long)]
         workspace: Option<PathBuf>,
     },
+    /// Run the reference tests: the sites on the reference machine, and their visitors on this computer.
+    Reference {
+        /// Parts of the names of tests; all without one.
+        names: Vec<String>,
+        /// Who the machine lets in with SSH, such as `timing@` and its address; without it, `REFERENCE_MACHINE`.
+        #[arg(long)]
+        machine: Option<String>,
+        /// The workspace; defaults to this repository.
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
     /// Show or apply the checks `main` requires (needs administrator rights to apply).
     RequiredChecks {
         /// `show` compares the file with the ruleset; `apply` writes the file to the ruleset.
@@ -123,6 +134,8 @@ enum Job {
         #[arg(long)]
         parts: NonZeroU16,
     },
+    /// Report what `cargo xtask reference` found.
+    Reference,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -185,6 +198,7 @@ fn main() -> ExitCode {
             match job {
                 Job::Audit => ScheduledJob::Audit,
                 Job::Mutants { quarter, parts } => ScheduledJob::Mutants { quarter, parts },
+                Job::Reference => ScheduledJob::Reference,
             },
             &workspace.unwrap_or_else(repository_root),
             &run_url,
@@ -199,6 +213,18 @@ fn main() -> ExitCode {
             &workspace.unwrap_or_else(repository_root),
             quarter,
             part,
+            &ProcessRunner,
+        )),
+        Command::Reference {
+            names,
+            machine,
+            workspace,
+        } => finish(reference_command(
+            &workspace.unwrap_or_else(repository_root),
+            { machine }
+                .or_else(|| std::env::var("REFERENCE_MACHINE").ok())
+                .as_deref(),
+            &names,
             &ProcessRunner,
         )),
         Command::DefaultTheme { action, workspace } => {
@@ -261,10 +287,10 @@ fn check(
     workspace: Option<PathBuf>,
 ) -> ExitCode {
     let whole =
-        |name: &GuardrailName| !matches!(name, GuardrailName::Tests | GuardrailName::Timing);
+        |name: &GuardrailName| !matches!(name, GuardrailName::Tests | GuardrailName::Performance);
     if part.is_some() && only.iter().any(whole) {
         eprintln!(
-            "error: only `tests` and `timing` have parts\n\nFor more information, try '--help'."
+            "error: only `tests` and `performance` have parts\n\nFor more information, try '--help'."
         );
         return ExitCode::from(USAGE_ERROR);
     }

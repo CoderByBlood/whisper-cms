@@ -16,6 +16,7 @@ use application::serving::{AboutSite, Reader, SiteView};
 use application::visibility::Visitors;
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::extension::ShownText;
+use domain::html::RenderedContent;
 use domain::media::{
     Library, LibraryName, LibrarySource, LibrarySources, MediaHosts, MediaPlugin, MediaProvider,
     ProviderValues, Widths, WrittenVariants,
@@ -83,6 +84,23 @@ pub const BENCHMARKS: &[Benchmark] = &[
         site: Some(Which::Plain),
         work: stored,
     },
+    Benchmark {
+        name: "rendering/short-excerpt",
+        rounds: 5_000,
+        tolerance: None,
+        at_most: None,
+        site: None,
+        work: |_, rounds| excerpt(rounds, 100),
+    },
+    Benchmark {
+        name: "rendering/long-excerpt",
+        rounds: 5_000,
+        tolerance: None,
+        // Reading all would take hundreds of times as much (specs/030-site-search SC-005).
+        at_most: Some((10.0, "rendering/short-excerpt")),
+        site: None,
+        work: |_, rounds| excerpt(rounds, 100_000),
+    },
 ];
 
 /// Renders the post `name` of the plain site, which must have these numbers of headings and of
@@ -109,6 +127,19 @@ fn render(
             .map_err(text)?;
         let found = (rendered.outline.len(), rendered.html.matches(part).count());
         expect(found == (headings, parts), found)
+    })
+}
+
+/// Reads the first words of a paragraph of `words` words, as a list does for each of its items.
+fn excerpt(rounds: u32, words: usize) -> Result<Duration, String> {
+    let content = RenderedContent {
+        html: format!("<p>{}</p>", "word ".repeat(words)),
+        outline: Vec::new(),
+        uses: Vec::new(),
+    };
+    timed(rounds, |_| {
+        let excerpt = content.first_words(55);
+        expect(excerpt.matches("word").count() == 55, excerpt)
     })
 }
 

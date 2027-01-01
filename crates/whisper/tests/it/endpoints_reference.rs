@@ -1,0 +1,157 @@
+//! What endpoints cost those who call them, and those who do not: specs/027-plugin-endpoints SC-001 to SC-003. Unix
+//! only, as `measuring` is.
+#![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use testkit::http::{Connection, Reply};
+use testkit::packages::Package;
+use testkit::packages::modules::{Handling, Said};
+
+use crate::callers::{endpoint, plugin};
+use crate::measuring::{Clock, Visitor, fifty, over, p95};
+use crate::proposals::site;
+use crate::serving::Serving;
+use crate::site_repository::Site;
+
+/// A server for a site with these `plugins`.
+pub fn served(plugins: &[(String, Package)]) -> (Site, Serving) {
+    let plugins: Vec<_> = plugins.iter().map(|(id, one)| (id.as_str(), one)).collect();
+    let site = site(&plugins);
+    let server = Serving::start(&site, &[]);
+    (site, server)
+}
+
+/// The plugin `id` with one endpoint, `hook`, which gives back the message and does `end`.
+fn hook(id: &str, end: &str) -> (String, Package) {
+    let handling = Handling {
+        end,
+        ..Handling::saying(r#"{"status":200,"type":"image/png"}"#, Said::Message)
+    };
+    let tables = endpoint("hook", "POST", "hook", "");
+    (id.to_owned(), plugin(id, &tables, &[handling]))
+}
+
+/// Sends `message` to the endpoint of the plugin `id`.
+fn send(connection: &mut Connection, id: &str, visitor: usize, message: &[u8]) -> Reply {
+    let head = format!(
+        "POST /_whisper/plugins/{id}/hook HTTP/1.1\r\nHost: localhost\r\n\
+         X-Forwarded-For: 198.51.100.{visitor}\r\nContent-Length: {}\r\n\r\n",
+        message.len()
+    );
+    connection.send(&head).unwrap();
+    connection.send_bytes(message).unwrap();
+    connection.answer().unwrap()
+}
+
+/// SC-002.
+#[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
+fn fifty_callers_with_messages_of_ten_kilobytes_wait_less_than_fifty_milliseconds() {
+    let (_site, server) = served(&[hook("acme/shop", "")]);
+    let (address, message) = (server.address, vec![b'a'; 10_000]);
+    let slowest = fifty("answers to callers", |number| {
+        let mut connection = Connection::open(address).unwrap();
+        let port = connection.local().unwrap().port();
+        let mut caller = Visitor::new(port, |id: &str| {
+            send(&mut connection, id, 1 + number, &message)
+        });
+        let asked = (0..100).map(|_| {
+            let (reply, asked) = caller.timed("acme/shop");
+            assert_eq!(reply.status, 200);
+            asked
+        });
+        asked.collect()
+    });
+    assert!(slowest < Duration::from_millis(50), "{slowest:?}");
+}
+
+/// Calls the endpoint of the plugin `id` until `done`, and counts what it answered in `worked`.
+fn harass(
+    address: SocketAddr,
+    id: &str,
+    visitor: usize,
+    (done, worked): (&AtomicBool, &AtomicUsize),
+) {
+    while !done.load(Ordering::Relaxed) {
+        let mut connection = Connection::open(address).unwrap();
+        for _ in 0..20 {
+            if send(&mut connection, id, visitor, b"a").status == 200 {
+                worked.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// Sends a message to the endpoint of the plugin `id` a byte at a time, until `done`.
+fn crawl(address: SocketAddr, id: &str, visitor: usize, done: &AtomicBool) {
+    let mut connection = Connection::open(address).unwrap();
+    let head = format!(
+        "POST /_whisper/plugins/{id}/hook HTTP/1.1\r\nHost: localhost\r\n\
+         X-Forwarded-For: 198.51.100.{visitor}\r\nContent-Length: 60000\r\n\r\n"
+    );
+    connection.send(&head).unwrap();
+    while !done.load(Ordering::Relaxed) {
+        let _ = connection.send("a");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// SC-003: 40 callers of endpoints that work as long as they may, 20 each of some that never end and
+/// that crash, and 20 who send as slowly as they can.
+#[test]
+#[ignore = "its visitors are not on the reference machine, where the others run"]
+fn hostile_endpoints_and_callers_do_not_slow_those_who_read_pages() {
+    // Its work is most of what a call may do, so that it never fails, and never rests.
+    let works = "(loop $again
+        (i32.store (i32.const 0) (i32.add (i32.load (i32.const 0)) (i32.const 1)))
+        (br_if $again (i32.lt_u (i32.load (i32.const 0)) (i32.const 1000000))))";
+    let plugins = [
+        hook("acme/works", works),
+        hook("acme/loops", "(loop br 0)"),
+        hook("acme/crashes", "unreachable"),
+    ];
+    let (_site, server) = served(&plugins);
+    let (address, done) = (server.address, AtomicBool::new(false));
+    let worked = AtomicUsize::new(0);
+    let clock = Clock::start();
+    let asked: Vec<_> = thread::scope(|scope| {
+        for visitor in 1..=100 {
+            let (done, both) = (&done, (&done, &worked));
+            scope.spawn(move || match visitor {
+                ..=40 => harass(address, "acme/works", visitor, both),
+                41..=60 => harass(address, "acme/loops", visitor, both),
+                61..=80 => harass(address, "acme/crashes", visitor, both),
+                _ => crawl(address, "acme/works", visitor, done),
+            });
+        }
+        thread::sleep(Duration::from_millis(200));
+        let readers: Vec<_> = (200..204)
+            .map(|visitor| {
+                scope.spawn(move || {
+                    let mut reader = over(Connection::open(address).unwrap(), visitor);
+                    let times = (0..500).map(|_| {
+                        let (reply, asked) = reader.timed("/about/");
+                        assert_eq!(reply.status, 200);
+                        asked
+                    });
+                    times.collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let times = readers.into_iter().map(thread::ScopedJoinHandle::join);
+        let times: Vec<_> = times.collect();
+        done.store(true, Ordering::Relaxed);
+        times.into_iter().flat_map(Result::unwrap).collect()
+    });
+    let slowest = p95(clock.times(asked));
+    println!(
+        "95th percentile of pages beside 100 hostile callers: {slowest:?}, while {} calls worked",
+        worked.load(Ordering::Relaxed)
+    );
+    assert!(slowest < Duration::from_millis(50), "{slowest:?}");
+}

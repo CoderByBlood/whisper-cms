@@ -56,7 +56,7 @@ same rule is fine, dropping the check is not. Decisions recorded here are explai
 ## Local check
 
 `cargo xtask check` runs every guardrail below and reports each as `PASS`, `FAIL`, or `N/A`:
-`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `timing`, `benchmarks`, `mobile-android`, `mobile-ios`,
+`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `performance`, `benchmarks`, `mobile-android`, `mobile-ios`,
 `dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`, `miri`, and `accessibility`. It runs all of them even when one fails,
 and exits with status 1 if any failed. `--only <guardrail>...` runs a subset. CI calls the same
 command, so local and CI results agree. The `xtask` crate implements it
@@ -64,12 +64,14 @@ command, so local and CI results agree. The `xtask` crate implements it
 `specs/017-performance-benchmarks/contracts/`).
 
 Before a feature's pull request is pushed, run the fast local checks on your own machine:
-`cargo llvm-cov clean --workspace`, then `cargo xtask check --except timing benchmarks`, and the
-timing tests that the change adds or changes, by name, in a release build. Together they take about
-ten minutes. The whole timing suite, the benchmarks, and the other platforms are left to CI, whose
+`cargo llvm-cov clean --workspace`, then `cargo xtask check --except performance benchmarks`, and by
+name, in a release build, the functional and performance tests that the change adds or changes there. Together
+they take about ten minutes. Run its new or changed reference tests with `cargo xtask reference NAME`; without a
+reference machine, say so in the pull request, and a maintainer runs them. The
+whole performance suite, the benchmarks, and the other platforms are left to CI, whose
 required checks run every merge gate in parallel and decide whether the pull request merges
 (*Continuous integration*). Run any of them locally only to find the cause of a failure in CI, or
-when a change could affect speed on a platform that CI does not time.
+when a change could affect memory on a platform whose performance CI does not check.
 
 - `accessibility` has a test of `whisper` write every page of the default theme's two test sites, and Chromium without
   a window show each at 320 and 1,280 pixels, in light and in dark. `axe-core` checks each view against WCAG 2.2, levels
@@ -86,7 +88,7 @@ when a change could affect speed on a platform that CI does not time.
   key file the way on every system (TD-16).
 - `tests` needs the programs `git` and `ssh-keygen` (OpenSSH 8.1 or later), with which publishers sign extension
   packages; macOS, Windows, and most Linux distributions have both.
-- `tests`, `timing`, and `cargo xtask mutants` first run `npm ci` in `crates/whisper/tests/fixtures/sdk/assemblyscript/`, which installs the
+- `tests`, `performance`, `cargo xtask reference`, and `cargo xtask mutants` first run `npm ci` in `crates/whisper/tests/fixtures/sdk/assemblyscript/`, which installs the
   AssemblyScript compiler for the SDK's fixtures, so no test pays for it; the tests build the fixture plugins themselves.
   `audit` also runs `npm audit --audit-level=low` there.
 - `benchmarks` compares what the benchmarks cost with the commit the branch started from (below). It
@@ -135,17 +137,31 @@ stay out of extensions' reach (feature 06, FR-016).
   `testkit::telemetry::capture`: it stays a binary of its own (`tests/<name>.rs`), because tracing
   caches per process whether a call site is wanted, and tests running at the same time without a
   subscriber would race with the capture. Run one module's tests with `cargo test -p <crate> --test it <module>::`.
-- **Timing tests** check a specification's time bounds. They live in a module named `timing` or
-  `<subject>_timing`, the name that `.config/nextest.toml` selects them by. The `timing` guardrail
-  runs them in a release build, one at a time, so the bounds are the specification's own; the
-  `tests` guardrail leaves them out, because they are slow in an instrumented debug build and
-  measure nothing there. So they give no coverage: code they reach needs an ordinary contract test
-  too. The guardrail builds only the test binaries named `it`, so timing tests live in those. In crates with many tests, `main.rs` puts each module that no timing test uses under `cfg(debug_assertions)`, so that a release build leaves it out: building them all took longer than the timing tests. A new ordinary module gets the attribute too, unless a timing test uses it. `crates/xtask/tests/it/check.rs` checks that no timing test is in another binary or is left out. Run them with `cargo xtask check --only timing`. CI runs them on Linux only; on macOS and
-  Windows, run them on demand, when a change could affect speed there. For them, the merge gate that
-  all tests pass on every supported platform means the CI run on Linux; every other test runs in CI
-  on each platform. On Linux, those of `complexity_timing`, which compare bodies of several sizes, keep
-  the memory that they free (`.config/nextest.toml`), so that they measure the work and not how fast
-  the machine hands out memory.
+- **Types of tests** (constitution, *Types of tests*; AD-190). Most tests are functional and need no
+  special name. A test that needs a release build is in a module named after its type, `functional`,
+  `performance`, or `reference`, or `<subject>_` and one of them, by which `.config/nextest.toml` selects it:
+
+  | Type | Checks | Runs |
+  | ---- | ------ | ---- |
+  | functional | behaviour, such as that of a million random cases | before a merge, with `cargo xtask check --only performance` |
+  | performance | what does not depend on the machine's speed: memory, disk space, instructions | the same; `benchmarks` too |
+  | reference | clock time, and what else depends on the machine | on the reference machine, after every merge, with `cargo xtask reference` |
+
+  - The `performance` guardrail runs the first two in a release build, one at a time; the
+    `tests` guardrail leaves them out, because they are slow in an instrumented debug build. So they give no
+    coverage: code they reach needs an ordinary contract test too. CI runs them on Linux only; on macOS and
+    Windows, run them on demand. For them, the merge gate that all tests pass on every supported platform
+    means the CI run on Linux; every other test runs in CI on each platform.
+  - Only the test binaries named `it` are built for them, so they live in those. In crates with many tests,
+    `main.rs` puts each module that none of them uses under `cfg(debug_assertions)`, so that a release build leaves
+    it out: building them all took longer than the tests. A new ordinary module gets the attribute too, unless one
+    of them uses it. `crates/xtask/tests/it/check.rs` checks that none is in another binary or is left out.
+  - No test has code against noise: no second try, no median of several runs, and no allowance for a slow machine.
+- **Reference tests** hold the time bounds of the specifications, on the *Reference machine* (below).
+  - One whose site has visitors keeps them on the computer that runs it, never on the machine itself, and is
+    marked `#[ignore]` with that reason. It uses `Machine`, `Visitor`, and `Clock` of the test support of
+    `whisper`. A time is from the last packet of a request to the first of its answer, at the machine's own connection.
+  - Every other one runs on the machine itself.
 - **Benchmarks** (AD-063) guard the hot paths: building the index, bringing it to a new commit (`ingestion/update`), finding what an address names,
   rendering, policy decisions, and checking an extension's package. They are the test target `benchmarks` of `whisper`
   (`crates/whisper/tests/benchmarks/`), so the `tests` guardrail runs each once, in a debug build, and
@@ -166,12 +182,12 @@ stay out of extensions' reach (feature 06, FR-016).
   - A feature that adds a hot path adds its benchmark: a function in the file of its group and a line in
     that file's list, following `specs/017-performance-benchmarks/contracts/benchmark-program.md`. It must
     check its result and do at least 40 million instructions of work in its rounds.
-  - Instructions do not show waiting, cache misses, or the disk (TD-32); the timing tests hold the time
+  - Instructions do not show waiting, cache misses, or the disk (TD-32); the reference tests hold the time
     bounds of the specifications.
-- **An ordinary test must stay quick.** `tests` prints the slowest tests of every run (`timing` also
+- **An ordinary test must stay quick.** `tests` prints the slowest tests of every run (`performance` also
   prints what its tests measured), and
   `.config/nextest.toml` stops and fails one that runs for two minutes on any platform. Make such a
-  test smaller, or move it to a timing module if it measures time; don't raise the limit. Tests that would
+  test smaller, or move it to a module of its type if it needs a release build; don't raise the limit. Tests that would
   wait for each other, such as those that compile the SDK's fixtures, are in a test group there, so that
   waiting does not count as their time. Windows
   runs the suite two to three times slower than Linux, so check its CI log when adding a heavy test.
@@ -310,7 +326,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   and cannot run them; it is banned from the core. `adapter-toolchain` also uses it, only to read the exports and the SDK's
   section of a module it has built. What bounds
   the work and memory of a check is counted before it is done, never timed, so every platform refuses the same
-  packages (AD-076): keep it so when `wasmparser` is updated, and run the timing tests of `extension_timing`.
+  packages (AD-076): keep it so when `wasmparser` is updated, and run `extension_reference` and `extension_performance`.
   `domain` reads versions with `semver`.
 - **Extension sandbox:** only `adapter-sandbox` runs WebAssembly, with `wasmi` (default features off; without `simd`, where
   its latest flaw was); it is banned from the core. The tests of `whisper` also have it, as a dev-dependency only, to run the
@@ -390,9 +406,10 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 | Property-based tests | `proptest` | XVI.6 |
 | No `#[cfg(test)]` in `src/` | `cargo xtask check` (`source-rules`), parsing `crates/*/src/` | XVI.5 |
 | Ordinary tests, and their time limit | `cargo xtask check` (`tests`), running `cargo-nextest` | XVI |
-| Time bounds | `cargo xtask check` (`timing`): the timing tests in a release build | VII, VIII |
-| Sandbox fuzzing and penetration | The `tests` guardrail: random modules and modules made to break out (`testkit::random_modules`, `testkit::attackers`), run by `adapter-sandbox` on every platform; a million random ones in the `timing` guardrail | IX |
-| A change of configuration never reaches a running instance | The `tests` guardrail: `whisper` (`swap`, `swap_failures`, `random_swaps_timing`) holds every answer of a server against one that is started on the same commit, and against its own answers before a change that fails; `adapter-http` (`instances`) shows that a request has one instance | XI.2 |
+| Memory, disk space, and long random tests | `cargo xtask check` (`performance`): the functional and performance tests that need a release build | VII, VIII |
+| Time bounds | `cargo xtask reference`: the reference tests on the reference machine, after every merge | VII, VIII |
+| Sandbox fuzzing and penetration | The `tests` guardrail: random modules and modules made to break out (`testkit::random_modules`, `testkit::attackers`), run by `adapter-sandbox` on every platform; a million random ones in the `performance` guardrail | IX |
+| A change of configuration never reaches a running instance | The `tests` guardrail: `whisper` (`swap`, `swap_failures`, `random_swaps_functional`) holds every answer of a server against one that is started on the same commit, and against its own answers before a change that fails; `adapter-http` (`instances`) shows that a request has one instance | XI.2 |
 | Performance regressions | `cargo xtask check` (`benchmarks`): instructions counted by Valgrind, against the merge base | VII, VIII |
 | Coverage | `cargo-llvm-cov`: lines, regions, and functions at 100 %, merged across the platform matrix | XVII |
 | No coverage exclusions | `cargo xtask check` (`source-rules`): exclusion attributes and `ignore-filename-regex` | XVII.3 |
@@ -410,10 +427,10 @@ commands, so a failing check is reproduced locally with the same command.
 
 | Check | Runner | What runs |
 | ----- | ------ | --------- |
-| `check (linux)` | `ubuntu-latest` | every guardrail but `timing` and `benchmarks`, including Miri and the builds for Android, on several runners at once: the tests in 2 parts (`--only tests --part 1/2`), and the others |
+| `check (linux)` | `ubuntu-latest` | every guardrail but `performance` and `benchmarks`, including Miri and the builds for Android, on several runners at once: the tests in 2 parts (`--only tests --part 1/2`), and the others |
 | `check (macos)` | `macos-latest` | the same but for `accessibility`, and with the builds for iOS in place of those for Android; the tests in 3 parts |
 | `check (windows)` | `windows-latest` | the same without builds for phones, with the tests in 5 parts |
-| `timing (linux)` | `ubuntu-latest` | `cargo xtask check --only timing` in 5 parts, at the same time as `check` |
+| `performance (linux)` | `ubuntu-latest` | `cargo xtask check --only performance` in 5 parts, at the same time as `check` |
 | `benchmarks (linux)` | `ubuntu-latest` | `cargo xtask check --only benchmarks`, at the same time as `check`, with the whole history and `valgrind` from the runner's packages |
 | `coverage` | `ubuntu-latest` | `cargo xtask coverage merge` of the three platforms' exports; fails if any `check` failed |
 
@@ -431,12 +448,53 @@ commands, so a failing check is reproduced locally with the same command.
   Secret Service whose login keyring is created with a throwaway, non-empty password
   (`.github/workflows/ci.yml`). Linux contributors need a running Secret Service to reach 100 %
   coverage locally.
-- Jobs get `contents: read` only, use no secrets, and check out without persisting credentials.
+- Jobs get `contents: read` only, use no secrets but in *Reference tests* below, and check out without persisting credentials.
   Third-party actions are pinned to commits, which `source-rules` enforces. The build cache is
   written only from `main`. A newer push to a pull request cancels the older run.
 - The required checks are listed in `.github/required-checks.toml`. A maintainer with
   administrator rights applies them to the "required checks" ruleset, which nobody can bypass (AD-187), with
   `cargo xtask required-checks apply` (preview with `--dry-run`, compare with `show`).
+
+### Reference machine (AD-190)
+
+A small virtual server, of the kind that most operators run, whose processors nobody else uses:
+
+| Part | Specification |
+| ---- | ------------- |
+| Processor | 2 dedicated virtual processors, Intel Xeon Platinum 8168 at 2.7 GHz or the same speed |
+| Memory | 4 GB |
+| Disk | 25 GB, SSD |
+| System | Ubuntu 26.04 LTS, 64-bit x86 |
+
+Replacing it with a stronger one needs the same approval as raising a limit (constitution). It runs WhisperCMS and
+nothing beside it, and never the visitors of a test.
+
+`cargo xtask reference [NAME...]` copies this workspace there, builds it there and here, runs the tests without visitors
+there, and then those whose visitors are here. `REFERENCE_MACHINE`, or `--machine`, is who the machine lets in with
+SSH, such as `timing@` and its address. It needs `ssh` and `rsync`, and a system like Unix.
+This computer must not fall asleep meanwhile: on macOS, put `caffeinate -is` before the command. Only one run at a time may
+use a machine.
+
+The workflow `.github/workflows/reference.yml` does this after every merge, with GitHub's machines as visitors, and lets
+every merge have its turn. It keeps one issue, labelled `scheduled-reference`: opened when a test fails or the run does not
+come to its end, and closed when all pass. **Nothing is released while it is open.** From GitHub, only `main`
+reaches the machine: its key is a secret of the environment `reference-machine`, which GitHub gives to runs of `main` alone. Never let
+that workflow run for pull requests, and never put a runner of GitHub on the machine. Otherwise only administrators have
+a key, and run there what they have read.
+
+An administrator sets a machine up by hand:
+
+1. A user `timing` without rights of an administrator, who is let in with a key of its own. Passwords are off for SSH.
+2. The firewall `ufw` lets nothing in but SSH.
+3. The packages `build-essential`, `clang`, `cmake`, `git`, `nodejs`, `npm`, `pkg-config`, `rsync`, and `tcpdump`; and for `timing`,
+   `rustup` and `cargo-nextest` in the version that `.github/workflows/ci.yml` names.
+4. `crates/whisper/tests/reference-port.sh` as `/usr/local/sbin/reference-port`, owned by `root`, mode 755, and in
+   `/etc/sudoers.d/reference-port` the line `timing ALL=(root) NOPASSWD: /usr/local/sbin/reference-port`. It opens the port of
+   the tests to one address at a time, and sees the heads of the packets there. When the file changes, copy it again.
+5. In GitHub, the environment `reference-machine` for the branch `main` alone, with the secrets `REFERENCE_MACHINE`,
+   `REFERENCE_MACHINE_KEY` (the key of `timing`), and `REFERENCE_MACHINE_KNOWN_HOST` (the machine's own key, as in `known_hosts`).
+
+### Scheduled jobs
 
 Scheduled jobs (`.github/workflows/scheduled.yml`) run against `main` in this repository only, and
 can be started by hand from the Actions tab or locally with `cargo xtask scheduled <job> --dry-run`:

@@ -1,0 +1,94 @@
+# The reference tests (constitution, Types of tests), after every merge. The sites are on the reference machine, a server
+# of ours, and the visitors on GitHub's. What fails is kept in one issue, and nothing is released while it is open.
+#
+# Only what is on `main` ever runs on the reference machine: its key belongs to the environment `reference-machine`, which
+# GitHub gives to runs of `main` alone. So never let this workflow run for pull requests.
+name: Reference tests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  run:
+    if: github.repository == 'CoderByBlood/whisper-cms' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: reference-machine
+    # There is one machine, and every merge gets its turn.
+    concurrency:
+      group: reference-machine
+      queue: max
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: performance
+          save-if: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest@0.9.111
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # The machine is known by its own key, so that nobody can take its place.
+      - name: Get to know the reference machine
+        env:
+          KEY: ${{ secrets.REFERENCE_MACHINE_KEY }}
+          KNOWN_HOST: ${{ secrets.REFERENCE_MACHINE_KNOWN_HOST }}
+          REFERENCE_MACHINE: ${{ secrets.REFERENCE_MACHINE }}
+        run: |
+          echo "::add-mask::${REFERENCE_MACHINE#*@}"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KNOWN_HOST" > ~/.ssh/known_hosts
+          (umask 077 && printf '%s\n' "$KEY" > ~/.ssh/id_ed25519)
+      - name: cargo xtask reference
+        env:
+          REFERENCE_MACHINE: ${{ secrets.REFERENCE_MACHINE }}
+        run: cargo xtask reference
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reference
+          path: target/reference.json
+          if-no-files-found: ignore
+          overwrite: true # by the same run, started again
+
+  # Apart from the tests, so that what runs beside the machine's key may write no issue. A run without results is
+  # reported too.
+  report:
+    needs: run
+    if: ${{ !cancelled() && needs.run.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: reference
+          path: target
+      - name: cargo xtask scheduled reference
+        run: >-
+          cargo xtask scheduled reference
+          --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

@@ -69,9 +69,21 @@ fn a_server_that_cannot_be_reached_or_does_not_encrypt_is_an_error() {
     // What was agreed on is known of encrypted connections only.
     let encrypted = Connection::encrypted(address, HOST, &client).unwrap();
     assert!(encrypted.session().is_some());
+    assert!(encrypted.local().unwrap().ip().is_loopback());
     let plain = Connection::open(address).unwrap();
     assert!(plain.session().is_none());
+    assert!(plain.local().unwrap().ip().is_loopback());
     plain.reset().unwrap();
+}
+
+#[test]
+fn each_connection_knows_its_own_end() {
+    let (address, client) = saying(frame(kind::SETTINGS, 0, 0, &[]));
+    let open = || Http2::open(address, HOST, &client, Windows::DEFAULT).unwrap();
+    let (first, second) = (open(), open());
+    assert!(first.local().ip().is_loopback());
+    assert_ne!(first.local(), address);
+    assert_ne!(first.local(), second.local());
 }
 
 #[test]

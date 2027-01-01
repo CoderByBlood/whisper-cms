@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use domain::extension::Ending;
 use testkit::http::{Reply, get};
 
+#[cfg(unix)]
+use crate::machine::Machine;
 use crate::process::command;
 use crate::site_repository::{KEY, Site, assert_status};
 
@@ -100,12 +102,21 @@ pub struct Serving {
     log: Arc<Mutex<String>>,
     /// What reads the log, until the server ends.
     reading: Option<JoinHandle<()>>,
+    /// The machine that it is on, if that is another one.
+    #[cfg(unix)]
+    machine: Option<Arc<Machine>>,
 }
 
 impl Serving {
     /// Starts `whisper serve` on a port of this machine that the system chooses, and waits until it
-    /// serves.
+    /// serves; or on the reference machine, if the test has one.
     pub fn start(site: &Site, args: &[&str]) -> Self {
+        #[cfg(unix)]
+        if let Some(machine) = Machine::reference() {
+            let all = ["serve", "--listen", "0.0.0.0:8443", "--format", "json"];
+            let all = [&all[..], args, &["--settings", "settings.toml"]].concat();
+            return Self::running(machine.serving(site, &all)).on(machine);
+        }
         Self::at(site, "127.0.0.1:0", args)
     }
 
@@ -166,7 +177,17 @@ impl Serving {
             output,
             log,
             reading,
+            #[cfg(unix)]
+            machine: None,
         }
+    }
+
+    /// The same, which is on `machine`.
+    #[cfg(unix)]
+    fn on(mut self, machine: Arc<Machine>) -> Self {
+        self.address = machine.site();
+        self.machine = Some(machine);
+        self
     }
 
     /// What it answers to a `GET` of `target`.

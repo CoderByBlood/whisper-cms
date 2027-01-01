@@ -1,4 +1,4 @@
-# Runs the local check on every desktop platform, on several machines at once (platform.yml), its timing
+# Runs the local check on every desktop platform, on several machines at once (platform.yml), its performance
 # tests and benchmarks in jobs of their own on Linux because they need a release build, then merges
 # coverage across the platforms
 # (specs/002-ci-pipeline/contracts/workflows.md). Every step that decides anything is a
@@ -86,11 +86,11 @@ jobs:
           echo "::error::a part of the check failed on windows (result: ${{ needs.windows.result }})"
           exit 1
 
-  # On Linux only: macOS and Windows contributors run the timing tests on demand, with
-  # `cargo xtask check --only timing` (docs/contributing/engineering-standards.md).
+  # On Linux only: macOS and Windows contributors run the performance tests on demand, with
+  # `cargo xtask check --only performance` (docs/contributing/engineering-standards.md).
   # Each runs one test at a time, so that none measures another's work, and five machines share them.
-  timing:
-    name: timing ${{ matrix.part }}
+  performance:
+    name: performance ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
@@ -105,7 +105,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: timing
+          shared-key: performance
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 1 }}
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
@@ -113,20 +113,23 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: cargo xtask check --only timing
-        run: cargo xtask check --only timing --part ${{ matrix.part }}/${{ strategy.job-total }}
+      # Some performance tests count instructions with it.
+      - name: Install Valgrind
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - name: cargo xtask check --only performance
+        run: cargo xtask check --only performance --part ${{ matrix.part }}/${{ strategy.job-total }}
 
-  check-timing:
-    name: timing (linux)
-    needs: timing
+  check-performance:
+    name: performance (linux)
+    needs: performance
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every part of the timing tests passed
-        if: needs.timing.result != 'success'
+      - name: Every part of the performance tests passed
+        if: needs.performance.result != 'success'
         run: |
-          echo "::error::a part of the timing tests failed (result: ${{ needs.timing.result }})"
+          echo "::error::a part of the performance tests failed (result: ${{ needs.performance.result }})"
           exit 1
 
   # On Linux only, where Valgrind counts instructions (specs/017-performance-benchmarks). It compares

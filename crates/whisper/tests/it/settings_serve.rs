@@ -62,9 +62,9 @@ fn a_plugin_reads_its_settings_in_every_phase() {
             ("rates", "shared")
         ]
     );
-    // At the start, and then when an endpoint is asked and after its answer.
+    // At the start, and then when an endpoint is asked and after its answer. This is the last that it writes each time.
     let _ = server.get(&format!("{SHOP}look"));
-    let log = told(&server, "days=14", 3);
+    let log = told(&server, "other=-4", 3);
     let rates = r#"rates=[{\"country\":\"AT\",\"price\":4.5},{\"country\":\"DE\",\"price\":6.9}]"#;
     // A name that it does not declare is no setting, and one without a value says so.
     for wanted in [

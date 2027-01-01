@@ -40,6 +40,8 @@ fn finding(location: &str) -> Finding {
 fn jobs_have_stable_labels_and_titles() -> Result<(), String> {
     assert_eq!(ScheduledJob::Audit.label(), "scheduled-audit");
     assert_eq!(mutants("4", 5)?.label(), "scheduled-mutants-4");
+    assert_eq!(ScheduledJob::Reference.label(), "scheduled-reference");
+    assert!(ScheduledJob::Reference.title().contains("released"));
     assert!(ScheduledJob::Audit.title().contains("audit"));
     assert!(mutants("4", 5)?.title().contains("mutants"));
     Ok(())

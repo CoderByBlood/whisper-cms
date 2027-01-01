@@ -1,0 +1,96 @@
+//! Verifying commits is quick (specs/008-commit-signer-verification SC-002), with the adapters `whisper` uses.
+
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
+use adapter_config::TomlFiles;
+use adapter_git::GixRepositories;
+use adapter_policy::CedarEngine;
+use adapter_signing::SshSignatures;
+use application::repository::{SiteRepositories as _, SiteRepository as _, Verification, pull};
+use domain::configuration::{BranchName, EnvironmentName, Environments, RepositorySource};
+use domain::repository::CommitId;
+use site_repository::{ONE, Site};
+use testkit::fakes::{FakeCredentials, FakeMetrics};
+
+use crate::site_repository;
+
+/// Signed commits after the trusted one.
+const COMMITS: usize = 1_000;
+
+/// Files each commit changes.
+const FILES: usize = 10;
+
+/// Adds [`COMMITS`] commits signed by `ana` to the origin's `main`, each changing [`FILES`]
+/// files, and returns the last.
+fn grow(site: &Site) -> CommitId {
+    let mut text = format!("reset refs/heads/plain\nfrom {}\n\n", site.trusted);
+    for commit in 0..COMMITS {
+        text.push_str("commit refs/heads/plain\ncommitter F <f@example.com> 0 +0000\ndata 1\nc\n");
+        for file in 0..FILES {
+            let content = format!("{commit}");
+            let path = format!("content/{}/{}.md", commit % 50, file);
+            let _ = write!(
+                text,
+                "M 100644 inline {path}\ndata {}\n{content}\n",
+                content.len()
+            );
+        }
+    }
+    CommitId::parse(&site.import(&text)).unwrap()
+}
+
+#[test]
+fn a_thousand_commits_verify_within_sc_002_and_none_costs_almost_nothing() {
+    let site = Site::new(ONE);
+    let tip = grow(&site);
+    let trusted = CommitId::parse(&site.trusted).unwrap();
+    let source = RepositorySource::Local(site.origin.clone());
+    let credentials = FakeCredentials::default();
+    let clone = GixRepositories::default()
+        .clone_from(&source, &site.work.join("clone"), &trusted, &credentials)
+        .unwrap();
+    let main = BranchName::new("main").unwrap();
+    let production = EnvironmentName::new("production").unwrap();
+    let environments = Environments::new(BTreeMap::from([(production, main.clone())])).unwrap();
+    let metrics = FakeMetrics::default();
+    let verification = Verification {
+        verifier: &SshSignatures,
+        files: &TomlFiles,
+        engine: &CedarEngine,
+        trusted: &trusted,
+        metrics: &metrics,
+    };
+    let timed = || {
+        let started = Instant::now();
+        let outcome = pull(
+            &clone,
+            Some(&source),
+            &environments,
+            &credentials,
+            &verification,
+        );
+        (started.elapsed(), outcome.unwrap())
+    };
+    let (verifying, outcome) = timed();
+    let update = outcome.updates.first().unwrap();
+    assert_eq!(update.verified, COMMITS, "{:?}", update.refusal);
+    assert_eq!(update.status.after(), Some(&tip));
+    assert!(
+        verifying < Duration::from_secs(10),
+        "verifying took {verifying:?}"
+    );
+    let (again, outcome) = timed();
+    assert_eq!(outcome.updates.first().unwrap().verified, 0);
+    let started = Instant::now();
+    let branches = std::slice::from_ref(&main);
+    let _ = clone.fetch(&source, branches, &credentials).unwrap();
+    let fetching = started.elapsed();
+    assert!(
+        again < fetching + Duration::from_millis(100),
+        "a pull with nothing new took {again:?}, of which fetching {fetching:?}"
+    );
+}
