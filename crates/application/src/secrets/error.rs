@@ -24,12 +24,27 @@ pub enum SecretsError {
     /// The key file may be read or written by others.
     #[error(
         "the key file {} may be read or written by its group or by others; make it readable by \
-         its owner only (chmod 600)",
+         its owner only (chmod 600), or, where it belongs to root, also by its group (chmod 440; \
+         defaultMode: 0440 in Kubernetes)",
         path.display()
     )]
     KeyFileExposed {
         /// The key file.
         path: PathBuf,
+    },
+    /// The key file belongs to another user, who could read and replace the key.
+    #[error(
+        "the key file {} belongs to user {owner}, but this is user {user}; it must belong to the \
+         user that runs this, or to root",
+        path.display()
+    )]
+    KeyFileForeign {
+        /// The key file.
+        path: PathBuf,
+        /// The number of the user it belongs to.
+        owner: u32,
+        /// The number of the user that runs this.
+        user: u32,
     },
     /// The protection key does not open the store.
     #[error("the protection key does not open the secrets store: it is the wrong key")]
@@ -45,7 +60,7 @@ pub enum SecretsError {
     /// The store's format version is newer than this release reads.
     #[error(
         "the secrets store has format version {version}, which needs a newer release of \
-         WhisperCMS; this release reads version 1"
+         WhisperCMS; this release reads versions 1 and 2"
     )]
     UnsupportedVersion {
         /// The version found.
@@ -126,6 +141,7 @@ impl SecretsError {
             Self::KeyUnavailable { .. } => "key_unavailable",
             Self::KeyInvalid { .. } => "key_invalid",
             Self::KeyFileExposed { .. } => "key_file_exposed",
+            Self::KeyFileForeign { .. } => "key_file_foreign",
             Self::WrongKey => "wrong_key",
             Self::Damaged { .. } => "damaged",
             Self::UnsupportedVersion { .. } => "unsupported_version",

@@ -1,35 +1,26 @@
-//! The sources of the protection key (research R5, R6): the platform's credential store, a key
-//! file, or the `WHISPER_SECRETS_KEY` variable.
+//! The sources of the protection key (specs/088-one-key-file/research.md): a key file that `WhisperCMS` makes, the
+//! operator's own, or the `WHISPER_SECRETS_KEY` variable.
 
 use std::fmt;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use application::secrets::{KeySource, SecretsError};
+use application::secrets::{KeySource, NewKey, SecretsError};
 use chacha20poly1305::Key;
 use chacha20poly1305::aead::Generate;
-use domain::secrets::ProtectionKey;
+use domain::secrets::{ProtectionKey, StoreId};
 use zeroize::{Zeroize, Zeroizing};
 
-#[cfg_attr(target_vendor = "apple", path = "keys/apple.rs")]
+#[cfg_attr(unix, path = "keys/unix.rs")]
 #[cfg_attr(windows, path = "keys/windows.rs")]
-#[cfg_attr(
-    all(target_os = "linux", not(target_os = "android")),
-    path = "keys/linux.rs"
-)]
-#[cfg_attr(
-    not(any(
-        target_vendor = "apple",
-        windows,
-        all(target_os = "linux", not(target_os = "android"))
-    )),
-    path = "keys/unsupported.rs"
-)]
-mod platform;
+mod privacy;
+mod rights;
+mod standard;
 
-/// The service under which platform keys are saved.
-pub const SERVICE: &str = "WhisperCMS secrets";
+pub use privacy::Privacy;
+pub use rights::{Rights, unix_rights, windows_rights};
+pub use standard::StandardKeys;
 
 /// The environment variable that holds the key when `secrets.key = "environment"`.
 pub const KEY_VARIABLE: &str = "WHISPER_SECRETS_KEY";
@@ -49,112 +40,6 @@ pub fn generate_key() -> ProtectionKey {
     key
 }
 
-/// The key in the platform's credential store: the macOS and iOS Keychain, Windows Credential
-/// Manager, or the Linux Secret Service. Each site directory has its own entry, and a re-key adds
-/// a second, pending entry until it is finished. Android has no platform store until feature 41
-/// (TD-16).
-#[derive(Clone, Debug)]
-pub struct PlatformKeys {
-    service: String,
-    account: String,
-}
-
-impl PlatformKeys {
-    /// The key of the site in `site_directory`.
-    #[must_use]
-    pub fn new(site_directory: &Path) -> Self {
-        Self {
-            service: SERVICE.to_owned(),
-            account: site_directory.display().to_string(),
-        }
-    }
-
-    /// The same key saved under another service name, so tests never touch a real site's key.
-    #[must_use]
-    pub fn with_service(self, service: &str) -> Self {
-        Self {
-            service: service.to_owned(),
-            ..self
-        }
-    }
-
-    /// The name of the pending entry.
-    fn pending_account(&self) -> String {
-        format!("{} (pending)", self.account)
-    }
-
-    /// The key saved as `account`, if any.
-    fn read(&self, account: &str) -> Result<Option<ProtectionKey>, SecretsError> {
-        platform::read(&self.service, account)
-            .and_then(|text| text.map(|text| parse(&text, platform::NAME)).transpose())
-    }
-
-    /// Saves `key` as `account`, replacing any key saved there.
-    fn write(&self, account: &str, key: &ProtectionKey) -> Result<(), SecretsError> {
-        // The key's text goes only to the platform store, which holds it encrypted.
-        platform::write(&self.service, account, key.to_hex().expose().as_bytes())
-    }
-
-    /// Removes the key saved as `account`, if any.
-    fn delete(&self, account: &str) -> Result<(), SecretsError> {
-        platform::delete(&self.service, account)
-    }
-
-    /// Removes every key this source saved; for tests that must leave no entry behind.
-    ///
-    /// # Errors
-    ///
-    /// [`SecretsError::KeyUnavailable`] when the platform store cannot be reached.
-    pub fn forget(&self) -> Result<(), SecretsError> {
-        self.delete(&self.account)
-            .and_then(|()| self.delete(&self.pending_account()))
-    }
-}
-
-impl KeySource for PlatformKeys {
-    fn key(&self) -> Result<ProtectionKey, SecretsError> {
-        self.read(&self.account).and_then(|key| {
-            key.ok_or(SecretsError::KeyUnavailable {
-                reason: format!(
-                    "no protection key is saved for this site in {}",
-                    platform::NAME
-                ),
-            })
-        })
-    }
-
-    fn key_or_create(&self) -> Result<ProtectionKey, SecretsError> {
-        self.read(&self.account).and_then(|key| {
-            key.map_or_else(
-                || {
-                    let key = generate_key();
-                    self.write(&self.account, &key).map(|()| key)
-                },
-                Ok,
-            )
-        })
-    }
-
-    fn stage_new(&self) -> Result<ProtectionKey, SecretsError> {
-        let key = generate_key();
-        self.write(&self.pending_account(), &key).map(|()| key)
-    }
-
-    fn pending(&self) -> Result<Option<ProtectionKey>, SecretsError> {
-        self.read(&self.pending_account())
-    }
-
-    fn promote(&self) -> Result<(), SecretsError> {
-        let pending = self.pending_account();
-        self.read(&pending).and_then(|key| {
-            key.map_or(Ok(()), |key| {
-                self.write(&self.account, &key)
-                    .and_then(|()| self.delete(&pending))
-            })
-        })
-    }
-}
-
 /// The key `text` holds, read from `origin`.
 fn parse(text: &[u8], origin: &str) -> Result<ProtectionKey, SecretsError> {
     std::str::from_utf8(text)
@@ -171,48 +56,85 @@ trait Supplied {
     fn supplied(&self) -> Result<ProtectionKey, SecretsError>;
 }
 
-/// The key in a file of 64 hexadecimal characters, outside the site directory, such as a mounted
-/// container secret. On Unix the file must be readable by its owner only.
+/// Reads the key in the file at `path`, for the site in `site`. Others may not read it: that is refused, or on
+/// Windows warned of. A key in the site's folder is warned of too.
+fn read_key(privacy: &Privacy, path: &Path, site: &Path) -> Result<ProtectionKey, ReadError> {
+    let mut text = Zeroizing::new(Vec::new());
+    File::open(path)
+        .map_err(ReadError::Io)
+        .and_then(|file| {
+            privacy
+                .check(&file, path)
+                .map_err(ReadError::Refused)
+                .map(|()| file)
+        })
+        .and_then(|file| {
+            let read = file.take(MAX_KEY_FILE).read_to_end(&mut text);
+            read.map_err(ReadError::Io)
+        })
+        .and_then(|_| {
+            warn_if_inside(path, site);
+            parse(&text, &path.display().to_string()).map_err(ReadError::Refused)
+        })
+}
+
+/// Why no key was read.
+enum ReadError {
+    /// The file cannot be read.
+    Io(io::Error),
+    /// It can, and is refused.
+    Refused(SecretsError),
+}
+
+/// Warns when the key at `path` is really in the folder `site`, also through a link: a copy of that folder then
+/// carries the key with the secrets.
+fn warn_if_inside(path: &Path, site: &Path) {
+    let inside = path
+        .canonicalize()
+        .and_then(|path| site.canonicalize().map(|site| path.starts_with(site)));
+    if inside.is_ok_and(|inside| inside) {
+        tracing::warn!(
+            path = %path.display(),
+            "the protection key is in the site directory, so every copy of that directory carries the key \
+             with the secrets; keep it elsewhere"
+        );
+    }
+}
+
+/// The operator's own key in a file of 64 hexadecimal characters, outside the site directory, such as a mounted
+/// container secret. On macOS and Linux, [`unix_rights`] says which file is accepted.
 #[derive(Clone, Debug)]
 pub struct FileKey {
     path: PathBuf,
+    site: PathBuf,
 }
 
 impl FileKey {
-    /// The key in the file at `path`.
+    /// The key in the file at `path`, for the site in `site_directory`.
     #[must_use]
-    pub fn new(path: &Path) -> Self {
+    pub fn new(path: &Path, site_directory: &Path) -> Self {
         Self {
             path: path.to_path_buf(),
+            site: site_directory.to_path_buf(),
         }
     }
 }
 
 impl Supplied for FileKey {
     fn supplied(&self) -> Result<ProtectionKey, SecretsError> {
-        let path = &self.path;
-        let origin = path.display().to_string();
-        File::open(path)
-            .and_then(|file| {
-                let exposed = exposed(&file);
-                let mut text = Zeroizing::new(Vec::new());
-                file.take(MAX_KEY_FILE)
-                    .read_to_end(&mut text)
-                    .map(|_| (exposed, text))
-            })
-            .map_err(|error| SecretsError::KeyUnavailable {
-                reason: format!("the key file {origin} cannot be read: {error}"),
-            })
-            .and_then(|(exposed, text)| {
-                (!exposed)
-                    .then_some(())
-                    .ok_or(SecretsError::KeyFileExposed { path: path.clone() })
-                    .and_then(|()| parse(&text, &origin))
-            })
+        read_key(&Privacy::default(), &self.path, &self.site).map_err(|error| match error {
+            ReadError::Io(error) => SecretsError::KeyUnavailable {
+                reason: format!(
+                    "the key file {} cannot be read: {error}; `whisper secret new-key` makes one",
+                    self.path.display()
+                ),
+            },
+            ReadError::Refused(error) => error,
+        })
     }
 }
 
-/// Whether the group of `file`, which holds a key, or others may read or write it.
+/// Whether the group of `file`, which holds the key of a certificate, or others may read or write it.
 #[cfg(unix)]
 pub(crate) fn exposed(file: &File) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -258,27 +180,27 @@ impl Supplied for EnvironmentKey {
     }
 }
 
-/// Implements [`KeySource`] for a supplied source: it never creates, stages, or promotes a key.
+/// Implements [`KeySource`] for a supplied source: it never makes or changes a key.
 macro_rules! supplied_key_source {
     ($source:ty) => {
         impl KeySource for $source {
-            fn key(&self) -> Result<ProtectionKey, SecretsError> {
+            fn key(&self, _: Option<StoreId>) -> Result<ProtectionKey, SecretsError> {
                 self.supplied()
             }
 
-            fn key_or_create(&self) -> Result<ProtectionKey, SecretsError> {
-                self.supplied()
+            fn create(&self, _: StoreId) -> Result<NewKey, SecretsError> {
+                self.supplied().map(|key| NewKey { key, place: None })
             }
 
-            fn stage_new(&self) -> Result<ProtectionKey, SecretsError> {
+            fn stage(&self, _: StoreId) -> Result<NewKey, SecretsError> {
                 Err(SecretsError::KeyNotReplaceable)
             }
 
-            fn pending(&self) -> Result<Option<ProtectionKey>, SecretsError> {
+            fn pending(&self, _: StoreId) -> Result<Option<ProtectionKey>, SecretsError> {
                 Ok(None)
             }
 
-            fn promote(&self) -> Result<(), SecretsError> {
+            fn promote(&self, _: StoreId) -> Result<(), SecretsError> {
                 Ok(())
             }
         }
@@ -291,52 +213,52 @@ supplied_key_source!(EnvironmentKey);
 /// Any key source, chosen by the `[secrets]` settings; static dispatch, without `dyn`.
 #[derive(Debug)]
 pub enum AnyKeySource {
-    /// The platform's credential store.
-    Platform(PlatformKeys),
-    /// A key file.
+    /// Key files that `WhisperCMS` makes.
+    Standard(StandardKeys),
+    /// The operator's key file.
     File(FileKey),
     /// The `WHISPER_SECRETS_KEY` variable.
     Environment(EnvironmentKey),
 }
 
 impl KeySource for AnyKeySource {
-    fn key(&self) -> Result<ProtectionKey, SecretsError> {
+    fn key(&self, store: Option<StoreId>) -> Result<ProtectionKey, SecretsError> {
         match self {
-            Self::Platform(source) => source.key(),
-            Self::File(source) => source.key(),
-            Self::Environment(source) => source.key(),
+            Self::Standard(source) => source.key(store),
+            Self::File(source) => source.key(store),
+            Self::Environment(source) => source.key(store),
         }
     }
 
-    fn key_or_create(&self) -> Result<ProtectionKey, SecretsError> {
+    fn create(&self, store: StoreId) -> Result<NewKey, SecretsError> {
         match self {
-            Self::Platform(source) => source.key_or_create(),
-            Self::File(source) => source.key_or_create(),
-            Self::Environment(source) => source.key_or_create(),
+            Self::Standard(source) => source.create(store),
+            Self::File(source) => source.create(store),
+            Self::Environment(source) => source.create(store),
         }
     }
 
-    fn stage_new(&self) -> Result<ProtectionKey, SecretsError> {
+    fn stage(&self, store: StoreId) -> Result<NewKey, SecretsError> {
         match self {
-            Self::Platform(source) => source.stage_new(),
-            Self::File(source) => source.stage_new(),
-            Self::Environment(source) => source.stage_new(),
+            Self::Standard(source) => source.stage(store),
+            Self::File(source) => source.stage(store),
+            Self::Environment(source) => source.stage(store),
         }
     }
 
-    fn pending(&self) -> Result<Option<ProtectionKey>, SecretsError> {
+    fn pending(&self, store: StoreId) -> Result<Option<ProtectionKey>, SecretsError> {
         match self {
-            Self::Platform(source) => source.pending(),
-            Self::File(source) => source.pending(),
-            Self::Environment(source) => source.pending(),
+            Self::Standard(source) => source.pending(store),
+            Self::File(source) => source.pending(store),
+            Self::Environment(source) => source.pending(store),
         }
     }
 
-    fn promote(&self) -> Result<(), SecretsError> {
+    fn promote(&self, store: StoreId) -> Result<(), SecretsError> {
         match self {
-            Self::Platform(source) => source.promote(),
-            Self::File(source) => source.promote(),
-            Self::Environment(source) => source.promote(),
+            Self::Standard(source) => source.promote(store),
+            Self::File(source) => source.promote(store),
+            Self::Environment(source) => source.promote(store),
         }
     }
 }
@@ -360,17 +282,34 @@ pub enum NewKeyError {
     },
 }
 
-/// Writes a new random key to a new file at `path`, as 64 hexadecimal characters and a newline,
-/// readable and writable by its owner only on Unix, and returns the key.
+/// Writes a new random key to a new file at `path`, as 64 hexadecimal characters and a newline, readable and
+/// writable by its owner only, and returns the key.
 ///
 /// # Errors
 ///
 /// [`NewKeyError::Exists`] when a file is already at `path`, and [`NewKeyError::Io`] when it
 /// cannot be written.
 pub fn write_new_key(path: &Path) -> Result<ProtectionKey, NewKeyError> {
+    write_key(&Privacy::default(), path).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            NewKeyError::Exists {
+                path: path.to_path_buf(),
+            }
+        } else {
+            NewKeyError::Io {
+                path: path.to_path_buf(),
+                reason: error.to_string(),
+            }
+        }
+    })
+}
+
+/// Writes a new random key to a new file at `path`, and returns it once it is on the disk.
+fn write_key(privacy: &Privacy, path: &Path) -> io::Result<ProtectionKey> {
     let key = generate_key();
     let text = key.to_hex();
-    new_private_file(path)
+    privacy
+        .create(path)
         .and_then(|mut file| {
             // The key's text goes only to the new key file, which only its owner may read.
             file.write_all(text.expose().as_bytes())
@@ -378,25 +317,4 @@ pub fn write_new_key(path: &Path) -> Result<ProtectionKey, NewKeyError> {
                 .and_then(|()| file.sync_all())
         })
         .map(|()| key)
-        .map_err(|error| {
-            if error.kind() == io::ErrorKind::AlreadyExists {
-                NewKeyError::Exists {
-                    path: path.to_path_buf(),
-                }
-            } else {
-                NewKeyError::Io {
-                    path: path.to_path_buf(),
-                    reason: error.to_string(),
-                }
-            }
-        })
-}
-
-/// Creates a new file at `path`, failing if one exists; readable by its owner only on Unix.
-fn new_private_file(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
 }

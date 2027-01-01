@@ -30,25 +30,82 @@ same time are applied one after the other.
 On Unix, WhisperCMS warns if the store can be read by its group or others. The key, not the file
 mode, is what protects the values.
 
-## Choosing where the key comes from
+Each store has an ID, which is in the file and no secret. By it the store's key is found again, also after the site
+directory was moved or renamed.
 
-The `[secrets]` table of the local instance settings says where the protection key comes from
-([configuration](configuration.md)):
+## The protection key
 
-| `secrets.key` | The key is | Use it on |
-| ------------- | ---------- | --------- |
-| `"platform"` (default) | in the platform's credential store: the macOS or iOS Keychain, Windows Credential Manager, or the Linux Secret Service (GNOME Keyring, KWallet). It is created the first time a secret is stored, under the service `WhisperCMS secrets` and an account naming the site directory. | Desktops and laptops |
-| `"file"` | in the file `secrets.key_file`: 64 hexadecimal characters, outside the site directory. On Unix the file must be readable by its owner only, or WhisperCMS refuses it. | Servers and containers, from a mounted secret |
-| `"environment"` | in the `WHISPER_SECRETS_KEY` variable: 64 hexadecimal characters. | Containers and CI, where the platform injects it |
+Nothing opens the store without its key, so **back the key up**. You need no setting: the first secret makes the key, in
+a file outside the site directory that only you can read, and the command says where it is:
+
+```text
+$ whisper secret set git.remote.token
+made the protection key /home/ana/.local/share/whispercms/keys/6f1c….key; nothing opens this site's secrets without it, so back it up, apart from the secrets
+stored git.remote.token for production
+```
+
+If a server makes the key, as with an [automatic certificate](https.md), the same words are in its log. The file is named
+after the store's ID, in this folder of the user who runs WhisperCMS:
+
+| System | Folder |
+| ------ | ------ |
+| macOS | `~/Library/Application Support/WhisperCMS/keys/` |
+| Windows | `%LOCALAPPDATA%\WhisperCMS\keys\` |
+| Linux and others | `$XDG_DATA_HOME/whispercms/keys/`, or `~/.local/share/whispercms/keys/` without that variable |
+
+So run the commands as the user who runs the server: another user has another folder. WhisperCMS never makes a new key
+while a store exists.
+
+The key is as safe as your account on the device. WhisperCMS asks for no passphrase, and relies on what the device brings,
+such as disk encryption and the screen lock. The key does not protect a server that was taken over: whoever controls
+the running server can read what it can read.
+
+### A key of your own
+
+The `[secrets]` table of the local instance settings ([configuration](configuration.md)) takes the key from elsewhere, for
+containers and for servers whose keys are kept by other means. WhisperCMS then never makes or changes it.
+
+| Setting | The key is |
+| ------- | ---------- |
+| none, or `key = "file"` | in the file that WhisperCMS makes, as above |
+| `key_file = "PATH"` | in that file: 64 hexadecimal characters |
+| `key = "environment"` | in the `WHISPER_SECRETS_KEY` variable: 64 hexadecimal characters |
 
 ```toml
 [secrets]
-key = "file"
 key_file = "/run/secrets/whisper.key"
 ```
 
 `whisper secret new-key <PATH>` writes a new random key to a new file, readable by its owner only.
-It never replaces an existing file. Android has no platform store, so use a key file there.
+It never replaces an existing file.
+
+### A key file of your own
+
+On macOS and Linux, WhisperCMS refuses a key file unless one of these is true:
+
+- It belongs to the user who runs WhisperCMS, and nobody else may read or write it: `chmod 600`.
+- It belongs to `root`, its group may at most read it, and others may do nothing: `chmod 440`.
+
+The second is how Kubernetes provides a secret to a program that is not `root`. Set the mode, and the group that the
+program is in:
+
+```yaml
+spec:
+  securityContext:
+    runAsUser: 1000
+    fsGroup: 1000
+  volumes:
+    - name: whisper-key
+      secret:
+        secretName: whisper-key
+        defaultMode: 0440
+```
+
+On Windows, WhisperCMS makes key files that only their owner can use, and warns if others can read one that it uses.
+The system itself and its administrators always can.
+
+If the file is really in the site directory, such as by a link, WhisperCMS warns: every copy of that directory then carries
+the key too. A path in the settings that leads there is refused.
 
 ## Commands
 
@@ -81,9 +138,9 @@ whisper secret new-key /run/keys/whisper.key
   key no longer opens it.
   - With `--new-key-file PATH`, the new key is the one in that file, made by `new-key`. Then point
     `secrets.key_file` or `WHISPER_SECRETS_KEY` at it.
-  - Without `--new-key-file`, `secrets.key` must be `"platform"`. A new key is saved as a pending
-    entry, the store is re-sealed, and only then does the new key replace the old one. If the
-    re-key is interrupted, the next command finishes it.
+  - Without `--new-key-file`, WhisperCMS makes the new key, which takes the place of the one it made before. The old key is
+    gone then: back the new one up. If the re-key is interrupted at any moment, the next command finishes it.
+    With a key of your own, `--new-key-file` is needed.
 
 A secret name is 1 to 128 lowercase letters, digits, `.`, `_`, and `-`, starting with a lowercase
 letter, such as `git.remote.token`.
@@ -154,9 +211,11 @@ Back up `secrets/store` together with the key, kept apart from each other. A cop
 opens anywhere with the same key, and with no other. Without the key the store cannot be
 recovered: WhisperCMS has no way around the encryption.
 
-- **Platform key:** export the Keychain or credential entry `WhisperCMS secrets`, or move to a key
-  file first with `new-key` and `rekey --new-key-file`.
-- **Key file or variable:** keep the key wherever the deployment keeps its other secrets.
+- The place of the key is in [the table above](#the-protection-key), or it is where your deployment keeps its other secrets.
+- A backup that holds both the store and its key is as secret as what is in the store. The backup of a whole device,
+  such as Time Machine or that of a phone, may hold both.
+- A copy of the site directory alone holds no key. Whoever copies a site to another computer brings the key file too, into
+  the same folder there, or enters the secrets again.
 
 To restore, put `store` back in `secrets/` and make the same key available.
 
@@ -168,12 +227,16 @@ To restore, put `store` back in `secrets/` and make the same key available.
 | 1 | The store cannot be read or written, or the value cannot be read from standard input. |
 | 2 | A bad secret name, `set` for `tls.automatic`, an unknown or missing `--environment`, an empty or oversized value, a value given on the command line, or `rekey` without `--new-key-file` when the key is supplied by a file or variable. |
 | 65 | The store is altered or damaged, its format version is newer than this release reads, or `remove` names a secret that is not stored. |
-| 69 | The protection key is unavailable: no platform store, no saved key while a store exists, an unset variable, or an unreadable key file. |
+| 69 | The protection key is unavailable: its file is missing or cannot be read, the user has no home directory to keep one in, the variable is not set, or an early build kept it elsewhere (below). |
 | 73 | The store already holds 1,024 secrets, or `new-key` cannot create its file (including when the file exists). |
 | 77 | The protection key is the wrong one: it does not open the store. |
-| 78 | Invalid configuration, including the `[secrets]` settings, a key that is not 64 hexadecimal characters, and a key file that its group or others can read or write (Unix). |
+| 78 | Invalid configuration, including the `[secrets]` settings, a key that is not 64 hexadecimal characters, a key file that [others may read](#a-key-file-of-your-own) or that belongs to another user, and the former setting `"platform"`. |
 
 Errors name the environment and the secret, and never the value or the key.
+
+Early builds kept the key in the Keychain, the Credential Manager, or the Secret Service, which WhisperCMS no longer reads.
+Remove the line `key = "platform"` from the settings and the file `secrets/store` from the site directory, and enter the
+secrets again. A store whose key was in a file or the variable opens as before.
 
 ## Who reads the values
 

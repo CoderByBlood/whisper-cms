@@ -1,78 +1,104 @@
 //! The conformance suite of the `KeySource` port.
 
-use application::secrets::{KeySource, SecretsError};
-use domain::secrets::{KeyCheck, ProtectionKey};
+use application::secrets::{KeySource, NewKey, SecretsError};
+use domain::secrets::{KeyCheck, ProtectionKey, StoreId};
 
 use super::verdict;
 
-/// The check of `key`, so keys can be compared without exposing them.
-fn check_of(key: Result<ProtectionKey, SecretsError>) -> Result<KeyCheck, SecretsError> {
+/// The check of a key, so keys can be compared without exposing them.
+type Checked = Result<KeyCheck, SecretsError>;
+
+/// The check of `key`.
+fn check_of(key: Result<ProtectionKey, SecretsError>) -> Checked {
     key.map(|key| key.check())
 }
 
-/// Checks a *platform* source, which creates keys and supports the two-phase re-key, through the
-/// port only: `key_or_create` gives the same key on every call and `key` returns it; `stage_new`
-/// returns a new key and makes it pending without changing the current key; `promote` makes the
-/// pending key current and clears it; and `promote` with nothing pending changes nothing.
+/// The check of the new key `new`, and where it was made.
+fn made(new: Result<NewKey, SecretsError>) -> (Checked, Option<String>) {
+    new.map_or_else(
+        |error| (Err(error), None),
+        |NewKey { key, place }| (Ok(key.check()), place),
+    )
+}
+
+/// The check of the pending key of `store`.
+fn pending(source: &impl KeySource, store: StoreId) -> Result<Option<KeyCheck>, SecretsError> {
+    let pending = source.pending(store);
+    pending.map(|pending| pending.map(|key| key.check()))
+}
+
+/// Checks a source that *makes* keys and has none yet, through the port only: `key` never makes one; `create`
+/// makes one, says where, and is not done twice; each store has its own; `stage` keeps a new one as pending, also
+/// twice, and changes no current one; `promote` puts it in the place of the current one, and does nothing when
+/// none is pending; and a store without an ID has no key.
 ///
 /// # Errors
 ///
 /// A message naming each part of the contract that does not hold.
-pub fn check_platform(source: &impl KeySource) -> Result<(), String> {
-    let created = check_of(source.key_or_create());
-    let again = check_of(source.key_or_create());
-    let current = check_of(source.key());
-    let stable = created.is_ok() && created == again && created == current;
-    let staged = check_of(source.stage_new());
-    let pending = source
-        .pending()
-        .map(|pending| pending.map(|key| key.check()));
-    let unchanged = check_of(source.key()) == created;
-    let new_key = staged.is_ok() && staged != created && pending == staged.clone().map(Some);
-    let promoted = source.promote().is_ok();
-    let now_current = check_of(source.key()) == staged;
-    let cleared = matches!(source.pending(), Ok(None));
-    let idle = source.promote().is_ok() && check_of(source.key()) == staged;
+pub fn check_making(source: &impl KeySource) -> Result<(), String> {
+    let (one, other) = (StoreId::from_bytes([1; 16]), StoreId::from_bytes([2; 16]));
+    let unavailable = |key: Checked| matches!(key, Err(SecretsError::KeyUnavailable { .. }));
+    let none = unavailable(check_of(source.key(Some(one))))
+        && unavailable(check_of(source.key(None)))
+        && pending(source, one) == Ok(None);
+    let (created, place) = made(source.create(one));
+    let current = || check_of(source.key(Some(one)));
+    let kept = created.is_ok() && current() == created && place.is_some();
+    let (second, _) = made(source.create(other));
+    let apart = second.is_ok() && second != created && current() == created;
+    let (stale, _) = made(source.stage(one));
+    let (staged, staged_place) = made(source.stage(one));
+    let new_key = staged.is_ok()
+        && staged != created
+        && staged != stale
+        && staged_place == place
+        && pending(source, one) == staged.clone().map(Some);
+    let unchanged = current() == created && pending(source, other) == Ok(None);
+    let promoted = source.promote(one).is_ok() && current() == staged;
+    let cleared = pending(source, one) == Ok(None) && check_of(source.key(Some(other))) == second;
+    let idle = source.promote(one).is_ok() && current() == staged;
     verdict(
-        "KeySource (platform)",
+        "KeySource (making)",
         [
             (
-                stable,
-                "key_or_create must create one key and return it again, and key must return it",
+                none,
+                "before create there must be no key, and key must make none",
             ),
+            (kept, "create must make a key, keep it, and say where"),
+            (apart, "each store must have a key of its own"),
             (
                 new_key,
-                "stage_new must return a new key and make it the pending key",
+                "stage must make a new key, keep it as the pending one, and say where it will be",
             ),
-            (unchanged, "stage_new must not change the current key"),
-            (
-                promoted && now_current,
-                "promote must make the pending key current",
-            ),
+            (unchanged, "stage must not change a current key"),
+            (promoted, "promote must make the pending key current"),
             (cleared, "after promote there must be no pending key"),
             (idle, "promote with no pending key must change nothing"),
         ],
     )
 }
 
-/// Checks a *supplied* source, whose key the operator gives (a key file or a variable), through
-/// the port only: `key` and `key_or_create` return the same key; `stage_new` is refused with
+/// Checks a *supplied* source, whose key the operator gives (a key file or a variable), through the port only:
+/// `key` and `create` give the same key for every store, and `create` says no place; `stage` is refused with
 /// [`SecretsError::KeyNotReplaceable`]; nothing is ever pending; and `promote` does nothing.
 ///
 /// # Errors
 ///
 /// A message naming each part of the contract that does not hold.
 pub fn check_supplied(source: &impl KeySource) -> Result<(), String> {
-    let key = check_of(source.key());
-    let same = key.is_ok() && check_of(source.key_or_create()) == key;
-    let refused = matches!(source.stage_new(), Err(SecretsError::KeyNotReplaceable));
-    let none = matches!(source.pending(), Ok(None));
-    let idle = source.promote().is_ok() && check_of(source.key()) == key;
+    let store = StoreId::from_bytes([1; 16]);
+    let key = check_of(source.key(None));
+    let same = key.is_ok()
+        && check_of(source.key(Some(store))) == key
+        && made(source.create(store)) == (key.clone(), None);
+    let refused = made(source.stage(store)).0 == Err(SecretsError::KeyNotReplaceable);
+    let none = pending(source, store) == Ok(None);
+    let idle = source.promote(store).is_ok() && check_of(source.key(Some(store))) == key;
     verdict(
         "KeySource (supplied)",
         [
-            (same, "key and key_or_create must return the supplied key"),
-            (refused, "stage_new must be refused with KeyNotReplaceable"),
+            (same, "key and create must return the supplied key"),
+            (refused, "stage must be refused with KeyNotReplaceable"),
             (none, "a supplied source must have no pending key"),
             (idle, "promote must change nothing"),
         ],

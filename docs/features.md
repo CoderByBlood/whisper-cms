@@ -501,6 +501,31 @@ which a plugin adds (50 ms), and building the index with categories and tags (a 
 without). The plan measures where their time goes and spares some of it; the limits stay. *(VII,
 IX)*
 
+### 88. One key file for secrets
+
+**Status:** Implemented — specs/088-one-key-file/
+
+Keep the protection key of the secrets store (06) in the same way on every system: in a file outside
+the site directory, which is made with the first secret and readable by its owner only. WhisperCMS
+says where it is when it is made, as nothing opens the store without it. A key in the environment
+variable stays possible. Each store gets a permanent ID, so that its key is found again after the
+site directory was moved. The keys in the Keychain, the Credential Manager, and the Secret Service
+go at once, with their packages and their part of CI: nothing was released yet, so no command moves
+old stores, and whoever has one is told to enter the secrets again. The encryption stays as it is.
+
+There is no passphrase: admin clients rely on what their devices bring, such as disk encryption, the
+screen lock, the separation of apps, and the device's own backup, which may hold the key as well.
+Where a server's key is backed up is up to the operator; the guide says that a backup with both the
+store and its key is as secret as what is in the store. The key file does not protect a server
+process that was taken over; that a server cannot write to the repository (V.2), and features 85 and
+87, limit what such a process could give away. The plan replaces what AD-047 says of the key.
+
+Choosing, making, and changing the key happen under the same lock as writing the store, and after a
+crash the pending key is tried too. A key file that belongs to `root` and that its group may only
+read is accepted, as Kubernetes provides it; one that everybody can read is refused. On Windows,
+WhisperCMS makes the key file readable by its owner only, and warns if others can read it (TD-39). A
+key in the site directory gives a warning. *(III, IV, IX, XVIII)*
+
 ### 117. 600 requests a second on the reference machine
 
 **Status:** Planned
@@ -640,31 +665,6 @@ have, and a listing with content, so a theme cannot take a whole site down with 
 follows the branch crashes, that is an error in the log, and it looks again a minute later. A
 preparation that was given up stops at its next step, and `serve.lock` is kept until the program has
 ended. *(IX, XI)*
-
-### 88. One key file for secrets
-
-**Status:** Planned
-
-Keep the protection key of the secrets store (06) in the same way on every system: in a file outside
-the site directory, which is made with the first secret and readable by its owner only. WhisperCMS
-says where it is when it is made, as nothing opens the store without it. A key in the environment
-variable stays possible. Each store gets a permanent ID, so that its key is found again after the
-site directory was moved. The keys in the Keychain, the Credential Manager, and the Secret Service
-go, with their packages and their part of CI, once existing stores can be moved to a key file by one
-command. The encryption stays as it is.
-
-There is no passphrase: admin clients rely on what their devices bring, such as disk encryption, the
-screen lock, the separation of apps, and the device's own backup, which may hold the key as well.
-Where a server's key is backed up is up to the operator; the guide says that a backup with both the
-store and its key is as secret as what is in the store. The key file does not protect a server
-process that was taken over; that a server cannot write to the repository (V.2), and features 85 and
-87, limit what such a process could give away. The plan replaces what AD-047 says of the key.
-
-Choosing, making, and changing the key happen under the same lock as writing the store, and after a
-crash the pending key is tried too. A key file that belongs to `root` and that its group may only
-read is accepted, as Kubernetes provides it; one that everybody can read is refused. On Windows,
-WhisperCMS makes the key file readable by its owner only, and warns if others can read it (TD-39). A
-key in the site directory gives a warning. *(III, IV, IX, XVIII)*
 
 ### 94. Allowed hosts of scripts
 

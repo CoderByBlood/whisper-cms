@@ -28,7 +28,7 @@ fn small_store() -> Result<Vec<u8>, String> {
 fn changing_any_byte_is_refused_by_the_part_it_is_in() {
     let original = small_store().unwrap();
     let version = 14..16;
-    let check = 16..48;
+    let check = 32..64;
     for index in 0..original.len() {
         for bit in [0x01, 0x80] {
             let mut bytes = original.clone();
@@ -57,8 +57,8 @@ fn a_wrong_key_is_refused_before_decryption() {
         site.store.load(&key(2)).map(|_| ()),
         Err(SecretsError::WrongKey)
     );
-    assert_eq!(site.store.check_key(&key(2)), Ok(false));
-    assert_eq!(site.store.check_key(&key(1)), Ok(true));
+    let check = site.store.head().unwrap().unwrap().check;
+    assert!(check.matches(&key(1)) && !check.matches(&key(2)));
 }
 
 #[test]
@@ -69,10 +69,7 @@ fn a_newer_version_is_refused_with_its_number() {
     write_store(&site, &bytes).unwrap();
     let expected = Err(SecretsError::UnsupportedVersion { version: 7 });
     assert_eq!(site.store.load(&key(1)).map(|_| ()), expected);
-    assert_eq!(
-        site.store.check_key(&key(1)),
-        expected.clone().map(|()| true)
-    );
+    assert_eq!(site.store.head().map(drop), expected);
     let refused = put(&site.store, &key(1), "production", "other", b"v");
     assert_eq!(refused, expected);
     assert_eq!(std::fs::read(site.store_file()).unwrap(), bytes);
@@ -109,9 +106,42 @@ fn a_truncated_extended_or_oversized_file_is_damaged() {
     assert_eq!(damaged, "damaged");
     let other = site().unwrap();
     write_store(&other, b"not a store").unwrap();
-    let checked = other.store.check_key(&key(1));
+    let checked = other.store.head();
     assert!(
         matches!(&checked, Err(SecretsError::Damaged { reason, .. }) if reason.contains("not a WhisperCMS secrets store")),
         "{checked:?}"
+    );
+}
+
+/// A version that there never was, and heads that end early, also in the file of version 1.
+#[test]
+fn a_head_that_is_no_head_is_damaged() {
+    let site = site().unwrap();
+    let mut zero = small_store().unwrap();
+    zero[14..16].copy_from_slice(&[0, 0]);
+    let old = include_bytes!("../fixtures/version-1.store");
+    let cases = [&zero[..], &old[..14], &old[..40], &old[..72], &old[..87]];
+    for bytes in cases {
+        write_store(&site, bytes).unwrap();
+        let head = site.store.head();
+        assert!(
+            matches!(head, Err(SecretsError::Damaged { .. })),
+            "{head:?}"
+        );
+    }
+}
+
+/// Another store's ID in the head leads to no other contents, even with the right key.
+#[test]
+fn the_id_of_another_store_is_refused() {
+    let site = site().unwrap();
+    let mut bytes = small_store().unwrap();
+    bytes[16..32].copy_from_slice(&[7; 16]);
+    write_store(&site, &bytes).unwrap();
+    assert!(site.store.head().is_ok());
+    let loaded = site.store.load(&key(1)).map(|secrets| secrets.len());
+    assert!(
+        matches!(loaded, Err(SecretsError::Damaged { .. })),
+        "{loaded:?}"
     );
 }

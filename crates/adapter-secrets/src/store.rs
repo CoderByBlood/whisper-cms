@@ -4,8 +4,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use application::secrets::{SecretsError, SecretsStore};
-use domain::secrets::{ProtectionKey, Secrets};
+use application::secrets::{SecretsError, SecretsStore, StoreHead};
+use chacha20poly1305::XNonce;
+use chacha20poly1305::aead::Generate;
+use domain::secrets::{ProtectionKey, Secrets, StoreId};
 use tempfile::NamedTempFile;
 
 use crate::format::{self, FormatError};
@@ -28,6 +30,12 @@ pub enum Interruption {
     AfterSync,
     /// After the rename, before the directory is synced.
     AfterRename,
+}
+
+/// The lock of a [`FileSecretsStore`], let go when dropped or when the process ends.
+#[derive(Debug)]
+pub struct StoreLock {
+    _file: File,
 }
 
 /// The encrypted secrets store of one site directory: `<site directory>/secrets/store`, never
@@ -67,31 +75,19 @@ impl FileSecretsStore {
         self.directory.join(STORE_FILE)
     }
 
-    /// The store's bytes, or `None` when it does not exist. Warns when others may read it.
-    fn read(&self) -> Result<Option<Vec<u8>>, SecretsError> {
+    /// The first `most` bytes of the store, or `None` when it does not exist.
+    fn read(&self, most: u64) -> Result<Option<Vec<u8>>, SecretsError> {
         let path = self.path();
         match File::open(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             opened => opened
                 .and_then(|file| {
-                    warn_if_exposed(&file, &path);
                     let mut bytes = Vec::new();
-                    file.take(format::MAX_FILE + 1)
-                        .read_to_end(&mut bytes)
-                        .map(|_| bytes)
+                    file.take(most).read_to_end(&mut bytes).map(|_| bytes)
                 })
                 .map(Some)
                 .map_err(|error| io_error(&path, &error)),
         }
-    }
-
-    /// The secrets, opened with `key`; an empty set when there is no store.
-    fn secrets(&self, key: &ProtectionKey) -> Result<Secrets, SecretsError> {
-        self.read().and_then(|bytes| {
-            bytes.map_or(Ok(Secrets::default()), |bytes| {
-                format::open(&bytes, key).map_err(|error| self.format_error(error))
-            })
-        })
     }
 
     /// The error for a store whose bytes are wrong.
@@ -109,28 +105,12 @@ impl FileSecretsStore {
         }
     }
 
-    /// Creates the store's directory, readable by its owner only, and takes the exclusive lock.
-    fn lock(&self) -> Result<File, SecretsError> {
-        let lock = self.directory.join(LOCK_FILE);
-        create_private_directory(&self.directory)
-            .and_then(|()| {
-                let mut options = OpenOptions::new();
-                options.create(true).truncate(false).write(true);
-                #[cfg(unix)]
-                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-                options.open(&lock)
-            })
-            .and_then(|file| file.lock().map(|()| file))
-            .map_err(|error| io_error(&lock, &error))
-    }
-
-    /// Replaces the store with `secrets` sealed with `key`: a temporary file, synced, renamed over
+    /// Replaces the store with `bytes`: a temporary file, synced, renamed over
     /// the store, then the directory synced.
-    fn replace(&self, secrets: &Secrets, key: &ProtectionKey) -> Result<(), SecretsError> {
+    fn replace(&self, bytes: &[u8]) -> Result<(), SecretsError> {
         let path = self.path();
-        let bytes = format::seal(secrets, key);
         NamedTempFile::new_in(&self.directory)
-            .and_then(|mut file| file.write_all(&bytes).map(|()| file))
+            .and_then(|mut file| file.write_all(bytes).map(|()| file))
             .and_then(|file| self.stop(Interruption::AfterWrite).map(|()| file))
             .and_then(|file| file.as_file().sync_all().map(|()| file))
             .and_then(|file| self.stop(Interruption::AfterSync).map(|()| file))
@@ -153,40 +133,65 @@ impl FileSecretsStore {
 }
 
 impl SecretsStore for FileSecretsStore {
-    fn exists(&self) -> Result<bool, SecretsError> {
-        let path = self.path();
-        path.try_exists().map_err(|error| io_error(&path, &error))
+    type Lock = StoreLock;
+
+    /// Makes the store's directory, readable by its owner only, if it is not there.
+    fn lock(&self) -> Result<StoreLock, SecretsError> {
+        let lock = self.directory.join(LOCK_FILE);
+        create_private_directory(&self.directory)
+            .and_then(|()| {
+                let mut options = OpenOptions::new();
+                options.create(true).truncate(false).write(true);
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                options.open(&lock)
+            })
+            .and_then(|file| file.lock().map(|()| StoreLock { _file: file }))
+            .map_err(|error| io_error(&lock, &error))
     }
 
-    fn check_key(&self, key: &ProtectionKey) -> Result<bool, SecretsError> {
-        self.read().and_then(|bytes| {
-            bytes.map_or(Ok(true), |bytes| {
-                format::header(&bytes)
-                    .map(|header| header.check.matches(key))
-                    .map_err(|error| self.format_error(error))
+    fn new_id(&self) -> StoreId {
+        let random = XNonce::generate();
+        let mut id = [0; 16];
+        id.iter_mut()
+            .zip(&random)
+            .for_each(|(byte, random)| *byte = *random);
+        StoreId::from_bytes(id)
+    }
+
+    fn head(&self) -> Result<Option<StoreHead>, SecretsError> {
+        self.read(format::START).and_then(|bytes| {
+            bytes
+                .map(|bytes| {
+                    format::header(&bytes)
+                        .map(|header| StoreHead {
+                            id: header.id,
+                            check: header.check,
+                        })
+                        .map_err(|error| self.format_error(error))
+                })
+                .transpose()
+        })
+    }
+
+    /// Warns when others may read the store.
+    fn load(&self, key: &ProtectionKey) -> Result<Secrets, SecretsError> {
+        self.read(format::MAX_FILE + 1).and_then(|bytes| {
+            bytes.map_or(Ok(Secrets::default()), |bytes| {
+                warn_if_exposed(&self.path());
+                format::open(&bytes, key).map_err(|error| self.format_error(error))
             })
         })
     }
 
-    fn load(&self, key: &ProtectionKey) -> Result<Secrets, SecretsError> {
-        self.secrets(key)
-    }
-
-    fn update<T>(
+    fn save(
         &self,
+        _: &StoreLock,
+        id: StoreId,
         key: &ProtectionKey,
-        seal_with: &ProtectionKey,
-        change: impl FnOnce(&mut Secrets) -> Result<T, SecretsError>,
-    ) -> Result<T, SecretsError> {
-        // Written without branches of its own, so the success path covers it whatever `T` is.
-        self.lock().and_then(|lock| {
-            self.secrets(key)
-                .and_then(|mut secrets| {
-                    change(&mut secrets)
-                        .and_then(|output| self.replace(&secrets, seal_with).map(|()| output))
-                })
-                .inspect(|_| drop(lock))
-        })
+        secrets: &Secrets,
+    ) -> Result<(), SecretsError> {
+        self.replace(&format::seal(id, secrets, key))
     }
 }
 
@@ -201,7 +206,7 @@ fn io_error(path: &Path, error: &io::Error) -> SecretsError {
 /// Creates `directory` and its parents; on Unix the directory itself is readable by its owner
 /// only.
 #[cfg(unix)]
-fn create_private_directory(directory: &Path) -> io::Result<()> {
+pub(crate) fn create_private_directory(directory: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     fs::DirBuilder::new()
         .recursive(true)
@@ -211,13 +216,13 @@ fn create_private_directory(directory: &Path) -> io::Result<()> {
 
 /// Creates `directory` and its parents; it inherits the site directory's access control.
 #[cfg(not(unix))]
-fn create_private_directory(directory: &Path) -> io::Result<()> {
+pub(crate) fn create_private_directory(directory: &Path) -> io::Result<()> {
     fs::create_dir_all(directory)
 }
 
 /// Makes the rename in `directory` durable.
 #[cfg(unix)]
-fn sync_directory(directory: &Path) -> io::Result<()> {
+pub(crate) fn sync_directory(directory: &Path) -> io::Result<()> {
     File::open(directory).and_then(|directory| directory.sync_all())
 }
 
@@ -227,18 +232,17 @@ fn sync_directory(directory: &Path) -> io::Result<()> {
     clippy::unnecessary_wraps,
     reason = "the same signature as the Unix function it stands in for"
 )]
-fn sync_directory(_: &Path) -> io::Result<()> {
+pub(crate) fn sync_directory(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
 /// Warns when the store may be read by its group or others: the key, not the file mode, keeps the
 /// secrets safe, so this is a warning and not a refusal (research R4).
 #[cfg(unix)]
-fn warn_if_exposed(file: &File, path: &Path) {
+fn warn_if_exposed(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    let exposed = file
-        .metadata()
-        .is_ok_and(|metadata| metadata.permissions().mode() & 0o077 != 0);
+    let exposed =
+        fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o077 != 0);
     if exposed {
         tracing::warn!(
             path = %path.display(),
@@ -250,4 +254,4 @@ fn warn_if_exposed(file: &File, path: &Path) {
 
 /// Windows files inherit the site directory's access control; there is no mode to check.
 #[cfg(not(unix))]
-fn warn_if_exposed(_: &File, _: &Path) {}
+const fn warn_if_exposed(_: &Path) {}

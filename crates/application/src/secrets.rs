@@ -12,9 +12,8 @@ mod ports;
 mod use_cases;
 
 pub use error::SecretsError;
-pub use ports::{KeySource, SecretsStore};
-pub(crate) use use_cases::existing_or_new_key;
+pub use ports::{KeySource, NewKey, SecretsStore, StoreHead};
 pub use use_cases::{
     NewSecret, SiteEnvironments, TrustedReader, keep_certificate, list_secrets, notice_key,
-    read_secret, rekey, remove_secret, set_secret, site_environment,
+    read_secret, ready_store, rekey, remove_secret, set_secret, site_environment,
 };

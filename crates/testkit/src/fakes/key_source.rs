@@ -1,46 +1,66 @@
 //! The in-memory fake of the `KeySource` port.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
-use application::secrets::{KeySource, SecretsError};
-use domain::secrets::ProtectionKey;
+use application::secrets::{KeySource, NewKey, SecretsError};
+use domain::secrets::{ProtectionKey, StoreId};
 
-/// The keys a [`FakeKeySource`] holds.
-#[derive(Debug, Default)]
-struct Held {
-    current: Option<[u8; 32]>,
-    pending: Option<[u8; 32]>,
-    generated: u8,
-    unavailable: bool,
+/// A step of a [`FakeKeySource`] that a test can make fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyStep {
+    /// `create`.
+    Create,
+    /// `stage`.
+    Stage,
+    /// `promote`.
+    Promote,
 }
 
-/// A key source in memory. A *platform* fake creates keys and supports the two-phase re-key, as
-/// the platform credential store does; a *supplied* fake holds one key given to it, as a key file
-/// or variable does. Generated keys are `[1; 32]`, `[2; 32]`, and so on, so tests can rebuild
-/// them. It can be made unavailable, as a locked credential store is.
+/// The keys of one store.
+#[derive(Clone, Copy, Debug, Default)]
+struct Slot {
+    current: Option<[u8; 32]>,
+    pending: Option<[u8; 32]>,
+}
+
+/// What a [`FakeKeySource`] holds.
+#[derive(Debug, Default)]
+struct Held {
+    stores: BTreeMap<StoreId, Slot>,
+    supplied: Option<[u8; 32]>,
+    generated: u8,
+    unavailable: bool,
+    failing: Option<KeyStep>,
+}
+
+/// Keys in memory. One that *makes* keys has one for each store and changes it in two phases, as
+/// `WhisperCMS`'s own key files do; a *supplied* one holds one key given to it, as the operator's key file or
+/// variable does. Keys that are made are `[1; 32]`, `[2; 32]`, and so on, so tests can rebuild them. It can be
+/// made unavailable, and one of its steps can be made to fail, as where a process was stopped.
 #[derive(Debug)]
 pub struct FakeKeySource {
-    platform: bool,
+    makes: bool,
     held: Mutex<Held>,
 }
 
 impl FakeKeySource {
-    /// A platform source with no key yet.
+    /// One that makes keys, and has none yet.
     #[must_use]
-    pub fn platform() -> Self {
+    pub fn making() -> Self {
         Self {
-            platform: true,
+            makes: true,
             held: Mutex::default(),
         }
     }
 
-    /// A supplied source holding `key`, given as its bytes.
+    /// One that holds `key`, given as its bytes.
     #[must_use]
     pub fn supplied(key: [u8; 32]) -> Self {
         Self {
-            platform: false,
+            makes: false,
             held: Mutex::new(Held {
-                current: Some(key),
+                supplied: Some(key),
                 ..Held::default()
             }),
         }
@@ -51,97 +71,128 @@ impl FakeKeySource {
         self.with(|held| held.unavailable = unavailable);
     }
 
-    /// Replaces the current key, as an operator editing a key file would; `None` removes it.
+    /// Makes `step` fail from now on, without doing anything, or none.
+    pub fn set_failing(&self, step: Option<KeyStep>) {
+        self.with(|held| held.failing = step);
+    }
+
+    /// Replaces the supplied key, or the current key of every store that has had one, as somebody who edits the
+    /// key file would; `None` removes it.
     pub fn set_current(&self, key: Option<[u8; 32]>) {
-        self.with(|held| held.current = key);
+        self.with(|held| {
+            held.supplied = key.filter(|_| !self.makes);
+            held.stores.values_mut().for_each(|slot| slot.current = key);
+        });
     }
 
-    /// Sets the pending key, as an interrupted re-key leaves it.
+    /// Sets the pending key of every store that has had one, as an interrupted change leaves it.
     pub fn set_pending(&self, key: Option<[u8; 32]>) {
-        self.with(|held| held.pending = key);
+        self.with(|held| held.stores.values_mut().for_each(|slot| slot.pending = key));
     }
 
-    /// The current key's bytes, if there is one.
+    /// The bytes of the supplied key, or of the current key of the first store, if there is one.
     #[must_use]
     pub fn current(&self) -> Option<[u8; 32]> {
-        self.with(|held| held.current)
+        self.with(|held| held.supplied.or_else(|| first(held).current))
     }
 
-    /// The pending key's bytes, if there is one.
+    /// The bytes of the pending key of the first store, if there is one.
     #[must_use]
     pub fn pending_bytes(&self) -> Option<[u8; 32]> {
-        self.with(|held| held.pending)
+        self.with(|held| first(held).pending)
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Held) -> T) -> T {
         f(&mut self.held.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// The held keys, unless the source is unavailable.
-    fn reach<T>(&self, f: impl FnOnce(&mut Held) -> T) -> Result<T, SecretsError> {
+    /// The held keys, unless the source is unavailable or the step fails.
+    fn reach<T>(
+        &self,
+        step: Option<KeyStep>,
+        f: impl FnOnce(&mut Held) -> T,
+    ) -> Result<T, SecretsError> {
         self.with(|held| {
-            if held.unavailable {
-                Err(SecretsError::KeyUnavailable {
-                    reason: "the fake key source is unavailable".to_owned(),
-                })
+            if held.unavailable || (step.is_some() && held.failing == step) {
+                Err(unavailable("the fake key source is unavailable"))
             } else {
                 Ok(f(held))
             }
         })
     }
-}
 
-/// A new key for `held`.
-fn generate(held: &mut Held) -> [u8; 32] {
-    held.generated = held.generated.wrapping_add(1);
-    [held.generated; 32]
-}
-
-/// The key `bytes` stand for, or the error for a missing key.
-fn present(bytes: Option<[u8; 32]>) -> Result<ProtectionKey, SecretsError> {
-    bytes
-        .map(ProtectionKey::from_bytes)
-        .ok_or_else(|| SecretsError::KeyUnavailable {
-            reason: "the fake key source holds no key".to_owned(),
+    /// Makes a key and puts it where `slot` says.
+    fn make(&self, store: StoreId, step: KeyStep) -> Result<NewKey, SecretsError> {
+        self.reach(Some(step), |held| {
+            held.generated = held.generated.wrapping_add(1);
+            let key = [held.generated; 32];
+            let slot = held.stores.entry(store).or_default();
+            if step == KeyStep::Create {
+                slot.current = Some(key);
+            } else {
+                slot.pending = Some(key);
+            }
+            NewKey {
+                key: ProtectionKey::from_bytes(key),
+                place: Some(format!("fake key of {store}")),
+            }
         })
+    }
+}
+
+/// The keys of the first store.
+fn first(held: &Held) -> Slot {
+    held.stores.values().next().copied().unwrap_or_default()
+}
+
+fn unavailable(reason: &str) -> SecretsError {
+    SecretsError::KeyUnavailable {
+        reason: reason.to_owned(),
+    }
 }
 
 impl KeySource for FakeKeySource {
-    fn key(&self) -> Result<ProtectionKey, SecretsError> {
-        self.reach(|held| held.current).and_then(present)
-    }
-
-    fn key_or_create(&self) -> Result<ProtectionKey, SecretsError> {
-        let platform = self.platform;
-        self.reach(|held| {
-            if platform && held.current.is_none() {
-                held.current = Some(generate(held));
-            }
-            held.current
+    fn key(&self, store: Option<StoreId>) -> Result<ProtectionKey, SecretsError> {
+        self.reach(None, |held| {
+            held.supplied.or_else(|| {
+                let slot = store.and_then(|store| held.stores.get(&store));
+                slot.and_then(|slot| slot.current)
+            })
         })
-        .and_then(present)
+        .and_then(|key| {
+            key.map(ProtectionKey::from_bytes)
+                .ok_or_else(|| unavailable("the fake key source holds no key"))
+        })
     }
 
-    fn stage_new(&self) -> Result<ProtectionKey, SecretsError> {
-        if !self.platform {
-            return Err(SecretsError::KeyNotReplaceable);
+    fn create(&self, store: StoreId) -> Result<NewKey, SecretsError> {
+        if self.makes {
+            self.make(store, KeyStep::Create)
+        } else {
+            self.key(Some(store)).map(|key| NewKey { key, place: None })
         }
-        self.reach(|held| {
-            let key = generate(held);
-            held.pending = Some(key);
-            ProtectionKey::from_bytes(key)
+    }
+
+    fn stage(&self, store: StoreId) -> Result<NewKey, SecretsError> {
+        if self.makes {
+            self.make(store, KeyStep::Stage)
+        } else {
+            Err(SecretsError::KeyNotReplaceable)
+        }
+    }
+
+    fn pending(&self, store: StoreId) -> Result<Option<ProtectionKey>, SecretsError> {
+        self.reach(None, |held| {
+            let slot = held.stores.get(&store);
+            slot.and_then(|slot| slot.pending)
+                .map(ProtectionKey::from_bytes)
         })
     }
 
-    fn pending(&self) -> Result<Option<ProtectionKey>, SecretsError> {
-        self.reach(|held| held.pending.map(ProtectionKey::from_bytes))
-    }
-
-    fn promote(&self) -> Result<(), SecretsError> {
-        self.reach(|held| {
-            if let Some(pending) = held.pending.take() {
-                held.current = Some(pending);
-            }
+    fn promote(&self, store: StoreId) -> Result<(), SecretsError> {
+        self.reach(Some(KeyStep::Promote), |held| {
+            let slot = held.stores.entry(store).or_default();
+            slot.current = slot.pending.take().or(slot.current);
         })
     }
 }

@@ -80,11 +80,15 @@ pub fn contents(secrets: &Secrets) -> Vec<(String, String, Vec<u8>)> {
         .collect()
 }
 
-/// A store file of format `version` whose body is `body`, sealed with `key` as the format says.
+/// A store file of format `version` whose body is `body`, sealed with `key` as the format says. From version 2 on,
+/// its ID is `[9; 16]`.
 pub fn sealed(body: &[u8], key: &ProtectionKey, version: u16) -> Vec<u8> {
     let nonce = [7_u8; 24];
     let mut file = b"WHISPERSECRETS".to_vec();
     file.extend_from_slice(&version.to_be_bytes());
+    if version > 1 {
+        file.extend_from_slice(&[9; 16]);
+    }
     file.extend_from_slice(key.check().as_bytes());
     file.extend_from_slice(&nonce);
     let cipher = XChaCha20Poly1305::new(&(*key.expose()).into());

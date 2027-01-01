@@ -1,18 +1,20 @@
 //! Contract tests of the secrets use cases with the testkit fakes (specs/006-secrets-store
 //! contracts/library-api.md; FR-005, FR-009 to FR-014, FR-018 to FR-020).
 
+use std::cell::Cell;
 use std::path::PathBuf;
 
 use application::secrets::{
-    KeySource, NewSecret, SecretsError, SecretsStore, SiteEnvironments, TrustedReader,
-    list_secrets, notice_key, read_secret, rekey, remove_secret, set_secret, site_environment,
+    KeySource, NewKey, NewSecret, SecretsError, SecretsStore, SiteEnvironments, TrustedReader,
+    list_secrets, notice_key, read_secret, ready_store, rekey, remove_secret, set_secret,
+    site_environment,
 };
 use domain::configuration::{EnvironmentName, InvalidValue};
 use domain::notice::NoticeSender;
-use domain::secrets::{ProtectionKey, SecretName, SecretValue, Secrets};
+use domain::secrets::{ProtectionKey, SecretName, SecretValue, Secrets, StoreId};
 use jiff::Timestamp;
 use testkit::conformance::secrets_store::{Change, apply};
-use testkit::fakes::{FakeKeySource, FakeMetrics, FakeSecretsStore};
+use testkit::fakes::{FakeKeySource, FakeMetrics, FakeSecretsStore, KeyStep};
 
 /// Why a test failed: any error the tests propagate with `?`.
 #[derive(Debug)]
@@ -94,6 +96,18 @@ fn set(
         SiteEnvironments::Defined(&environments),
         new,
     )
+    .map(drop)
+}
+
+/// The key that opens `store` now.
+fn current(store: &FakeSecretsStore, keys: &FakeKeySource) -> Result<ProtectionKey, SecretsError> {
+    keys.key(store.head()?.and_then(|head| head.id))
+}
+
+/// Whether `store` is sealed with the key made of `byte`.
+fn sealed_with(store: &FakeSecretsStore, byte: u8) -> Result<bool, SecretsError> {
+    let key = ProtectionKey::from_bytes([byte; 32]);
+    Ok(store.head()?.is_some_and(|head| head.check.matches(&key)))
 }
 
 /// Reads `secret` in `environment` as text.
@@ -137,7 +151,7 @@ fn listed(
 
 #[test]
 fn a_stored_secret_is_read_back_by_a_trusted_reader() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     set(&store, &keys, "production", "git.remote.token", "t0ken", 1)?;
     assert_eq!(
         read(&store, &keys, "production", "git.remote.token")?,
@@ -165,7 +179,7 @@ fn a_stored_secret_is_read_back_by_a_trusted_reader() -> TestResult {
 /// contracts/configuration.md).
 #[test]
 fn a_secret_of_notices_that_could_be_guessed_is_neither_stored_nor_used() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     let production = env("production")?;
     let key = |sender| notice_key(&store, &keys, &FakeMetrics::default(), &production, sender);
     let notice = SecretName::notice();
@@ -189,20 +203,21 @@ fn a_secret_of_notices_that_could_be_guessed_is_neither_stored_nor_used() -> Tes
     let names: Vec<&str> = headers.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["x-forgejo-signature"]);
     // One that came into the store in another way.
-    let sealed = keys.key()?;
-    let weak = SecretValue::new(b"weak".to_vec())?;
-    let changed = store.update(&sealed, &sealed, |secrets| {
-        let changed = secrets.set(production.clone(), notice.clone(), weak, at(2));
-        changed.map_err(|_| SecretsError::WrongKey)
-    });
-    changed?;
+    let sealed = current(&store, &keys)?;
+    let weak = Change::Set {
+        environment: "production",
+        name: notice.as_str(),
+        value: b"weak",
+        seconds: 2,
+    };
+    apply(&store, &sealed, &sealed, weak)?;
     assert_eq!(key(NoticeSender::Github).err(), Some(short));
     Ok(())
 }
 
 #[test]
-fn the_first_secret_creates_the_platform_key() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+fn the_first_secret_makes_the_key() -> TestResult {
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     assert_eq!(keys.current(), None);
     set(&store, &keys, "production", "a", "1", 1)?;
     assert_eq!(keys.current(), Some([1; 32]));
@@ -218,14 +233,14 @@ fn a_supplied_key_is_used_and_never_replaced() -> TestResult {
         FakeKeySource::supplied([9; 32]),
     );
     set(&store, &keys, "production", "a", "1", 1)?;
-    assert!(store.check_key(&ProtectionKey::from_bytes([9; 32]))?);
+    assert!(sealed_with(&store, 9)?);
     assert_eq!(keys.current(), Some([9; 32]));
     Ok(())
 }
 
 #[test]
 fn reading_a_missing_secret_names_only_it_and_its_environment() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     let absent = read(&store, &keys, "production", "nothing");
     assert_eq!(
         absent,
@@ -245,7 +260,7 @@ fn reading_a_missing_secret_names_only_it_and_its_environment() -> TestResult {
 
 #[test]
 fn environments_are_kept_apart() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     set(&store, &keys, "production", "model.key", "prod", 1)?;
     set(&store, &keys, "staging", "model.key", "stage", 2)?;
     set(&store, &keys, "production", "only.prod", "p", 3)?;
@@ -260,7 +275,7 @@ fn environments_are_kept_apart() -> TestResult {
 
 #[test]
 fn an_environment_the_site_does_not_define_is_refused_when_added() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     let refused = set(&store, &keys, "qa", "a", "1", 1).unwrap_err();
     assert_eq!(
         refused,
@@ -273,7 +288,7 @@ fn an_environment_the_site_does_not_define_is_refused_when_added() -> TestResult
         refused.to_string(),
         "the site has no environment `qa`; its environments are `production`, `staging`"
     );
-    assert!(!store.exists()?);
+    assert_eq!(store.head()?, None);
     assert_eq!(keys.current(), None);
     assert_eq!(
         site_environment(SiteEnvironments::Defined(&environments()?), "staging")?,
@@ -285,8 +300,9 @@ fn an_environment_the_site_does_not_define_is_refused_when_added() -> TestResult
 
 #[test]
 fn a_full_store_refuses_a_new_secret_and_keeps_its_contents() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
-    let key = keys.key_or_create()?;
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
+    set(&store, &keys, "production", "s0", "v", 1)?;
+    let key = current(&store, &keys)?;
     for i in 0..Secrets::MAX {
         apply(
             &store,
@@ -314,7 +330,7 @@ fn a_full_store_refuses_a_new_secret_and_keeps_its_contents() -> TestResult {
 
 #[test]
 fn listing_shows_names_environments_and_times_sorted() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     set(&store, &keys, "staging", "b", "1", 1)?;
     set(&store, &keys, "production", "b", "2", 2)?;
     set(&store, &keys, "production", "a", "3", 3)?;
@@ -331,7 +347,7 @@ fn listing_shows_names_environments_and_times_sorted() -> TestResult {
 
 #[test]
 fn listing_with_no_store_is_empty_even_without_a_key() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     keys.set_unavailable(true);
     assert_eq!(listed(&store, &keys)?, vec![]);
     Ok(())
@@ -339,7 +355,7 @@ fn listing_with_no_store_is_empty_even_without_a_key() -> TestResult {
 
 #[test]
 fn replacing_a_value_replaces_its_time_and_the_old_value_is_gone() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     set(&store, &keys, "production", "a", "old", 1)?;
     set(&store, &keys, "production", "a", "new", 5)?;
     assert_eq!(read(&store, &keys, "production", "a")?, "new");
@@ -352,7 +368,7 @@ fn replacing_a_value_replaces_its_time_and_the_old_value_is_gone() -> TestResult
 
 #[test]
 fn removing_a_secret_and_a_missing_one() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     let metrics = FakeMetrics::default();
     let (production, a) = (env("production")?, name("a")?);
     assert_eq!(
@@ -378,7 +394,7 @@ fn removing_a_secret_and_a_missing_one() -> TestResult {
 
 #[test]
 fn a_failed_write_leaves_the_store_unchanged() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     set(&store, &keys, "production", "a", "1", 1)?;
     store.set_fail_writes(true);
     assert!(matches!(
@@ -405,7 +421,7 @@ fn a_failed_write_leaves_the_store_unchanged() -> TestResult {
 
 #[test]
 fn a_wrong_or_unavailable_key_stops_every_operation() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     set(&store, &keys, "production", "a", "1", 1)?;
     keys.set_current(Some([7; 32]));
     assert_eq!(listed(&store, &keys), Err(SecretsError::WrongKey));
@@ -447,12 +463,13 @@ fn a_wrong_or_unavailable_key_stops_every_operation() -> TestResult {
 
 #[test]
 fn an_interrupted_re_key_is_finished_by_the_next_open() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     set(&store, &keys, "production", "a", "1", 1)?;
-    let old = keys.key()?;
-    // Staged and re-sealed, then the process stopped before promoting.
-    let new = keys.stage_new()?;
-    apply(&store, &old, &new, Change::Nothing)?;
+    // Kept as pending and re-sealed, then the process stopped before the key took its place.
+    keys.set_failing(Some(KeyStep::Promote));
+    let stopped = rekey(&store, &keys, &FakeMetrics::default(), None);
+    assert!(matches!(stopped, Err(SecretsError::KeyUnavailable { .. })));
+    keys.set_failing(None);
     assert_eq!(keys.current(), Some([1; 32]));
     assert_eq!(read(&store, &keys, "production", "a")?, "1");
     assert_eq!(keys.current(), Some([2; 32]));
@@ -481,13 +498,16 @@ fn re_keying_with_a_supplied_key_makes_the_old_key_wrong() -> TestResult {
 }
 
 #[test]
-fn re_keying_a_platform_key_stages_reseals_and_promotes() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+fn re_keying_stages_reseals_and_promotes() -> TestResult {
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     set(&store, &keys, "production", "a", "1", 1)?;
-    rekey(&store, &keys, &FakeMetrics::default(), None)?;
+    let id = store.head()?.and_then(|head| head.id);
+    let place = rekey(&store, &keys, &FakeMetrics::default(), None)?;
+    assert_eq!(place, id.map(|id| format!("fake key of {id}")));
     assert_eq!(keys.current(), Some([2; 32]));
     assert_eq!(keys.pending_bytes(), None);
-    assert!(!store.check_key(&ProtectionKey::from_bytes([1; 32]))?);
+    assert!(sealed_with(&store, 2)?);
+    assert_eq!(store.head()?.and_then(|head| head.id), id);
     assert_eq!(read(&store, &keys, "production", "a")?, "1");
     Ok(())
 }
@@ -510,9 +530,9 @@ fn a_supplied_key_cannot_be_re_keyed_without_a_new_key() -> TestResult {
 
 #[test]
 fn re_keying_with_no_store_seals_an_empty_one() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     rekey(&store, &keys, &FakeMetrics::default(), None)?;
-    assert!(store.exists()?);
+    assert!(store.head()?.is_some());
     assert_eq!(keys.current(), Some([1; 32]));
     assert_eq!(listed(&store, &keys)?, vec![]);
     Ok(())
@@ -520,7 +540,7 @@ fn re_keying_with_no_store_seals_an_empty_one() -> TestResult {
 
 #[test]
 fn a_failed_re_seal_keeps_the_old_key() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     set(&store, &keys, "production", "a", "1", 1)?;
     store.set_fail_writes(true);
     assert!(matches!(
@@ -535,7 +555,7 @@ fn a_failed_re_seal_keeps_the_old_key() -> TestResult {
 
 #[test]
 fn every_operation_is_counted_by_kind_and_outcome() -> TestResult {
-    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::platform());
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
     let metrics = FakeMetrics::default();
     let new = NewSecret {
         environment: "production",
@@ -611,6 +631,15 @@ fn every_error_has_a_kind_and_a_message_without_secrets() -> TestResult {
             },
             "key_file_exposed",
             "the key file k may be read or written by its group or by others",
+        ),
+        (
+            SecretsError::KeyFileForeign {
+                path: PathBuf::from("k"),
+                owner: 1001,
+                user: 1000,
+            },
+            "key_file_foreign",
+            "the key file k belongs to user 1001, but this is user 1000",
         ),
         (SecretsError::WrongKey, "wrong_key", "it is the wrong key"),
         (
@@ -693,7 +722,7 @@ fn before_a_repository_exists_any_valid_environment_is_accepted() -> TestResult 
     assert_eq!(SiteEnvironments::Defined(&one).only(), Some(&one[0]));
     assert_eq!(SiteEnvironments::Defined(&environments()?).only(), None);
     let store = FakeSecretsStore::default();
-    let keys = FakeKeySource::platform();
+    let keys = FakeKeySource::making();
     let new = NewSecret {
         environment: "anywhere",
         name: name("git.remote.token")?,
@@ -715,5 +744,227 @@ fn before_a_repository_exists_any_valid_environment_is_accepted() -> TestResult 
         .kind(),
         "invalid_environment"
     );
+    Ok(())
+}
+
+#[test]
+fn where_a_key_was_made_is_said_once_and_never_for_the_operators_own() -> TestResult {
+    let metrics = FakeMetrics::default();
+    let environments = environments()?;
+    let set = |store: &FakeSecretsStore, keys: &FakeKeySource| {
+        let new = NewSecret {
+            environment: "production",
+            name: SecretName::new("a").map_err(|_| SecretsError::WrongKey)?,
+            value: SecretValue::new(vec![1]).map_err(|_| SecretsError::WrongKey)?,
+            now: at(1),
+        };
+        let environments = SiteEnvironments::Defined(&environments);
+        set_secret(store, keys, &metrics, environments, new)
+    };
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
+    let place = Some(format!("fake key of {}", "01".repeat(16)));
+    assert_eq!(set(&store, &keys), Ok(place.clone()));
+    assert_eq!(set(&store, &keys), Ok(None));
+    assert_eq!(ready_store(&store, &keys), Ok(None));
+    assert_eq!(store.writes(), 2);
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
+    assert_eq!(ready_store(&store, &keys), Ok(place));
+    assert_eq!(set(&store, &keys), Ok(None));
+    let (store, keys) = (
+        FakeSecretsStore::default(),
+        FakeKeySource::supplied([3; 32]),
+    );
+    assert_eq!(set(&store, &keys), Ok(None));
+    Ok(())
+}
+
+#[test]
+fn a_store_without_its_key_gets_no_new_one() -> TestResult {
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
+    set(&store, &keys, "production", "a", "1", 1)?;
+    keys.set_current(None);
+    let refused = [
+        set(&store, &keys, "production", "b", "2", 2),
+        ready_store(&store, &keys).map(drop),
+        rekey(&store, &keys, &FakeMetrics::default(), None).map(drop),
+        listed(&store, &keys).map(drop),
+    ];
+    for refused in refused {
+        assert!(matches!(refused, Err(SecretsError::KeyUnavailable { .. })));
+    }
+    assert_eq!(keys.current(), None);
+    assert!(sealed_with(&store, 1)?);
+    Ok(())
+}
+
+#[test]
+fn a_stop_at_any_step_of_making_a_key_leaves_a_site_that_begins_anew() -> TestResult {
+    // Before the key is kept, and after it, before the store.
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
+    keys.set_failing(Some(KeyStep::Create));
+    assert!(set(&store, &keys, "production", "a", "1", 1).is_err());
+    assert!(ready_store(&store, &keys).is_err());
+    assert_eq!(store.head()?, None);
+    keys.set_failing(None);
+    store.set_fail_writes(true);
+    assert!(set(&store, &keys, "production", "a", "1", 1).is_err());
+    assert!(ready_store(&store, &keys).is_err());
+    assert_eq!(store.head()?, None);
+    store.set_fail_writes(false);
+    set(&store, &keys, "production", "a", "1", 1)?;
+    assert_eq!(read(&store, &keys, "production", "a")?, "1");
+    Ok(())
+}
+
+#[test]
+fn a_stop_at_any_step_of_changing_a_key_leaves_a_store_that_every_use_opens() -> TestResult {
+    type Use = fn(&FakeSecretsStore, &FakeKeySource) -> Result<(), SecretsError>;
+    let uses: [Use; 5] = [
+        |store, keys| listed(store, keys).map(drop),
+        |store, keys| read(store, keys, "production", "a").map(drop),
+        |store, keys| set(store, keys, "production", "b", "2", 2),
+        |store, keys| ready_store(store, keys).map(drop),
+        |store, keys| rekey(store, keys, &FakeMetrics::default(), None).map(drop),
+    ];
+    for (used, only_pending) in uses.iter().flat_map(|used| [(used, false), (used, true)]) {
+        for stop in [Some(KeyStep::Stage), None, Some(KeyStep::Promote)] {
+            let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
+            set(&store, &keys, "production", "a", "1", 1)?;
+            keys.set_failing(stop);
+            store.set_fail_writes(stop.is_none());
+            assert!(rekey(&store, &keys, &FakeMetrics::default(), None).is_err());
+            keys.set_failing(None);
+            store.set_fail_writes(false);
+            // A folder that holds only the pending key is enough once the store is sealed with it.
+            if only_pending && stop == Some(KeyStep::Promote) {
+                keys.set_current(None);
+            }
+            used(&store, &keys)?;
+            assert_eq!(read(&store, &keys, "production", "a")?, "1", "{stop:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn who_may_only_read_still_reads_with_the_pending_key() -> TestResult {
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
+    set(&store, &keys, "production", "a", "1", 1)?;
+    keys.set_failing(Some(KeyStep::Promote));
+    assert!(rekey(&store, &keys, &FakeMetrics::default(), None).is_err());
+    store.set_fail_locks(true);
+    assert_eq!(read(&store, &keys, "production", "a")?, "1");
+    assert_eq!(keys.pending_bytes(), Some([2; 32]));
+    // What changes the store needs the lock.
+    for refused in [
+        set(&store, &keys, "production", "b", "2", 2),
+        ready_store(&store, &keys).map(drop),
+        rekey(&store, &keys, &FakeMetrics::default(), None).map(drop),
+        remove_secret(
+            &store,
+            &keys,
+            &FakeMetrics::default(),
+            &env("production")?,
+            &name("a")?,
+        ),
+    ] {
+        assert!(
+            matches!(refused, Err(SecretsError::Io { .. })),
+            "{refused:?}"
+        );
+    }
+    store.set_fail_locks(false);
+    // With the lock, but without being able to put the key in its place, what changes the store ends.
+    assert!(set(&store, &keys, "production", "b", "2", 2).is_err());
+    keys.set_failing(None);
+    assert_eq!(read(&store, &keys, "production", "a")?, "1");
+    assert_eq!(keys.current(), Some([2; 32]));
+    Ok(())
+}
+
+/// Keys that another process changes between the two looks of a reader: the first look finds the old one.
+struct Changing<'a> {
+    keys: &'a FakeKeySource,
+    looks: Cell<u8>,
+}
+
+impl KeySource for Changing<'_> {
+    fn key(&self, store: Option<StoreId>) -> Result<ProtectionKey, SecretsError> {
+        self.looks.set(self.looks.get() + 1);
+        if self.looks.get() == 1 {
+            Ok(ProtectionKey::from_bytes([77; 32]))
+        } else {
+            self.keys.key(store)
+        }
+    }
+
+    fn create(&self, store: StoreId) -> Result<NewKey, SecretsError> {
+        self.keys.create(store)
+    }
+
+    fn stage(&self, store: StoreId) -> Result<NewKey, SecretsError> {
+        self.keys.stage(store)
+    }
+
+    fn pending(&self, store: StoreId) -> Result<Option<ProtectionKey>, SecretsError> {
+        self.keys.pending(store)
+    }
+
+    fn promote(&self, store: StoreId) -> Result<(), SecretsError> {
+        self.keys.promote(store)
+    }
+}
+
+#[test]
+fn a_reader_looks_once_more_when_the_key_changed_meanwhile() -> TestResult {
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
+    set(&store, &keys, "production", "a", "1", 1)?;
+    let looks = Cell::new(0);
+    let changing = Changing { keys: &keys, looks };
+    let records = list_secrets(&store, &changing, &FakeMetrics::default())?;
+    assert_eq!(records.len(), 1);
+    assert_eq!(changing.looks.get(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_store_of_an_early_version_gets_its_id_with_the_next_change() -> TestResult {
+    let (store, keys) = (
+        FakeSecretsStore::default(),
+        FakeKeySource::supplied([5; 32]),
+    );
+    set(&store, &keys, "production", "a", "1", 1)?;
+    store.forget_id();
+    assert_eq!(read(&store, &keys, "production", "a")?, "1");
+    assert_eq!(store.head()?.and_then(|head| head.id), None);
+    set(&store, &keys, "production", "b", "2", 2)?;
+    assert!(store.head()?.and_then(|head| head.id).is_some());
+    // Only the operator can have its key.
+    let keys = FakeKeySource::making();
+    store.forget_id();
+    let refused = listed(&store, &keys);
+    assert!(matches!(refused, Err(SecretsError::KeyUnavailable { .. })));
+    Ok(())
+}
+
+#[test]
+fn a_store_that_cannot_be_read_stops_every_use() -> TestResult {
+    let (store, keys) = (FakeSecretsStore::default(), FakeKeySource::making());
+    set(&store, &keys, "production", "a", "1", 1)?;
+    store.set_fail_reads(true);
+    let metrics = FakeMetrics::default();
+    for refused in [
+        listed(&store, &keys).map(drop),
+        read(&store, &keys, "production", "a").map(drop),
+        set(&store, &keys, "production", "b", "2", 2),
+        ready_store(&store, &keys).map(drop),
+        rekey(&store, &keys, &metrics, None).map(drop),
+        remove_secret(&store, &keys, &metrics, &env("production")?, &name("a")?),
+    ] {
+        assert!(
+            matches!(refused, Err(SecretsError::Io { .. })),
+            "{refused:?}"
+        );
+    }
     Ok(())
 }

@@ -84,8 +84,6 @@ when a change could affect memory on a platform whose performance CI does not ch
   and every iOS target pinned in `rust-toolchain.toml`; other pinned targets, such as `wasm32-unknown-unknown`, are not mobile platforms. Libraries are not linked, so no Android or Apple SDK is needed and both
   run on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
-  `adapter-secrets` builds for Android, but has no platform key source there; feature 88 makes a
-  key file the way on every system (TD-16).
 - `tests` needs the programs `git` and `ssh-keygen` (OpenSSH 8.1 or later), with which publishers sign extension
   packages; macOS, Windows, and most Linux distributions have both.
 - `tests`, `performance`, `cargo xtask reference`, and `cargo xtask mutants` first run `npm ci` in `crates/whisper/tests/fixtures/sdk/assemblyscript/`, which installs the
@@ -195,7 +193,7 @@ stay out of extensions' reach (feature 06, FR-016).
   `docs/…` path that a document or the code names. When a document moves, it lists what still names the old
   place.
 - `cargo nextest` runs each test in a process of its own, so tests share nothing in memory; a test
-  that uses something outside the process, such as a key store entry, must use a name of its own.
+  that uses something outside the process, such as a file in a shared folder, must use a name of its own.
 - Build settings for speed: the `dev` profile, which tests use, keeps only line tables for debug
   information (file and line in panics, no full debug info to link) and none for libraries (AD-165), and Windows links with
   `rust-lld` (`.cargo/config.toml`). A Dev Drive for the Windows CI job was tried and made every
@@ -277,8 +275,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `windows-link` 0.100, under `rustls-platform-verifier`'s Android path; `base64` 0.22, under
   `instant-acme`; `synstructure` 0.13, under `x509-parser`; `untrusted` 0.7, under `aws-lc-rs`; and `itertools` 0.14
   and `windows-sys` 0.59, under `tantivy`; `hashbrown` 0.15 and `foldhash` 0.1, under the parser
-  generator that builds `cedar-policy`; `unicode-width` 0.1, under its `miette`; and `zruntime` 0.2, under `secret-service`,
-  next to the one of the repaired `zbus`.
+  generator that builds `cedar-policy`; and `unicode-width` 0.1, under its `miette`.
 - **Crate placement:** the `dependency-graph` guardrail fails if `domain` or `application`
   depends, directly or transitively, through normal or build dependencies, on an I/O,
   async-runtime, framework, storage-engine, Git, WebAssembly-runtime, or telemetry-backend crate,
@@ -338,9 +335,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   [extensions.md](../guide/extensions.md) (AD-077 to AD-080).
 - **Secrets:** `domain` uses `zeroize` so that values and keys are wiped when dropped. Only
   `adapter-secrets` encrypts (`chacha20poly1305`, default features off, with `alloc`,
-  `getrandom`, and `zeroize`) and reaches the platform credential stores: `security-framework` on Apple
-  platforms, `keyring-core` with `windows-native-keyring-store` on Windows (always through an
-  explicit store, never the global default), and `secret-service` with `crypto-rust` on Linux.
+  `getrandom`, and `zeroize`) and makes key files. It uses `rustix` on macOS and Linux to ask which user runs it,
+  and on Windows the system's own programs `whoami` and `icacls`, by their full path, for the rights of a key file (AD-191).
   `whisper` uses `rpassword` to read a value at a prompt without echo; its tests use
   `portable-pty` (dev-dependency only) to give that prompt a terminal on every platform. The store
   and its keys are described in [secrets.md](../guide/secrets.md).
@@ -442,12 +438,8 @@ commands, so a failing check is reproduced locally with the same command.
   covered when any platform ran it (AD-042).
 - Android and iOS/iPadOS: `mobile-android` builds the admin-client crates for its targets on Linux, and `mobile-ios`
   on macOS, as what is built does not depend on the machine; tests on an emulator or simulator start with feature 41.
-- The platform-key tests of `adapter-secrets` use each runner's real credential store: the
-  Keychain on macOS and Credential Manager on Windows. On Linux, the `check` job installs
-  `gnome-keyring` and runs `cargo xtask check` inside `dbus-run-session` with a GNOME Keyring
-  Secret Service whose login keyring is created with a throwaway, non-empty password
-  (`.github/workflows/ci.yml`). Linux contributors need a running Secret Service to reach 100 %
-  coverage locally.
+- The tests of keys are the same on every system, and need neither a desktop session nor a service of the system. Only the
+  rights of files differ.
 - Jobs get `contents: read` only, use no secrets but in *Reference tests* below, and check out without persisting credentials.
   Third-party actions are pinned to commits, which `source-rules` enforces. The build cache is
   written only from `main`. A newer push to a pull request cancels the older run.
@@ -485,6 +477,9 @@ a key, and run there what they have read.
 An administrator sets a machine up by hand:
 
 1. A user `timing` without rights of an administrator, who is let in with a key of its own. Passwords are off for SSH.
+   GitHub has another key. In `authorized_keys`, its line begins with
+   `restrict,port-forwarding,permitlisten="127.0.0.1:*",permitopen="127.0.0.1:1"`: it can lead the server back to the services
+   that a test has on GitHub's side, and nowhere else.
 2. The firewall `ufw` lets nothing in but SSH.
 3. The packages `build-essential`, `clang`, `cmake`, `git`, `nodejs`, `npm`, `pkg-config`, `rsync`, and `tcpdump`; and for `timing`,
    `rustup` and `cargo-nextest` in the version that `.github/workflows/ci.yml` names.

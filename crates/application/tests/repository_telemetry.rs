@@ -51,7 +51,7 @@ fn each_use_case_records_its_operation_outcome_and_duration_and_no_secret() {
         InstanceSettings::new(SiteDirectory::new(directory).unwrap(), Some(https.clone()))
             .with_trusted_commit(Some(trusted.clone()));
     let store = FakeSecretsStore::default();
-    let keys = FakeKeySource::platform();
+    let keys = FakeKeySource::making();
     let production = EnvironmentName::new("production").unwrap();
     let ((), captured) = testkit::telemetry::capture(|metrics| {
         set_secret(

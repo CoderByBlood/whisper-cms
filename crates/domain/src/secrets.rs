@@ -8,9 +8,11 @@
 mod collection;
 mod key;
 mod name;
+mod store_id;
 mod value;
 
 pub use collection::{SecretRecord, Secrets};
 pub use key::{KeyCheck, ProtectionKey};
 pub use name::SecretName;
+pub use store_id::StoreId;
 pub use value::SecretValue;

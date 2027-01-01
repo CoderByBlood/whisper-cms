@@ -5,7 +5,9 @@ use domain::REDACTED;
 use domain::configuration::{EnvironmentName, InvalidValue};
 use domain::policy::ExtensionId;
 use domain::proof::SecretLabel;
-use domain::secrets::{KeyCheck, ProtectionKey, SecretName, SecretRecord, SecretValue, Secrets};
+use domain::secrets::{
+    KeyCheck, ProtectionKey, SecretName, SecretRecord, SecretValue, Secrets, StoreId,
+};
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
@@ -418,8 +420,8 @@ fn a_key_file_must_be_absolute_and_outside_the_site_directory() -> TestResult {
     // A sibling whose name merely starts with the site directory's is outside it.
     assert!(KeySourceSettings::file(root.join("site-keys").join("k"), &site).is_ok());
     let settings = InstanceSettings::new(site.clone(), None);
-    assert_eq!(settings.secrets(), &KeySourceSettings::Platform);
-    assert_eq!(KeySourceSettings::default(), KeySourceSettings::Platform);
+    assert_eq!(settings.secrets(), &KeySourceSettings::Standard);
+    assert_eq!(KeySourceSettings::default(), KeySourceSettings::Standard);
     let settings = settings.with_secrets(KeySourceSettings::Environment);
     assert_eq!(settings.secrets(), &KeySourceSettings::Environment);
     assert_eq!(settings.site_directory(), &site);
@@ -433,4 +435,13 @@ fn the_git_remote_token_has_a_well_known_valid_name() -> TestResult {
         SecretName::new("git.remote.token")?
     );
     Ok(())
+}
+
+#[test]
+fn a_store_id_is_shown_as_32_hexadecimal_characters() {
+    let bytes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0xFF];
+    let id = StoreId::from_bytes(bytes);
+    assert_eq!(id.as_bytes(), &bytes);
+    assert_eq!(id.to_string(), "000102030405060708090a0b0c0d0eff");
+    assert!(StoreId::from_bytes([0; 16]) < id);
 }

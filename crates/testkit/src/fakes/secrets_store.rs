@@ -1,95 +1,107 @@
 //! The in-memory fake of the `SecretsStore` port.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use application::secrets::{SecretsError, SecretsStore};
+use application::secrets::{SecretsError, SecretsStore, StoreHead};
 use domain::configuration::EnvironmentName;
-use domain::secrets::{KeyCheck, ProtectionKey, SecretName, SecretValue, Secrets};
+use domain::secrets::{ProtectionKey, SecretName, SecretValue, Secrets, StoreId};
 use jiff::Timestamp;
 
 /// One stored secret, as the fake keeps it.
 type Stored = (EnvironmentName, SecretName, Vec<u8>, Timestamp);
 
-/// What a sealed store holds: the check of the key it is sealed with, and its secrets.
+/// What a sealed store holds: its ID, the check of the key it is sealed with, and its secrets.
 #[derive(Debug)]
 struct Sealed {
-    check: KeyCheck,
+    head: StoreHead,
     secrets: Vec<Stored>,
 }
 
-/// A secrets store in memory. It keeps the check of the key it was sealed with, so a wrong key is
-/// refused, and it can be told to fail writes, as a full disk would.
+/// Whether somebody holds the lock, and who waits for it.
+#[derive(Debug, Default)]
+struct Locked {
+    held: Mutex<bool>,
+    free: Condvar,
+}
+
+/// The lock of a [`FakeSecretsStore`].
+#[derive(Debug)]
+pub struct FakeLock(Arc<Locked>);
+
+impl Drop for FakeLock {
+    fn drop(&mut self) {
+        *lock(&self.0.held) = false;
+        self.0.free.notify_one();
+    }
+}
+
+/// What of a [`FakeSecretsStore`] a test makes fail.
+#[derive(Debug, Default)]
+struct Failing {
+    /// After how many writes they fail.
+    writes_from: Option<usize>,
+    reads: bool,
+    locks: bool,
+}
+
+/// A secrets store in memory. It keeps the check of the key it was sealed with, so a wrong key is refused. Its
+/// IDs are `[1; 16]`, `[2; 16]`, and so on. It can be told to fail writes, as a full disk would, reads, and
+/// locks, as a folder that may only be read would.
 #[derive(Debug, Default)]
 pub struct FakeSecretsStore {
     sealed: Mutex<Option<Sealed>>,
-    /// After how many writes they fail.
-    fail_from: Mutex<Option<usize>>,
+    locked: Arc<Locked>,
+    failing: Mutex<Failing>,
     writes: Mutex<usize>,
+    ids: Mutex<u8>,
+}
+
+/// The content of `mutex`, also after a panic elsewhere.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The error of what a test makes fail.
+fn told(what: &str) -> SecretsError {
+    SecretsError::Io {
+        path: "fake-secrets-store".into(),
+        reason: format!("the fake store was told to fail {what}"),
+    }
 }
 
 impl FakeSecretsStore {
     /// Makes every later write fail with [`SecretsError::Io`], or succeed again.
     pub fn set_fail_writes(&self, fail: bool) {
-        *self
-            .fail_from
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = fail.then_some(0);
+        lock(&self.failing).writes_from = fail.then_some(0);
     }
 
     /// Makes writes fail once `more` of them have succeeded.
     pub fn fail_writes_after(&self, more: usize) {
         let from = self.writes().saturating_add(more);
-        *self
-            .fail_from
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(from);
+        lock(&self.failing).writes_from = Some(from);
+    }
+
+    /// Makes every later read fail with [`SecretsError::Io`], or succeed again.
+    pub fn set_fail_reads(&self, fail: bool) {
+        lock(&self.failing).reads = fail;
+    }
+
+    /// Makes every later lock fail with [`SecretsError::Io`], or succeed again.
+    pub fn set_fail_locks(&self, fail: bool) {
+        lock(&self.failing).locks = fail;
+    }
+
+    /// Takes the store's ID away, as a store of an early version has none.
+    pub fn forget_id(&self) {
+        if let Some(sealed) = lock(&self.sealed).as_mut() {
+            sealed.head.id = None;
+        }
     }
 
     /// How many times the store was written.
     #[must_use]
     pub fn writes(&self) -> usize {
-        *self.writes.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Opens the store with `key`; an empty set when there is none.
-    fn open(&self, key: &ProtectionKey) -> Result<Secrets, SecretsError> {
-        let sealed = self.sealed.lock().unwrap_or_else(PoisonError::into_inner);
-        match sealed.as_ref() {
-            None => Ok(Secrets::default()),
-            Some(sealed) if !sealed.check.matches(key) => Err(SecretsError::WrongKey),
-            Some(sealed) => Ok(rebuild(&sealed.secrets)),
-        }
-    }
-
-    /// Replaces the store with `secrets` sealed with `key`.
-    fn seal(&self, secrets: &Secrets, key: &ProtectionKey) -> Result<(), SecretsError> {
-        let fail_from = *self
-            .fail_from
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if fail_from.is_some_and(|from| self.writes() >= from) {
-            return Err(SecretsError::Io {
-                path: "fake-secrets-store".into(),
-                reason: "the fake store was told to fail writes".to_owned(),
-            });
-        }
-        let stored = secrets
-            .entries()
-            .map(|(record, value)| {
-                (
-                    record.environment,
-                    record.name,
-                    value.expose().to_vec(),
-                    record.changed,
-                )
-            })
-            .collect();
-        *self.sealed.lock().unwrap_or_else(PoisonError::into_inner) = Some(Sealed {
-            check: key.check(),
-            secrets: stored,
-        });
-        *self.writes.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        Ok(())
+        *lock(&self.writes)
     }
 }
 
@@ -113,36 +125,69 @@ fn rebuild(stored: &[Stored]) -> Secrets {
 }
 
 impl SecretsStore for FakeSecretsStore {
-    fn exists(&self) -> Result<bool, SecretsError> {
-        Ok(self
-            .sealed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some())
+    type Lock = FakeLock;
+
+    fn lock(&self) -> Result<FakeLock, SecretsError> {
+        if lock(&self.failing).locks {
+            return Err(told("locks"));
+        }
+        let free = |held: &mut bool| *held;
+        let held = self.locked.free.wait_while(lock(&self.locked.held), free);
+        *held.unwrap_or_else(PoisonError::into_inner) = true;
+        Ok(FakeLock(Arc::clone(&self.locked)))
     }
 
-    fn check_key(&self, key: &ProtectionKey) -> Result<bool, SecretsError> {
-        Ok(self
-            .sealed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_none_or(|sealed| sealed.check.matches(key)))
+    fn new_id(&self) -> StoreId {
+        let mut ids = lock(&self.ids);
+        *ids = ids.wrapping_add(1);
+        StoreId::from_bytes([*ids; 16])
+    }
+
+    fn head(&self) -> Result<Option<StoreHead>, SecretsError> {
+        if lock(&self.failing).reads {
+            return Err(told("reads"));
+        }
+        Ok(lock(&self.sealed).as_ref().map(|sealed| sealed.head))
     }
 
     fn load(&self, key: &ProtectionKey) -> Result<Secrets, SecretsError> {
-        self.open(key)
+        match lock(&self.sealed).as_ref() {
+            None => Ok(Secrets::default()),
+            Some(sealed) if !sealed.head.check.matches(key) => Err(SecretsError::WrongKey),
+            Some(sealed) => Ok(rebuild(&sealed.secrets)),
+        }
     }
 
-    fn update<T>(
+    fn save(
         &self,
+        _: &FakeLock,
+        id: StoreId,
         key: &ProtectionKey,
-        seal_with: &ProtectionKey,
-        change: impl FnOnce(&mut Secrets) -> Result<T, SecretsError>,
-    ) -> Result<T, SecretsError> {
-        // Written without branches of its own, so the success path covers it whatever `T` is.
-        self.open(key).and_then(|mut secrets| {
-            change(&mut secrets).and_then(|output| self.seal(&secrets, seal_with).map(|()| output))
-        })
+        secrets: &Secrets,
+    ) -> Result<(), SecretsError> {
+        let from = lock(&self.failing).writes_from;
+        if from.is_some_and(|from| self.writes() >= from) {
+            return Err(told("writes"));
+        }
+        let stored = secrets
+            .entries()
+            .map(|(record, value)| {
+                (
+                    record.environment,
+                    record.name,
+                    value.expose().to_vec(),
+                    record.changed,
+                )
+            })
+            .collect();
+        *lock(&self.sealed) = Some(Sealed {
+            head: StoreHead {
+                id: Some(id),
+                check: key.check(),
+            },
+            secrets: stored,
+        });
+        *lock(&self.writes) += 1;
+        Ok(())
     }
 }

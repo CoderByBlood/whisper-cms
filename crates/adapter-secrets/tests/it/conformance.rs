@@ -6,12 +6,11 @@ use crate::support;
 use std::path::Path;
 
 use adapter_secrets::{
-    AnyKeySource, EnvironmentKey, FileKey, KEY_VARIABLE, NewKeyError, PlatformKeys, generate_key,
-    write_new_key,
+    AnyKeySource, EnvironmentKey, FileKey, KEY_VARIABLE, NewKeyError, generate_key, write_new_key,
 };
 use application::secrets::{KeySource, SecretsError};
 use domain::secrets::{KeyCheck, ProtectionKey};
-use testkit::conformance::key_source::{check_platform, check_supplied};
+use testkit::conformance::key_source::check_supplied;
 
 /// The check of `key`.
 fn check(key: Result<ProtectionKey, SecretsError>) -> Result<KeyCheck, SecretsError> {
@@ -29,6 +28,11 @@ fn private_file(path: &Path, text: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The key in the file at `path`, for a site elsewhere.
+fn file_key(path: &Path) -> FileKey {
+    FileKey::new(path, Path::new("elsewhere"))
+}
+
 /// A key file holding `key` in a new temporary directory.
 fn key_file(key: &ProtectionKey) -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
     let directory = tempfile::tempdir()?;
@@ -44,12 +48,12 @@ fn key_file(key: &ProtectionKey) -> std::io::Result<(tempfile::TempDir, std::pat
 fn a_key_file_conforms_and_gives_its_key() {
     let key = support::key(9);
     let (_directory, path) = key_file(&key).unwrap();
-    let source = FileKey::new(&path);
+    let source = file_key(&path);
     check_supplied(&source).unwrap();
-    assert_eq!(check(source.key()), Ok(key.check()));
+    assert_eq!(check(source.key(None)), Ok(key.check()));
     let any = AnyKeySource::File(source);
     check_supplied(&any).unwrap();
-    assert_eq!(check(any.key_or_create()), Ok(key.check()));
+    assert_eq!(check(any.key(None)), Ok(key.check()));
 }
 
 #[test]
@@ -58,7 +62,7 @@ fn the_environment_key_conforms_and_gives_its_key() {
     let text = key.to_hex().expose().to_string();
     let source = EnvironmentKey::from_variable(Some(text.clone()));
     check_supplied(&source).unwrap();
-    assert_eq!(check(source.key()), Ok(key.check()));
+    assert_eq!(check(source.key(None)), Ok(key.check()));
     assert_eq!(format!("{source:?}"), "EnvironmentKey([redacted])");
     let any = AnyKeySource::Environment(EnvironmentKey::from_variable(Some(text.clone())));
     check_supplied(&any).unwrap();
@@ -66,25 +70,14 @@ fn the_environment_key_conforms_and_gives_its_key() {
 }
 
 #[test]
-fn any_platform_source_conforms() {
-    let site = tempfile::tempdir().unwrap();
-    let keys = PlatformKeys::new(site.path())
-        .with_service(&format!("WhisperCMS test any {}", std::process::id()));
-    let any = AnyKeySource::Platform(keys.clone());
-    let result = check_platform(&any);
-    keys.forget().unwrap();
-    result.unwrap();
-}
-
-#[test]
 fn a_missing_or_unset_key_is_unavailable() {
     let directory = tempfile::tempdir().unwrap();
-    let missing = FileKey::new(&directory.path().join("absent")).key();
+    let missing = file_key(&directory.path().join("absent")).key(None);
     assert!(
-        matches!(&missing, Err(SecretsError::KeyUnavailable { reason }) if reason.contains("cannot be read")),
+        matches!(&missing, Err(SecretsError::KeyUnavailable { reason }) if reason.contains("cannot be read") && reason.contains("new-key")),
         "{missing:?}"
     );
-    let unset = EnvironmentKey::from_variable(None).key();
+    let unset = EnvironmentKey::from_variable(None).key(None);
     assert!(
         matches!(&unset, Err(SecretsError::KeyUnavailable { reason }) if reason.contains(KEY_VARIABLE)),
         "{unset:?}"
@@ -97,7 +90,7 @@ fn a_key_that_is_not_64_hexadecimal_characters_is_invalid_and_names_its_origin()
     for (case, text) in [("short", &b"abcd"[..]), ("not UTF-8", &[0xFF; 64][..])] {
         let path = directory.path().join(case);
         private_file(&path, text).unwrap();
-        let invalid = FileKey::new(&path).key();
+        let invalid = file_key(&path).key(None);
         assert_eq!(
             invalid.map(|_| ()),
             Err(SecretsError::KeyInvalid {
@@ -106,7 +99,7 @@ fn a_key_that_is_not_64_hexadecimal_characters_is_invalid_and_names_its_origin()
             "{case}"
         );
     }
-    let invalid = EnvironmentKey::from_variable(Some("xyz".to_owned())).key();
+    let invalid = EnvironmentKey::from_variable(Some("xyz".to_owned())).key(None);
     assert_eq!(
         invalid.map(|_| ()),
         Err(SecretsError::KeyInvalid {
@@ -124,13 +117,13 @@ fn a_key_file_others_may_read_or_write_is_refused() {
     for mode in [0o640, 0o604, 0o620, 0o602] {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
         assert_eq!(
-            FileKey::new(&path).key().map(|_| ()),
+            file_key(&path).key(None).map(|_| ()),
             Err(SecretsError::KeyFileExposed { path: path.clone() }),
             "{mode:o}"
         );
     }
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
-    assert_eq!(check(FileKey::new(&path).key()), Ok(key.check()));
+    assert_eq!(check(file_key(&path).key(None)), Ok(key.check()));
 }
 
 #[test]
@@ -140,7 +133,7 @@ fn a_new_key_file_holds_a_new_key_and_is_never_replaced() {
     let key = write_new_key(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(text, format!("{}\n", key.to_hex().expose().as_str()));
-    assert_eq!(check(FileKey::new(&path).key()), Ok(key.check()));
+    assert_eq!(check(file_key(&path).key(None)), Ok(key.check()));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

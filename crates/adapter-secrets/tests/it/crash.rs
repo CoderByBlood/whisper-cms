@@ -60,7 +60,7 @@ fn the_first_update_stopped_before_the_rename_leaves_no_store() {
         b"v",
     );
     assert!(stopped.is_err());
-    assert_eq!(site.store.exists(), Ok(false));
+    assert_eq!(site.store.head(), Ok(None));
     assert_eq!(site.store.load(&key(1)).map(|s| s.len()), Ok(0));
 }
 

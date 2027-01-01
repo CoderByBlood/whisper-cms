@@ -663,7 +663,7 @@ fn the_settings_file_validates_back_to_the_same_values() {
     ];
     let key_file = std::env::temp_dir().join("whisper \"key\"");
     let keys = [
-        KeySourceSettings::Platform,
+        KeySourceSettings::Standard,
         KeySourceSettings::file(key_file, &directory).unwrap(),
         KeySourceSettings::Environment,
     ];

@@ -831,7 +831,7 @@ Everyone who may write content can then use it, so permit only what content need
 | Addition | What content can then do to visitors |
 | -------- | ------------------------------------ |
 | `class` | Take the look of any part of the theme, such as a menu, or of a warning that is not one. |
-| `style` | Set colours, fonts, and sizes; nothing that moves an element over others or loads anything. |
+| `style` | Set colours, fonts, and sizes; nothing that moves an element over others or loads anything. [Some functions of CSS](content.md#html) are cut off. |
 | `id` | Already permitted. Each is given only once in an item. |
 | `iframe` with `src` | Show a page of any `https` site inside the post, which sees visitors' network addresses and may run its own scripts in its frame. Limit the sites with a content security policy. |
 | `iframe` with `allow` | Let that page ask for the camera, the position, or payments. |
@@ -918,8 +918,8 @@ repository = "https://git.example.com/example.git"
 | `repository` | string | no | — | A path, or a remote address: `https://host/path` without a user name or password, `ssh://[user@]host[:port]/path`, or `user@host:path`. `http://` and `git://` are refused. `whisper pull` clones and pulls from paths (which need the `git` program) and `https://` addresses; SSH addresses are refused there until a later release. |
 | `repository_certificate` | string | no | — | A PEM file holding the certificate authority of a self-hosted HTTPS Git server, trusted besides the platform's trust store; relative to the settings file's directory. `whisper pull` refuses a file it cannot read or that holds no certificate (exit 78). |
 | `trusted_commit` | string | no | — | The full id of a commit, 40 lowercase hexadecimal digits: the first commit this instance trusts. `whisper pull` needs it (exit 78) and takes only later commits signed by someone the [policy](policy.md#signers-file) allows. Copy it from a source you trust, such as `git log` in the repository you committed it in. |
-| `secrets.key` | string | no | `"platform"` | Where the secrets store's protection key comes from: `"platform"` (the platform's credential store), `"file"` (`secrets.key_file`), or `"environment"` (the `WHISPER_SECRETS_KEY` variable). See [Secrets](secrets.md). |
-| `secrets.key_file` | string | no | — | Required when `secrets.key` is `"file"`, and refused otherwise. A path outside the site directory, relative to the settings file's directory; on Unix the file must not be readable or writable by its group or others. |
+| `secrets.key` | string | no | `"file"` | Where the secrets store's protection key comes from: `"file"` (a file that WhisperCMS makes, or the one in `secrets.key_file`) or `"environment"` (the `WHISPER_SECRETS_KEY` variable). See [Secrets](secrets.md#the-protection-key). |
+| `secrets.key_file` | string | no | — | A key file of your own, in place of the one that WhisperCMS makes; refused when `secrets.key` is `"environment"`. A path outside the site directory, relative to the settings file's directory. [Who may read it](secrets.md#a-key-file-of-your-own) is checked. |
 | `server.listen` | string | no | `"127.0.0.1:8080"` | Where [`whisper serve`](usage.md#run-a-server) listens: an IP address and a port, such as `0.0.0.0:80` or `[::1]:8080`, not a host name. Port `0` lets the system choose a free one, which is then reported. |
 | `server.environment` | string | no | — | The environment `whisper serve` serves, one of those in `site.toml`. Needed when the site has more than one. |
 | `server.trusted_proxies` | array of strings | no | `["127.0.0.0/8", "::1"]` | At most 100 IP addresses and networks, such as `10.0.0.5` or `192.168.0.0/24`, of the [proxies](usage.md#behind-a-proxy) whose `X-Forwarded-For` `whisper serve` believes. `[]` believes none. Never name a network that visitors are in: they could pretend to be anyone. |

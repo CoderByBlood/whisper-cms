@@ -48,7 +48,7 @@ it when a third of its life is left or when Let's Encrypt advises to.
    With an IPv6 address, write `listen = "[::]:443"`. Leave `additional_hosts` out if there are none; each
    of them must lead to the server as well.
 5. The server keeps the certificate and its key in the [secrets store](secrets.md#the-certificate-that-the-server-obtains).
-   On a server without a desktop, give the store a key file first.
+   The first start makes the key of that store in a file, and the log says where: back it up.
 6. Start the server:
 
    ```text

@@ -4,6 +4,7 @@ use crate::support;
 
 use adapter_secrets::{FileSecretsStore, HEADER, VERSION};
 use application::secrets::{SecretsError, SecretsStore};
+use domain::secrets::StoreId;
 use support::{body, contents, entry, key, put, sealed, site, write_store};
 use testkit::conformance::secrets_store::{Change, apply};
 
@@ -78,8 +79,8 @@ fn the_file_holds_no_name_or_value_in_readable_form() {
             String::from_utf8_lossy(needle)
         );
     }
-    assert!(bytes.starts_with(b"WHISPERSECRETS\x00\x01"));
-    assert_eq!(VERSION, 1);
+    assert!(bytes.starts_with(b"WHISPERSECRETS\x00\x02"));
+    assert_eq!(VERSION, 2);
 }
 
 #[test]
@@ -108,9 +109,12 @@ fn a_hand_built_store_of_the_documented_format_opens() {
             ],
         ),
         &key,
-        1,
+        2,
     );
     write_store(&site, &file).unwrap();
+    let head = site.store.head().unwrap().unwrap();
+    assert_eq!(head.id, Some(StoreId::from_bytes([9; 16])));
+    assert!(head.check.matches(&key));
     let secrets = site.store.load(&key).unwrap();
     assert_eq!(
         contents(&secrets),
@@ -228,4 +232,37 @@ fn an_authentic_body_that_is_not_a_valid_set_is_damaged() {
             "{case}: {opened:?}"
         );
     }
+}
+
+/// Made by the program of 2026-12-31, whose format had no ID: `first value` and `second value` for production,
+/// sealed with the key of 32 bytes `0xAB`.
+const VERSION_1: &[u8] = include_bytes!("../fixtures/version-1.store");
+
+#[test]
+fn a_store_of_version_1_opens_and_gets_an_id_with_its_next_change() {
+    let site = site().unwrap();
+    let key = key(0xAB);
+    write_store(&site, VERSION_1).unwrap();
+    let head = site.store.head().unwrap().unwrap();
+    assert_eq!(head.id, None);
+    assert!(head.check.matches(&key));
+    let expected = vec![
+        (
+            "production".to_owned(),
+            "git.remote.token".to_owned(),
+            b"first value".to_vec(),
+        ),
+        (
+            "production".to_owned(),
+            "service.key".to_owned(),
+            b"second value".to_vec(),
+        ),
+    ];
+    assert_eq!(contents(&site.store.load(&key).unwrap()), expected);
+    apply(&site.store, &key, &key, Change::Nothing).unwrap();
+    let id = site.store.head().unwrap().unwrap().id;
+    assert!(id.is_some());
+    assert_eq!(contents(&site.store.load(&key).unwrap()), expected);
+    apply(&site.store, &key, &key, Change::Nothing).unwrap();
+    assert_eq!(site.store.head().unwrap().unwrap().id, id);
 }

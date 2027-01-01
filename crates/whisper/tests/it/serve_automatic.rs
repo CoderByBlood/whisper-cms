@@ -204,3 +204,25 @@ fn a_store_that_cannot_be_opened_stops_the_start() {
     keep_certificate(&store, &keys, &metrics, &production, newer, now).unwrap();
     refused(&[], 65);
 }
+
+/// A server that makes its key itself: the log says where, once, and the commands find it.
+#[test]
+fn a_server_makes_its_key_file_and_says_where() {
+    let scene = Scene::new();
+    let path = scene.site.work.join("settings.toml");
+    let settings = fs::read_to_string(&path).unwrap();
+    fs::write(&path, settings.replace("key = \"environment\"\n", "")).unwrap();
+    let server = scene.start();
+    let log = server.log_with(&["made the protection key"]);
+    server.kill();
+    let line = log
+        .lines()
+        .find(|line| line.contains("made the protection key"));
+    assert!(line.unwrap().contains("keys"), "{log}");
+    let output = scene.site.whisper(&["secret", "list"], &[], None);
+    assert!(text(&output.stdout).contains("tls.automatic"));
+    let server = scene.start();
+    assert!(scene.visited());
+    assert!(!server.log().contains("made the protection key"));
+    server.kill();
+}

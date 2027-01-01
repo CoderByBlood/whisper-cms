@@ -9,14 +9,14 @@ use application::secrets::{
 use domain::configuration::EnvironmentName;
 use domain::secrets::{SecretName, SecretValue};
 use jiff::Timestamp;
-use testkit::fakes::{FakeKeySource, FakeSecretsStore};
+use testkit::fakes::{FakeKeySource, FakeSecretsStore, KeyStep};
 
 const VALUE: &str = "s3cr3t-hunter2-value";
 
 #[test]
 fn each_operation_opens_one_span_with_its_kind_and_outcome_and_no_value() {
     let store = FakeSecretsStore::default();
-    let keys = FakeKeySource::platform();
+    let keys = FakeKeySource::making();
     let production = EnvironmentName::new("production").unwrap();
     let token = SecretName::new("git.remote.token").unwrap();
     let ((), captured) = testkit::telemetry::capture(|metrics| {
@@ -112,7 +112,7 @@ fn each_operation_opens_one_span_with_its_kind_and_outcome_and_no_value() {
 #[test]
 fn finishing_an_interrupted_re_key_is_reported() {
     let store = FakeSecretsStore::default();
-    let keys = FakeKeySource::platform();
+    let keys = FakeKeySource::making();
     let production = EnvironmentName::new("production").unwrap();
     let new = NewSecret {
         environment: "production",
@@ -129,15 +129,10 @@ fn finishing_an_interrupted_re_key_is_reported() {
             new,
         )
         .unwrap();
-        let old = application::secrets::KeySource::key(&keys).unwrap();
-        let staged = application::secrets::KeySource::stage_new(&keys).unwrap();
-        testkit::conformance::secrets_store::apply(
-            &store,
-            &old,
-            &staged,
-            testkit::conformance::secrets_store::Change::Nothing,
-        )
-        .unwrap();
+        keys.set_failing(Some(KeyStep::Promote));
+        rekey(&store, &keys, metrics, None).unwrap_err();
+        list_secrets(&store, &keys, metrics).unwrap();
+        keys.set_failing(None);
         list_secrets(&store, &keys, metrics).unwrap()
     });
     assert!(
@@ -146,4 +141,7 @@ fn finishing_an_interrupted_re_key_is_reported() {
             .iter()
             .any(|e| e.message == "finished an interrupted re-key of the secrets store")
     );
+    assert!(captured.events.iter().any(|e| {
+        e.message == "an interrupted re-key of the secrets store could not be finished"
+    }));
 }

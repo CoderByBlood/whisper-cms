@@ -15,8 +15,8 @@ use super::{
     Order, ProofWay, Step,
 };
 use crate::secrets::{
-    KeySource, SecretsError, SecretsStore, TrustedReader, existing_or_new_key, keep_certificate,
-    read_secret,
+    KeySource, SecretsError, SecretsStore, TrustedReader, keep_certificate, read_secret,
+    ready_store,
 };
 use crate::telemetry::catalogue::CERTIFICATE_ATTEMPTS;
 use crate::telemetry::{Label, Metrics};
@@ -303,6 +303,7 @@ where
                 value,
                 now,
             )
+            .map(tell_place)
             .map_err(not_stored)
         })
     }
@@ -339,6 +340,17 @@ fn unusable(error: &CertificateError) -> AuthorityError {
     }
 }
 
+/// Tells the operator where the protection key was made, if it was: nobody is asked at a server's start.
+fn tell_place(place: Option<String>) {
+    if let Some(place) = place {
+        tracing::warn!(
+            place,
+            "made the protection key; nothing opens this site's secrets without it, so back it up, apart \
+             from the secrets"
+        );
+    }
+}
+
 /// Nothing, when `error` only says that nothing was kept yet, and something can be: there must be a key to
 /// keep it with, as a server that cannot would ask the authority again at every start.
 fn none_yet(
@@ -347,7 +359,10 @@ fn none_yet(
     keys: &impl KeySource,
 ) -> Result<Option<SecretValue>, SecretsError> {
     match error {
-        SecretsError::Missing { .. } => existing_or_new_key(store, keys).map(|_| None),
+        SecretsError::Missing { .. } => ready_store(store, keys).map(|place| {
+            tell_place(place);
+            None
+        }),
         error => Err(error),
     }
 }

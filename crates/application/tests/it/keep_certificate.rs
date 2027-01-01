@@ -204,7 +204,7 @@ impl Automatic {
         Self {
             authority: FakeCertificateAuthority::default(),
             store: Arc::default(),
-            keys: Arc::new(FakeKeySource::platform()),
+            keys: Arc::new(FakeKeySource::making()),
             metrics: FakeMetrics::default(),
             now: Cell::new(day(0)),
         }

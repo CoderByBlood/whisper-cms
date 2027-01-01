@@ -904,15 +904,15 @@ pub const SETTINGS_SCHEMA: &[Field] = &[
         name: "secrets.key",
         kind: FieldKind::String,
         required: false,
-        default: Some("\"platform\""),
-        summary: "Where the secrets store's protection key comes from: `platform`, `file`, or `environment`.",
+        default: Some("\"file\""),
+        summary: "Where the secrets store's protection key is: in a `file`, or in the variable of the `environment`.",
     },
     Field {
         name: "secrets.key_file",
         kind: FieldKind::String,
         required: false,
         default: None,
-        summary: "The key file when `secrets.key` is `file`; relative to this file, outside the site directory.",
+        summary: "Your own key file, relative to this file and outside the site directory. Without it, WhisperCMS makes one in your data folder.",
     },
     Field {
         name: "server.listen",

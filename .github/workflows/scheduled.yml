@@ -103,9 +103,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Install a Secret Service
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
-      - name: cargo xtask mutants (in a D-Bus session with a Secret Service)
+      - name: cargo xtask mutants
         env:
           QUARTER: ${{ needs.mutants-quarter.outputs.quarter }}
           PART: ${{ matrix.part }}/${{ strategy.job-total }}
@@ -122,8 +120,7 @@ jobs:
             if [ -n "$latest" ]; then echo "  $(basename "$latest"): $(tail -c 2000 "$latest" | tail -1 | cut -c1-200)"; fi
           done) &
           trap "kill $!" EXIT
-          dbus-run-session -- sh -c \
-            'printf whisper | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask mutants --quarter "$QUARTER" --part "$PART"'
+          cargo xtask mutants --quarter "$QUARTER" --part "$PART"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

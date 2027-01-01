@@ -713,8 +713,8 @@ fn optional<T>(
     take(walk.and_then(|w| w.leaf(name)).map(read), problems)
 }
 
-/// The `[secrets]` settings: where the protection key comes from (specs/006-secrets-store
-/// data-model.md "Settings"). Relative key files are resolved against `directory`.
+/// The `[secrets]` settings: where the protection key is (specs/088-one-key-file/research.md R7).
+/// Relative key files are resolved against `directory`.
 fn key_source(
     walk: Option<&Walk<'_>>,
     directory: &Path,
@@ -722,7 +722,7 @@ fn key_source(
 ) -> Result<KeySourceSettings, Vec<Problem>> {
     let key = walk.and_then(|w| w.leaf("secrets.key"));
     let key_file = walk.and_then(|w| w.leaf("secrets.key_file"));
-    let kind = key.map_or(Ok("platform"), Leaf::string)?;
+    let kind = key.map_or(Ok("file"), Leaf::string)?;
     match (kind, key, key_file) {
         ("file", _, Some(leaf)) => {
             let path = directory.join(leaf.string()?);
@@ -732,31 +732,23 @@ fn key_source(
                 }),
             )
         }
-        ("platform", _, None) => Ok(KeySourceSettings::Platform),
+        ("file", _, None) => Ok(KeySourceSettings::Standard),
         ("environment", _, None) => Ok(KeySourceSettings::Environment),
-        ("platform" | "environment", _, Some(leaf)) => {
-            Err(vec![leaf.problem(&InvalidValue::Malformed {
-                reason: "is used only when `secrets.key` is \"file\"",
-            })])
+        ("environment", _, Some(leaf)) => Err(vec![leaf.problem(&InvalidValue::Malformed {
+            reason: "is used only when `secrets.key` is \"file\"",
+        })]),
+        (kind, leaf, _) => {
+            let reason = if kind == "platform" {
+                "cannot be \"platform\" any more, as the keys are in files now: remove this line, \
+                 remove `secrets/store` in the site directory, and enter the secrets again"
+            } else {
+                "must be \"file\" or \"environment\""
+            };
+            Err(leaf
+                .map(|leaf| leaf.problem(&InvalidValue::Malformed { reason }))
+                .into_iter()
+                .collect())
         }
-        ("file", Some(leaf), None) => Err(vec![
-            Problem::new(
-                ProblemCode::MissingSetting,
-                leaf.file,
-                "the setting `secrets.key_file` is required when `secrets.key` is \"file\"",
-            )
-            .at(leaf.node.position)
-            .setting("secrets.key_file")
-            .expected(FieldKind::String.article()),
-        ]),
-        (_, leaf, _) => Err(leaf
-            .map(|leaf| {
-                leaf.problem(&InvalidValue::Malformed {
-                    reason: "must be \"platform\", \"file\", or \"environment\"",
-                })
-            })
-            .into_iter()
-            .collect()),
     }
 }
 

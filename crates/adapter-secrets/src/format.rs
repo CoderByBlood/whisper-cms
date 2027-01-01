@@ -1,8 +1,10 @@
-//! The store file's format, version 1 (research R1, R2; data-model.md "Store file"):
+//! The store file's format, version 2 (specs/088-one-key-file/data-model.md):
 //!
 //! ```text
-//! "WHISPERSECRETS" (14) | version u16 BE | key check (32) | nonce (24) | ciphertext + tag (16)
+//! "WHISPERSECRETS" (14) | version u16 BE | store ID (16) | key check (32) | nonce (24) | ciphertext + tag (16)
 //! ```
+//!
+//! Version 1 has no store ID, and is otherwise the same. It is read and never written.
 //!
 //! The ciphertext is the body sealed with XChaCha20-Poly1305 under the protection key; every
 //! byte before it is the associated data, so a change anywhere in the file is detected. The body
@@ -12,18 +14,21 @@
 use chacha20poly1305::aead::{Aead, Generate, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use domain::configuration::EnvironmentName;
-use domain::secrets::{KeyCheck, ProtectionKey, SecretName, SecretValue, Secrets};
+use domain::secrets::{KeyCheck, ProtectionKey, SecretName, SecretValue, Secrets, StoreId};
 use jiff::Timestamp;
 use zeroize::Zeroizing;
 
 /// The first bytes of every store.
 const MAGIC: &[u8; 14] = b"WHISPERSECRETS";
 
-/// The format version this release reads and writes.
-pub const VERSION: u16 = 1;
+/// The format version this release writes. It also reads version 1.
+pub const VERSION: u16 = 2;
 
-/// The length of the header: magic, version, key check, and nonce.
-pub const HEADER: usize = MAGIC.len() + 2 + 32 + 24;
+/// The length of the header: magic, version, store ID, key check, and nonce.
+pub const HEADER: usize = MAGIC.len() + 2 + 16 + 32 + 24;
+
+/// The first bytes of a store that [`header`] needs: the longest header, and a tag.
+pub const START: u64 = 104;
 
 /// The length of the authentication tag after the ciphertext.
 const TAG: usize = 16;
@@ -51,37 +56,46 @@ pub enum FormatError {
 
 /// The header of a store.
 pub struct Header {
+    /// The store's ID; version 1 has none.
+    pub id: Option<StoreId>,
     /// The check of the key the store is sealed with.
     pub check: KeyCheck,
     nonce: [u8; 24],
+    length: usize,
 }
 
-/// Reads the header of `bytes`.
+/// Reads the header of `bytes`, of which the first [`START`] are enough.
 ///
 /// # Errors
 ///
 /// [`FormatError::NotAStore`] or [`FormatError::Version`].
 pub fn header(bytes: &[u8]) -> Result<Header, FormatError> {
-    let fields = bytes
-        .split_first_chunk::<14>()
-        .filter(|(magic, _)| *magic == MAGIC)
-        .and_then(|(_, rest)| rest.split_first_chunk::<2>())
-        .and_then(|(version, rest)| {
-            rest.split_first_chunk::<32>()
-                .and_then(|(check, rest)| {
-                    rest.split_first_chunk::<24>()
-                        .map(|(nonce, rest)| (*check, *nonce, rest.len()))
+    let (version, rest) = bytes
+        .strip_prefix(MAGIC)
+        .and_then(|rest| rest.split_first_chunk::<2>())
+        .ok_or(FormatError::NotAStore)?;
+    let (id, rest) = match u16::from_be_bytes(*version) {
+        1 => (None, Some(rest)),
+        VERSION => rest
+            .split_first_chunk::<16>()
+            .map_or((None, None), |(id, rest)| {
+                (Some(StoreId::from_bytes(*id)), Some(rest))
+            }),
+        0 => (None, None),
+        newer => return Err(FormatError::Version(newer)),
+    };
+    rest.and_then(|rest| rest.split_first_chunk::<32>())
+        .and_then(|(check, rest)| {
+            rest.split_first_chunk::<24>()
+                .filter(|(_, rest)| rest.len() >= TAG)
+                .map(|(nonce, rest)| Header {
+                    id,
+                    check: KeyCheck::from_bytes(*check),
+                    nonce: *nonce,
+                    length: bytes.len() - rest.len(),
                 })
-                .map(|(check, nonce, rest)| (u16::from_be_bytes(*version), check, nonce, rest))
-        });
-    match fields {
-        Some((VERSION, check, nonce, rest)) if rest >= TAG => Ok(Header {
-            check: KeyCheck::from_bytes(check),
-            nonce,
-        }),
-        Some((version, ..)) if version > VERSION => Err(FormatError::Version(version)),
-        _ => Err(FormatError::NotAStore),
-    }
+        })
+        .ok_or(FormatError::NotAStore)
 }
 
 /// Opens `bytes` with `key`: checks the header, the key check, and the authentication tag, then
@@ -95,7 +109,7 @@ pub fn open(bytes: &[u8], key: &ProtectionKey) -> Result<Secrets, FormatError> {
     if !header.check.matches(key) {
         return Err(FormatError::WrongKey);
     }
-    let (associated, ciphertext) = bytes.split_at(HEADER);
+    let (associated, ciphertext) = bytes.split_at(header.length);
     let body = cipher(key)
         .decrypt(
             &XNonce::from(header.nonce),
@@ -109,13 +123,14 @@ pub fn open(bytes: &[u8], key: &ProtectionKey) -> Result<Secrets, FormatError> {
     decode(&body).ok_or(FormatError::Malformed)
 }
 
-/// Seals `secrets` with `key` and a new random nonce.
+/// Seals `secrets` of the store `id` with `key` and a new random nonce.
 #[must_use]
-pub fn seal(secrets: &Secrets, key: &ProtectionKey) -> Vec<u8> {
+pub fn seal(id: StoreId, secrets: &Secrets, key: &ProtectionKey) -> Vec<u8> {
     let nonce = XNonce::generate();
     let mut file = Vec::with_capacity(HEADER + body_length(secrets) + TAG);
     file.extend_from_slice(MAGIC);
     file.extend_from_slice(&VERSION.to_be_bytes());
+    file.extend_from_slice(id.as_bytes());
     file.extend_from_slice(key.check().as_bytes());
     file.extend_from_slice(&nonce);
     let body = encode(secrets);

@@ -63,7 +63,7 @@ pub use handler_place::{FakeHandlerPlace, FakeHandlerPlaces};
 pub use index_store::{FakeIndex, FakeIndexStore, FakeRebuild};
 pub use insertion_markup::FakeInsertionMarkup;
 pub use kept_snippets::FakeKeptSnippets;
-pub use key_source::FakeKeySource;
+pub use key_source::{FakeKeySource, KeyStep};
 pub use markup::FakeMarkup;
 pub use metrics::{FakeMetrics, Recorded};
 pub use module_reader::FakeModuleReader;
@@ -80,7 +80,7 @@ pub use repository::{FakeCommit, FakeCredentials, FakeRemote, FakeRepositories, 
 pub use repository_initializer::FakeRepositoryInitializer;
 pub use request_phases::{Doing, Driven, FakeRequestPhases};
 pub use sandbox::FakeSandbox;
-pub use secrets_store::FakeSecretsStore;
+pub use secrets_store::{FakeLock, FakeSecretsStore};
 pub use service_caller::{Attempted, Called, FakeServiceCaller};
 pub use shared::{FakeOutbound, FakeShared};
 pub use signatures::FakeSignatures;
