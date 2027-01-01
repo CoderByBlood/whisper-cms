@@ -83,6 +83,21 @@ fn no_value_or_key_reaches_telemetry_errors_or_the_file() {
         own.push(std::fs::read_to_string(&place).unwrap());
         rekey(&home.store, &made, metrics, None).unwrap();
         own.push(std::fs::read_to_string(&place).unwrap());
+        // On Windows, a key file that others may read is warned about, and so is one of which that cannot be told.
+        #[cfg(windows)]
+        {
+            use adapter_secrets::Privacy;
+            let without = Privacy::with_programs(std::path::Path::new(r"C:\absent"));
+            let blind = StandardKeys::new(Some(home.path().join("keys")), home.path())
+                .with_privacy(without);
+            list_secrets(&home.store, &blind, metrics).unwrap();
+            let everyone = std::process::Command::new("icacls")
+                .arg(&place)
+                .args(["/grant", "*S-1-1-0:R"])
+                .output();
+            assert!(everyone.unwrap().status.success());
+            list_secrets(&home.store, &made, metrics).unwrap();
+        }
         let read = read_secret(
             &site.store,
             &keys,
@@ -189,6 +204,19 @@ fn no_value_or_key_reaches_telemetry_errors_or_the_file() {
         ("remove", "success"),
         ("remove", "missing"),
     ];
+    if cfg!(windows) {
+        expected.splice(5..5, [("list", "success"), ("list", "success")]);
+        for warning in [
+            "it cannot be told who may read the key file",
+            "the key file may be read by others",
+        ] {
+            let mut events = captured.events.iter();
+            assert!(
+                events.any(|event| event.message.contains(warning)),
+                "{warning}"
+            );
+        }
+    }
     if cfg!(unix) {
         expected.push(("list", "success"));
         let warned = captured.events.iter().any(|event| {

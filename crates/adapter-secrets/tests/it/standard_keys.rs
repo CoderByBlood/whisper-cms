@@ -129,10 +129,7 @@ fn a_file_in_the_keys_place_that_is_no_key_is_an_error_and_stays() {
     let file = place.folder().join(name);
     fs::write(&file, "my notes").unwrap();
     let refused = place.set("b");
-    assert!(
-        matches!(refused, Err(SecretsError::KeyInvalid { .. })),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, Err(SecretsError::KeyInvalid { .. })));
     assert_eq!(fs::read_to_string(&file).unwrap(), "my notes");
 }
 
