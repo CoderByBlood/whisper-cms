@@ -853,11 +853,10 @@ fn a_user_without_a_home_is_told_of_the_two_other_ways() {
 /// SC-002: a folder that was moved, and another site in its old place.
 #[test]
 fn a_site_keeps_its_secrets_when_its_folder_moves() {
-    let mut instance = Instance::with_standard_key().unwrap();
+    let instance = Instance::with_standard_key().unwrap();
     store_one(&instance, "token");
     let moved = instance.work.join("moved");
     fs::rename(&instance.site, &moved).unwrap();
-    let settings = fs::read_to_string(&instance.settings).unwrap();
     // Another site, in the old place.
     let again = [
         "init",
@@ -871,22 +870,19 @@ fn a_site_keeps_its_secrets_when_its_folder_moves() {
     assert_status(&instance.run(&again, &[], None).unwrap(), 0);
     store_one(&instance, "other");
     assert_eq!(instance.key_files().len(), 2);
-    let listed = |instance: &Instance| {
-        let output = instance.secret_with(&["list"], &[], None).unwrap();
+    let (old_place, new_place) = (
+        instance.site.display().to_string(),
+        moved.display().to_string(),
+    );
+    let listed = |site: &str, env: &[(&str, &str)]| {
+        let output = instance.secret_with(&["list", "--site-dir", site], env, None);
+        let output = output.unwrap();
         assert_status(&output, 0);
         text(&output.stdout)
     };
-    assert!(!listed(&instance).contains("token"));
-    let (old, new) = (instance.site.clone(), moved.clone());
-    let to = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
-    assert!(settings.contains(&to(&old)));
-    fs::write(
-        &instance.settings,
-        settings.replace(&format!("{}\"", to(&old)), &format!("{}\"", to(&new))),
-    )
-    .unwrap();
-    instance.site = moved;
-    assert!(listed(&instance).contains("token"));
+    let in_old_place = listed(&old_place, &[]);
+    assert!(in_old_place.contains("other") && !in_old_place.contains("token"));
+    assert!(listed(&new_place, &[]).contains("token"));
     // Store and key brought to another user.
     let other = instance.work.join("other").display().to_string();
     fs::create_dir_all(instance.keys("other")).unwrap();
@@ -895,8 +891,7 @@ fn a_site_keeps_its_secrets_when_its_folder_moves() {
         fs::rename(file, to).unwrap();
     }
     let elsewhere = [("HOME", other.as_str()), ("LOCALAPPDATA", other.as_str())];
-    let output = instance.secret_with(&["list"], &elsewhere, None).unwrap();
-    assert_status(&output, 0);
+    assert!(listed(&new_place, &elsewhere).contains("token"));
 }
 
 #[test]
