@@ -747,7 +747,7 @@ pub fn render_settings(settings: &InstanceSettings) -> String {
     }
     text.push_str("\n[secrets]\n");
     let (key, file) = match settings.secrets() {
-        KeySourceSettings::Platform => ("platform", None),
+        KeySourceSettings::Standard => ("file", None),
         KeySourceSettings::File(path) => ("file", Some(path)),
         KeySourceSettings::Environment => ("environment", None),
     };

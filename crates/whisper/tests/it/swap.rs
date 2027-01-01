@@ -125,9 +125,14 @@ fn the_configuration_of_another_environment_is_not_this_one_s() {
     let site = Site::new(TWO);
     let server = living_as(&site, "production");
     let title = site_toml(TWO).replace("Pulled", "Renamed");
-    let staging = site.commit("staging", &[("site.toml", title.as_bytes())]);
+    // From a branch of no environment: the server rightly tells of new commits on the remote's other ones.
     let origin = site.origin.display().to_string();
-    git(&site, &["fetch", "--quiet", &origin, "staging"]);
+    git(
+        &site,
+        &["push", "--quiet", &origin, "staging:refs/heads/proposed"],
+    );
+    let staging = site.commit("proposed", &[("site.toml", title.as_bytes())]);
+    git(&site, &["fetch", "--quiet", &origin, "proposed"]);
     git(&site, &["update-ref", "refs/heads/staging", &staging]);
     let commit = bring(&site, Way::GitPull, &[(POST, post("One").as_bytes())]);
     taken_up(&server, &commit);

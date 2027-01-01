@@ -1,13 +1,16 @@
 //! The conformance suite of the `SecretsStore` port.
 
-use application::secrets::{SecretsError, SecretsStore};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use application::secrets::{SecretsError, SecretsStore, StoreHead};
 use domain::configuration::EnvironmentName;
-use domain::secrets::{ProtectionKey, SecretName, SecretValue, Secrets};
+use domain::secrets::{ProtectionKey, SecretName, SecretValue, Secrets, StoreId};
 use jiff::Timestamp;
 
 use super::verdict;
 
-/// One change the suite makes through [`SecretsStore::update`].
+/// One change the suite makes with [`apply`].
 #[derive(Clone, Copy, Debug)]
 pub enum Change<'a> {
     /// Sets `name` to `value` in `environment` at `seconds` since the epoch.
@@ -64,9 +67,8 @@ fn set(
         .ok_or(refused)
 }
 
-/// Applies `change` to `store` with [`SecretsStore::update`], opening with `key` and sealing with
-/// `seal_with`. Every update a test makes through this one function shares one instantiation of
-/// `update`, which is how its coverage is measured.
+/// Opens `store` with `key` under its lock, applies `change`, and seals it with `seal_with`. A store that there
+/// is keeps its ID; one that is new, or has none yet, gets a new one.
 ///
 /// # Errors
 ///
@@ -77,7 +79,17 @@ pub fn apply(
     seal_with: &ProtectionKey,
     change: Change<'_>,
 ) -> Result<(), SecretsError> {
-    store.update(key, seal_with, |secrets| change.apply(secrets))
+    store.lock().and_then(|lock| {
+        store
+            .load(key)
+            .and_then(|mut secrets| change.apply(&mut secrets).map(|()| secrets))
+            .and_then(|secrets| store.head().map(|head| (head, secrets)))
+            .and_then(|(head, secrets)| {
+                let id = head.and_then(|head| head.id);
+                let id = id.unwrap_or_else(|| store.new_id());
+                store.save(&lock, id, seal_with, &secrets)
+            })
+    })
 }
 
 /// The environment, name, and value of every secret in `secrets`, in record order.
@@ -102,21 +114,43 @@ fn loaded(
     store.load(key).map(|secrets| contents(&secrets))
 }
 
-/// Checks an empty `store` through the port only: no store exists at first, any key passes the
-/// key check, and loading gives an empty set; an update creates it, sealed with its key; another
-/// key fails the key check and is refused as `WrongKey`, for loads and updates alike; a failing
-/// change writes nothing; and sealing with a new key keeps every secret and makes the old key
-/// wrong.
+/// What is known of the store without a key: its ID, and whether its check is that of `key`.
+fn known(
+    store: &impl SecretsStore,
+    key: &ProtectionKey,
+) -> Result<Option<(Option<StoreId>, bool)>, SecretsError> {
+    let about = |head: StoreHead| (head.id, head.check.matches(key));
+    store.head().map(|head| head.map(about))
+}
+
+/// Whether a second lock is given only once the first is let go.
+fn excludes(store: &(impl SecretsStore + Sync)) -> bool {
+    let (sender, receiver) = mpsc::channel();
+    store.lock().is_ok_and(|first| {
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let second = store.lock();
+                let _ = sender.send(second.is_ok());
+            });
+            let waits = receiver.recv_timeout(Duration::from_millis(50)).is_err();
+            drop(first);
+            waits && receiver.recv() == Ok(true)
+        })
+    })
+}
+
+/// Checks an empty `store` through the port only: nothing is known of it at first, and loading gives an empty
+/// set; `save` makes it, under its ID and sealed with its key, and another key is refused as `WrongKey`; the ID
+/// stays when the key changes, every secret too, and the old key is wrong; a change that fails writes nothing;
+/// each new ID is another one; and only one at a time holds the lock.
 ///
 /// # Errors
 ///
 /// A message naming each part of the contract that does not hold.
-pub fn check(store: &impl SecretsStore) -> Result<(), String> {
+pub fn check(store: &(impl SecretsStore + Sync)) -> Result<(), String> {
     let first = ProtectionKey::from_bytes([11; 32]);
     let second = ProtectionKey::from_bytes([22; 32]);
-    let empty = matches!(store.exists(), Ok(false))
-        && matches!(store.check_key(&second), Ok(true))
-        && loaded(store, &first) == Ok(Vec::new());
+    let empty = known(store, &first) == Ok(None) && loaded(store, &first) == Ok(Vec::new());
     let token = Change::Set {
         environment: "production",
         name: "git.remote.token",
@@ -124,48 +158,44 @@ pub fn check(store: &impl SecretsStore) -> Result<(), String> {
         seconds: 10,
     };
     let created = apply(store, &first, &first, token).is_ok()
-        && matches!(store.exists(), Ok(true))
         && loaded(store, &first)
             == Ok(vec![(
                 "production".to_owned(),
                 "git.remote.token".to_owned(),
                 b"t0ken".to_vec(),
             )]);
-    let checked = matches!(store.check_key(&first), Ok(true))
-        && matches!(store.check_key(&second), Ok(false));
-    let wrong = loaded(store, &second) == Err(SecretsError::WrongKey)
-        && apply(store, &second, &second, Change::Nothing) == Err(SecretsError::WrongKey);
+    let head = known(store, &first);
+    let named = matches!(head, Ok(Some((Some(_), true))))
+        && matches!(known(store, &second), Ok(Some((_, false))));
+    let wrong = loaded(store, &second) == Err(SecretsError::WrongKey);
     let before = loaded(store, &first);
     let failed = apply(store, &first, &first, Change::SetThenFail).is_err()
         && loaded(store, &first) == before;
     let resealed = apply(store, &first, &second, Change::Nothing).is_ok()
         && loaded(store, &second) == before
-        && loaded(store, &first) == Err(SecretsError::WrongKey);
+        && loaded(store, &first) == Err(SecretsError::WrongKey)
+        && known(store, &second) == head;
+    let ids = store.new_id() != store.new_id();
     verdict(
         "SecretsStore",
         [
             (
                 empty,
-                "before any write no store may exist, any key must pass, and loading must give \
-                 an empty set",
+                "before any write nothing may be known, and loading must give an empty set",
             ),
+            (created, "save must create the store with its secrets"),
             (
-                created,
-                "an update must create the store with the change applied",
+                named,
+                "head must give the ID and the check of the sealing key",
             ),
-            (
-                checked,
-                "check_key must accept the sealing key and refuse another",
-            ),
-            (
-                wrong,
-                "another key must be refused as WrongKey by load and update",
-            ),
+            (wrong, "another key must be refused as WrongKey"),
             (failed, "a failing change must write nothing"),
             (
                 resealed,
-                "sealing with a new key must keep every secret and make the old key wrong",
+                "sealing with a new key must keep the ID and every secret, and make the old key wrong",
             ),
+            (ids, "each new ID must be another one"),
+            (excludes(store), "only one at a time may hold the lock"),
         ],
     )
 }

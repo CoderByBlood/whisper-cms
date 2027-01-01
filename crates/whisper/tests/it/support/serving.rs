@@ -23,6 +23,7 @@ pub fn whisper(site: &Site, args: &[&str], env: &[(&str, &str)]) -> Command {
     let global = site.work.join("hostile-gitconfig").display().to_string();
     let mut all = vec![
         ("HOME", home.as_str()),
+        ("LOCALAPPDATA", home.as_str()),
         ("GIT_CONFIG_GLOBAL", global.as_str()),
         ("WHISPER_SECRETS_KEY", KEY),
     ];

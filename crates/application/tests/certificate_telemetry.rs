@@ -96,6 +96,10 @@ fn ones_own_certificate_is_described_and_its_end_foretold() {
     assert!(!format!("{captured:?}").contains("SECRET"));
 }
 
+/// What is said when the first start of a server makes the key.
+const MADE: &str = "made the protection key; nothing opens this site's secrets without it, so back it up, apart \
+                    from the secrets";
+
 /// A certificate that could not be stored, and an authority that does not say when to renew.
 #[test]
 fn what_went_wrong_beside_a_certificate_is_told() {
@@ -105,7 +109,7 @@ fn what_went_wrong_beside_a_certificate_is_told() {
     let ((), captured) = capture(|metrics| {
         let places = Places {
             store: Arc::clone(&store),
-            keys: Arc::new(FakeKeySource::platform()),
+            keys: Arc::new(FakeKeySource::making()),
             environment: EnvironmentName::new("production").unwrap(),
             shown: &shown,
         };
@@ -121,6 +125,7 @@ fn what_went_wrong_beside_a_certificate_is_told() {
     assert_eq!(
         said(&captured),
         [
+            (Level::WARN, MADE),
             (Level::INFO, "a certificate is in use"),
             (Level::ERROR, "the certificate could not be stored"),
             (Level::INFO, "the certificate authority gave no advice"),
@@ -136,7 +141,7 @@ fn attempts_are_counted_and_traced_with_their_outcome() {
     let ((), captured) = capture(|metrics| {
         let places = Places {
             store: Arc::new(FakeSecretsStore::default()),
-            keys: Arc::new(FakeKeySource::platform()),
+            keys: Arc::new(FakeKeySource::making()),
             environment: EnvironmentName::new("production").unwrap(),
             shown: &shown,
         };
@@ -168,6 +173,7 @@ fn attempts_are_counted_and_traced_with_their_outcome() {
     assert_eq!(
         said(&captured),
         [
+            (Level::WARN, MADE),
             (Level::WARN, "no certificate was obtained"),
             (Level::INFO, "a certificate is in use"),
         ]

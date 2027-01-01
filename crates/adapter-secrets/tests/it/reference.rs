@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use adapter_secrets::EnvironmentKey;
 use application::secrets::{SecretsStore, TrustedReader, read_secret};
 use domain::configuration::EnvironmentName;
-use domain::secrets::{SecretName, SecretValue};
+use domain::secrets::{SecretName, SecretValue, Secrets};
 use support::{key, site};
 use testkit::fakes::FakeMetrics;
 
@@ -17,18 +17,18 @@ fn a_thousand_secrets_open_and_read_within_sc_003() {
     let site = site().unwrap();
     let key = key(0xAB);
     let production = EnvironmentName::new("production").unwrap();
+    let mut many = Secrets::default();
+    for i in 0..1000 {
+        let name = SecretName::new(format!("service{i:04}.token")).unwrap();
+        let value = SecretValue::new(vec![b'v'; 256]).unwrap();
+        many.set(production.clone(), name, value, jiff::Timestamp::UNIX_EPOCH)
+            .unwrap();
+    }
+    let lock = site.store.lock().unwrap();
     site.store
-        .update(&key, &key, |secrets| {
-            for i in 0..1000 {
-                let name = SecretName::new(format!("service{i:04}.token")).unwrap();
-                let value = SecretValue::new(vec![b'v'; 256]).unwrap();
-                secrets
-                    .set(production.clone(), name, value, jiff::Timestamp::UNIX_EPOCH)
-                    .unwrap();
-            }
-            Ok(())
-        })
+        .save(&lock, site.store.new_id(), &key, &many)
         .unwrap();
+    drop(lock);
     let wanted = SecretName::new("service0500.token").unwrap();
     let started = Instant::now();
     let secrets = site.store.load(&key).unwrap();

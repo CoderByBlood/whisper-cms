@@ -17,12 +17,14 @@ pub const VARIABLES: [&str; 10] = [
     "WHISPER_ENVIRONMENT",
 ];
 
-/// The variables the default settings location and Git read, so that no test touches the real
+/// The variables that the default places of settings and keys, and Git, read, so that no test touches the real
 /// user's files; tests that need them set them to temporary directories.
-pub const LOCATIONS: [&str; 6] = [
+pub const LOCATIONS: [&str; 8] = [
     "HOME",
     "APPDATA",
+    "LOCALAPPDATA",
     "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
     "GIT_CONFIG_GLOBAL",
     "GIT_CONFIG_SYSTEM",
     "GIT_CONFIG_NOSYSTEM",

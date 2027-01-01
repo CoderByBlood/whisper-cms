@@ -4,11 +4,12 @@
 
 use std::fmt::Write as _;
 use std::io::{self, IsTerminal, Read, Write};
+use std::path::PathBuf;
 
-use adapter_config::TomlFiles;
+use adapter_config::{Platform, TomlFiles, standard_keys_folder};
 use adapter_git::GixRepositories;
 use adapter_secrets::{
-    AnyKeySource, EnvironmentKey, FileKey, FileSecretsStore, KEY_VARIABLE, PlatformKeys,
+    AnyKeySource, EnvironmentKey, FileKey, FileSecretsStore, KEY_VARIABLE, StandardKeys,
     write_new_key,
 };
 use application::configuration::{load_settings, load_site};
@@ -86,6 +87,7 @@ impl Refused {
 /// The instance a command works on: its store, its key source, and its site's environments,
 /// `None` until the site directory holds a repository.
 struct Site {
+    directory: PathBuf,
     store: FileSecretsStore,
     keys: AnyKeySource,
     environments: Option<Vec<EnvironmentName>>,
@@ -141,6 +143,7 @@ fn open(instance: &InstanceArgs, metrics: &impl Metrics) -> Result<Site, ExitSta
         )
     };
     Ok(Site {
+        directory: settings.site_directory().path().to_path_buf(),
         store: FileSecretsStore::new(settings.site_directory().path()),
         keys: key_source(&settings),
         environments,
@@ -151,8 +154,11 @@ fn open(instance: &InstanceArgs, metrics: &impl Metrics) -> Result<Site, ExitSta
 pub fn key_source(settings: &InstanceSettings) -> AnyKeySource {
     let directory = settings.site_directory().path();
     match settings.secrets() {
-        KeySourceSettings::Platform => AnyKeySource::Platform(PlatformKeys::new(directory)),
-        KeySourceSettings::File(path) => AnyKeySource::File(FileKey::new(path)),
+        KeySourceSettings::Standard => {
+            let folder = standard_keys_folder(Platform::current(), |name| std::env::var_os(name));
+            AnyKeySource::Standard(StandardKeys::new(folder, directory))
+        }
+        KeySourceSettings::File(path) => AnyKeySource::File(FileKey::new(path, directory)),
         KeySourceSettings::Environment => AnyKeySource::Environment(EnvironmentKey::from_variable(
             variable(KEY_VARIABLE).and_then(|value| value.into_string().ok()),
         )),
@@ -163,9 +169,9 @@ pub fn key_source(settings: &InstanceSettings) -> AnyKeySource {
 pub const fn secrets_status(error: &SecretsError) -> ExitStatus {
     match error {
         SecretsError::KeyUnavailable { .. } => ExitStatus::Unavailable,
-        SecretsError::KeyInvalid { .. } | SecretsError::KeyFileExposed { .. } => {
-            ExitStatus::InvalidConfiguration
-        }
+        SecretsError::KeyInvalid { .. }
+        | SecretsError::KeyFileExposed { .. }
+        | SecretsError::KeyFileForeign { .. } => ExitStatus::InvalidConfiguration,
         SecretsError::WrongKey => ExitStatus::NoPermission,
         SecretsError::Damaged { .. }
         | SecretsError::UnsupportedVersion { .. }
@@ -262,16 +268,28 @@ fn set(site: &Site, args: &SecretArgs, metrics: &impl Metrics) -> ExitStatus {
             value,
             now: jiff::Timestamp::now(),
         };
-        set_secret(
+        let made = set_secret(
             &site.store,
             &site.keys,
             metrics,
             site.environments(),
             secret,
         )?;
-        Ok(shown)
+        Ok((shown, made))
     });
-    result.map_or_else(|error| failed(&error), |shown| print(&shown))
+    result.map_or_else(
+        |error| failed(&error),
+        |(shown, made)| {
+            if let Some(place) = made {
+                let told = format!(
+                    "made the protection key {place}; nothing opens this site's secrets without it, so back \
+                     it up, apart from the secrets\n"
+                );
+                let _ = io::stderr().write_all(told.as_bytes());
+            }
+            print(&shown)
+        },
+    )
 }
 
 /// `secret list`.
@@ -349,21 +367,22 @@ fn replace_key(site: &Site, args: &RekeyArgs, metrics: &impl Metrics) -> ExitSta
     let file = args.new_key_file.as_ref().map(|path| base.join(path));
     let result = file
         .as_ref()
-        .map(|path| FileKey::new(path).key())
+        .map(|path| FileKey::new(path, &site.directory).key(None))
         .transpose()
         .and_then(|new| rekey(&site.store, &site.keys, metrics, new));
     let store = site.store.path();
     match (result, file) {
-        (Ok(()), Some(file)) => print(&format!(
+        (Ok(_), Some(file)) => print(&format!(
             "re-sealed {} with the key in {}\nnext: set secrets.key_file (or {KEY_VARIABLE}) to \
              the new key; the old key no longer opens the store\n",
             store.display(),
             file.display()
         )),
-        (Ok(()), None) => print(&format!(
-            "re-sealed {} with a new key saved in the platform's credential store; the old key \
-             no longer opens the store\n",
-            store.display()
+        (Ok(place), None) => print(&format!(
+            "re-sealed {} with a new key in {}; the old key is gone, and a copy of this site's folder that \
+             uses it no longer opens\n",
+            store.display(),
+            place.unwrap_or_default()
         )),
         (Err(error), _) => failed(&error.into()),
     }

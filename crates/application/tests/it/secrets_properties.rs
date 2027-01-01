@@ -36,7 +36,7 @@ proptest! {
     #[test]
     fn each_environment_reads_only_its_own_value((names, secrets) in site()) {
         let store = FakeSecretsStore::default();
-        let keys = FakeKeySource::platform();
+        let keys = FakeKeySource::making();
         let metrics = FakeMetrics::default();
         let environments: Vec<EnvironmentName> =
             names.iter().map(|n| EnvironmentName::new(n.as_str()).unwrap()).collect();

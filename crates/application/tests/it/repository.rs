@@ -309,7 +309,7 @@ fn store_token(store: &FakeSecretsStore, keys: &FakeKeySource, environment: &str
 #[test]
 fn secret_credentials_read_the_environments_token() {
     let store = FakeSecretsStore::default();
-    let keys = FakeKeySource::platform();
+    let keys = FakeKeySource::making();
     let metrics = FakeMetrics::default();
     let production = || Ok(EnvironmentName::new("production").unwrap());
     let staging = Ok(EnvironmentName::new("staging").unwrap());

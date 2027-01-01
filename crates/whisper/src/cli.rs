@@ -469,8 +469,8 @@ pub struct RekeyArgs {
     #[command(flatten)]
     pub instance: InstanceArgs,
 
-    /// Re-seal with the key in this file, made by `secret new-key`, instead of a new key saved
-    /// in the platform's credential store.
+    /// Re-seal with the key in this file, made by `secret new-key`, instead of a new key
+    /// that takes the place of the old one.
     #[arg(long, value_name = "PATH")]
     pub new_key_file: Option<PathBuf>,
 }

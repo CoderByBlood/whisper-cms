@@ -118,7 +118,7 @@ fn a_store_in_a_directory_that_cannot_be_created_is_an_io_error() {
     );
     // On Unix a path through a file is an error; Windows reports such a path as missing.
     if cfg!(unix) {
-        let exists = site.store.exists();
+        let exists = site.store.head();
         assert!(
             matches!(&exists, Err(application::secrets::SecretsError::Io { .. })),
             "{exists:?}"
@@ -150,7 +150,7 @@ fn a_store_at_a_path_the_platform_refuses_is_an_io_error() {
     use application::secrets::{NewSecret, SecretsError, SiteEnvironments, set_secret};
     let site = tempfile::tempdir().unwrap();
     let store = FileSecretsStore::new(&site.path().join("bad\0name"));
-    let exists = store.exists();
+    let exists = store.head();
     assert!(
         matches!(&exists, Err(SecretsError::Io { .. })),
         "{exists:?}"

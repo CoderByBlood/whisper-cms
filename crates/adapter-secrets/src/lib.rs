@@ -12,8 +12,8 @@ mod store;
 
 pub use format::{HEADER, MAX_FILE, VERSION};
 pub use keys::{
-    AnyKeySource, EnvironmentKey, FileKey, KEY_VARIABLE, NewKeyError, PlatformKeys, SERVICE,
-    generate_key, write_new_key,
+    AnyKeySource, EnvironmentKey, FileKey, KEY_VARIABLE, NewKeyError, Privacy, Rights,
+    StandardKeys, generate_key, unix_rights, windows_rights, write_new_key,
 };
 pub use pem::PemFiles;
-pub use store::{DIRECTORY, FileSecretsStore, Interruption, STORE_FILE};
+pub use store::{DIRECTORY, FileSecretsStore, Interruption, STORE_FILE, StoreLock};

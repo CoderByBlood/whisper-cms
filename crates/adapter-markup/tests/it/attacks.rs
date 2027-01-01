@@ -531,3 +531,44 @@ fn nothing_hides_a_tag_with_too_many_attributes() {
         );
     }
 }
+
+/// Cleaning a style once stopped the program when about 76 brackets were within each other
+/// (RUSTSEC-2026-0756). Content, and what a plugin inserts, may have them where a site permits styles.
+#[test]
+fn brackets_within_each_other_in_a_style_do_no_harm() {
+    let permitted = everything();
+    for name in ["", "a", "calc", "rgb"] {
+        for (open, close) in [("(", ")"), ("[", "]"), ("{", "}")] {
+            for count in [10, 75, 76, 77, 100, 1_000] {
+                for close in ["", close] {
+                    let (open, close) =
+                        (format!("{name}{open}").repeat(count), close.repeat(count));
+                    let html = format!("<p style=\"color: {open}{close}; width: 1px\">x</p>");
+                    let content = render(&html, &permitted);
+                    assert_eq!(harm(&content.html, &permitted), Vec::<String>::new());
+                    let _ = Insertions.snippet(&html, &permitted);
+                }
+            }
+        }
+    }
+}
+
+/// What the guide says of styles (docs/guide/content.md): functions of CSS that are not known go, with what
+/// follows them.
+#[test]
+fn a_style_keeps_the_functions_that_are_known() {
+    let style = |declarations: &str| {
+        render(&format!("<p style=\"{declarations}\">x</p>"), &everything()).html
+    };
+    for kept in [
+        "color:rgb(1, 2, 3)",
+        "width:calc(100% - 2px)",
+        "width:min(10px, 50%)",
+    ] {
+        let spaceless = |text: &str| text.replace(' ', "");
+        let html = style(kept);
+        assert!(spaceless(&html).contains(&spaceless(kept)), "{html}");
+    }
+    let html = style("width: 1px; color: var(--brand); height: 2px");
+    assert_eq!(html, "<p style=\"width:1px;color:var(\">x</p>\n");
+}

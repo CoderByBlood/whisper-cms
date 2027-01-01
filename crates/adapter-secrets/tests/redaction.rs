@@ -6,7 +6,7 @@
 #[expect(dead_code, reason = "this test uses only part of the support module")]
 mod support;
 
-use adapter_secrets::{EnvironmentKey, FileKey};
+use adapter_secrets::{EnvironmentKey, FileKey, StandardKeys};
 use application::secrets::{
     KeySource, NewSecret, SecretsError, SiteEnvironments, TrustedReader, list_secrets, read_secret,
     rekey, remove_secret, set_secret,
@@ -44,6 +44,7 @@ fn no_value_or_key_reaches_telemetry_errors_or_the_file() {
         .parent()
         .unwrap()
         .join(format!("redaction-{}.key", std::process::id()));
+    let mut own: Vec<String> = Vec::new();
     let (errors, captured) = testkit::telemetry::capture(|metrics| {
         let mut errors: Vec<SecretsError> = Vec::new();
         let value = || SecretValue::new(VALUE.as_bytes().to_vec()).unwrap();
@@ -73,6 +74,30 @@ fn no_value_or_key_reaches_telemetry_errors_or_the_file() {
             .err(),
         );
         list_secrets(&site.store, &keys, metrics).unwrap();
+        // Keys that are made and changed without the operator, in a place that is warned of.
+        let home = support::site().unwrap();
+        let made = StandardKeys::new(Some(home.path().join("keys")), home.path());
+        let known = SiteEnvironments::Defined(&environments);
+        let place = set_secret(&home.store, &made, metrics, known, new("production"));
+        let place = place.unwrap().unwrap();
+        own.push(std::fs::read_to_string(&place).unwrap());
+        rekey(&home.store, &made, metrics, None).unwrap();
+        own.push(std::fs::read_to_string(&place).unwrap());
+        // On Windows, a key file that others may read is warned about, and so is one of which that cannot be told.
+        #[cfg(windows)]
+        {
+            use adapter_secrets::Privacy;
+            let without = Privacy::with_programs(std::path::Path::new(r"C:\absent"));
+            let blind = StandardKeys::new(Some(home.path().join("keys")), home.path())
+                .with_privacy(without);
+            list_secrets(&home.store, &blind, metrics).unwrap();
+            let everyone = std::process::Command::new("icacls")
+                .arg(&place)
+                .args(["/grant", "*S-1-1-0:R"])
+                .output();
+            assert!(everyone.unwrap().status.success());
+            list_secrets(&home.store, &made, metrics).unwrap();
+        }
         let read = read_secret(
             &site.store,
             &keys,
@@ -99,7 +124,7 @@ fn no_value_or_key_reaches_telemetry_errors_or_the_file() {
         errors.extend(list_secrets(&site.store, &wrong, metrics).err());
         errors.extend(
             EnvironmentKey::from_variable(Some(format!("{VALUE}!")))
-                .key()
+                .key(None)
                 .err(),
         );
         // Re-key with a supplied key, then the old key is wrong.
@@ -109,7 +134,7 @@ fn no_value_or_key_reaches_telemetry_errors_or_the_file() {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
-        let new_key = FileKey::new(&key_file).key().unwrap();
+        let new_key = FileKey::new(&key_file, site.path()).key(None).unwrap();
         rekey(&site.store, &keys, metrics, Some(new_key)).unwrap();
         errors.extend(remove_secret(&site.store, &keys, metrics, &production, &token).err());
         remove_secret(&site.store, &wrong, metrics, &production, &token).unwrap();
@@ -131,6 +156,10 @@ fn no_value_or_key_reaches_telemetry_errors_or_the_file() {
         errors
     });
     let _ = std::fs::remove_file(&key_file);
+    let everything = format!("{captured:?}{errors:?}");
+    for key in own {
+        assert!(key.trim().len() == 64 && !everything.contains(key.trim()));
+    }
     let kinds: Vec<&str> = errors.iter().map(SecretsError::kind).collect();
     assert_eq!(
         kinds,
@@ -165,6 +194,8 @@ fn no_value_or_key_reaches_telemetry_errors_or_the_file() {
         ("set", "success"),
         ("set", "unknown_environment"),
         ("list", "success"),
+        ("set", "success"),
+        ("rekey", "success"),
         ("read", "success"),
         ("read", "missing"),
         ("list", "wrong_key"),
@@ -173,6 +204,19 @@ fn no_value_or_key_reaches_telemetry_errors_or_the_file() {
         ("remove", "success"),
         ("remove", "missing"),
     ];
+    if cfg!(windows) {
+        expected.splice(5..5, [("list", "success"), ("list", "success")]);
+        for warning in [
+            "it cannot be told who may read the key file",
+            "the key file may be read by others",
+        ] {
+            let mut events = captured.events.iter();
+            assert!(
+                events.any(|event| event.message.contains(warning)),
+                "{warning}"
+            );
+        }
+    }
     if cfg!(unix) {
         expected.push(("list", "success"));
         let warned = captured.events.iter().any(|event| {

@@ -203,6 +203,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-188 | Where browsers can read a place of a template in two ways, a value is shown only if both give the same | The guard needs no copy of a browser's parser, and stays right when browsers change |
 | AD-189 | A content index belongs to the version of WhisperCMS that built it | A repair of cleaning reaches all stored pages at the first start |
 | AD-190 | Clock time is measured on one small server, after every merge | A red check of a pull request means a fault, and bounds hold on the servers that most operators have |
+| AD-191 | The secrets key is in one kind of file on every system, found by the store's ID | One way to explain, test, and back up; a site's folder can move; nothing depends on a desktop session |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1002,10 +1003,9 @@ Each instance needs credentials, such as a Git remote token, a commit signing ke
 - Rejected: AES-256-GCM (96-bit random nonces are riskier, and it is constant-time only with hardware AES); encrypting each entry separately (names, count, and order unauthenticated); `age` (a format for people, with scrypt and X25519 not needed here); a data key wrapped by the protection key (re-keying must replace the data key anyway); JSON, TOML, or an embedded database inside the ciphertext (dead weight for four fields); the `keyring` crates' Secret Service stores (unmaintained `zbus` dependencies or the C `libdbus`); Linux kernel keyrings (lost on reboot); calling the platform APIs directly (needs `unsafe` FFI the maintained crates already hold).
 
 **Consequences:**  
-- Only `adapter-secrets` encrypts or reaches a credential store. No adapter may depend on another, so the extension host can never reach it; only a binary composes it (FR-016).  
+- Where the key is kept is decided anew in AD-191, which takes the place of what this decision says of credential stores.  
+- Only `adapter-secrets` encrypts or makes keys. No adapter may depend on another, so the extension host can never reach it; only a binary composes it (FR-016).  
 - Without the key the store cannot be recovered. The store and its key are backed up separately, and a copy opens anywhere with the same key.  
-- Android has no platform key store; a key file is used there (TD-16), as on every system from feature 88 on.  
-- Linux CI runs the check inside a D-Bus session with an unlocked GNOME Keyring so the platform-key tests reach a real Secret Service, and Linux contributors need a running Secret Service.  
 - A wrong key exits with the new status 77 (`EX_NOPERM`).
 
 ## 9.49 AD-048 — Read Git Through `gix` With Our Own Working-Copy Writer; Pulls Only Fast-Forward
@@ -3432,3 +3432,23 @@ There are three types of tests (constitution, *Types of tests*). Functional and 
 - Times to the first packet say nothing of how long the whole of a large answer takes on its way.  
 - Fifty visitors who are far away ask less often in all than fifty on the server did.  
 - The server costs a monthly fee, and an administrator sets it up by hand (`docs/contributing/engineering-standards.md`).
+
+## 9.192 AD-191 — The Secrets Key Is in One Kind of File on Every System
+**Context:**  
+The protection key of the secrets store (AD-047) was in the Keychain, the Credential Manager, or the Secret Service by default. These are four libraries with four kinds of errors. Servers have none of them, so the default did not work where it matters most. Entries were named after the path of the site, so a moved site lost its key. CI needed a desktop session on Linux, and a known weakness came in with a library for it (RUSTSEC-2026-0752). Android had no source at all.
+
+**Decision (2027-01-01):**  
+WhisperCMS makes the key with the first secret, in a file of the user's data folder, `<ID>.key`, that only its owner can use, and says where it is. Each store has a random ID of 16 bytes in its head, authenticated with the rest (format version 2; version 1 is still read). An operator can name a key file or use the variable instead. Everything that chooses, makes, or changes a key holds the store's lock. A re-key writes the new key beside the old one (`<ID>.pending`), seals the store, and renames the key; every later use tries the pending key too, and finishes what was begun. On macOS and Linux, a key file is refused unless it is the user's own and nobody else's, or belongs to `root` and its group can at most read it. On Windows, `icacls` and `whoami` of the system set and read the rights, and others who can read give a warning. There is no passphrase. Specification: `specs/088-one-key-file/research.md` R1 to R10.
+
+**Rationale:**  
+- What a credential store adds on a desktop, the protection while the user is logged out, disk encryption and the system's login give as well. On a server it adds nothing.  
+- The server's processes need the key without a person, so a passphrase would have to be stored beside it.  
+- A file is what operators can back up, mount, and explain, and the tests are the same on every system.  
+- Kubernetes gives a program that is not `root` a secret only as a file of `root` that its group can read.  
+- Rejected: the credential stores as a second choice (all their costs stay); a key beside the store (each copy of the site would carry it); a name from the path of the site (it changes); a command that moves old stores (nothing was released); `unsafe` calls for the rights on Windows.
+
+**Consequences:**  
+- Whoever can read the user's files can read the key. It does not protect a server that was taken over; features 85 and 87 limit what such a process can give away.  
+- Another user of the same computer has another folder, so commands run as the user of the server.  
+- Early stores whose key was in a credential store are entered again.  
+- On Windows, two programs of the system are needed (TD-80).

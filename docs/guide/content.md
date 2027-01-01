@@ -455,6 +455,11 @@ page as a whole. Text that looks like HTML, such as `Vec<String>`, is read as an
 between backticks, or write `&lt;` for `<`. Comments are dropped, and an element left open is
 closed where its part of the body ends.
 
+Where a site permits `style`, only colours, fonts, sizes, and the like stay. `rgb()`, `calc()`, and `min()` may be used in
+them. Functions that the cleaning does not know, such as `var()`, are cut off, together with everything that follows
+them in the same `style`: of `width: 1px; color: var(--brand); height: 2px`, only the width has an effect. Use a class
+of the theme for such a look.
+
 ### Components
 
 A body may hold components that the site's plugins offer, such as `<acme-shop-notice kind="warning">`, and show a

@@ -197,13 +197,13 @@ fn is_remote(value: &str) -> bool {
 }
 
 /// Where the protection key of the instance's secrets store comes from (the `[secrets]` settings;
-/// specs/006-secrets-store research R5).
+/// specs/088-one-key-file/data-model.md).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum KeySourceSettings {
-    /// The platform's credential store, under an entry naming the site directory.
+    /// The file that `WhisperCMS` makes with the first secret, in the user's own data folder.
     #[default]
-    Platform,
-    /// A file of 64 hexadecimal characters, outside the site directory.
+    Standard,
+    /// The operator's own file of 64 hexadecimal characters, outside the site directory.
     File(PathBuf),
     /// The `WHISPER_SECRETS_KEY` environment variable.
     Environment,
@@ -310,7 +310,7 @@ impl InstanceSettings {
             repository,
             repository_certificate: None,
             trusted_commit: None,
-            secrets: KeySourceSettings::Platform,
+            secrets: KeySourceSettings::Standard,
             server: ServerSettings::default(),
             outbound: OutboundSettings::default(),
         }

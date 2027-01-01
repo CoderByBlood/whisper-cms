@@ -1,95 +1,114 @@
 //! The ports of the secrets store.
 
-use domain::secrets::{ProtectionKey, Secrets};
+use domain::secrets::{KeyCheck, ProtectionKey, Secrets, StoreId};
 
 use super::SecretsError;
 
-/// Where the protection key lives: the platform's credential store, a key file, or an environment
-/// variable (research R5). A re-key on the platform store runs in two phases, so a crash never
-/// leaves a store that no saved key opens (data-model.md "Re-key").
-pub trait KeySource {
-    /// The current key. Never creates one.
-    ///
-    /// # Errors
-    ///
-    /// [`SecretsError::KeyUnavailable`] when there is none or it cannot be reached,
-    /// [`SecretsError::KeyInvalid`] when its text is not a key, and
-    /// [`SecretsError::KeyFileExposed`] for a key file others can read.
-    fn key(&self) -> Result<ProtectionKey, SecretsError>;
-
-    /// The current key, creating and saving a new random one if none is saved. Only the platform
-    /// source creates keys; the others behave as [`KeySource::key`].
-    ///
-    /// # Errors
-    ///
-    /// As [`KeySource::key`], and [`SecretsError::KeyUnavailable`] when a new key cannot be saved.
-    fn key_or_create(&self) -> Result<ProtectionKey, SecretsError>;
-
-    /// Generates a new random key and saves it as the pending key, beside the current one, then
-    /// returns it.
-    ///
-    /// # Errors
-    ///
-    /// [`SecretsError::KeyNotReplaceable`] for a file or variable source, whose new key the
-    /// operator supplies, and [`SecretsError::KeyUnavailable`] when it cannot be saved.
-    fn stage_new(&self) -> Result<ProtectionKey, SecretsError>;
-
-    /// The pending key, if a re-key was started and not finished.
-    ///
-    /// # Errors
-    ///
-    /// [`SecretsError::KeyUnavailable`] when the store holding it cannot be reached.
-    fn pending(&self) -> Result<Option<ProtectionKey>, SecretsError>;
-
-    /// Makes the pending key current and removes the pending entry. Does nothing when there is no
-    /// pending key.
-    ///
-    /// # Errors
-    ///
-    /// [`SecretsError::KeyUnavailable`] when the store holding it cannot be reached.
-    fn promote(&self) -> Result<(), SecretsError>;
+/// A protection key that was asked for, and where it was made, if it was made now.
+#[derive(Debug)]
+pub struct NewKey {
+    /// The key.
+    pub key: ProtectionKey,
+    /// Where it is kept, for people; only when it was made now.
+    pub place: Option<String>,
 }
 
-/// The encrypted store of an instance's secrets. Every change is all or nothing, and changes are
-/// serialized, so none is lost (research R3).
+/// Where the protection keys of stores are: in files that `WhisperCMS` makes, or where the operator keeps
+/// one (specs/088-one-key-file/contracts/library-api.md). A key belongs to the store of one ID. It is
+/// changed in two phases, so that a crash never leaves a store that no kept key opens.
+pub trait KeySource {
+    /// The current key of `store`; `None` is a store of an early version, which has no ID. Never makes one.
+    ///
+    /// # Errors
+    ///
+    /// [`SecretsError::KeyUnavailable`], naming the place, when there is none or it cannot be read;
+    /// [`SecretsError::KeyInvalid`] when its text is not a key; and [`SecretsError::KeyFileExposed`] or
+    /// [`SecretsError::KeyFileForeign`] for a key file that others can read or that is another user's.
+    fn key(&self, store: Option<StoreId>) -> Result<ProtectionKey, SecretsError>;
+
+    /// A key for the new store `store`: a new random one that is kept first, or the operator's own. Never
+    /// replaces anything.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`KeySource::key`], and [`SecretsError::KeyUnavailable`] when a new key cannot be kept.
+    fn create(&self, store: StoreId) -> Result<NewKey, SecretsError>;
+
+    /// Makes a new random key for `store` and keeps it as the pending one, beside the current one. The place
+    /// is where it will be as the current one. A pending key that is there already is replaced.
+    ///
+    /// # Errors
+    ///
+    /// [`SecretsError::KeyNotReplaceable`] when the operator keeps the key, and
+    /// [`SecretsError::KeyUnavailable`] when the new one cannot be kept.
+    fn stage(&self, store: StoreId) -> Result<NewKey, SecretsError>;
+
+    /// The pending key of `store`, if a change was begun and not finished.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`KeySource::key`].
+    fn pending(&self, store: StoreId) -> Result<Option<ProtectionKey>, SecretsError>;
+
+    /// Makes the pending key of `store` the current one, in one step. Does nothing when none is pending.
+    ///
+    /// # Errors
+    ///
+    /// [`SecretsError::KeyUnavailable`] when the keys cannot be changed.
+    fn promote(&self, store: StoreId) -> Result<(), SecretsError>;
+}
+
+/// What is known of a store without its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoreHead {
+    /// Its permanent ID; `None` for a store of an early version, until its next change.
+    pub id: Option<StoreId>,
+    /// The check of the key that it is sealed with.
+    pub check: KeyCheck,
+}
+
+/// The encrypted store of an instance's secrets. It is replaced as a whole, in one step, and only by who holds
+/// its lock, so no change is lost and no two keys are made for it.
 pub trait SecretsStore {
-    /// Whether a store exists.
-    ///
-    /// # Errors
-    ///
-    /// [`SecretsError::Io`] when that cannot be found out.
-    fn exists(&self) -> Result<bool, SecretsError>;
+    /// Held while the store or its key changes; let go when dropped.
+    type Lock;
 
-    /// Whether `key` is the key the store is sealed with, judged by the store's key check alone;
-    /// `true` when no store exists.
+    /// Waits until nobody else holds the lock, and takes it.
     ///
     /// # Errors
     ///
-    /// [`SecretsError::Damaged`], [`SecretsError::UnsupportedVersion`], or [`SecretsError::Io`]
-    /// when the store's header cannot be read.
-    fn check_key(&self, key: &ProtectionKey) -> Result<bool, SecretsError>;
+    /// [`SecretsError::Io`] when it cannot be taken, such as in a folder that may only be read.
+    fn lock(&self) -> Result<Self::Lock, SecretsError>;
 
-    /// The secrets, or an empty set when no store exists.
+    /// A new random ID, for a store that is made now.
+    fn new_id(&self) -> StoreId;
+
+    /// What is known of the store without a key, or `None` when there is none.
     ///
     /// # Errors
     ///
-    /// [`SecretsError::WrongKey`], [`SecretsError::Damaged`],
-    /// [`SecretsError::UnsupportedVersion`], or [`SecretsError::Io`]; nothing is returned unless
-    /// the whole store is authentic.
+    /// [`SecretsError::Damaged`], [`SecretsError::UnsupportedVersion`], or [`SecretsError::Io`].
+    fn head(&self) -> Result<Option<StoreHead>, SecretsError>;
+
+    /// The secrets, or an empty set when there is no store.
+    ///
+    /// # Errors
+    ///
+    /// [`SecretsError::WrongKey`], [`SecretsError::Damaged`], [`SecretsError::UnsupportedVersion`], or
+    /// [`SecretsError::Io`]; nothing is returned unless the whole store is authentic.
     fn load(&self, key: &ProtectionKey) -> Result<Secrets, SecretsError>;
 
-    /// Opens the store with `key` (or starts from an empty set when none exists), applies
-    /// `change`, and seals the result with `seal_with`, all under an exclusive lock, replacing the
-    /// store atomically. When `change` fails, nothing is written. Returns `change`'s output.
+    /// Replaces the store with `secrets` sealed with `key`, under the name `id`. `lock` shows that the caller
+    /// holds the store's lock.
     ///
     /// # Errors
     ///
-    /// The errors of [`SecretsStore::load`], `change`'s error, or [`SecretsError::Io`] when the
-    /// new store cannot be written; the old store is then unchanged.
-    fn update<T>(
+    /// [`SecretsError::Io`] when it cannot be written; the store is then as before, or as it should be.
+    fn save(
         &self,
+        lock: &Self::Lock,
+        id: StoreId,
         key: &ProtectionKey,
-        seal_with: &ProtectionKey,
-        change: impl FnOnce(&mut Secrets) -> Result<T, SecretsError>,
-    ) -> Result<T, SecretsError>;
+        secrets: &Secrets,
+    ) -> Result<(), SecretsError>;
 }

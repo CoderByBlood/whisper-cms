@@ -18,15 +18,8 @@ thiserror.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
 
-[target.'cfg(target_vendor = "apple")'.dependencies]
-security-framework.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-keyring-core.workspace = true
-windows-native-keyring-store.workspace = true
-
-[target.'cfg(all(target_os = "linux", not(target_os = "android")))'.dependencies]
-secret-service.workspace = true
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

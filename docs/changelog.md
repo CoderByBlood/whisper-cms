@@ -20,9 +20,11 @@
   checks it too, after the configuration.
 - The policy files are documented in `docs/guide/policy.md`.
 - Secrets store: each instance keeps credentials, per environment, in one encrypted file in
-  `secrets/` in its site directory, never in Git. Its protection key comes from the platform's
-  credential store (Keychain, Credential Manager, or the Linux Secret Service), a key file, or the
-  `WHISPER_SECRETS_KEY` variable, as the new `[secrets]` instance settings choose. Only trusted
+  `secrets/` in its site directory, never in Git. Its protection key is in a file
+  that WhisperCMS makes with the first secret, outside the site directory, in a key file of your own, or in the
+  `WHISPER_SECRETS_KEY` variable, as the new `[secrets]` instance settings choose. Early builds kept it in the
+  Keychain, the Credential Manager, or the Secret Service: whoever has such a store removes `secrets/store` and
+  enters the secrets again. Only trusted
   core components read values, and extensions can never reach them.
 - `whisper secret set`, `list`, `remove`, `rekey`, and `new-key` manage the store. No command
   takes a value as an argument or prints one. A wrong protection key exits with the new status 77.

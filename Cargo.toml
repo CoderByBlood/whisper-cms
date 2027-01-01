@@ -70,7 +70,7 @@ rustls = "0.23"
 proptest = "1"
 tempfile = "3"
 # With the C library, as its own way of asking Linux for the time crashes under `valgrind`, which the benchmarks need.
-rustix = { version = "1.1", default-features = false, features = ["std", "time", "use-libc"] }
+rustix = { version = "1.1", default-features = false, features = ["process", "std", "time", "use-libc"] }
 winsafe = { version = "0.0.29", default-features = false, features = ["kernel"] }
 # Policy (specs/005-policy-engine/plan.md, Dependency Register).
 cedar-policy = { version = "4.16", default-features = false }
@@ -78,10 +78,6 @@ miette = { version = "7", default-features = false }
 # Secrets (specs/006-secrets-store/plan.md, Dependency Register).
 zeroize = "1"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
-security-framework = { version = "3", default-features = false }
-keyring-core = "1"
-windows-native-keyring-store = "1"
-secret-service = { version = "6", features = ["crypto-rust"] }
 rpassword = "7"
 portable-pty = "0.9"
 # Commit signatures (specs/008-commit-signer-verification/plan.md, Dependency Register).
@@ -97,7 +93,7 @@ tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4
 # Content rendering (specs/016-content-rendering/plan.md, Dependency Register). `html5ever` follows
 # the version `ammonia` uses.
 comrak = { version = "1.4", default-features = false }
-ammonia = "4.2"
+ammonia = "4.2.9"
 html5ever = "0.40"
 # Width and height of pictures (specs/037-media-references/plan.md, Dependency Register).
 imagesize = { version = "0.15", default-features = false, features = ["bmp", "gif", "heif", "ico", "jpeg", "png", "webp"] }

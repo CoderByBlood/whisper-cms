@@ -31,14 +31,6 @@ runs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
-    # The secrets adapter's tests use the real platform key store (specs/006-secrets-store,
-    # research R7). macOS and Windows runners have one; Linux gets a Secret Service, unlocked
-    # inside a private D-Bus session. The password is a throwaway, but it must not be empty: with
-    # an empty one the daemon creates no login keyring, so there is no default collection.
-    - name: Install a Secret Service (Linux)
-      if: runner.os == 'Linux'
-      shell: bash
-      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
     # Not from Git Bash: servers that the tests start from it in a terminal do not hear Ctrl+C, and
     # programs may read what their user may not.
     - name: cargo xtask check (from PowerShell)
@@ -48,16 +40,8 @@ runs:
         ARGUMENTS: ${{ inputs.arguments }}
       run: cargo xtask check (-split $env:ARGUMENTS)
     - name: cargo xtask check
-      if: runner.os == 'macOS'
+      if: runner.os != 'Windows'
       shell: bash
       env:
         ARGUMENTS: ${{ inputs.arguments }}
       run: cargo xtask check $ARGUMENTS
-    - name: cargo xtask check (in a D-Bus session with a Secret Service)
-      if: runner.os == 'Linux'
-      shell: bash
-      env:
-        ARGUMENTS: ${{ inputs.arguments }}
-      run: >-
-        dbus-run-session -- sh -c
-        'printf whisper | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask check $ARGUMENTS'

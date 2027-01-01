@@ -30,6 +30,43 @@ impl Platform {
     }
 }
 
+/// The environment variable `name`, read through `var`, as a path; an empty one counts as unset.
+fn path_in(var: &impl Fn(&str) -> Option<OsString>, name: &str) -> Option<PathBuf> {
+    var(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The folder in which `WhisperCMS` keeps the protection keys of this user's sites on `platform`, reading
+/// environment variables through `var`; empty variables count as unset. `None` when the variables it needs are
+/// unset, or hold a relative path (specs/088-one-key-file/research.md R1).
+///
+/// | Platform | Path |
+/// | -------- | ---- |
+/// | macOS | `$HOME/Library/Application Support/WhisperCMS/keys` |
+/// | Windows | `%LOCALAPPDATA%\WhisperCMS\keys` |
+/// | Other | `$XDG_DATA_HOME/whispercms/keys`, else `$HOME/.local/share/whispercms/keys` |
+#[must_use]
+pub fn standard_keys_folder(
+    platform: Platform,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Option<PathBuf> {
+    // `has_root`, not `is_absolute`, as in [`default_settings_path`].
+    let get = |name: &str| path_in(&var, name).filter(|path| path.has_root());
+    match platform {
+        Platform::MacOs => get("HOME").map(|home| {
+            home.join("Library")
+                .join("Application Support")
+                .join("WhisperCMS")
+        }),
+        Platform::Windows => get("LOCALAPPDATA").map(|data| data.join("WhisperCMS")),
+        Platform::Other => get("XDG_DATA_HOME")
+            .or_else(|| get("HOME").map(|home| home.join(".local").join("share")))
+            .map(|data| data.join("whispercms")),
+    }
+    .map(|directory| directory.join("keys"))
+}
+
 /// The default settings file on `platform`, reading environment variables through `var`; empty
 /// variables count as unset. `None` when the variables it needs are unset.
 ///
@@ -43,11 +80,7 @@ pub fn default_settings_path(
     platform: Platform,
     var: impl Fn(&str) -> Option<OsString>,
 ) -> Option<PathBuf> {
-    let get = |name: &str| {
-        var(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
+    let get = |name: &str| path_in(&var, name);
     match platform {
         Platform::MacOs => get("HOME").map(|home| {
             home.join("Library")

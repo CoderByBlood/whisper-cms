@@ -10,10 +10,11 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use adapter_secrets::{EnvironmentKey, FileSecretsStore, PlatformKeys};
+use adapter_config::{Platform, standard_keys_folder};
+use adapter_secrets::{EnvironmentKey, FileSecretsStore};
 use application::secrets::{SecretsStore, TrustedReader, read_secret};
 use domain::configuration::EnvironmentName;
-use domain::secrets::{ProtectionKey, SecretName, SecretValue};
+use domain::secrets::{ProtectionKey, SecretName, SecretValue, Secrets};
 use process::{command, text};
 use testkit::collector::TestCollector;
 use testkit::fakes::FakeMetrics;
@@ -68,15 +69,41 @@ impl Instance {
         if output.status.code() != Some(0) {
             return Err(text(&output.stderr));
         }
-        // `init` writes `key = "platform"` in the `[secrets]` table; the test's lines replace it.
+        // `init` writes `key = "file"` in the `[secrets]` table; the test's lines replace it.
         let settings = fs::read_to_string(&instance.settings).map_err(|e| e.to_string())?;
-        let line = "\nkey = \"platform\"\n";
+        let line = "\nkey = \"file\"\n";
         if !settings.contains(line) {
-            return Err(format!("no platform key line in the settings:\n{settings}"));
+            return Err(format!("no line of the key in the settings:\n{settings}"));
         }
         let settings = settings.replace(line, &format!("\n{secrets}\n"));
         fs::write(&instance.settings, settings).map_err(|e| e.to_string())?;
         Ok(instance)
+    }
+
+    /// A site whose key WhisperCMS makes, in the standard place in the folder `home`.
+    fn with_standard_key() -> Result<Self, String> {
+        Self::new("key = \"file\"")
+    }
+
+    /// The folder of the keys that WhisperCMS makes for the user of `home`.
+    fn keys(&self, home: &str) -> PathBuf {
+        let home = self.work.join(home).into_os_string();
+        let var = |name: &str| {
+            ["HOME", "LOCALAPPDATA"]
+                .contains(&name)
+                .then(|| home.clone())
+        };
+        standard_keys_folder(Platform::current(), var).unwrap_or_default()
+    }
+
+    /// The key files in that folder.
+    fn key_files(&self) -> Vec<PathBuf> {
+        fs::read_dir(self.keys("home"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect()
     }
 
     /// A site whose key is in `WHISPER_SECRETS_KEY`.
@@ -92,7 +119,11 @@ impl Instance {
         input: Option<&[u8]>,
     ) -> Result<Output, String> {
         let home = self.work.join("home").display().to_string();
-        let mut all = vec![("HOME", home.as_str()), ("GIT_CONFIG_GLOBAL", "")];
+        let mut all = vec![
+            ("HOME", home.as_str()),
+            ("LOCALAPPDATA", home.as_str()),
+            ("GIT_CONFIG_GLOBAL", ""),
+        ];
         all.extend(env.iter().copied());
         let mut child = command(args, &all)
             .current_dir(&self.work)
@@ -564,13 +595,13 @@ fn a_damaged_or_newer_store_is_refused() {
         "{}",
         text(&output.stderr)
     );
-    let mut newer = b"WHISPERSECRETS\x00\x02".to_vec();
+    let mut newer = b"WHISPERSECRETS\x00\x03".to_vec();
     newer.extend([0; 32 + 24 + 16]);
     fs::write(instance.store_file(), &newer).unwrap();
     let output = instance.secret(&["set", "token"], Some(b"v")).unwrap();
     assert_status(&output, 65);
     assert!(
-        text(&output.stderr).contains("format version 2"),
+        text(&output.stderr).contains("format version 3"),
         "{}",
         text(&output.stderr)
     );
@@ -582,17 +613,17 @@ fn a_full_store_or_one_that_cannot_be_written_is_reported() {
     let instance = Instance::with_environment_key().unwrap();
     let key = ProtectionKey::parse_hex(KEY).unwrap();
     let production = EnvironmentName::new("production").unwrap();
-    instance
-        .store()
-        .update(&key, &key, |secrets| {
-            for i in 0..domain::secrets::Secrets::MAX {
-                let name = SecretName::new(format!("s{i}")).unwrap();
-                let value = SecretValue::new(b"v".to_vec()).unwrap();
-                let _ = secrets.set(production.clone(), name, value, jiff::Timestamp::UNIX_EPOCH);
-            }
-            Ok(())
-        })
-        .unwrap();
+    let mut full = Secrets::default();
+    for i in 0..Secrets::MAX {
+        let name = SecretName::new(format!("s{i}")).unwrap();
+        let value = SecretValue::new(b"v".to_vec()).unwrap();
+        full.set(production.clone(), name, value, jiff::Timestamp::UNIX_EPOCH)
+            .unwrap();
+    }
+    let store = instance.store();
+    let lock = store.lock().unwrap();
+    store.save(&lock, store.new_id(), &key, &full).unwrap();
+    drop(lock);
     let output = instance.secret(&["set", "one.more"], Some(b"v")).unwrap();
     assert_status(&output, 73);
     assert!(
@@ -747,75 +778,278 @@ fn rekey_with_a_new_key_file_reseals_and_the_old_key_stops_working() {
     assert_status(&missing, 69);
 }
 
-/// Removes the platform keys of the site in `site`, and checks none is left. On macOS, an entry
-/// the `whisper` binary created may be removed only by it or by Apple's `security` tool, not by
-/// this test binary, so the tool is used there.
-fn forget_platform_keys(site: &Path) -> Result<(), String> {
-    if !cfg!(target_vendor = "apple") {
-        return PlatformKeys::new(site).forget().map_err(|e| e.to_string());
-    }
-    let account = site.display().to_string();
-    for account in [account.clone(), format!("{account} (pending)")] {
-        let security = |action: &str| {
-            std::process::Command::new("security")
-                .args([action, "-s", adapter_secrets::SERVICE, "-a", &account])
-                .output()
-                .map_err(|e| e.to_string())
-        };
-        security("delete-generic-password")?;
-        // 44: no such item.
-        let left = security("find-generic-password")?;
-        if left.status.code() != Some(44) {
-            return Err(format!("the Keychain still holds {account}"));
-        }
-    }
-    Ok(())
-}
-
-/// Removes the platform keys of a site when dropped, if the test fails before it does.
-struct ForgetPlatformKeys(PathBuf);
-
-impl Drop for ForgetPlatformKeys {
-    fn drop(&mut self) {
-        let _ = forget_platform_keys(&self.0);
-    }
+/// Stores a secret named `name` with the key in the standard place.
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn store_one(instance: &Instance, name: &str) -> Output {
+    let output = instance.secret_with(&["set", name], &[], Some(VALUE.as_bytes()));
+    let output = output.unwrap();
+    assert_status(&output, 0);
+    assert_quiet(&output);
+    output
 }
 
 #[test]
-fn the_platform_key_is_created_on_first_use_and_replaced_by_rekey() {
-    let instance = Instance::new("key = \"platform\"").unwrap();
-    let _forget = ForgetPlatformKeys(instance.site.clone());
-    // The real home: macOS finds the login keychain through it.
-    let home = std::env::var("HOME").unwrap_or_default();
-    let env = [("HOME", home.as_str())];
-    let output = instance.secret_with(&["list"], &env, None).unwrap();
+fn the_first_secret_makes_a_key_file_and_says_where() {
+    let instance = Instance::with_standard_key().unwrap();
+    let output = instance.secret_with(&["list"], &[], None).unwrap();
     assert_status(&output, 0);
     assert_eq!(text(&output.stdout), "no secrets\n");
+    assert_eq!(instance.key_files(), Vec::<PathBuf>::new());
+    let output = store_one(&instance, "token");
+    let files = instance.key_files();
+    assert_eq!(files.len(), 1);
+    let key = fs::read_to_string(&files[0]).unwrap();
+    assert_eq!(key.trim().len(), 64);
+    assert!(!files[0].starts_with(&instance.site));
+    assert_eq!(
+        text(&output.stderr),
+        format!(
+            "made the protection key {}; nothing opens this site's secrets without it, so back it up, apart \
+             from the secrets\n",
+            files[0].display()
+        )
+    );
+    assert_eq!(text(&output.stdout), "stored token for production\n");
+    assert!(!text(&output.stderr).contains(key.trim()));
+    // The second one says nothing of it.
+    assert_eq!(text(&store_one(&instance, "other").stderr), "");
+    assert_eq!(instance.key_files(), files);
+}
+
+#[test]
+fn a_missing_key_is_named_with_its_place() {
+    let instance = Instance::with_standard_key().unwrap();
+    store_one(&instance, "token");
+    let file = instance.key_files().remove(0);
+    fs::rename(&file, instance.work.join("away")).unwrap();
+    for args in [&["list"][..], &["set", "other"], &["rekey"]] {
+        let output = instance.secret_with(args, &[], Some(b"v")).unwrap();
+        assert_status(&output, 69);
+        let told = text(&output.stderr);
+        assert!(told.contains(&file.display().to_string()), "{told}");
+        assert!(told.contains("backup"), "{told}");
+    }
+    assert_eq!(instance.key_files(), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn a_user_without_a_home_is_told_of_the_two_other_ways() {
+    let instance = Instance::with_standard_key().unwrap();
+    let nowhere = [("HOME", ""), ("LOCALAPPDATA", "")];
     let output = instance
-        .secret_with(&["set", "token"], &env, Some(VALUE.as_bytes()))
+        .secret_with(&["set", "token"], &nowhere, Some(b"v"))
         .unwrap();
-    assert_status(&output, 0);
+    assert_status(&output, 69);
+    for words in ["secrets.key_file", "WHISPER_SECRETS_KEY"] {
+        assert!(
+            text(&output.stderr).contains(words),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+    assert!(!instance.store_file().exists());
+}
+
+/// SC-002: a folder that was moved, and another site in its old place.
+#[test]
+fn a_site_keeps_its_secrets_when_its_folder_moves() {
+    let instance = Instance::with_standard_key().unwrap();
+    store_one(&instance, "token");
+    let moved = instance.work.join("moved");
+    fs::rename(&instance.site, &moved).unwrap();
+    // Another site, in the old place.
+    let again = [
+        "init",
+        "--admin",
+        "ana",
+        "--no-theme",
+        "--settings",
+        "again.toml",
+        "site",
+    ];
+    assert_status(&instance.run(&again, &[], None).unwrap(), 0);
+    store_one(&instance, "other");
+    assert_eq!(instance.key_files().len(), 2);
+    let (old_place, new_place) = (
+        instance.site.display().to_string(),
+        moved.display().to_string(),
+    );
+    let listed = |site: &str, env: &[(&str, &str)]| {
+        let output = instance.secret_with(&["list", "--site-dir", site], env, None);
+        let output = output.unwrap();
+        assert_status(&output, 0);
+        text(&output.stdout)
+    };
+    let in_old_place = listed(&old_place, &[]);
+    assert!(in_old_place.contains("other") && !in_old_place.contains("token"));
+    assert!(listed(&new_place, &[]).contains("token"));
+    // Store and key brought to another user.
+    let other = instance.work.join("other").display().to_string();
+    fs::create_dir_all(instance.keys("other")).unwrap();
+    for file in instance.key_files() {
+        let to = instance.keys("other").join(file.file_name().unwrap());
+        fs::rename(file, to).unwrap();
+    }
+    let elsewhere = [("HOME", other.as_str()), ("LOCALAPPDATA", other.as_str())];
+    assert!(listed(&new_place, &elsewhere).contains("token"));
+}
+
+#[test]
+fn a_re_key_replaces_the_key_file_and_a_copy_of_the_folder_no_longer_opens() {
+    let instance = Instance::with_standard_key().unwrap();
+    store_one(&instance, "token");
     let before = fs::read(instance.store_file()).unwrap();
-    let output = instance.secret_with(&["rekey"], &env, None).unwrap();
+    let file = instance.key_files().remove(0);
+    let old_key = fs::read_to_string(&file).unwrap();
+    let output = instance.secret_with(&["rekey"], &[], None).unwrap();
     assert_status(&output, 0);
     assert_eq!(
         text(&output.stdout),
         format!(
-            "re-sealed {} with a new key saved in the platform's credential store; the old key no \
-             longer opens the store\n",
-            instance.store_file().display()
+            "re-sealed {} with a new key in {}; the old key is gone, and a copy of this site's folder that \
+             uses it no longer opens\n",
+            instance.store_file().display(),
+            file.display()
         )
     );
     let after = fs::read(instance.store_file()).unwrap();
+    assert_eq!(before[..32], after[..32], "the head or the ID changed");
     assert_ne!(
-        before[16..48],
-        after[16..48],
+        before[32..64],
+        after[32..64],
         "the key check did not change"
     );
-    let output = instance.secret_with(&["list"], &env, None).unwrap();
-    assert_status(&output, 0);
+    assert_eq!(instance.key_files(), std::slice::from_ref(&file));
+    assert_ne!(fs::read_to_string(&file).unwrap(), old_key);
+    let output = instance.secret_with(&["list"], &[], None).unwrap();
     assert!(text(&output.stdout).contains("token"));
-    forget_platform_keys(&instance.site).unwrap();
+    // The old store, as in a copy of the folder.
+    fs::write(instance.store_file(), &before).unwrap();
+    let output = instance.secret_with(&["list"], &[], None).unwrap();
+    assert_status(&output, 77);
+    fs::write(instance.store_file(), &after).unwrap();
+    // From the standard place to a key of the operator.
+    let made = instance.run(&["secret", "new-key", "own.key"], &[], None);
+    assert_status(&made.unwrap(), 0);
+    let output = instance
+        .secret_with(&["rekey", "--new-key-file", "own.key"], &[], None)
+        .unwrap();
+    assert_status(&output, 0);
+    assert!(text(&output.stdout).contains("secrets.key_file"));
+    let output = instance.secret_with(&["list"], &[], None).unwrap();
+    assert_status(&output, 77);
+}
+
+/// FR-011: the first ten secrets at the same moment.
+#[test]
+fn ten_first_commands_at_once_make_one_key() {
+    let instance = Instance::with_standard_key().unwrap();
+    let told = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..10)
+            .map(|i| {
+                let instance = &instance;
+                scope.spawn(move || text(&store_one(instance, &format!("s{i}")).stderr))
+            })
+            .collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect::<String>()
+    });
+    assert_eq!(told.matches("made the protection key").count(), 1, "{told}");
+    assert_eq!(instance.key_files().len(), 1);
+    let output = instance.secret_with(&["list"], &[], None).unwrap();
+    assert_status(&output, 0);
+    assert_eq!(text(&output.stdout).matches("production").count(), 10);
+}
+
+#[test]
+fn the_key_store_of_the_system_is_refused_with_its_line_and_what_to_do() {
+    let instance = Instance::new("key = \"platform\"").unwrap();
+    let settings = fs::read_to_string(&instance.settings).unwrap();
+    let line = settings
+        .lines()
+        .position(|line| line == "key = \"platform\"");
+    let output = instance.secret_with(&["list"], &[], None).unwrap();
+    assert_status(&output, 78);
+    let told = text(&output.stderr);
+    for words in [
+        &format!(":{}:", line.unwrap() + 1),
+        "remove this line",
+        "secrets/store",
+    ] {
+        assert!(told.contains(words), "{told}");
+    }
+}
+
+/// A store of the version before the keys were files (the fixture of `adapter-secrets`, sealed with [`KEY`]).
+#[test]
+fn an_early_store_opens_with_the_operators_key_only() {
+    let early = include_bytes!("../../../adapter-secrets/tests/fixtures/version-1.store");
+    let place = |instance: &Instance| {
+        fs::create_dir(instance.site.join("secrets")).unwrap();
+        fs::write(instance.store_file(), early).unwrap();
+    };
+    let instance = Instance::with_standard_key().unwrap();
+    place(&instance);
+    for args in [&["list"][..], &["set", "other"]] {
+        let output = instance.secret_with(args, &[], Some(b"v")).unwrap();
+        assert_status(&output, 69);
+        for words in ["Keychain", "Secret Service", "enter the secrets again"] {
+            assert!(
+                text(&output.stderr).contains(words),
+                "{}",
+                text(&output.stderr)
+            );
+        }
+    }
+    let by_file = Instance::new("key_file = \"own.key\"").unwrap();
+    fs::write(by_file.work.join("own.key"), KEY).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let private = fs::Permissions::from_mode(0o600);
+        fs::set_permissions(by_file.work.join("own.key"), private).unwrap();
+    }
+    for instance in [by_file, Instance::with_environment_key().unwrap()] {
+        place(&instance);
+        let output = instance.secret(&["list"], None).unwrap();
+        assert_status(&output, 0);
+        assert!(text(&output.stdout).contains("git.remote.token"));
+        let output = instance.secret(&["set", "other"], Some(b"v")).unwrap();
+        assert_status(&output, 0);
+        let store = fs::read(instance.store_file()).unwrap();
+        assert!(store.starts_with(b"WHISPERSECRETS\x00\x02"));
+        assert_eq!(
+            instance.read("production", "service.key").unwrap(),
+            b"second value"
+        );
+    }
+}
+
+/// FR-010: a key that is in the site's folder after all, by a link.
+#[cfg(unix)]
+#[test]
+fn a_key_in_the_sites_folder_is_warned_of() {
+    let instance = Instance::new("key_file = \"linked.key\"").unwrap();
+    let inside = instance.site.join("own.key").display().to_string();
+    let made = instance.run(&["secret", "new-key", &inside], &[], None);
+    assert_status(&made.unwrap(), 0);
+    std::os::unix::fs::symlink(&inside, instance.work.join("linked.key")).unwrap();
+    let output = store_one(&instance, "token");
+    assert!(
+        text(&output.stderr).contains("every copy of that directory"),
+        "{}",
+        text(&output.stderr)
+    );
+    // The standard place, for a user whose home is the site's folder.
+    let instance = Instance::with_standard_key().unwrap();
+    let site = instance.site.display().to_string();
+    let output = instance
+        .secret_with(&["set", "token"], &[("HOME", &site)], Some(b"v"))
+        .unwrap();
+    assert_status(&output, 0);
+    assert!(text(&output.stderr).contains("every copy of that directory"));
 }
 
 /// One run of the sweep: arguments, variables, standard input, and the expected status.

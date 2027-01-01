@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use adapter_config::{Platform, default_settings_path};
+use adapter_config::{Platform, default_settings_path, standard_keys_folder};
 
 fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
     let pairs: Vec<(String, String)> = pairs
@@ -79,4 +79,47 @@ fn the_current_platform_matches_the_build_target() {
         Platform::Other
     };
     assert_eq!(Platform::current(), expected);
+}
+
+#[test]
+fn each_system_has_one_folder_for_the_keys_of_a_user() {
+    let folder = |platform, pairs: &[(&str, &str)]| standard_keys_folder(platform, vars(pairs));
+    for (platform, pairs, expected) in [
+        (
+            Platform::MacOs,
+            &[("HOME", "/Users/ana"), ("XDG_DATA_HOME", "/data")][..],
+            Some("/Users/ana/Library/Application Support/WhisperCMS/keys"),
+        ),
+        (
+            Platform::Windows,
+            &[("LOCALAPPDATA", "/Users/ana/Local"), ("HOME", "/home/ana")],
+            Some("/Users/ana/Local/WhisperCMS/keys"),
+        ),
+        (
+            Platform::Other,
+            &[("XDG_DATA_HOME", "/data"), ("HOME", "/home/ana")],
+            Some("/data/whispercms/keys"),
+        ),
+        (
+            Platform::Other,
+            &[("XDG_DATA_HOME", "relative"), ("HOME", "/home/ana")],
+            Some("/home/ana/.local/share/whispercms/keys"),
+        ),
+        (
+            Platform::Other,
+            &[("XDG_DATA_HOME", ""), ("HOME", "/home/ana")],
+            Some("/home/ana/.local/share/whispercms/keys"),
+        ),
+        // A relative path would be another folder from each place that a command is run in.
+        (Platform::MacOs, &[("HOME", "ana")], None),
+        (Platform::Windows, &[("LOCALAPPDATA", "Local")], None),
+        (Platform::Other, &[("HOME", "ana")], None),
+        (Platform::MacOs, &[("HOME", "")], None),
+        (Platform::MacOs, &[], None),
+        (Platform::Windows, &[("HOME", "/home/ana")], None),
+        (Platform::Other, &[], None),
+    ] {
+        let found = folder(platform, pairs);
+        assert_eq!(found, expected.map(PathBuf::from), "{platform:?} {pairs:?}");
+    }
 }

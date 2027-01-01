@@ -40,11 +40,11 @@ fn one_problem(result: Result<InstanceSettings, Invalid>) -> Option<Problem> {
 }
 
 #[test]
-fn the_platform_store_is_the_default_key_source() {
+fn a_key_file_of_its_own_is_the_default_key_source() {
     let settings = with_secrets(None).unwrap();
-    assert_eq!(settings.secrets(), &KeySourceSettings::Platform);
+    assert_eq!(settings.secrets(), &KeySourceSettings::Standard);
     let settings = with_secrets(Some(vec![])).unwrap();
-    assert_eq!(settings.secrets(), &KeySourceSettings::Platform);
+    assert_eq!(settings.secrets(), &KeySourceSettings::Standard);
     let settings = validate_settings(
         None,
         &Overrides {
@@ -55,13 +55,13 @@ fn the_platform_store_is_the_default_key_source() {
         },
     )
     .unwrap();
-    assert_eq!(settings.secrets(), &KeySourceSettings::Platform);
+    assert_eq!(settings.secrets(), &KeySourceSettings::Standard);
 }
 
 #[test]
 fn each_key_source_can_be_chosen() {
-    let platform = with_secrets(Some(vec![entry(4, "key", text("platform"))])).unwrap();
-    assert_eq!(platform.secrets(), &KeySourceSettings::Platform);
+    let standard = with_secrets(Some(vec![entry(4, "key", text("file"))])).unwrap();
+    assert_eq!(standard.secrets(), &KeySourceSettings::Standard);
     let environment = with_secrets(Some(vec![entry(4, "key", text("environment"))])).unwrap();
     assert_eq!(environment.secrets(), &KeySourceSettings::Environment);
     let file = with_secrets(Some(vec![
@@ -96,16 +96,25 @@ fn an_unknown_key_source_is_an_invalid_value_naming_the_choices() {
     assert!(
         problem
             .message
-            .contains("\"platform\", \"file\", or \"environment\""),
+            .contains("must be \"file\" or \"environment\""),
         "{problem:?}"
     );
 }
 
+/// Until 2027 the keys could be in the key store of the system.
 #[test]
-fn a_file_key_source_needs_a_key_file() {
-    let problem = one_problem(with_secrets(Some(vec![entry(4, "key", text("file"))]))).unwrap();
-    assert_eq!(problem.code, ProblemCode::MissingSetting);
-    assert_eq!(problem.setting.as_deref(), Some("secrets.key_file"));
+fn the_key_store_of_the_system_is_refused_with_what_to_do() {
+    for key_file in [None, Some(entry(5, "key_file", text(abs("/k"))))] {
+        let mut entries = vec![entry(4, "key", text("platform"))];
+        entries.extend(key_file);
+        let problem = one_problem(with_secrets(Some(entries))).unwrap();
+        assert_eq!(problem.code, ProblemCode::InvalidValue);
+        assert_eq!(problem.setting.as_deref(), Some("secrets.key"));
+        assert_eq!(problem.position.map(|p| p.line), Some(4));
+        for words in ["remove this line", "enter the secrets again"] {
+            assert!(problem.message.contains(words), "{problem:?}");
+        }
+    }
 }
 
 #[test]
@@ -124,17 +133,15 @@ fn a_key_file_inside_the_site_directory_is_refused() {
 }
 
 #[test]
-fn a_key_file_without_the_file_key_source_is_refused() {
-    for kind in [None, Some("platform"), Some("environment")] {
-        let mut entries: Vec<(Key, Node)> = kind
-            .map(|kind| entry(4, "key", text(kind)))
-            .into_iter()
-            .collect();
-        entries.push(entry(5, "key_file", text(abs("/run/keys/whisper.key"))));
-        let problem = one_problem(with_secrets(Some(entries))).unwrap();
-        assert_eq!(problem.code, ProblemCode::InvalidValue, "{kind:?}");
-        assert_eq!(problem.setting.as_deref(), Some("secrets.key_file"));
-    }
+fn a_key_file_is_for_keys_in_files_only() {
+    let key_file = || entry(5, "key_file", text(abs("/run/keys/whisper.key")));
+    let alone = with_secrets(Some(vec![key_file()])).unwrap();
+    let path = PathBuf::from(abs("/run/keys/whisper.key"));
+    assert_eq!(alone.secrets(), &KeySourceSettings::File(path));
+    let entries = vec![entry(4, "key", text("environment")), key_file()];
+    let problem = one_problem(with_secrets(Some(entries))).unwrap();
+    assert_eq!(problem.code, ProblemCode::InvalidValue);
+    assert_eq!(problem.setting.as_deref(), Some("secrets.key_file"));
 }
 
 #[test]
